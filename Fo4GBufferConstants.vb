@@ -254,6 +254,20 @@ Friend Module Fo4GBufferConstants
         BSA_BA2_Library_DLL.BethesdaArchive.Core.Ba2GateMutants.Name = name
     End Sub
 
+    ''' <summary>DEBUG ONLY (Ola SSE S3, probador H5): a gate's own mutant switch for one of its frames or checks, COMPOSED with the one in
+    ''' force - the command line's --gate-mutant -: both names on ('+', Ba2GateMutants.Matches), so a command-line mutant reaches every frame
+    ''' of a gate, its law frame and its own variants alike, and no variant erases it (the pattern of ParityGate GlslBlockStoreGate
+    ''' [isolation]). <paramref name="propio"/> Nothing = the one in force alone. Returns the switch to put back with SetGateMutant once the
+    ''' frame is done, in a Finally. THE one way a gate of ShadowGate or ParityGate sets a mutant of its own; SetGateMutant stays the command
+    ''' line's entry and the put-back. Guarded by ParityGate gate-mutant-compose (probador S3 r2 H5; its subject mutant
+    ''' poner-mutante-drops-external: the own switch put in place of the one in force, the defect H5 back).</summary>
+    Friend Function PonerMutantePropio(propio As String) As String
+        Dim externo = GateVertexConstantsMutant
+        If GateMutantOn("poner-mutante-drops-external") AndAlso Not String.IsNullOrEmpty(propio) Then SetGateMutant(propio) : Return externo
+        SetGateMutant(If(String.IsNullOrEmpty(propio), externo, If(String.IsNullOrEmpty(externo), propio, externo & "+" & propio)))
+        Return externo
+    End Function
+
     ''' <summary>DEBUG ONLY (rev-B12): the mutant <paramref name="name"/> is on. The same one switch may hold several names joined by
     ''' '+' (item 5 r19f-01: "h5-clear-0+h5-t3-cleared" = HEAD's G-buffer clear and t3 together): each of them is on.</summary>
     Friend Function GateMutantOn(name As String) As Boolean

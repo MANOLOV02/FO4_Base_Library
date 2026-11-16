@@ -27,11 +27,14 @@ Imports System.Threading
 ''' binary. A read checks every field (the key and identity against the caller's, the hash against the bytes, the format against the
 ''' context's GL_PROGRAM_BINARY_FORMATS: OpenGL 4.6 7.5, glProgramBinary with a format the context does not list is INVALID_ENUM); an
 ''' entry that fails any of them is deleted and the program compiled. glProgramBinary may still refuse a well-formed entry
-''' (LINK_STATUS false, OpenGL 4.6 7.5): ProgramCompiler then calls Refused and compiles.</para>
+''' (LINK_STATUS false, OpenGL 4.6 7.5): ProgramCompiler then calls Refused and compiles. An entry that cannot be READ now (the file
+''' held by another process - an antivirus scan, a build, another instance -, or any other I/O error that says nothing of its bytes) is
+''' not judged: it is skipped and KEPT, and the program compiled (Outcome.ReadFailure; user decision 14-nov-2026 on the probador's S3 r2
+''' H6: before, a passing lock cost a valid entry). Only what the format itself rejects is deleted (ReadResult.NotAnEntry).</para>
 ''' <para>WRITTEN to a pending file of its own (FileShare.None while written) and moved over the entry (File.Move with replace: one
 ''' rename on the volume), so a reader never sees half an entry and two instances writing the same key leave one whole entry.</para>
 ''' <para>CLEANUP, by rule (no size or age limit), the first time a process uses the root with an identity: in its renderer's folder,
-''' every entry whose header is not of this FormatVersion and of exactly this identity is deleted - another driver version, GLSL
+''' every entry (that can be read now: one held by another process is left to a later process's cleanup) whose header is not of this FormatVersion and of exactly this identity is deleted - another driver version, GLSL
 ''' version or context: its key can no longer be met by this driver -, every entry of this identity whose key is not one of the
 ''' installed manifest's programs or of the host's registered ones (ProgramCatalog.KeptKeys, F9 r2 rev-07 (b): another text - no
 ''' build of the app asks for it; with no usable manifest nothing is deleted by text, and the log says so), and every pending file no writer
@@ -80,8 +83,21 @@ Friend NotInheritable Class ProgramBinaryCache
         WriteFailure
         ''' <summary>F9: an entry of this identity whose program is not in the installed manifest nor registered (another text).</summary>
         TextRemoved
+        ''' <summary>S3 r2 H6: an entry that could not be read now (ReadResult.Unavailable): skipped and kept (a load compiles the program).</summary>
+        ReadFailure
     End Enum
-    Friend Const OutcomeCount As Integer = 12
+    Friend Const OutcomeCount As Integer = 13
+
+    ''' <summary>What reading an entry found (ReadEntry). NotAnEntry is the format's own verdict on the file's BYTES - not its magic, a
+    ''' header that ends before its fields (EndOfStreamException), a string length prefix that is not one (FormatException), a key or hash
+    ''' not 32 bytes, a binary length that is not the rest of the file -: such a file is deleted. Unavailable says nothing of the bytes: the
+    ''' file could not be opened or read now (a sharing violation, access denied, gone between the listing and the read, a device error):
+    ''' it is kept.</summary>
+    Private Enum ReadResult
+        Whole
+        NotAnEntry
+        Unavailable
+    End Enum
 
     ''' <summary>An entry's header: what the cleanup reads, and what a load checks before the binary.</summary>
     Private NotInheritable Class Header
@@ -157,7 +173,18 @@ Friend NotInheritable Class ProgramBinaryCache
         End If
         Dim h As Header = Nothing
         Dim bytes As Byte() = Nothing
-        If Not ReadEntry(p, True, h, bytes) OrElse h.Version <> FormatVersion Then
+        Dim leido = ReadEntry(p, True, h, bytes)
+        Dim conservar = leido = ReadResult.Unavailable
+#If DEBUG Then
+        ' GATE (ShadowGate --program-cache, subject mutant): a load's read failure judged as the bytes' (before S3 r2 H6) - deleted.
+        If Fo4GBufferConstants.GateMutantOn("program-cache-load-deletes-locked") Then conservar = False
+#End If
+        If conservar Then
+            Count(Outcome.ReadFailure)
+            Logger.LogLazy(Function() $"[PROGRAM-CACHE] {Path.GetFileName(p)}: could not be read now, kept; the program is compiled")
+            Return False
+        End If
+        If leido <> ReadResult.Whole OrElse h.Version <> FormatVersion Then
             Count(Outcome.Unreadable)
             Logger.LogLazy(Function() $"[PROGRAM-CACHE] {Path.GetFileName(p)}: not a whole entry of format {FormatVersion}, deleted")
             TryDelete(p)
@@ -273,7 +300,14 @@ Friend NotInheritable Class ProgramBinaryCache
             For Each f In Directory.EnumerateFiles(rendererDir)
                 If f.EndsWith(EntryExtension, StringComparison.OrdinalIgnoreCase) Then
                     Dim h As Header = Nothing
-                    If ReadEntry(f, False, h, Nothing) AndAlso h.Version = FormatVersion AndAlso IdentityMatches(h.Identity, id) Then
+                    Dim leido = ReadEntry(f, False, h, Nothing)
+                    Dim conservar = leido = ReadResult.Unavailable
+#If DEBUG Then
+                    ' GATE (ShadowGate --program-cache, subject mutant): the cleanup's read failure judged as the bytes' (before S3 r2 H6).
+                    If Fo4GBufferConstants.GateMutantOn("program-cache-clean-deletes-locked") Then conservar = False
+#End If
+                    If conservar Then Count(Outcome.ReadFailure) : Continue For
+                    If leido = ReadResult.Whole AndAlso h.Version = FormatVersion AndAlso IdentityMatches(h.Identity, id) Then
                         If kept Is Nothing OrElse kept.Contains(Convert.ToHexString(h.Key)) Then Continue For
                         If TryDelete(f) Then Count(Outcome.TextRemoved)
                         Continue For
@@ -298,29 +332,39 @@ Friend NotInheritable Class ProgramBinaryCache
         End Try
     End Sub
 
-    ''' <summary>Reads entry <paramref name="p"/>: its header, and the binary when <paramref name="withBinary"/>. False when the file is
-    ''' not a whole entry (magic, then for this FormatVersion a length that is the rest of the file) or cannot be read; an entry of
-    ''' another FormatVersion returns True with only its Version read.</summary>
-    Private Shared Function ReadEntry(p As String, withBinary As Boolean, ByRef h As Header, ByRef binary As Byte()) As Boolean
+    ''' <summary>Reads entry <paramref name="p"/>: its header, and the binary when <paramref name="withBinary"/> (ReadResult). NotAnEntry
+    ''' when the bytes are not a whole entry (magic, then for this FormatVersion the header's fields and a length that is the rest of the
+    ''' file); Unavailable when the file cannot be opened or read now; an entry of another FormatVersion is Whole with only its Version read.</summary>
+    Private Shared Function ReadEntry(p As String, withBinary As Boolean, ByRef h As Header, ByRef binary As Byte()) As ReadResult
         Try
             Using fs As New FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read Or FileShare.Delete),
                   r As New BinaryReader(fs, Encoding.UTF8)
-                If fs.Length < 8 OrElse r.ReadInt32() <> Magic Then Return False
+                If fs.Length < 8 OrElse r.ReadInt32() <> Magic Then Return ReadResult.NotAnEntry
                 h = New Header With {.Version = r.ReadInt32()}
-                If h.Version <> FormatVersion Then Return True
+                If h.Version <> FormatVersion Then Return ReadResult.Whole
                 h.Key = r.ReadBytes(32)
                 h.Identity = New CacheIdentity With {.Vendor = r.ReadString(), .Renderer = r.ReadString(), .Version = r.ReadString(),
                                                      .GlslVersion = r.ReadString(), .ContextFlags = r.ReadInt32(), .ProfileMask = r.ReadInt32()}
                 h.BinaryFormat = r.ReadInt32()
                 h.Length = r.ReadInt32()
                 h.Hash = r.ReadBytes(32)
-                If h.Key.Length <> 32 OrElse h.Hash.Length <> 32 OrElse h.Length <= 0 OrElse fs.Length - fs.Position <> h.Length Then Return False
+                If h.Key.Length <> 32 OrElse h.Hash.Length <> 32 OrElse h.Length <= 0 OrElse fs.Length - fs.Position <> h.Length Then Return ReadResult.NotAnEntry
                 If withBinary Then binary = r.ReadBytes(h.Length)
-                Return True
+                Return ReadResult.Whole
             End Using
-        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException OrElse TypeOf ex Is FormatException
-            ' EndOfStreamException is an IOException (a truncated header); FormatException: a string length that is not one
-            Return False
+        Catch ex As EndOfStreamException
+            ' the bytes end inside the header: a truncated entry (EndOfStreamException is an IOException: caught before the next one)
+#If DEBUG Then
+            ' GATE (ShadowGate --program-cache, subject mutant; probador S3 r3 R3-1 / M3): a truncated entry judged as a read failure - kept for ever.
+            If Fo4GBufferConstants.GateMutantOn("program-cache-eos-unavailable") Then Return ReadResult.Unavailable
+#End If
+            Return ReadResult.NotAnEntry
+        Catch ex As FormatException
+            ' a string length prefix that is not one (BinaryReader.ReadString)
+            Return ReadResult.NotAnEntry
+        Catch ex As Exception When TypeOf ex Is IOException OrElse TypeOf ex Is UnauthorizedAccessException
+            ' nothing about the bytes: the file could not be opened or read now
+            Return ReadResult.Unavailable
         End Try
     End Function
 

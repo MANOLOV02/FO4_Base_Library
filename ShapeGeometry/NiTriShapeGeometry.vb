@@ -1003,7 +1003,7 @@ Public Class NiTriShapeGeometry
     ''' exist — NiflySharp version bump with renamed field would otherwise produce silent
     ''' NullReferenceException on first read/write, possibly leaving half-written NIFs.
     ''' </summary>
-    Private Shared Function ResolveField(t As Type, name As String) As Reflection.FieldInfo
+    Friend Shared Function ResolveField(t As Type, name As String) As Reflection.FieldInfo
         Dim f = t.GetField(name, Reflection.BindingFlags.NonPublic Or Reflection.BindingFlags.Instance)
         If f Is Nothing Then
             Throw New TypeLoadException(

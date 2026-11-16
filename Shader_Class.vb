@@ -806,7 +806,6 @@ out vec3 vWorldPos;
 
 " & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & "
 
-" & RefractionSource.Vertex_Glsl & "
 " & D3d11SemanticsSource.Glsl & "
 " & AppSkinLaw.Glsl & AppSkinLaw.SseGpuBlendGlsl & "
 void main(void)
@@ -902,7 +901,6 @@ void main(void)
               mv_normal.x,    mv_normal.y,    mv_normal.z);
 
 	viewDirRaw = normalize(-vPos);
-	refractVertex(skinnedNormal, vPos);
 
 	lightFrontal = normalize(mat3(matView) * frontal.direction);
 	lightDirectional0 = normalize(mat3(matView) * directional0.direction);
@@ -1559,74 +1557,10 @@ End Class
 
 ''' <summary>THE REFRACTION OF BOTH GAMES, in one place (Tools/re-docs/RE_REFRACTION_BOTH_2026-10-03.md): the refraction-normals
 ''' pass of a refracting shape (BSUtilityShader technique bit 9; SSE 0x141520A10, FO4 0x1421D6540) and the image-space
-''' ISRefraction that distorts the scene with it (SSE PS idx 15822, FO4 rec 3658). The vertex part is included by Vertex_SSE
-''' (Skyrim SE's pass draws a shape with its game's VS; Fallout 4's is its b07 technique, RenderRefractionNormalsFo4); the two
-''' fragments are programs of their own (RefractionPass,
-''' Render.vb). ASCII only (GLSL).</summary>
+''' ISRefraction that distorts the scene with it (SSE PS idx 15822, FO4 rec 3658). The normals pass draws the engine's own programs in
+''' both games (Fallout 4's b07 technique, RenderRefractionNormalsFo4; Skyrim SE's g7 records, RenderRefractionNormalsSse, Ola SSE S3);
+''' here the image-space pass (RefractionPass, Render.vb). ASCII only (GLSL).</summary>
 Friend Module RefractionSource
-    ''' <summary>Per-vertex terms of the normals VS (SSE idx 10969.., FO4 rec 1692..), computed by every draw of the VS and read
-    ''' only by the refraction pass.</summary>
-    Friend Const Vertex_Glsl As String = "
-// REFRACTION NORMALS VS terms (read only by the refraction pass, RefractionSource).
-// n = 2*NORMAL-1 raw (object space); model-space normals: the constant refractMsnNormal (SSE (1,1,1), FO4 (0,0,1));
-// skinned: the skinned normal normalized. n_v = view * W3x3 * n (cb12[0..2]); clamped to +-0.1 with technique bit 11.
-// d = max(0.8 + 0.001333 * clip.z, 1), clip.z = the D3D projection's z row: (w - n) * f / (f - n), w = view depth.
-// falloff (bit 10): dot(n, normalize(cameraObject - pos)) in object space = in view space divided by W's uniform scale.
-uniform vec3 refractMsnNormal;
-uniform bool bRefractSkinned;
-uniform bool bRefractClamp;
-uniform vec2 uRefractNearFar;
-out vec4 vRefractN;
-out float vRefractD;
-void refractVertex(vec3 skinnedNormal, vec3 vPos)
-{
-	vec3 nObj = bModelSpace ? refractMsnNormal : (bRefractSkinned ? normalize(skinnedNormal) : skinnedNormal);
-	mat3 mv3 = mat3(matModelView);
-	vec3 nv = mv3 * nObj;
-	float escala = length(mv3[0]);
-	float falloffDot = dot(nv / max(escala, 1e-20), normalize(-vPos));
-	if (bRefractClamp)
-		nv = clamp(nv, vec3(-0.1), vec3(0.1));
-	vRefractN = vec4(nv, falloffDot);
-	float n = uRefractNearFar.x;
-	float f = uRefractNearFar.y;
-	float clipZ = (-vPos.z - n) * f / (f - n);
-	vRefractD = max(0.8 + 0.001333 * clipZ, 1.0);
-}
-"
-
-    ''' <summary>The normals PS (SSE idx 11290 / 11294, FO4 the same without the never-taken discard).</summary>
-    Friend Const Normals_Fragment As String = "#version 430
-// REFRACTION NORMALS PS: N = diffuse (lighting) / base (FO4 effect) texture .xy;
-// d = (N - 0.5) * 1.8, or with technique bit 11 clamp(2 (N - 0.5), +-0.1) * 0.9;
-// out.xy = 0.5 + 0.5 (d + n_v.xy) / d_depth; out.z = s * strength * vertex alpha; out.w = 1.
-// s = the LOD fade (times the falloff dot with technique bit 10). The target saturates (SSE RGBA8) or not (FO4 R11G11B10F).
-uniform sampler2D texDiffuse;
-uniform vec2 uvScale;
-uniform vec2 uvOffset;
-uniform bool bRefractClampPs;
-uniform bool bRefractFalloff;
-uniform bool bRefractVertexAlpha;
-uniform float refractStrength;
-uniform float refractFade;
-uniform bool bApplyZap;
-in vec4 vColor;
-in vec2 vUV;
-in vec4 vRefractN;
-in float vRefractD;
-flat in int ZappedVert;
-out vec4 oNormals;
-void main(void)
-{
-	if (bApplyZap && ZappedVert == 1)
-		discard;
-	vec2 N = texture(texDiffuse, vUV * uvScale + uvOffset).xy;
-	vec2 d = bRefractClampPs ? clamp(2.0 * (N - 0.5), -0.1, 0.1) * 0.9 : (N - 0.5) * 1.8;
-	float s = refractFade * (bRefractFalloff ? vRefractN.w : 1.0);
-	oNormals = vec4(0.5 + 0.5 * (d + vRefractN.xy) / vRefractD, s * refractStrength * (bRefractVertexAlpha ? vColor.a : 1.0), 1.0);
-}
-"
-
     ''' <summary>The fullscreen VS of the image-space pass (the engine's passes are a quad with uv; here a triangle).</summary>
     Friend Const ImageSpace_Vertex As String = "#version 430
 " & Gl43.ClipGlsl & "out vec2 vUv;

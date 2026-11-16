@@ -179,6 +179,10 @@ Friend Module ShadowMapMath
     ''' Fo4DeferredLightLaw.RigShadowLift). The one predicate: the layer the character's map reserves (<see cref="CharacterLayersPerLight"/>), the
     ''' render's focus of the frame (PreviewModel, with a subject to fit) and the dialog's memory notice.</summary>
     Friend Function FocusReserved(darkness As Single) As Boolean
+#If DEBUG Then
+        ' ShadowGate --fo4-rig-knobs [rig 3] (probador S3 r2 N3): Darkness 0 reserving the focus too.
+        If Fo4GBufferConstants.GateMutantOn("focus-reserved-ge0") Then Return darkness >= 0.0F
+#End If
         Return darkness > 0.0F
     End Function
 

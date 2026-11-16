@@ -788,9 +788,27 @@ vec4 gl43ClipToGl(vec4 p) { return p; }
                    If(st.OffsetErrors.TryGetValue(key, e), $"could not be measured ({e})", "is not measured yet")
         End If
         GL.Enable(EnableCap.PolygonOffsetFill)
-        GL.PolygonOffset(slopeScaledDepthBias, CSng(constantBias / u.CodesPerUnit))
+        Dim v = PolygonOffsetValues(constantBias, slopeScaledDepthBias, u)
+        GL.PolygonOffset(v.Factor, v.Units)
         Return Nothing
     End Function
+
+    ''' <summary>The glPolygonOffset values a D3D bias (DepthBias, SlopeScaledDepthBias) becomes on a depth format whose measured unit is
+    ''' <paramref name="u"/>: factor = the slope (GL 4.6 14.6.5 m, D3D11.3 15.10 MaxDepthSlope: the same term), units = the constant over the
+    ''' codes one GL unit adds, in binary32. THE one conversion: DepthBias draws with it and ShadowGate [sse-decal-colour-raster] checks a
+    ''' draw's state against it.</summary>
+    Friend Shared Function PolygonOffsetValues(constantBias As Single, slopeScaledDepthBias As Single, u As PolygonOffsetUnit) As (Factor As Single, Units As Single)
+        Return (slopeScaledDepthBias, CSng(constantBias / u.CodesPerUnit))
+    End Function
+
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY (ShadowGate [sse-decal-colour-raster]): the DepthFormat.Key of the current draw framebuffer's depth (the one
+    ''' DepthBias converts with), Nothing when it has none.</summary>
+    Friend Shared Function GateDrawDepthFormatKey() As String
+        Dim f = DrawDepthFormat()
+        Return If(f.HasValue, f.Value.Key, Nothing)
+    End Function
+#End If
 
     ''' <summary>The default framebuffer's unit, measured where the window is drawn when InitContext could not: the probe at OnLoad finds
     ''' a window not yet drawable (GL 4.3 14.9.1, pixel ownership; measured 14 / 15-oct-2026: 0 codes for 4096 units). PreviewControl.

@@ -58,8 +58,15 @@ Friend Module RefractionLaw
             r.Falloff = s.RefractionFalloff : r.ClampVariant = s.ClampVariant
             r.Technique = If(s.ModelSpaceNormals, 2, &H1A) Or If(s.VertexColors, 1, 0) Or If(s.Skinned, 4, 0) Or
                           If(s.RefractionFalloff, &H400, 0) Or &H200 Or If(s.ClampVariant, &H800, 0)
-            ' Every {2,0x1A} x VC x skin x {none, 0x400, 0x800} VS ships; 0x400 with 0x800 does not (1.1).
-            r.Drawn = Not (s.RefractionFalloff AndAlso s.ClampVariant)
+            ' The technique's VS and PS must be in the cache: BeginTechnique 0x141579120 returns 0 without them and SetupTechnique jumps
+            ' out (0x1415667A2), the pass is not drawn (0x1415603CD..3CF). The one owner, SseUtilityTechnique.MissingEnginePrograms (the
+            ' keys 0x14158E990 / 0x14158EA10 over the g7 records, the seat UtilityProgram reads too): 24 of the 32 techniques draw, the 8
+            ' with 0x400 and 0x800 have no VS (s3_re.md 1.2).
+            r.Drawn = SseUtilityTechnique.MissingEnginePrograms(CUInt(r.Technique)) Is Nothing
+#If DEBUG Then
+            ' ParityGate sse-refraction-technique's directed mutant: every refraction technique drawn (the 8 without a VS included).
+            If Fo4GBufferConstants.GateMutantOn("sse-refr-drawn-always") Then r.Drawn = True
+#End If
             ' kNoFade skips the fade and keeps the pass, with the property's stored fade: 1.0 from its constructor (SSE 0x141518E71,
             ' FO4 0x1421791C8) when the bit comes from the file.
             r.UsesLodFade = Not s.NoFade
@@ -91,6 +98,25 @@ Friend Module RefractionLaw
         Return r
     End Function
 
+    ''' <summary>THE FIRST-PERSON REFRACTION MASK'S TECHNIQUE (Skyrim SE, BSLightingShaderProperty::GetRenderPasses 0x14151A783..7F3):
+    ''' with [acc+0xB9] set - the first-person accumulator - every lighting shape gets the utility technique 2 | VC (flag 37) | 4 with
+    ''' SKINNED (flag 1) | 0x18 without kModelSpaceNormals (flag 12) | bit 12 (&H1000, RENDER_NORMAL_CLEAR in the define builder 0x14158E440;
+    ''' bts ecx, 0xc at 0x14151A7BA), in group 5 = list 6 (mov byte [rdi+0x1c], 5 at 0x14151A7F3), which 0x141520A10 draws only when the refraction target was already bound in the frame ([0x143698B30],
+    ''' 0x141520A82..B0C). The world accumulator has +0xB9 = 0 (the preview's frame is not first person): the law has no caller in the
+    ''' app (precedent U2); its 8 techniques select VS 11007..11014 and PS 11298 / 11299 (s3_re.md 1.2), gated by ParityGate
+    ''' sse-refraction-technique.</summary>
+    Friend Function SseFirstPersonMaskTechnique(s As RefractionInputs) As Integer
+        Dim t = 2 Or If(s.VertexColors, 1, 0) Or If(s.Skinned, 4, 0) Or If(s.ModelSpaceNormals, 0, &H18) Or &H1000
+#If DEBUG Then
+        ' ParityGate sse-refraction-technique's directed mutant: the 0x18 of a shape without model-space normals dropped.
+        If Fo4GBufferConstants.GateMutantOn("sse-refr-mask-no-18") Then t = t And Not &H18
+#End If
+        Return t
+    End Function
+
+    ''' <summary>The pass group of the first-person mask (0x14151A7F3: mov byte [rdi+0x1c], 5): 5, list 6.</summary>
+    Friend Const SseFirstPersonMaskGroup As Integer = 5
+
     ''' <summary>The refraction LOD fade (SSE 0x1414E8480, FO4 0x142169A30, the same law): x = distance * s / 7200;
     ''' x &gt; fRefractionLODFadeEnd (0.03) -&gt; no pass at all (returns -1, 0x142169A33..4A); x &lt;= fRefractionLODFadeStart (0.025) or
     ''' NaN -&gt; 1 (0x142169A87..92); between, clamp((x - end) / (start - end), 0, 1) (0x142169A4B..94). The previous frame's x only
@@ -106,27 +132,75 @@ Friend Module RefractionLaw
         Return Math.Min(1.0F, Math.Max(0.0F, (x - FadeEnd) / (FadeStart - FadeEnd)))
     End Function
 
-    ''' <summary>s of the refraction LOD fade (Tools/re-docs/RE_REFRACTION_BOTH_2026-10-03.md 7, 9; ola 0c pto 25): s = lodAdjust /
-    ''' LodFadeMultiplier. lodAdjust = worldFOV / fDefaultFOV (80 in both exes; FO4 [cam+0x194] 0x1421C8CDA -&gt; 0x1421C8EAA..EB2,
-    ''' fDefaultFOV [0x142F979C8]; SSE 0x141516FD7), raw degree numbers, and the world camera is the PREVIEW's (user decision): the
-    ''' engine's FOV number is the horizontal FOV of a 16:9 frame - NiCamera::SetPerspective (SSE 0x140EF17A0, FO4 0x1421C8CC0) gives
-    ''' half-height tan(fov/2) * 0.5625 for the World scene graph - so the preview's vertical FOV v is the engine number
-    ''' 2 atan(tan(v/2) / 0.5625).</summary>
+    ''' <summary>s of the refraction LOD fade (Tools/re-docs/RE_REFRACTION_BOTH_2026-10-03.md 7, 9; ola 0c pto 25): lodAdjust over the fade
+    ''' node's multiplier. lodAdjust = worldFOV / fDefaultFOV (80 in both exes; FO4 [cam+0x194] 0x1421C8CDA -&gt; 0x1421C8EAA..EB2,
+    ''' fDefaultFOV [0x142F979C8]; SSE [cam+0x184], 0x141516FD7), raw degree numbers, and the world camera is the PREVIEW's (user
+    ''' decision): the engine's FOV number is the horizontal FOV of a 16:9 frame - NiCamera::SetPerspective (SSE 0x140EF17A0, FO4
+    ''' 0x1421C8CC0) gives half-height tan(fov/2) * 0.5625 for the World scene graph - so the preview's vertical FOV v is the engine
+    ''' number 2 atan(tan(v/2) / 0.5625). Skyrim SE: SseFadeScale of the fade node's type (SseFadeType); Fallout 4: lodAdjust /
+    ''' LodFadeMultiplier.</summary>
     Friend Function LodScale(isSse As Boolean, isActor As Boolean) As Single
         Dim mitadV = PreviewControl.PreviewFovYDegrees * Math.PI / 360.0
         Dim fovMotor = CSng(2.0 * Math.Atan(Math.Tan(mitadV) / 0.5625) * 180.0 / Math.PI)
-        Return (fovMotor / 80.0F) / LodFadeMultiplier(isSse, isActor)
+        Dim lodAdjust = fovMotor / 80.0F
+        If isSse Then Return SseFadeScale(SseFadeType(isActor), lodAdjust)
+        Return lodAdjust / LodFadeMultiplier(isSse, isActor)
     End Function
 
-    ''' <summary>The fade node's entry of the multipliers' table (FO4 0x142F97308, filled by 0x1402CC880 from the settings' .data
+    ''' <summary>The fade node's entry of the multipliers' table. Fallout 4 (0x142F97308, filled by 0x1402CC880 from the settings' .data
     ''' defaults - user decision 3-oct-2026: the exe's defaults, never the installed INI): byte [node+0x11C] 0 or 1 (a NIF root, a
     ''' reference's root; measured live) -&gt; fLODFadeOutMultObjects 4.5 (0x142EDB0C0); 3 (an actor's skeleton.nif root) -&gt;
     ''' fLODFadeOutMultActors 6.0 (0x142EDB090; the player's factor [[0x1432DD370]+0xCC8]+0x78 is not applied: the preview has no
-    ''' player). Skyrim SE: fLODFadeOutMultObjects 5 (RE_REFRACTION_BOTH 7); its fade node and its actors' entry are not traced
-    ''' (PreviewModel.DrawRefractionNormals asks it for objects only).</summary>
+    ''' player). Skyrim SE: the entry of the fade node's type (SseFadeType) in its table (SseFadeMultiplier): an actor 6.0, an object 5.0.</summary>
     Friend Function LodFadeMultiplier(isSse As Boolean, isActor As Boolean) As Single
-        If isSse Then Return 5.0F
+        If isSse Then Return SseFadeMultiplier(SseFadeType(isActor))
         Return If(isActor, 6.0F, 4.5F)
+    End Function
+
+    ''' <summary>The type nibble [fade+0x153] AND 0xF of the fade node the preview's scene gives a Skyrim SE shape (s3_re.md 2.3, 2.4): an
+    ''' actor's 3D root 3 (QueuedCharacter with an NPC_ base: 0x1401AA120 -&gt; 3, SetFadeType 0x1414E6A10 from the TESProcessor 0x1401D19CC);
+    ''' a loose NIF's root 0 (BSFadeNode::Create 0x1414E5990 -&gt; init 0x1414E5EB0).</summary>
+    Friend Function SseFadeType(isActor As Boolean) As Integer
+#If DEBUG Then
+        ' ParityGate refraction-law / ShadowGate --sse-refraction-normals directed mutants: an actor's fade node read with the objects' entry.
+        If isActor AndAlso (Fo4GBufferConstants.GateMutantOn("sse-fade-actor5") OrElse Fo4GBufferConstants.GateMutantOn("sse-refr-fade-objects")) Then Return 0
+#End If
+        Return If(isActor, 3, 0)
+    End Function
+
+    ''' <summary>SKYRIM SE'S LOD-FADE MULTIPLIERS, the table [0x1420D6640 + 4 type] (11 entries; its image values are the defaults below
+    ''' until the writers run) as its two writers leave it - the Settings init 0x14019EF60 (0x14019F264..2E5) and 0x1401AA300
+    ''' (0x1401AA317..35F; called by 0x14065CC47 and 0x1409AB5C5 / 5FD / 635 / 6A1), which copy the same Settings from their .data
+    ''' defaults (user decision 3-oct-2026: the exe's values, never the INI): [0] [1] [4] [5] [8] fLODFadeOutMultObjects:LOD [0x142077C30]
+    ''' 5.0; [2] fLODFadeOutMultItems:LOD [0x142077C18] 3.0; [3] fLODFadeOutMultActors:LOD [0x142077C00] 6.0; [6] 0.0 (xorps 0x14019F2D0, store 0x14019F2D3); [7]
+    ''' -1.0 ([0x1417E2820] loaded at 0x14019F2DB, stored at 0x14019F2E3); [9] the image's 0x358637BD (1e-6, no writer); [10] fLODFadeOutMultSkyCell:LOD [0x142077C48] 1.0. The reader
+    ''' indexes it with the nibble AND 0xF (0x1414E7135); a type above 10 reads the next .data words, which no nibble writer produces
+    ''' (s3_re.md 2.3, 13 writers): an exception here, not a value.</summary>
+    Friend Function SseFadeMultiplier(fadeType As Integer) As Single
+        Select Case fadeType
+            Case 0, 1, 4, 5, 8 : Return BitConverter.Int32BitsToSingle(&H40A00000)
+            Case 2 : Return BitConverter.Int32BitsToSingle(&H40400000)
+            Case 3 : Return BitConverter.Int32BitsToSingle(&H40C00000)
+            Case 6 : Return 0.0F
+            Case 7 : Return BitConverter.Int32BitsToSingle(&HBF800000)
+            Case 9 : Return BitConverter.Int32BitsToSingle(&H358637BD)
+            Case 10 : Return BitConverter.Int32BitsToSingle(&H3F800000)
+            Case Else : Throw New ArgumentOutOfRangeException(NameOf(fadeType), fadeType, "Skyrim SE's fade types are 0..10 (the 11 entries of 0x1420D6640)")
+        End Select
+    End Function
+
+    ''' <summary>s of BSFadeNode::OnVisible's 0x1414E7120 (0x1414E7120..716A): m = SseFadeMultiplier(type); m &gt; 0 (comiss / jbe: not 0,
+    ''' not negative, not NaN) -&gt; lodAdjust / m (divss 0x1414E7148), else 0.2 ([0x141B5BDF8] = 0x3E4CCCCD, 0x1414E714E) - that branch also
+    ''' sets [+0xF4] |= 0x4000 and [+0x130] = 1.0 (0x1414E7160 / 0x1414E716A), except type 6, which skips both (0x1414E715A cmp 6 / je
+    ''' 0x1414E7174): the node's current fade stays 1.0, the FadeNode130 the app already reads.</summary>
+    Friend Function SseFadeScale(fadeType As Integer, lodAdjust As Single) As Single
+        Dim m = SseFadeMultiplier(fadeType)
+#If DEBUG Then
+        ' ParityGate refraction-law's directed mutant: the m &lt;= 0 branch dropped (lodAdjust / m whatever m).
+        If Fo4GBufferConstants.GateMutantOn("sse-fade-m0-noclamp") Then Return lodAdjust / m
+#End If
+        If m > 0.0F Then Return lodAdjust / m
+        Return BitConverter.Int32BitsToSingle(&H3E4CCCCD)
     End Function
 
     ''' <summary>Ola 0c pto 25, the preview's scene as the game's graph (user decision rev-04): a shape mounted on a character's skeleton

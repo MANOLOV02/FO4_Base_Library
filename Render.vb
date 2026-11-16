@@ -316,7 +316,6 @@ Public Class PreviewControl
     Private _postSse As LazyProgram(Of PostProcess_Sse_Shader_Class)
     Private _lumPartials As LazyProgram(Of Luminance_Partials_Shader_Class)
     Private _lumResolve As LazyProgram(Of Luminance_Resolve_Shader_Class)
-    Private _refractionNormalsSse As LazyProgram(Of Refraction_Normals_Sse_Shader_Class)
     Private _refractionImageSpace As LazyProgram(Of Refraction_ImageSpace_Shader_Class)
     Private _sseOpaqueComposite As LazyProgram(Of Sse_Opaque_Composite_Shader_Class)
     Private _sseDecalBaseMark As LazyProgram(Of Shader_Base_Class)
@@ -379,14 +378,6 @@ Public Class PreviewControl
         End Get
         Set(value As Luminance_Resolve_Shader_Class)
             _lumResolve?.SetProgram(value)
-        End Set
-    End Property
-    Friend Property SharedRefractionNormalsSse As Refraction_Normals_Sse_Shader_Class
-        Get
-            Return _refractionNormalsSse?.GetProgram()
-        End Get
-        Set(value As Refraction_Normals_Sse_Shader_Class)
-            _refractionNormalsSse?.SetProgram(value)
         End Set
     End Property
     Friend Property SharedRefractionImageSpace As Refraction_ImageSpace_Shader_Class
@@ -632,7 +623,6 @@ Public Class PreviewControl
     Private Shared ReadOnly RowPostSse As New SlotRow(Of PostProcess_Sse_Shader_Class)("SharedPostSseShader", PostProcess_Sse_Shader_Class.Spec, Function(id) New PostProcess_Sse_Shader_Class(id))
     Private Shared ReadOnly RowLumPartials As New SlotRow(Of Luminance_Partials_Shader_Class)("SharedLumPartialsShader", Luminance_Partials_Shader_Class.Spec, Function(id) New Luminance_Partials_Shader_Class(id))
     Private Shared ReadOnly RowLumResolve As New SlotRow(Of Luminance_Resolve_Shader_Class)("SharedLumResolveShader", Luminance_Resolve_Shader_Class.Spec, Function(id) New Luminance_Resolve_Shader_Class(id))
-    Private Shared ReadOnly RowRefractionNormalsSse As New SlotRow(Of Refraction_Normals_Sse_Shader_Class)("SharedRefractionNormalsSse", Refraction_Normals_Sse_Shader_Class.Spec, Function(id) New Refraction_Normals_Sse_Shader_Class(id))
     Private Shared ReadOnly RowRefractionImageSpace As New SlotRow(Of Refraction_ImageSpace_Shader_Class)("SharedRefractionImageSpace", Refraction_ImageSpace_Shader_Class.Spec, Function(id) New Refraction_ImageSpace_Shader_Class(id))
     Private Shared ReadOnly RowSseOpaqueComposite As New SlotRow(Of Sse_Opaque_Composite_Shader_Class)("SharedSseOpaqueComposite", Sse_Opaque_Composite_Shader_Class.Spec, Function(id) New Sse_Opaque_Composite_Shader_Class(id))
     Private Shared ReadOnly RowSseDecalBaseMark As New SlotRow(Of Shader_Base_Class)("SharedSseDecalBaseMark", DecalBase_Mark_Shader_Class.Spec, Function(id) New DecalBase_Mark_Shader_Class(id))
@@ -643,7 +633,7 @@ Public Class PreviewControl
     Friend Shared Function ControlSlotSpecs() As (Name As String, Spec As ProgramSpec)()
         Return {(RowFo4EditView.Name, RowFo4EditView.Spec), (RowSse.Name, RowSse.Spec), (RowFloor.Name, RowFloor.Spec),
                 (RowBackground.Name, RowBackground.Spec), (RowPostSse.Name, RowPostSse.Spec), (RowLumPartials.Name, RowLumPartials.Spec),
-                (RowLumResolve.Name, RowLumResolve.Spec), (RowRefractionNormalsSse.Name, RowRefractionNormalsSse.Spec),
+                (RowLumResolve.Name, RowLumResolve.Spec),
                 (RowRefractionImageSpace.Name, RowRefractionImageSpace.Spec), (RowSseOpaqueComposite.Name, RowSseOpaqueComposite.Spec),
                 (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowSseDecalBaseSurface.Name, RowSseDecalBaseSurface.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec)}
     End Function
@@ -725,8 +715,21 @@ Public Class PreviewControl
         _lastFramePending = True
 #If DEBUG Then
         GatePendingFrames += 1
+        ' [unit-binds] (probador S3 r2 H9): a pending frame is not presented - the card is, and the frame's notices are discarded above - so
+        ' the draws it made before it stopped are not counted either: the checks go back to the frame's start (RenderScene). The count is
+        ' then the presented frames' alone (each offender once: PreviewModel.GateNoteUnbound).
+        ' ShadowGate --program-builder [program-builder] (probador S3 r3 R3-4 / M10): the give-back from the run's start, not the frame's.
+        If Fo4GBufferConstants.GateMutantOn("unit-binds-pending-wipe-all") Then _gateUnitUnboundMark = 0
+        PreviewModel.GateUnitUnbound.RemoveRange(_gateUnitUnboundMark, PreviewModel.GateUnitUnbound.Count - _gateUnitUnboundMark)
+        System.Array.Copy(_gateUnitCheckedMark, PreviewModel.GateUnitChecked, _gateUnitCheckedMark.Length)
 #End If
     End Sub
+
+#If DEBUG Then
+    ''' <summary>[unit-binds]: PreviewModel.GateUnitUnbound's count and GateUnitChecked as they were when the frame being drawn started.</summary>
+    Private _gateUnitUnboundMark As Integer
+    Private ReadOnly _gateUnitCheckedMark As Integer(,) = New Integer(1, 31) {}
+#End If
 
     ''' <summary>THE TEXT OF THE CARD OF A FRAME WHOSE PROGRAMS ARE BEING BUILT, its one seat (the user, 4-nov).</summary>
     Friend Shared Function CompilingCardText(done As Integer, total As Integer) As String
@@ -743,7 +746,6 @@ Public Class PreviewControl
         _postSse = ProgramSlot(RowPostSse)
         _lumPartials = ProgramSlot(RowLumPartials)
         _lumResolve = ProgramSlot(RowLumResolve)
-        _refractionNormalsSse = ProgramSlot(RowRefractionNormalsSse)
         _refractionImageSpace = ProgramSlot(RowRefractionImageSpace)
         _sseOpaqueComposite = ProgramSlot(RowSseOpaqueComposite)
         _sseDecalBaseMark = ProgramSlot(RowSseDecalBaseMark)
@@ -778,7 +780,7 @@ Public Class PreviewControl
     ''' <summary>Every slot of the control's own programs and of its holders (SAO, Fallout 4's post app passes); Fallout 4's deferred
     ''' programs are their holder's (Fo4DeferredPrograms).</summary>
     Private Iterator Function ProgramSlots() As IEnumerable(Of IProgramSlot)
-        For Each s As IProgramSlot In {_fo4EditView, _sseShader, _floor, _background, _postSse, _lumPartials, _lumResolve, _refractionNormalsSse, _refractionImageSpace, _sseOpaqueComposite, _sseDecalBaseMark, _sseDecalBaseSurface, _groundShadow}
+        For Each s As IProgramSlot In {_fo4EditView, _sseShader, _floor, _background, _postSse, _lumPartials, _lumResolve, _refractionImageSpace, _sseOpaqueComposite, _sseDecalBaseMark, _sseDecalBaseSurface, _groundShadow}
             If s IsNot Nothing Then Yield s
         Next
         If SharedSseSao IsNot Nothing Then
@@ -810,7 +812,6 @@ Public Class PreviewControl
         _postSse = Nothing
         _lumPartials = Nothing
         _lumResolve = Nothing
-        _refractionNormalsSse = Nothing
         _refractionImageSpace = Nothing
         _sseOpaqueComposite = Nothing
         _sseDecalBaseMark = Nothing
@@ -1431,7 +1432,30 @@ Public Class PreviewControl
 
         End Sub
     End Class
+#If DEBUG Then
+    ''' <summary>GATE INSTRUMENT (ShadowGate with SHADOWGATE_GL_DEBUG_LOG=1; Ola SSE S3, probador r2, the 17 px state B): when set before the
+    ''' control's OnLoad, the context's debug output takes every message - any source, type and severity, the driver's own notes (a program
+    ''' recompiled for the GL state, a buffer placed or moved) that the app's filter (high severity) leaves out - and each is appended here
+    ''' in arrival order: "source type severity id: text". Nothing = off (the app's filter alone).</summary>
+    Friend Shared GateGlDebugLog As List(Of String) = Nothing
+#End If
+
     Private Sub DebugCallback(source As DebugSource, glType As DebugType, id As Integer, severity As DebugSeverity, length As Integer, message As IntPtr, userParam As IntPtr)
+#If DEBUG Then
+        Dim registro = GateGlDebugLog
+        If registro IsNot Nothing Then
+            Dim texto = Marshal.PtrToStringAnsi(message, length)
+            ' The app's frames that issued the call (DebugOutputSynchronous: the callback runs on the calling thread, inside the call), for the
+            ' messages that are not the driver's plain notifications.
+            Dim pila = If(severity = DebugSeverity.DebugSeverityNotification, "",
+                          " @ " & String.Join(" < ", New StackTrace(1, True).GetFrames().
+                              Where(Function(f) f.GetFileName() IsNot Nothing).Take(6).
+                              Select(Function(f) $"{f.GetMethod()?.Name}:{IO.Path.GetFileName(f.GetFileName())}:{f.GetFileLineNumber()}")))
+            SyncLock registro
+                registro.Add($"{source} {glType} {severity} {id}: {texto}{pila}")
+            End SyncLock
+        End If
+#End If
         If severity = DebugSeverity.DebugSeverityHigh Or glType = DebugType.DebugTypeError Then
             If glType = DebugType.DebugTypeError Then
 #If DEBUG Then
@@ -2521,6 +2545,8 @@ Public Class PreviewControl
         DebugProc = AddressOf DebugCallback
         GL.DebugMessageCallback(DebugProc, IntPtr.Zero)
         GL.DebugMessageControl(DebugSourceControl.DontCare, DebugTypeControl.DontCare, DebugSeverityControl.DebugSeverityHigh, 0, Array.Empty(Of Integer)(), True)
+        ' GateGlDebugLog (gate instrument): every message, not only the high ones.
+        If GateGlDebugLog IsNot Nothing Then GL.DebugMessageControl(DebugSourceControl.DontCare, DebugTypeControl.DontCare, DebugSeverityControl.DontCare, 0, Array.Empty(Of Integer)(), True)
 #End If
 
         ' 3) Estado GL estándar. Profundidad [0, 1] de D3D en todo el contexto (EngineCameraLaw, ola 1) con OpenGL 4.3 (ola GL43: cada
@@ -2771,12 +2797,6 @@ Public Class PreviewControl
         End Get
     End Property
 #End If
-
-    ''' <summary>The refraction-normals program of the game drawing the frame: Skyrim SE's (RefractionSource); Fallout 4's draws are its
-    ''' b07 techniques (RenderableMesh.RenderRefractionNormalsFo4): Nothing.</summary>
-    Friend Function RefractionNormalsProgram(isSse As Boolean) As Shader_Base_Class
-        Return If(isSse, SharedRefractionNormalsSse, Nothing)
-    End Function
 
     ''' <summary>Binds and clears the refraction-normals target; it tests against the frame's own depth (the offscreen
     ''' targets' renderbuffer, or a copy of the window's).</summary>
@@ -3291,6 +3311,11 @@ Public Class PreviewControl
         _programCardInFrame = False
         _framePending = False
         _lastFramePending = False
+#If DEBUG Then
+        ' [unit-binds]: where this frame's checks start, so a frame that comes out pending gives them back (PendingFrame)
+        _gateUnitUnboundMark = PreviewModel.GateUnitUnbound.Count
+        System.Array.Copy(PreviewModel.GateUnitChecked, _gateUnitCheckedMark, _gateUnitCheckedMark.Length)
+#End If
         Dim completions = _builder.Completions
         _frameOpen = True
         Try
@@ -5110,7 +5135,15 @@ Public Class PreviewModel
     ''' which units it saw sampled - and every sampler found holding the poison (bound by no one for its draw): the draw, the program
     ''' and the sampler. ShadowGate prints them after every run; one sampler found turns the run red.</summary>
     Friend Shared ReadOnly GateUnitChecked As Integer(,) = New Integer(1, 31) {}
+    ''' <summary>Each offending (game, draw, sampler, unit) ONCE (probador S3 r2 H9): the verdict names what reads an unbound unit, and how
+    ''' many frames drew it - the texture wait's, the repaints', the ProgramBuilder's pending ones - is the run's timing, not the defect
+    ''' (draworder counted 16 or 18 with the same images). Added through GateNoteUnbound only.</summary>
     Friend Shared ReadOnly GateUnitUnbound As New List(Of String)
+
+    ''' <summary>[unit-binds]: <paramref name="line"/> noted once (GateUnitUnbound).</summary>
+    Friend Shared Sub GateNoteUnbound(line As String)
+        If Not GateUnitUnbound.Contains(line) Then GateUnitUnbound.Add(line)
+    End Sub
     ''' <summary>DEBUG ONLY (Ola SSE S1 F5: ShadowGate --sse-rig-passes, --sse-character-light, --sse-shadow-law, --sse-eye-fallback): when not Nothing,
     ''' every pass of a Skyrim SE colour draw appends what the GL holds right before its draw call (RenderableMesh.GateCaptureSseLitPass), and every
     ''' caster draw of Skyrim SE's emitter the box it was culled with and what it drew with (RenderDepthIntoSse, RenderableMesh.RenderShadowMapSse).
@@ -5126,6 +5159,10 @@ Public Class PreviewModel
     ''' the texture, the sampler and the sampler's wrap S / T, mag filter and LOD range (RenderableMesh.GateReadUnits).</summary>
     Friend Shared GateSseEffectTextures As List(Of (Mesh As RenderableMesh, Technique As UInteger, Units As Dictionary(Of Integer, GateUnitState))) = Nothing
 
+    ''' <summary>DEBUG (ShadowGate --sse-refraction-normals, Ola SSE S3): when not Nothing, every Skyrim SE refraction-normals draw
+    ''' (RenderableMesh.RenderRefractionNormalsSse) adds its technique, its fade, its program's uniforms and the units 0 / 1 right after the bind.</summary>
+    Friend Shared GateSseRefractionDraws As List(Of (Mesh As RenderableMesh, Technique As UInteger, Fade As Single, Values As Dictionary(Of String, Single()), Units As Dictionary(Of Integer, GateUnitState))) = Nothing
+
     ''' <summary>DEBUG: one texture unit as the GL holds it (GateSseEffectTextures).</summary>
     Friend Structure GateUnitState
         Public Tex As Integer, Sampler As Integer, WrapS As Integer, WrapT As Integer, Mag As Integer
@@ -5139,6 +5176,11 @@ Public Class PreviewModel
     ''' RenderableMesh.ApplySseEditViewDepthCut gave it: the prepass's cut on or off, the prepass technique and its cut record (-2 when off).</summary>
     Friend Shared GateSseViewCuts As List(Of (Mesh As RenderableMesh, Cut As Boolean, Technique As UInteger, Record As Integer)) = Nothing
     Friend Shared GateSseCasterDraws As List(Of GateSseCasterDraw) = Nothing
+    ''' <summary>DEBUG ONLY (ShadowGate [sse-decal-base-raster] / [sse-decal-colour-raster], Ola SSE S3 F6): when not Nothing, every draw of a
+    ''' Skyrim SE frame that takes the decal lists' raster state appends the state GL holds at it (GateDecalRaster.Read): a translucent
+    ''' decal's base depth draw (end of ApplyDecalBaseState) and base surface draw (DrawDecalBaseSurface, DrawSseEffectBaseSurface), and every
+    ''' colour draw (DrawSseEngineLit, DrawSseEngineEffect, ApplyMaterial) right where its raster state is final.</summary>
+    Friend Shared GateDecalRasterLog As List(Of GateDecalRaster) = Nothing
     ''' <summary>DEBUG ONLY (ShadowGate --sse-rig-passes, P1: "the difference by the S-T tail, taken in Debug before the tail"): the colour passes'
     ''' tail made the identity (RenderableMesh.BindSseLitPass: cb12[42].y = 1, cb12[42].z = 0, ColourOutputClamp.x = +max, so rec 4071 L140-145
     ''' min(x * 42.y + Clamp.x, x) - 42.z * (x * 42.y) = x), so the frame holds the sum of the passes before the tail.</summary>
@@ -5394,6 +5436,45 @@ Public Class PreviewModel
         Public Property OwnedByComposer As Boolean = False
 
     End Class
+    ''' <summary>The D3D depth bias of a draw (D3D11.3 15.10: DepthBias in codes of the depth format, SlopeScaledDepthBias,
+    ''' DepthBiasClamp), applied by Gl43.DepthBias, and the viewport's MaxDepth of its bias index (Skyrim SE, the flush 0x141010DE0:
+    ''' SseRenderPassLaw.ViewportMaxDepth; Fallout 4 has none in this wave: 1.0). None = no bias, the base viewport [0, 1].</summary>
+    Friend Structure DepthBiasState
+        Public ReadOnly DepthBias As Single
+        Public ReadOnly Slope As Single
+        Public ReadOnly Clamp As Single
+        Public ReadOnly MaxDepth As Single
+
+        Public Sub New(depthBias As Single, slope As Single, clamp As Single, Optional maxDepth As Single = 1.0F)
+            Me.DepthBias = depthBias
+            Me.Slope = slope
+            Me.Clamp = clamp
+            Me.MaxDepth = maxDepth
+        End Sub
+
+        Public Shared ReadOnly None As New DepthBiasState(0.0F, 0.0F, 0.0F)
+    End Structure
+
+    ''' <summary>THE RASTER STATE OF SKYRIM SE'S BIAS INDEX <paramref name="index"/> (Ola SSE S3 F2.6; reviewer rev-12: one owner for the colour
+    ''' draws, the base draws and the shadow's list 4): the rasterizer row SseRenderPassLaw.RasterBias(index) (0x1433309B0) and the viewport
+    ''' range of <paramref name="rangeIndex"/> (the same index but for a gate's directed mutant: SseRenderPassLaw.ViewportMaxDepth, the flush's
+    ''' 0x143330200 offset).</summary>
+    Friend Shared Function SseRasterBiasState(index As Integer, Optional rangeIndex As Integer = -1) As DepthBiasState
+        Dim rb = SseRenderPassLaw.RasterBias(index)
+        Return New DepthBiasState(CSng(rb.DepthBias), rb.Slope, rb.Clamp, SseRenderPassLaw.ViewportMaxDepth(If(rangeIndex < 0, index, rangeIndex)))
+    End Function
+
+    ''' <summary>THE RASTER STATE OF <paramref name="bias"/> (the one place a draw puts it - colour, base and shadow draws alike): its polygon
+    ''' offset (Gl43.DepthBias; the notice line when the depth format's unit is not measured) and its viewport range [0, MaxDepth]. Every
+    ''' program writes gl_Position = gl43ClipToGl(p) = (x, y origin, 2 z - w, w) under NEGATIVE_ONE_TO_ONE (Gl43.ClipGlsl), so the window depth
+    ''' (GL 4.6 13.8.1) is z_w = ((f - n) / 2) z_ndc + (n + f) / 2 = MaxDepth x z / w with n = 0, f = MaxDepth: the engine's viewport (MinDepth
+    ''' 0, MaxDepth base - offset, the flush 0x1410110B2..10D0). DepthBiasState.None puts the base state back (no offset, [0, 1]): the frame
+    ''' does after the decal lists (0x14152001D..0B0, DrawOpaqueStage) and after the shadow's list 4, in a Finally.</summary>
+    Friend Shared Function ApplyRasterBias(bias As DepthBiasState) As String
+        GL.DepthRange(0.0, CDbl(bias.MaxDepth))
+        Return Gl43.DepthBias(bias.DepthBias, bias.Slope, bias.Clamp)
+    End Function
+
     Public Class RenderableMesh
         Public Class MeshData_Class
             Sub New(Parent As RenderableMesh)
@@ -5772,6 +5853,11 @@ Public Class PreviewModel
             ''' geometry without a skin stays in the clone hung from the point's node, 0x14186E240 / AttachChild 0x14186E32A).</summary>
             Friend Shared Function EngineGeometryHasSkin(geo As NiflySharp.INiShape) As Boolean
                 Return geo IsNot Nothing AndAlso geo.SkinInstanceRef IsNot Nothing AndAlso Not geo.SkinInstanceRef.IsEmpty()
+            End Function
+
+            ''' <summary>The list of a Skyrim SE shadow accumulator this material's caster lands in (SseRenderPassLaw.ShadowMapList, X11).</summary>
+            Friend Function SseShadowList() As SseRenderPassLaw.SseShadowList
+                Return SseRenderPassLaw.ShadowMapList(SseInputs())
             End Function
 
             ''' <summary>How Skyrim SE draws this material (SseRenderPassLaw.Classify).</summary>
@@ -8301,7 +8387,7 @@ Public Class PreviewModel
                 ElseIf t.Contains("2D") AndAlso Not t.Contains("Multisample") AndAlso Not t.Contains("Rect") Then
                     destino = TextureTarget.Texture2D : consulta = GetPName.TextureBinding2D : veneno = pc.gatePoison2D
                 Else
-                    PreviewModel.GateUnitUnbound.Add($"{kind} '{MeshData.Shape?.ShapeName}': sampler {nombre} of type {t} has no poisoned target")
+                    PreviewModel.GateNoteUnbound($"{kind} '{MeshData.Shape?.ShapeName}': sampler {nombre} of type {t} has no poisoned target")
                     Continue For
                 End If
                 Dim raiz = If(nombre.EndsWith("[0]", StringComparison.Ordinal), nombre.Substring(0, nombre.Length - 3), nombre)
@@ -8311,7 +8397,7 @@ Public Class PreviewModel
                     Dim unidad As Integer
                     GL.GetUniform(prog, loc, unidad)
                     If unidad < 0 OrElse unidad > 31 Then
-                        PreviewModel.GateUnitUnbound.Add($"{kind} '{MeshData.Shape?.ShapeName}': sampler {nombre} on unit {unidad}, past the poisoned 0..31")
+                        PreviewModel.GateNoteUnbound($"{kind} '{MeshData.Shape?.ShapeName}': sampler {nombre} on unit {unidad}, past the poisoned 0..31")
                         Continue For
                     End If
                     If Not GateSamplerRead(prog, unidad) Then Continue For
@@ -8319,7 +8405,7 @@ Public Class PreviewModel
                     Dim tex As Integer
                     GL.GetInteger(consulta, tex)
                     PreviewModel.GateUnitChecked(juego, unidad) += 1
-                    If tex = veneno Then PreviewModel.GateUnitUnbound.Add($"{If(juego = 1, "SSE", "FO4")} {kind} '{MeshData.Shape?.ShapeName}': sampler {nombre} ({t}) on unit {unidad} bound by no one for this draw")
+                    If tex = veneno Then PreviewModel.GateNoteUnbound($"{If(juego = 1, "SSE", "FO4")} {kind} '{MeshData.Shape?.ShapeName}': sampler {nombre} ({t}) on unit {unidad} bound by no one for this draw")
                 Next
             Next
             GL.ActiveTexture(CType(activa, TextureUnit))
@@ -8523,9 +8609,29 @@ Public Class PreviewModel
         ''' <para><paramref name="unit"/>: unit 0 for the utility draws; the edit views' AppUnit.EditViewPrepassT0 for their prepass cut
         ''' (ApplyFo4EditViewDepthCut), which passes <paramref name="recordFrameFilter"/> False (BindMaterialSamplers).</para></summary>
         Private Sub BindUtilityBaseTexture(md As MaterialData, Optional unit As SamplerLaw.AppUnit = SamplerLaw.AppUnit.Diffuse, Optional recordFrameFilter As Boolean = True)
-            Gl43.BindTextureUnit(CInt(unit), TextureTarget.Texture2D, CInt(md.EngineSlotTextureId(EngineDefaultTextureLaw.MaterialSlot.Diffuse, md.DiffuseTexture_ID)))
             Dim sl = SamplerLaw.UtilityDiffuse(md.SamplerInputs(Me.ParentModel.FrameIsSse))
             sl.Unit = unit
+            BindUtilityTexture(md, sl, recordFrameFilter)
+        End Sub
+
+        ''' <summary>t1 OF A SKYRIM SE UTILITY DRAW WITH RENDER_NORMAL (BindSseUtilityStage, technique bit 9; the refraction normals): the material's
+        ''' diffuse [material + 0x48] (its engine default when the slot is empty or the file absent: EngineDefaultTextureLaw, Diffuse) at its
+        ''' engine slot 1 with SamplerLaw.UtilityRefraction (ADDR [material + 0x70], FILT 3). The callers unbind it (UnbindMaterialSamplers).</summary>
+        Private Sub BindUtilityRefractionTexture(md As MaterialData)
+            Dim sl = SamplerLaw.UtilityRefraction(md.SamplerInputs(Me.ParentModel.FrameIsSse))
+#If DEBUG Then
+            ' ParityGate sse-utility-texture-slots / ShadowGate --sse-refraction-normals directed mutants: the diffuse at unit 0 (the t0 of
+            ' S2's draw), and t1 without the material's address [material + 0x70] (clamp / clamp).
+            If Fo4GBufferConstants.GateMutantOn("sse-refr-t1-unit0") Then sl.Unit = SamplerLaw.AppUnit.Diffuse : sl.EngineSlot = 0
+            If Fo4GBufferConstants.GateMutantOn("sse-utl-t1-addr0") Then sl.Addr = 0
+#End If
+            BindUtilityTexture(md, sl, recordFrameFilter:=True)
+        End Sub
+
+        ''' <summary>The material's diffuse (EngineDefaultTextureLaw, Diffuse) at <paramref name="sl"/>'s unit with its sampler (BindMaterialSamplers):
+        ''' the one texture bind of the utility draws' t0 and t1.</summary>
+        Private Sub BindUtilityTexture(md As MaterialData, sl As SamplerLaw.SlotSampler, recordFrameFilter As Boolean)
+            Gl43.BindTextureUnit(CInt(sl.Unit), TextureTarget.Texture2D, CInt(md.EngineSlotTextureId(EngineDefaultTextureLaw.MaterialSlot.Diffuse, md.DiffuseTexture_ID)))
             BindMaterialSamplers(md, New List(Of SamplerLaw.SlotSampler) From {sl}, recordFrameFilter)
         End Sub
 
@@ -9676,46 +9782,45 @@ Public Class PreviewModel
             Return True
         End Function
 
-        ''' <summary>The D3D depth bias of a draw (D3D11.3 15.10: DepthBias in codes of the depth format, SlopeScaledDepthBias,
-        ''' DepthBiasClamp), applied by Gl43.DepthBias.</summary>
-        Private Structure DepthBiasState
-            Public ReadOnly DepthBias As Single
-            Public ReadOnly Slope As Single
-            Public ReadOnly Clamp As Single
 
-            Public Sub New(depthBias As Single, slope As Single, clamp As Single)
-                Me.DepthBias = depthBias
-                Me.Slope = slope
-                Me.Clamp = clamp
-            End Sub
-
-            Public Shared ReadOnly None As New DepthBiasState(0.0F, 0.0F, 0.0F)
-        End Structure
-
-        ' SKYRIM SE decal depth bias (Tools/re-docs/RE_SSE_PASS_GROUPS_DEPTH_2026-10-03.md 15): list 3 (group 2) uses
-        ' rasterizer bias index tdb ? 6 + b51 : 0 (0x14151FDA8), list 4 (group 3) 0xA + b51 (0x14151FF57); tdb =
-        ' ToggleDepthBias [0x1420D683A], 1 in the PE; b51 = 1 only in an interior cell or a kNoSky / kFixedDimensions
-        ' worldspace (0x140657C90). The preview's weathers are exterior ones: indices 6 / 10 = DepthBias -1,
-        ' SlopeScaledDepthBias -0.65 (table 0x14102B8D8), DepthBiasClamp -100 (0x14102B6DF). kMAIN is D24_UNORM_S8_UINT,
-        ' standard Z (clear 1, LESS_EQUAL): D3D11.3 15.10's DepthBias x r (r = one code) + Slope x MaxDepthSlope, applied by
-        ' Gl43.DepthBias (ola 4 v3: GL's polygon offset unit is the implementation's). The z-prepass draws its decals with bias 0 (14.3).
-        Private Const SseDecalSlopeScaledDepthBias As Single = -0.65F
-        Private Const SseDecalDepthBias As Single = -1.0F
-        Private Const SseDecalDepthBiasClamp As Single = -100.0F
-
-
-        ''' <summary>The D3D depth bias of a colour draw (both games: D24 UNORM, standard Z). SSE: both decal lists (above). FO4: the
-        ''' bias index of Fo4RenderPassLaw (decal lists index 1 = -3 / -0.4, flag-45 effects index 4 = -9 / -1.2).</summary>
+        ''' <summary>The D3D depth bias of a colour draw (both games: D24 UNORM, standard Z) and its viewport range. Skyrim SE: a decal's list
+        ''' (RE_SSE_PASS_GROUPS_DEPTH 15) gives the rasterizer bias index - list 3 ToggleDepthBias ? 6 + b51 : 0 (0x14151FDA8), list 4 0xA + b51
+        ''' (0x14151FF57, the one law SseRenderPassLaw.List4DepthState; SseRenderPassLaw.ColourBiasIndex) - and the table gives its DepthBias /
+        ''' SlopeScaledDepthBias / DepthBiasClamp (0x1433309B0) and its viewport offset (0x143330200; D-S3-6: the decal's depth comes nearer by
+        ''' z x offset), SseRenderPassLaw.RasterBias, b51 = SseRenderPassLaw.PreviewB51. kMAIN is D24_UNORM_S8_UINT, standard Z (clear 1,
+        ''' LESS_EQUAL): D3D11.3 15.10's DepthBias x r (r = one code) + Slope x MaxDepthSlope, applied by Gl43.DepthBias (ola 4 v3: GL's polygon
+        ''' offset unit is the implementation's). The z-prepass draws its decals with bias 0 (14.3). FO4: the bias index of Fo4RenderPassLaw
+        ''' (decal lists index 1 = -3 / -0.4, flag-45 effects index 4 = -9 / -1.2).</summary>
         Private Function ResolveDepthBias(material As MaterialData) As DepthBiasState
             Dim mb = material.MaterialBase
             If mb Is Nothing OrElse MeshData.Shape.Wireframe Then Return DepthBiasState.None
             If Me.ParentModel.FrameIsSse Then
-                If Not mb.RendersAsDecal() Then Return DepthBiasState.None
-                Return New DepthBiasState(SseDecalDepthBias, SseDecalSlopeScaledDepthBias, SseDecalDepthBiasClamp)
+                ' The list alone gives the index (reviewer rev-13): lists 3 and 4 hold the decals by Decal OR Dynamic_Decal (SLSF1 26 | 27, the
+                ' classifier SseRenderPassLaw.Classify, as the shadow's and the prepass's lists); ColourBiasIndex is 0 off them - no bias, [0, 1].
+#If DEBUG Then
+                ' ShadowGate --sse-decal-viewport [sse-dynamic-decal]'s directed mutant: the cut of bit 26 alone before the list, as before S3.
+                If Fo4GBufferConstants.GateMutantOn("sse-bias-decal-bit26-only") AndAlso Not mb.RendersAsDecal() Then Return DepthBiasState.None
+#End If
+                Dim idx = SseRenderPassLaw.ColourBiasIndex(material.SsePass().List, SseRenderPassLaw.PreviewB51)
+                If idx = 0 Then Return DepthBiasState.None
+                Dim idxRango = idx
+#If DEBUG Then
+                ' ShadowGate [sse-decal-colour-raster]'s directed mutants (Ola SSE S3, probador H1 / H2): the DepthBias sign inverted; list 4
+                ' drawn with list 3's viewport offset.
+                If Fo4GBufferConstants.GateMutantOn("sse-list4-viewport-of-list3") AndAlso material.SsePass().List = SseRenderPassLaw.SseList.DecalTranslucent Then
+                    idxRango = SseRenderPassLaw.ColourBiasIndex(SseRenderPassLaw.SseList.DecalOpaque, SseRenderPassLaw.PreviewB51)
+                End If
+                If Fo4GBufferConstants.GateMutantOn("sse-decal-bias-sign") Then
+                    Dim st0 = SseRasterBiasState(idx, idxRango)
+                    Return New DepthBiasState(-st0.DepthBias, st0.Slope, st0.Clamp, st0.MaxDepth)
+                End If
+#End If
+                Return SseRasterBiasState(idx, idxRango)
             End If
             Dim b = Fo4RenderPassLaw.BiasOf(material.Fo4Pass().BiasIndex)
             Return New DepthBiasState(b.DepthBias, b.Slope, b.Clamp)
         End Function
+
 
 
         ''' <summary>An effect whose technique has no shader in the game's cache is not drawn, in any view (the edit view of a piece included,
@@ -9831,6 +9936,16 @@ Public Class PreviewModel
             Return s
         End Function
 
+        ''' <summary>FrameWorldBoundSphere, else (no sphere: the frame's notice) the sphere of the vertex box - centre (min + max) / 2, radius
+        ''' |max - min| / 2 (decision A22: each reader places the shape by its vertex box). The leaf of PreviewModel.ActorNodeBound and of Skyrim
+        ''' SE's fade root (NifSceneVisibility.SseFrameSphere).</summary>
+        Friend Function FrameSphereOrVertexBox() As (Sphere As EngineWorldBound.Sphere, Engine As Boolean)
+            Dim s = FrameWorldBoundSphere(Nothing)
+            If s.HasValue Then Return (s.Value, True)
+            Dim g = MeshData.Meshgeometry
+            Return (New EngineWorldBound.Sphere(CType((g.Minv + g.Maxv) * 0.5F, Vector3), (g.Maxv - g.Minv).Length * 0.5F), False)
+        End Function
+
         ''' <summary>FrameWorldBoundSphere's centre, else (no sphere: the frame's notice) the centre of the vertex box, as WorldBoundCentre.</summary>
         Friend Function FrameWorldBoundCentre(layer As OverlayMaterialLayer) As Vector3
             Dim s = FrameWorldBoundSphere(layer)
@@ -9839,6 +9954,10 @@ Public Class PreviewModel
 
         ''' <summary>The reason line of FrameNoticeId.PlacedWithoutEngineBound.</summary>
         Friend Const WorldBoundMissingNotice As String = "the preview could not build its world bound from the skin's bone bounds: alpha sort and refraction fade use its vertex box centre"
+        ''' <summary>The reason line of FrameNoticeId.PlacedWithoutEngineBound (A22's notice) for a refracting shape whose fade node's sphere
+        ''' could not be decided (Skyrim SE, NifSceneVisibility.SseFrameSphere Nothing: a node of its NIF the frame's law cannot bound -
+        ''' reviewer rev-10): the fade measures from the shape's own centre.</summary>
+        Friend Const FadeNodeBoundMissingNotice As String = "the preview could not build its fade node's world bound (a node of its NIF it cannot bound): its refraction fade measures from its own centre"
 
         Private _sceneVisFrame As Integer = -1
         Private _sceneVis As NifSceneVisibility.LoadState
@@ -9875,11 +9994,13 @@ Public Class PreviewModel
         ''' <summary>THE SHADOW PASS'S CASTER FILTER (its one owner; PreviewModel.RenderShadowPass adds the mesh when this is Nothing, and
         ''' the diagnostics report the reason): why this mesh does not cast in a frame of the game <paramref name="isSse"/>, or Nothing
         ''' when it casts. In order: a shape, drawable (IsDrawable) and not wireframe; a resolved material; Skyrim SE: the material's
-        ''' CastShadows (where Skyrim SE reads Cast_Shadows is not traced, so the filter reads the material's bit, as before); the game's
-        ''' pass law with its reason (MaterialData.EngineShadowMapCastsCut: effects, blend, alpha &lt; 1 and refraction cast in neither
-        ''' game; a decal never in Fallout 4 - flags 0xC000000, 0x14217B979, every shadow mode: re29 - and a declared hole in Skyrim SE;
-        ''' Fallout 4 casts with Cast_Shadows OR LOD_Objects); Fallout 4: no declared preview gap (MaterialData.Fo4PreviewGap of
-        ''' <paramref name="programs"/>, the frame's deferred programs).</summary>
+        ''' CastShadows (SLSF1 bit 9: without it mode 0xE builds group 8 -&gt; list 0xF, which the directional light draws only into the
+        ''' depth-stencil index 3, not the map the mask reads - SseRenderPassLaw.ShadowMapCasts); the game's pass law with its reason
+        ''' (MaterialData.EngineShadowMapCastsCut: effects, blend, alpha &lt; 1 and refraction cast in neither game; a decal never in Fallout 4 -
+        ''' flags 0xC000000, 0x14217B979, every shadow mode: re29; in Skyrim SE the decal the shadow accumulators register - ZBuffer_Write,
+        ''' bit 18 and blend, 0x14151EC24..C7D - is a caster of list 4, drawn without writing depth: SseRenderPassLaw.ShadowMapList /
+        ''' List4DepthState, PreviewModel.RenderDepthIntoSse, X11; Fallout 4 casts with Cast_Shadows OR LOD_Objects); Fallout 4: the
+        ''' program of <paramref name="programs"/> (the frame's deferred programs) present - MaterialData.Fo4PreviewGap says nothing.</summary>
         Friend Function ShadowCasterCut(isSse As Boolean, programs As Fo4DeferredPrograms) As String
             If MeshData Is Nothing OrElse MeshData.Shape Is Nothing Then Return "the mesh has no shape"
             If Not IsDrawable() Then Return "not drawable (RenderableMesh.IsDrawable)"
@@ -10389,8 +10510,11 @@ Public Class PreviewModel
 
         ''' <summary>The constants of a g7 draw of a lighting shape by name (SseUtilityConstants, each under its writer's condition; a name the law
         ''' answers Nothing for is not written; a program without the name ignores it): VS World (bit 2 clear), TexcoordOffset, TreeParams at rest, the frame rows
-        ''' of the camera the pass draws with (<paramref name="rows"/>), the palette (BindEnginePalette); PS AlphaTestRef .x (the z-prepass block),
-        ''' cb11, and the base texture t0 when the PS reads it (<paramref name="psBound"/>).</summary>
+        ''' of the camera the pass draws with (<paramref name="rows"/>), the palette (BindEnginePalette); with a bound PS (<paramref name="psBound"/>) AlphaTestRef .x
+        ''' (the z-prepass block), cb11 and the textures of BSUtilityShader::SetupMaterial 0x141567010 under its conditions (Ola SSE S3 F2.4): t0 = the base with
+        ''' t AND &amp;H2040080 (0x14156711E; address +0x70 lighting / +0x80 effect, 0x14156713F..165: SamplerLaw.UtilityDiffuse), t1 = the diffuse
+        ''' [material + 0x48] with bit 9 (0x1415672A3..2C4: SamplerLaw.UtilityRefraction). Every PS of the census reads t0 / t1 only under these
+        ''' (s3f_utl_texture_slots.txt).</summary>
         Private Sub BindSseUtilityStage(p As Shader_Base_Class, material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, t As UInteger, psBound As Boolean,
                                         cpuRoute As Boolean, rows As Fo4FrameRows)
             Dim route = SseD3dx9.MachineRoute()
@@ -10408,7 +10532,9 @@ Public Class PreviewModel
             BindEnginePalette(cpuRoute)
             If Not psBound Then Exit Sub
             SetSseUtilityPsConstants(p, s, t)
-            BindUtilityBaseTexture(material)
+            Dim tex = SseUtilityTechnique.SetupMaterialTextures(t)
+            If tex.T0 Then BindUtilityBaseTexture(material)
+            If tex.T1 Then BindUtilityRefractionTexture(material)
             If s.IsEffect Then SetSseUtilityEffectMaterial(p, material, t, 7)
         End Sub
 
@@ -10662,7 +10788,7 @@ Public Class PreviewModel
             If depthState.Write Then pm.FrameDepthDirty = True
             GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
             Dim bias = ResolveDepthBias(material)
-            Dim biasMissing = Gl43.DepthBias(bias.DepthBias, bias.Slope, bias.Clamp)
+            Dim biasMissing = ApplyRasterBias(bias)
             If biasMissing IsNot Nothing Then pm.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
 
             ' The attachments of the key (the frame's AO list state is its own, one read per draw: SseRenderPassLaw.AoNormalWrite).
@@ -10735,6 +10861,7 @@ Public Class PreviewModel
                                EnsureZapIndexBuffer()
 #If DEBUG Then
                                If PreviewModel.GateSseLitPasses IsNot Nothing Then GateCaptureSseLitPass(p, material, k, techs(k), writes)
+                               GateNoteDecalRaster(GateDecalDraw.Colour, material)
 #End If
                                GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
                                If vcOff Then GL.EnableVertexAttribArray(CInt(Fo4EngineVertexLayout.Sem.Color0))
@@ -10843,7 +10970,7 @@ Public Class PreviewModel
             ' The raster state of the draw (the bias of the pass law) and its depth.
             GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
             Dim bias = ResolveDepthBias(material)
-            Dim biasMissing = Gl43.DepthBias(bias.DepthBias, bias.Slope, bias.Clamp)
+            Dim biasMissing = ApplyRasterBias(bias)
             If biasMissing IsNot Nothing Then pm.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
             Dim faceMode = ResolveDrawFaceMode(material)
             GL.BindVertexArray(SseEffectVaoFor(cpu, SseEffectTechnique.VertexShaderKey(t)))
@@ -10895,6 +11022,10 @@ Public Class PreviewModel
             End If
             p.SetInt("uCoverageMode", coverageMode)
             p.SetInt("uDecalBaseMode", 0)
+#If DEBUG Then
+            ' the colour draws below (one, or the two-sided pair) change neither the polygon offset nor the depth range
+            GateNoteDecalRaster(GateDecalDraw.Colour, material)
+#End If
             ' The two-sided blended pair (front faces without writing, then back faces with the draw's write), as every colour draw.
             If blendOn AndAlso faceMode = EffectiveFaceMode.DrawBoth Then
                 GL.Enable(EnableCap.CullFace)
@@ -11067,6 +11198,8 @@ Public Class PreviewModel
             Dim pm = Me.ParentModel
             Dim target = pm.ParentControl.FrameDecalBase
             Dim opacity = DecalBaseOpacity(material, Nothing, True)
+            ' The base surface rasterizes the depth its depth draw wrote (EQUAL): the decal's own bias and viewport range (rev-04, F3.5).
+            ApplyDecalBaseSurfaceRange(material)
 #If DEBUG Then
             If PreviewModel.GateDecalBaseNoSurface Then Exit Sub
             If PreviewModel.GateDecalBaseNoBias Then GL.Disable(EnableCap.PolygonOffsetFill)
@@ -11135,6 +11268,9 @@ Public Class PreviewModel
             Dim drawSurface = Sub()
                                   GL.BindVertexArray(SseEffectVaoFor(cpu, SseEffectTechnique.VertexShaderKey(t)))
                                   EnsureZapIndexBuffer()
+#If DEBUG Then
+                                  GateNoteDecalRaster(GateDecalDraw.BaseSurface, material)
+#End If
                                   GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
                               End Sub
 #If DEBUG Then
@@ -11463,6 +11599,41 @@ Public Class PreviewModel
 #End If
             DecalBaseTarget.DepthDrawStencil()
             Me.ParentModel.ParentControl.FrameDecalBase.DepthDrawAlpha()
+#If DEBUG Then
+            GateNoteDecalRaster(GateDecalDraw.BaseDepth, material)
+#End If
+        End Sub
+
+#If DEBUG Then
+        ''' <summary>DEBUG ONLY ([sse-decal-base-raster] / [sse-decal-colour-raster]): the raster state GL holds at this draw appended to
+        ''' PreviewModel.GateDecalRasterLog with the material's list, Skyrim SE frames only. Called where the draw's state is final (nothing
+        ''' between it and the draw touches the polygon offset or the depth range).</summary>
+        Private Sub GateNoteDecalRaster(draw As GateDecalDraw, material As MaterialData)
+            If PreviewModel.GateDecalRasterLog Is Nothing OrElse Not Me.ParentModel.FrameIsSse Then Exit Sub
+            Dim mb = material?.MaterialBase
+            Dim lista = If(draw = GateDecalDraw.Colour AndAlso mb IsNot Nothing, material.SsePass().List, SseRenderPassLaw.SseList.None)
+            ' the decal bias is the list's (ResolveDepthBias): any draw with a material, not in wireframe - the index comes from the list alone
+            ' (reviewer rev-13: no copy of a decal predicate here, so a filter of the law's that differs from the list shows)
+            Dim tomaSesgo = mb IsNot Nothing AndAlso Not MeshData.Shape.Wireframe
+            PreviewModel.GateDecalRasterLog.Add(GateDecalRaster.Read(Me, MeshData.ShapeName, draw, lista, tomaSesgo))
+        End Sub
+#End If
+
+        ''' <summary>A SKYRIM SE BASE SURFACE DRAW (DrawDecalBaseSurface, DrawSseEffectBaseSurface): the bias and viewport range of its decal's colour
+        ''' draw (ResolveDepthBias -&gt; ApplyRasterBias), the ones its depth draw rasterized with - the surface's EQUAL then finds the depth it wrote
+        ''' (DecalBaseTarget's contract, rev-04).</summary>
+        Private Sub ApplyDecalBaseSurfaceRange(material As MaterialData)
+#If DEBUG Then
+            ' ShadowGate attribution mutant (S3 F6): the surface with the raster state the previous draw left - no bias or range of its
+            ' own, the state the two base surfaces had before S3 - to measure what this law changes in a frame.
+            If Fo4GBufferConstants.GateMutantOn("sse-decal-base-surface-inherited") Then Exit Sub
+#End If
+            Dim biasMissing = ApplyRasterBias(ResolveDepthBias(material))
+            If biasMissing IsNot Nothing Then Me.ParentModel.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
+#If DEBUG Then
+            ' ShadowGate --sse-decal-viewport [sse-decal-base-surface] directed mutant: the surface with the range [0, 1].
+            If Fo4GBufferConstants.GateMutantOn("sse-decal-base-surface-base-range") Then GL.DepthRange(0.0, 1.0)
+#End If
         End Sub
 
         ''' <summary>RT 0's colour blend of a Fallout 4 G-buffer draw in blend mode <paramref name="mode"/> (Fo4GBufferBlendMode): 0 not
@@ -11609,6 +11780,7 @@ Public Class PreviewModel
             Dim pm = Me.ParentModel
             Dim target = pm.ParentControl.FrameDecalBase
             Dim opacity = DecalBaseOpacity(material, gbuf, pm.FrameIsSse)
+            If pm.FrameIsSse Then ApplyDecalBaseSurfaceRange(material)
 #If DEBUG Then
             If PreviewModel.GateDecalBaseNoBias Then GL.Disable(EnableCap.PolygonOffsetFill)
 #End If
@@ -11639,6 +11811,9 @@ Public Class PreviewModel
                     GL.BlendFunc(1, BlendingFactorSrc.One, BlendingFactorDest.Zero)
                 End If
                 shader.SetInt("uCoverageMode", If(opacity = 1, 1, 0))
+#If DEBUG Then
+                GateNoteDecalRaster(GateDecalDraw.BaseSurface, material)
+#End If
                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
                 GL.Disable(EnableCap.Blend)
             Else
@@ -11972,6 +12147,9 @@ Public Class PreviewModel
                 DrawDecalBaseSurface(shader, material, gbuf, fx)
                 EndDecalBaseDraw(shader, gbuf)
             ElseIf isTwoPassBlended Then
+#If DEBUG Then
+                GateNoteDecalRaster(GateDecalDraw.Colour, material)   ' ApplyMaterial's raster state; the pair changes neither offset nor range
+#End If
                 GL.Enable(EnableCap.CullFace)
 
                 GL.CullFace(TriangleFace.Front)
@@ -11982,6 +12160,9 @@ Public Class PreviewModel
                 DrawGbuf(shader)
             Else
                 ApplyFaceMode(faceMode)
+#If DEBUG Then
+                GateNoteDecalRaster(GateDecalDraw.Colour, material)   ' ApplyMaterial's raster state
+#End If
                 DrawGbuf(shader)
             End If
 
@@ -12016,75 +12197,109 @@ Public Class PreviewModel
 
         End Sub
 
-        ''' <summary>The refraction-normals draw of this shape (RefractionLaw), into the target the control bound: Fallout 4 with its
-        ''' b07 technique (RenderRefractionNormalsFo4), Skyrim SE with <paramref name="program"/> (RefractionSource: its VS - skinning and
-        ''' position as the colour pass -, the normals PS), depth LESS_EQUAL against the frame, no blend. <paramref name="lodScale"/> = s of the LOD fade,
-        ''' <paramref name="fadeCentre"/> = the world-bound centre its distance is measured from (PreviewModel.DrawRefractionNormals).
-        ''' Returns False when the shape is not drawn (no refraction, missing technique, or faded out).</summary>
-        Friend Function RenderRefractionNormals(program As Shader_Base_Class, projection As Matrix4, camera As OrbitCamera,
-                                                isSse As Boolean, lodScale As Single, fadeCentre As Vector3) As Boolean
+        ''' <summary>The refraction-normals draw of this shape (RefractionLaw), into the target the control bound: Fallout 4 with its b07
+        ''' technique (RenderRefractionNormalsFo4), Skyrim SE with its g7 records (RenderRefractionNormalsSse), depth LESS_EQUAL against the
+        ''' frame, no blend. <paramref name="lodScale"/> = s of the LOD fade, <paramref name="fadeCentre"/> = the world-bound centre its
+        ''' distance is measured from (PreviewModel.DrawRefractionNormals, PreviewModel.FadeNodes); <paramref name="sseActorRootNotFade"/>
+        ''' (D-S3-3): a Skyrim SE shape mounted on a skeleton whose root is not a fade node. Returns False when the shape is not drawn (no
+        ''' refraction, missing technique, faded out, D-S3-3).</summary>
+        Friend Function RenderRefractionNormals(projection As Matrix4, camera As OrbitCamera, isSse As Boolean, lodScale As Single, fadeCentre As Vector3,
+                                                Optional sseActorRootNotFade As Boolean = False) As Boolean
             If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) Then Return False
             If MeshData.Material?.MaterialBase Is Nothing Then Return False
             Dim r = MeshData.Material.Refraction(isSse)
             If Not r.Applies OrElse Not r.Drawn Then Return False
+            If isSse AndAlso sseActorRootNotFade Then
+                ' D-S3-3 (user decision 13-nov-2026, "not drawn + notice", U1's kind): the game hands each piece the actor's 3D root as its fade
+                ' node without AsFadeNode (0x1402199A7..9C0, 0x14021A875..A88C) and the pass reads [node+0x144] / [node+0x148] (0x14151A27B..283),
+                ' past a NiNode of 0x128 bytes (allocation 0x140EE1330): the fade comes from memory outside the skeleton's root.
+                Dim cortar = True
+#If DEBUG Then
+                ' ShadowGate --sse-refraction-ninode-skeleton's directed mutant: the branch off (drawn with the root's fade as if it were a fade node).
+                If Fo4GBufferConstants.GateMutantOn("sse-ninode-skeleton-drawn") Then cortar = False
+#End If
+                If cortar Then
+                    Me.ParentModel.ReportUndrawn(NoticeName(Nothing), SseActorFadeNodeNotice, FrameNoticeId.EngineDrawsNoPass)
+                    Return False
+                End If
+            End If
             Dim fade = 1.0F
-            Dim view As Matrix4 = camera.GetViewMatrix()
             If r.UsesLodFade Then
-                ' x = |camera - fade node's world-bound centre| * s / 7200 (0x1414E7120 / 0x14217EC00, the centre +0xB0..B8 at
-                ' 0x14217EC62..A7); the view-space length is that distance.
+                ' x = |camera - fade node's world-bound centre| * s / 7200 (0x1414E7120 / 0x14217EC00, the centre +0xE4..EC / +0xB0..B8 at
+                ' 0x1414E7174..71BD / 0x14217EC62..A7); the view-space length is that distance.
+                Dim view As Matrix4 = camera.GetViewMatrix()
                 Dim c = Vector3.TransformPosition(Vector3.TransformPosition(fadeCentre, MeshData.Transform), view)
                 fade = RefractionLaw.LodFade(c.Length, lodScale)
                 If fade < 0.0F Then Return False
             End If
-            ' Ola 4: Fallout 4's refraction normals are its b07 technique's (RenderRefractionNormalsFo4); the program below is Skyrim SE's.
+            ' Ola 4: Fallout 4's refraction normals are its b07 technique's; Ola SSE S3: Skyrim SE's are its g7 records'.
             If Not isSse Then Return RenderRefractionNormalsFo4(r, fade)
-            Dim model As Matrix4 = MeshData.Transform
-            Dim modelView As Matrix4 = view * model
-            Dim normalMatrix As New OpenTK.Mathematics.Matrix3(modelView)
-            normalMatrix.Invert() : normalMatrix.Transpose()
-            program.Use()
-            program.SetMatrix4("matProjection", projection)
-            program.SetMatrix4("matView", view)
-            program.SetMatrix4("matModel", model)
-            program.SetMatrix4("matModelView", modelView)
-            program.SetMatrix3("mv_normalMatrix", normalMatrix)
-            Dim mb = MeshData.Material.MaterialBase
-            program.SetBool("bModelSpace", r.ModelSpace)
-            program.SetVector3("refractMsnNormal", If(isSse, New Vector3(1, 1, 1), New Vector3(0, 0, 1)))
-            program.SetBool("bRefractSkinned", r.Skinned)
-            program.SetBool("bRefractClamp", r.ClampVariant)
-            program.SetBool("bRefractClampPs", r.ClampVariant)
-            program.SetVector2("uRefractNearFar", Me.ParentModel.ParentControl.FrameNearFar)
-            program.SetBool("bRefractFalloff", r.Falloff)
-            program.SetBool("bRefractVertexAlpha", r.VertexAlpha)
-            program.SetBool("bShowVertexAlpha", r.VertexAlpha)
-            program.SetBool("bShowVertexColor", False)
-            program.SetBool("bShowMask", False)
-            program.SetBool("bShowWeight", False)
-            program.SetBool("bWireframe", False)
-            program.SetFloat("refractStrength", r.Strength)
-            program.SetFloat("refractFade", fade)
-            program.SetBool("bApplyZap", MeshData.Shape.ApplyZaps)
-            Dim uv = MeshData.Material.RestUv()
-            program.SetVector2("uvOffset", uv.Offset)
-            program.SetVector2("uvScale", uv.Scale)
-            ' The colour pass's diffuse (EngineDefaultTextureLaw); 0 (an effect base without TEXTURE) stays 0 as before.
-            program.BindTexture("texDiffuse", CInt(MeshData.Material.EngineSlotTextureId(EngineDefaultTextureLaw.MaterialSlot.Diffuse, MeshData.Material.DiffuseTexture_ID)), TextureUnit.Texture0)
-            BindMaterialSamplers(MeshData.Material, New List(Of SamplerLaw.SlotSampler) From {SamplerLaw.UtilityDiffuse(MeshData.Material.SamplerInputs(isSse))})
-            program.SetBool("bGPUSkinning", ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning)
-            program.SetInt("uBoneCount", If(MeshData.Meshgeometry.GPUBoneMatrices IsNot Nothing, MeshData.Meshgeometry.GPUBoneMatrices.Length, 0))
-            program.SetVector3("uSkinEye", camera.GetEyePosition())      ' D4: the frame's camera (Vertex_SSE)
-            If ssbo_BoneMatrices > 0 Then GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, ssbo_BoneMatrices)
-            GL.BindVertexArray(vao)
-            EnsureZapIndexBuffer()
+            Return RenderRefractionNormalsSse(r, fade)
+        End Function
+
+        ''' <summary>The notice of D-S3-3 (UI text, English).</summary>
+        Friend Const SseActorFadeNodeNotice As String = "Refraction on a skeleton whose root is not a fade node: Skyrim SE reads this shape's fade from memory outside the skeleton's root - not drawn"
+
+        ''' <summary>SKYRIM SE'S REFRACTION NORMALS OF THIS SHAPE (Ola SSE S3 F3.1; s3_re.md 1): the technique of RefractionLaw <paramref name="r"/>
+        ''' (0x14151A6C8..745) on its g7 records (SseEnginePrograms.UtilityProgram on this draw's route; a technique without its VS / PS is not
+        ''' drawn - SetupTechnique 0x1415667A2 - and the frame says so: RefractionNormalsWithoutEngineProgram, or RefractionNormalsProgramGap when
+        ''' the transcription does not compile), the constants by name with the frame's rows (BindSseUtilityStage: World, TexcoordOffset, cb12, the
+        ''' palette, cb11_AlphaTestRef of the subgroup, t1 = the diffuse with [material + 0x70] and filter 3); EyePos (SG 0x141567AC5..B12:
+        ''' SseUtilityConstants.UtlEyePos - .w = the fade [prop+0x104], or 1.0 with kNoFade, 0x141518E71; .xyz with bit 10 = the accumulator's eye
+        ''' in model space) and RefractionPower.x = [material + 0x84] (SM 0x141567301..311). The pass's state (0x141520A10): no blend, depth 1
+        ''' (LESS_EQUAL without writing, 0x141520A58..A7C), write mode 2 (every channel, 0x141520A32..A52), bias 0 and the base viewport, the cull
+        ''' of the batch's subgroup (ResolveDrawFaceMode, 0x14155FF40). The VAO of its VS (SseUtilityVaoFor), the zap and the hide of the CPU
+        ''' state (EnsureZapIndexBuffer, IsDrawable), as the z-prepass.</summary>
+        Private Function RenderRefractionNormalsSse(r As RefractionLaw.RefractionPass, fade As Single) As Boolean
+            Dim md = MeshData.Material
+            Dim pm = Me.ParentModel
+            If engineVbo = 0 Then Return False
+            Dim t = CUInt(r.Technique)
+            Dim cpu = EngineCpuRoute()
+            Dim errorText As String = Nothing, st As ProgramState
+            Dim p = pm.ParentControl.SharedSseEngine.UtilityProgram(t, cpu, errorText, st)
+            If p Is Nothing Then
+                If st = ProgramState.Failed Then
+                    Dim missing = SseUtilityTechnique.MissingEnginePrograms(t) IsNot Nothing
+                    pm.ReportUndrawn(NoticeName(Nothing), $"Refraction normals technique 0x{t:X8}: {errorText}",
+                                     If(missing, FrameNoticeId.RefractionNormalsWithoutEngineProgram, FrameNoticeId.RefractionNormalsProgramGap))
+                End If
+                Return False
+            End If
+            Dim s = md.SseInputs()
+            Dim rows = pm.FrameEngineRows
+            p.Use()
+            BindSseUtilityStage(p, md, s, t, Not SseUtilityTechnique.PixelShaderNull(t), cpu, rows)
+            Dim route = SseD3dx9.MachineRoute()
+            Dim prop104 = If(r.UsesLodFade, fade, 1.0F)
+            Dim world = EngineNiWorld()
+#If DEBUG Then
+            ' ShadowGate --sse-refraction-normals directed mutant: EyePos.xyz without the inverse of the geometry's world (the eye in world space).
+            If Fo4GBufferConstants.GateMutantOn("sse-refr-eyepos-world") Then world = New SseLightingConstants.SseNiTransform With {.Rotation = Matrix3.Identity, .Translation = Vector3.Zero, .Scale = 1.0F}
+#End If
+            Dim eye = SseUtilityConstants.UtlEyePos(t, world, SseLightingConstants.Cb12Eye(rows).Xyz, prop104, route)
+            If eye.HasValue Then p.SetVector4("EyePos", eye.Value.Value)
+            Dim power = SseUtilityConstants.RefractionPower(t, r.Strength)
+#If DEBUG Then
+            ' ShadowGate --sse-refraction-normals directed mutant: RefractionPower.x 0.
+            If Fo4GBufferConstants.GateMutantOn("sse-refr-power0") AndAlso power.HasValue Then power = New Vector4(0.0F, 0.0F, 0.0F, 0.0F)
+#End If
+            If power.HasValue Then p.SetVector4("RefractionPower", power.Value)
+#If DEBUG Then
+            If PreviewModel.GateSseRefractionDraws IsNot Nothing Then PreviewModel.GateSseRefractionDraws.Add((Me, t, fade, GateReadUniforms(p), GateReadUnits({0, 1})))
+#End If
             GL.Disable(EnableCap.Blend)
+            GL.ColorMask(True, True, True, True)
             GL.Enable(EnableCap.DepthTest)
             GL.DepthFunc(DepthFunction.Lequal)
-            GL.DepthMask(r.DepthWrite)
-            GL.Disable(EnableCap.PolygonOffsetFill)
-            ApplyFaceMode(ResolveDrawFaceMode(MeshData.Material))
+            GL.DepthMask(False)
+            ApplyRasterBias(DepthBiasState.None)
+            GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
+            ApplyFaceMode(ResolveDrawFaceMode(md))
+            GL.BindVertexArray(SseUtilityVaoFor(cpu, SseUtilityTechnique.VertexShaderKey(t)))
+            EnsureZapIndexBuffer()
             GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
-            If ssbo_BoneMatrices > 0 Then GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, 0)
+            GL.BindVertexArray(0)
             UnbindMaterialSamplers()
             GL.DepthMask(True)
             GL.CullFace(TriangleFace.Back)
@@ -12932,7 +13147,7 @@ Public Class PreviewModel
             Dim bias = ResolveDepthBias(material)
             ' v5: a depth format whose unit cannot be measured leaves THIS draw without its bias, said in the frame's notice; the frame
             ' goes on (Gl43.DepthBias).
-            Dim biasMissing = Gl43.DepthBias(bias.DepthBias, bias.Slope, bias.Clamp)
+            Dim biasMissing = ApplyRasterBias(bias)
             If biasMissing IsNot Nothing Then Me.ParentModel.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
 
             ' === Culling ===
@@ -14447,22 +14662,10 @@ Public Class PreviewModel
     ''' of radius 0 is skipped, SSE 0x140EE2969; merge EngineWorldBound.MergeBound) - in the preview, every shape it draws (user decision 8-nov-2026). Which pixels the focus reaches is not the subject's: in Skyrim SE the mask reads the index 0 (SseShadowMask.FocusIndexTexture). A shape
     ''' the preview has no engine bound for enters by its vertex box, with the frame's notice (RenderableMesh.FrameWorldBoundSphere, the decision the alpha sort reads too). False with nothing drawn.</summary>
     Private Function FocusSubject(ByRef sphere As EngineWorldBound.Sphere) As Boolean
-        Dim hay = False
-        For Each mesh In meshes
-            If mesh Is Nothing OrElse Not DrawsShape(mesh) Then Continue For
-            Dim s = mesh.FrameWorldBoundSphere(Nothing)
-            Dim e As EngineWorldBound.Sphere
-            If s.HasValue Then
-                If s.Value.Radius = 0.0F Then Continue For
-                e = s.Value
-            Else
-                Dim g = mesh.MeshData.Meshgeometry
-                e = New EngineWorldBound.Sphere(CType((g.Minv + g.Maxv) * 0.5F, Vector3), (g.Maxv - g.Minv).Length * 0.5F)
-            End If
-            sphere = If(hay, EngineWorldBound.MergeBound(sphere, e), e)
-            hay = True
-        Next
-        Return hay AndAlso sphere.Radius > 0.0F
+        Dim b = ActorNodeBound(meshes.Where(Function(m) m IsNot Nothing AndAlso DrawsShape(m)))
+        If Not b.HasValue Then Return False
+        sphere = b.Value
+        Return sphere.Radius > 0.0F
     End Function
     ''' <summary>Where split 0 ends (the view distance s_0: FO4's FadeDistances, the cut of the second layer).</summary>
     Private _shadowSplitEnd0 As Single
@@ -14614,6 +14817,25 @@ Public Class PreviewModel
     Private _groundQuadCenter As Vector3
     Private _groundQuadHalf As Vector2
     Private _groundQuad As GroundShadowQuad
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY (ShadowGate --casters [suelo] / [suelo-multi], Ola SSE S3 probador 9b): for the last frame that drew the ground
+    ''' receiver, whether its quad's box (centre ± half on the floor plane, ShadowMapMath.GroundQuadFromFootprint) is in that frame's frustum
+    ''' (RenderableMesh.IsAABBInFrustum with the view-projection the quad is drawn with: the app's culling test). False = the receiver has no
+    ''' pixel of the frame to shade - the subject's shadow on the floor is outside the framing. Nothing = no frame drew it since a gate
+    ''' cleared it.</summary>
+    Friend GateGroundQuadInFrustum As Boolean? = Nothing
+#End If
+
+    ''' <summary>GateGroundQuadInFrustum written for the quad about to be drawn with <paramref name="vp"/> - in Debug; nothing in Release. A
+    ''' Sub and not an #If inside DrawForwardStage: ParityGate alpha-sort-key [A-wiring] reads that Sub line by line and refuses a
+    ''' preprocessor line in it (the form of GateMascaraDeCalcaAbierta / GateSoftApagado).</summary>
+    Private Sub GateNotarQuadDelSuelo(vp As Matrix4)
+#If DEBUG Then
+        GateGroundQuadInFrustum = RenderableMesh.IsAABBInFrustum(
+            New Vector3(_groundQuadCenter.X - _groundQuadHalf.X, _groundQuadCenter.Y - _groundQuadHalf.Y, _groundQuadCenter.Z),
+            New Vector3(_groundQuadCenter.X + _groundQuadHalf.X, _groundQuadCenter.Y + _groundQuadHalf.Y, _groundQuadCenter.Z), vp)
+#End If
+    End Sub
 
     ''' <summary>True si este frame tiene un shadow map dibujado y utilizable. False = ApplyMaterial sube
     ''' <c>bShadows = false</c> y el fragment ni calcula el factor.</summary>
@@ -14880,7 +15102,8 @@ Public Class PreviewModel
         _focusActive = FocusSubject(focoEsfera) AndAlso ShadowMapMath.FocusReserved(_shadowDarkness)
 #If DEBUG Then
         ' ShadowGate --sun-box-law [focus-present]: the frame without the focus shadow (the sun alone). The app's box (rev-27) was the sun's one map.
-        If Fo4GBufferConstants.GateMutantOn("focus-off") OrElse Fo4GBufferConstants.GateMutantOn("sun-box-app") OrElse Fo4GBufferConstants.GateSunBoxAppFixture OrElse Fo4GBufferConstants.GateFocusOffFixture Then _focusActive = False
+        If Fo4GBufferConstants.GateMutantOn("focus-off") OrElse Fo4GBufferConstants.GateMutantOn("sun-box-app") OrElse Fo4GBufferConstants.GateSunBoxAppFixture OrElse (Fo4GBufferConstants.GateFocusOffFixture AndAlso Not Fo4GBufferConstants.GateMutantOn("focus-fixture-ignored")) Then _focusActive = False
+        ' (focus-fixture-ignored: the fixture without effect - ShadowGate --sun-box-law [subject] / [eye], probador S3 r2 H4 / N4)
 #End If
         For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
             If _shadowSlots(luz) < 0 Then Continue For
@@ -15125,8 +15348,11 @@ Public Class PreviewModel
     End Sub
 
     ''' <summary>SKYRIM SE'S EMITTER into the layer the caller bound and cleared: the casters with their g7 technique (RenderableMesh.RenderShadowMapSse), the frame rows of the light's
-    ''' camera (the eye = the split camera's world translate, LightFit.Origin, H-S3), depth LESS_EQUAL with writes (mode 3), no colour, no blend, no raster bias, the cull of each draw. A map a
-    ''' receiver of the engine reads (<paramref name="filasD3D"/>) in D3D rows; the ground catcher's, an app receiver, in GL rows.</summary>
+    ''' camera (the eye = the split camera's world translate, LightFit.Origin, H-S3), no colour, no blend, the cull of each draw; in the order of the shadow finish 0x1415206A0
+    ''' (X11, Ola SSE S3 F3.3): first the batch and lists 1 / 9 (depth LESS_EQUAL with writes, mode 3, no raster bias), then list 4 (SseRenderPassLaw.ShadowMapList: the decals the
+    ''' shadow accumulators register) by 0x14151FF00 with SseRenderPassLaw.List4DepthState of the shadow flags (0x400 / 0x500, bit 5 never: depth 1, LESS_EQUAL without writing)
+    ''' and its bias index's raster bias and viewport offset (Gl43.DepthBias, ApplyRasterBias's range), then depth 3 and bias 0 again (0x14152001D..0B0). The map of the
+    ''' character and the ground's are the same emitter. A map a receiver of the engine reads (<paramref name="filasD3D"/>) in D3D rows; the ground catcher's, an app receiver, in GL rows.</summary>
     Private Sub RenderDepthIntoSse(fit As ShadowMapMath.LightFit, casters As List(Of RenderableMesh), filasD3D As Boolean)
         GL.Enable(EnableCap.DepthTest)
         GL.DepthFunc(DepthFunction.Lequal)
@@ -15147,6 +15373,7 @@ Public Class PreviewModel
 #End If
             Dim rows = Fo4GBufferConstants.EngineFrameRows(fit.View, fit.Proj, ojo)
             RenderableMesh.ExtractFrustumPlanes(fit.ViewProj, _shadowPlanes)
+            Dim lista4 As New List(Of RenderableMesh)
             For Each mesh In casters
                 Dim cajaMin As Vector3, cajaMax As Vector3
                 mesh.CasterBoxForEye(ojo, cajaMin, cajaMax)
@@ -15155,8 +15382,38 @@ Public Class PreviewModel
                 If GateSseCasterDraws IsNot Nothing Then GateSseCasterDraws.Add(New GateSseCasterDraw With {.Mesh = mesh, .Shape = mesh.MeshData.Shape?.ShapeName, .BoxMin = cajaMin, .BoxMax = cajaMax})
 #End If
                 If Not RenderableMesh.IsAABBInFrustum(cajaMin, cajaMax, _shadowPlanes) Then Continue For
+                If mesh.MeshData.Material.SseShadowList() = SseRenderPassLaw.SseShadowList.List4 Then lista4.Add(mesh) : Continue For
                 mesh.RenderShadowMapSse(rows)
             Next
+            If lista4.Count > 0 Then
+                ' 0x14151FF00 with the shadow flags: List4DepthState, its bias row and viewport offset; afterwards depth 3, bias 0 (0x14152001D..0B0).
+                Dim st = SseRenderPassLaw.List4DepthState(SseRenderPassLaw.ShadowFinishFlags, SseRenderPassLaw.PreviewB51)
+                Dim idx = If(st.BiasIndex, 0)
+                GL.DepthFunc(DepthFunction.Lequal)
+                GL.DepthMask(st.DepthMode = 3)
+                Try
+                Dim biasMissing = ApplyRasterBias(SseRasterBiasState(idx))
+                If biasMissing IsNot Nothing Then
+                    For Each mesh In lista4 : ReportUndrawn(mesh.NoticeName(Nothing), "Shadow map " & biasMissing, FrameNoticeId.ShadowMapDepthBiasNotMeasured) : Next
+                End If
+                For Each mesh In lista4
+#If DEBUG Then
+                    If GateSseCasterDraws IsNot Nothing Then
+                        Dim d = GateSseCasterDraws.LastOrDefault(Function(x) x.Mesh Is mesh)
+                        If d IsNot Nothing Then d.List4 = True : d.DepthWrite = st.DepthMode = 3
+                    End If
+                    ' ShadowGate --sse-shadow-decals' CONTROL frame (not a mutant): the list-4 casters registered and fitted but not drawn - the map a
+                    ' draw without depth writes must leave bit for bit.
+                    If Fo4GBufferConstants.GateMutantOn("sse-shadow-list4-undrawn") Then Continue For
+#End If
+                    mesh.RenderShadowMapSse(rows)
+                Next
+                Finally
+                    ' afterwards depth 3 and bias 0 (0x14152001D..0B0), also when a draw throws (reviewer rev-12's note)
+                    GL.DepthMask(True)
+                    ApplyRasterBias(DepthBiasState.None)
+                End Try
+            End If
         Finally
             If filasD3D Then Gl43.ClipControl(origen)
             GL.BindVertexArray(0)
@@ -16113,6 +16370,7 @@ Public Class PreviewModel
             ParentControl.SharedGroundShadowShader.SetFloat("uDisplayExponent",
                 Shader_Base_Class.DisplayExponent(ParentControl.FrameGameIsSse))
             If FrameIsHdr Then ParentControl.SetGroundCatcherOutputs(True)
+            GateNotarQuadDelSuelo(vp)
             _groundQuad.Render(ParentControl.SharedGroundShadowShader, vp, _groundQuadCenter, _groundQuadHalf)
             If FrameIsHdr Then ParentControl.SetGroundCatcherOutputs(False)
         End If
@@ -16150,58 +16408,115 @@ Public Class PreviewModel
     Private Sub DrawRefractionNormals(projection As Matrix4, camera As OrbitCamera)
         ' REFRACTION NORMALS (SSE 0x141520A10 after the world's opaque + alpha render; FO4 0x1421D6540 after the forward
         ' stage incl. the alpha finish): the refracting shapes have no colour pass (they sit in NoColourPassMeshes); the
-        ' target is cleared and bound only when at least one of them draws. ISRefraction then runs from RenderScene.
+        ' target is cleared (0.5, 0.5, 0, 0) and bound only when at least one of them draws (0x141520B57..B72). ISRefraction then runs
+        ' from RenderScene.
         FrameRefractionActive = False
         Dim refraccion = True
 #If DEBUG Then
         If GateDisableRefraction Then refraccion = False
 #End If
         If refraccion Then
-            Dim fadeNodes As Dictionary(Of RenderableMesh, (Centre As Vector3?, IsActor As Boolean, InList As Boolean)) = Nothing
             Dim abierto = False
-            For Each mesh In NoColourPassMeshes
+            ' The shapes this pass draws, in their list's order; the fade nodes are evaluated for their groups alone (reviewer rev-14: no other
+            ' group's walk, notice or cost).
+            Dim dibujar As New List(Of RenderableMesh)
+            For Each mesh In RefractionList()
                 If mesh.MeshData?.Shape Is Nothing OrElse mesh.MeshData.Shape.Wireframe Then Continue For
                 If Not RenderableMesh.IsAABBInFrustum(mesh.BoundsMin, mesh.BoundsMax, _framePlanes) Then Continue For
-                Dim r = mesh.MeshData.Material?.MaterialBase
-                If r Is Nothing Then Continue For
-                Dim pass = mesh.MeshData.Material.Refraction(FrameIsSse)
-                If Not pass.Applies OrElse Not pass.Drawn Then Continue For
-                ' Pto 25: the fade node. Skyrim SE: the shape's own centre and the objects' entry (its fade node is not traced). Fallout 4:
-                ' the root BSFadeNode of the shape's 3D (Fo4FadeNodes) - its world bound's centre and its table entry; a fade node with no
-                ' geometry of radius > 0 (or without a placeable sphere this frame) keeps the shape's centre (WorldBoundCentre's gap).
+                If mesh.MeshData.Material?.MaterialBase Is Nothing Then Continue For
+                Dim pass0 = mesh.MeshData.Material.Refraction(FrameIsSse)
+                If Not pass0.Applies OrElse Not pass0.Drawn Then Continue For
+                dibujar.Add(mesh)
+            Next
+            Dim nodosFade = If(dibujar.Count = 0, Nothing, FadeNodes(dibujar))
+            For Each mesh In dibujar
+                ' Pto 25 / Ola SSE S3 F2.3: the fade node of both games (FadeNodes) - its world bound's centre and its table entry; the
+                ' default fade node (InList False: FO4 a shape outside its root's list, SSE a NIF whose root is not a fade node) has x = 0, fade 1.
                 Dim centre As Vector3? = Nothing
                 Dim lodScale = RefractionLaw.LodScale(FrameIsSse, isActor:=False)
-                If Not FrameIsSse Then
-                    If fadeNodes Is Nothing Then fadeNodes = Fo4FadeNodes()
-                    Dim f As (Centre As Vector3?, IsActor As Boolean, InList As Boolean)
-                    If fadeNodes.TryGetValue(mesh, f) Then
-                        If f.Centre.HasValue Then centre = f.Centre.Value
-                        lodScale = RefractionLaw.LodScale(False, f.IsActor)
-                        ' A shape outside its root's geometry list keeps the engine's default fade node [0x143E5DDF8] (ctor 0x142168909 ->
-                        ' 0x14217E637), whose +0x1B8 = +0x1BC = 0 (0x14217CF84): x = 0, fade 1.0 (0x142169A87..92).
-                        If Not f.InList Then lodScale = 0.0F
-                    End If
+                Dim raizNoFade = False
+                Dim f As New FadeNodeInfo
+                If nodosFade.TryGetValue(mesh, f) Then
+                    If f.Centre.HasValue Then centre = f.Centre.Value
+                    lodScale = RefractionLaw.LodScale(FrameIsSse, f.IsActor)
+                    ' The default fade node: FO4 [0x143E5DDF8] (ctor 0x142168909 -> 0x14217E637; +0x1B8 = +0x1BC = 0, 0x14217CF84); SSE
+                    ' [0x1433D3CA0] (0x1414E6C10, +0x144 = +0x148 = 0 by 0x1414E5EB0 / 0x1414E5F0A): x = 0, fade 1.0.
+                    If Not f.InList Then lodScale = 0.0F
+                    raizNoFade = f.SseActorRootNotFade
                 End If
                 ' The shape's own centre where no fade node gave one; the fade reads it only with a scale (x = distance x lodScale / 7200,
                 ' RenderRefractionNormals): with lodScale 0 it is not read, so no notice (A22, FrameWorldBoundCentre).
+                If Not centre.HasValue AndAlso FrameIsSse AndAlso f.InList AndAlso lodScale <> 0.0F Then
+                    ' Skyrim SE: a fade node whose sphere the frame's law could not decide (SseFrameSphere Nothing, reviewer rev-10) - the fade measures
+                    ' from the shape's own centre and the frame says so, A22's notice (once per shape).
+                    Dim avisar = True
+#If DEBUG Then
+                    ' ShadowGate --sse-fade-node [sse-fade-undecided] directed mutant: the fallback silent, as before.
+                    If Fo4GBufferConstants.GateMutantOn("sse-fade-undecided-silent") Then avisar = False
+#End If
+                    If avisar Then ReportUndrawn(mesh.NoticeName(Nothing), RenderableMesh.FadeNodeBoundMissingNotice, FrameNoticeId.PlacedWithoutEngineBound)
+                End If
                 If Not centre.HasValue Then centre = If(lodScale = 0.0F, mesh.WorldBoundCentre(), mesh.FrameWorldBoundCentre(Nothing))
                 If Not abierto Then ParentControl.BeginRefractionNormals(FrameIsSse) : abierto = True
-                If mesh.RenderRefractionNormals(ParentControl.RefractionNormalsProgram(FrameIsSse), projection, camera, FrameIsSse, lodScale, centre.Value) Then FrameRefractionActive = True
+                If mesh.RenderRefractionNormals(projection, camera, FrameIsSse, lodScale, centre.Value, raizNoFade) Then FrameRefractionActive = True
             Next
             If abierto Then ParentControl.EndRefractionNormals()
         End If
     End Sub
 
-    ''' <summary>Ola 0c pto 25 (Fallout 4): each mesh's fade node - the BSFadeNode the refraction pass measures its distance from
-    ''' ([prop+0x48] = the root of the 3D, written by the list visitor 0x14217F2C0 at 0x14217F34E..357; measured live, F4seRenderDiag pass
-    ''' 3: the skeleton.nif root for an actor) - as the preview's scene maps it (RefractionLaw.FadeGroupOf, user decision rev-04): a shape
-    ''' mounted on a character's skeleton (skinned, or a rigid piece anchored to a bone) is part of that actor (one group per SkeletonInstance
-    ''' of the scene's resolver), a loose model without a skeleton belongs to its NIF's root. Its centre:
-    ''' EngineWorldBound.FadeNodeBound (0x14217EE50) over the world spheres of the group's list - each NIF of the group in registration
-    ''' order, walked from its parentless nodes by NifSceneVisibility.FadeListGeometries (0x14217ED30: DFS pre-order, hidden geometry
-    ''' included, NiSwitchNode only its active child); Nothing when no geometry of the list has a world sphere of radius &gt; 0. The order
-    ''' between the NIFs of an actor is the preview's (registration): the engine's actor graph is not the preview's.</summary>
-    Private Function Fo4FadeNodes() As Dictionary(Of RenderableMesh, (Centre As Vector3?, IsActor As Boolean, InList As Boolean))
+    ''' <summary>THE REFRACTING SHAPES IN THEIR LIST'S ORDER: Fallout 4 registration order (as before); Skyrim SE list 5, a batch (SseRenderPassLaw.
+    ''' ListWalk of SseList.RefractionNormals, 0x141520BE5..BFD -&gt; 0x141521190) keyed by the pass ID T + 0x2B (0x14151A745), the sub-list
+    ''' (SseRenderPassLaw.SubList, 0x141560D4F..D86) and newest first (PreviewModel.CompareOpaqueOrder). The pass writes no depth: where two
+    ''' refracting shapes overlap, the last one drawn wins.</summary>
+    Private Function RefractionList() As List(Of RenderableMesh)
+        If Not FrameIsSse Then Return NoColourPassMeshes
+        Dim keyed As New List(Of (Mesh As RenderableMesh, Key As OpaqueOrder))
+        For Each m In NoColourPassMeshes
+            Dim md = m.MeshData?.Material
+            If md?.MaterialBase Is Nothing Then keyed.Add((m, New OpaqueOrder With {.Slot = Integer.MaxValue})) : Continue For
+            Dim pass = md.Refraction(True)
+            Dim s = md.SseInputs()
+            keyed.Add((m, New OpaqueOrder With {.Slot = 0, .Pass = SseUtilityTechnique.PassId(CUInt(pass.Technique)),
+                                                .SubList = SseRenderPassLaw.SubList(s), .NewestFirst = True}))
+        Next
+        If SseRenderPassLaw.ListWalk(SseRenderPassLaw.SseList.RefractionNormals, SseRenderPassLaw.SseOpaqueSlot.Batch) = EngineListWalk.PassBatches Then
+            keyed.Sort(Function(a, b) CompareOpaqueOrder(a.Key, a.Mesh.RegistrationKey, b.Key, b.Mesh.RegistrationKey))
+        Else
+            keyed.Sort(Function(a, b) a.Mesh.RegistrationKey.CompareTo(b.Mesh.RegistrationKey))
+        End If
+        Return keyed.Select(Function(x) x.Mesh).ToList()
+    End Function
+
+    ''' <summary>The fade node of a refracting mesh (FadeNodes): the centre the fade measures from (Nothing: the mesh's own), the table entry
+    ''' (actor / object), whether it is a real fade node (InList; False = the engine's default node, fade 1) and, Skyrim SE, D-S3-3.</summary>
+    Friend Structure FadeNodeInfo
+        Public Centre As Vector3?
+        Public IsActor As Boolean
+        Public InList As Boolean
+        Public SseActorRootNotFade As Boolean
+    End Structure
+
+    ''' <summary>EACH MESH'S FADE NODE, both games (Ola 0c pto 25; Ola SSE S3 F2.3). The group is one rule (RefractionLaw.FadeGroupOf, user
+    ''' decision rev-04, D-S3-1 in both games): a shape mounted on a character's skeleton (skinned, or a rigid piece anchored to a bone) is part
+    ''' of that actor (one group per SkeletonInstance of the scene's resolver), a loose model without a skeleton belongs to its NIF's root.
+    ''' <list type="bullet">
+    ''' <item>Fallout 4 ([prop+0x48] = the root of the 3D, written by the list visitor 0x14217F2C0 at 0x14217F34E..357; measured live,
+    ''' F4seRenderDiag pass 3: the skeleton.nif root for an actor): EngineWorldBound.FadeNodeBound (0x14217EE50) over the world spheres of the
+    ''' group's list - each NIF of the group in registration order, walked from its parentless nodes by NifSceneVisibility.FadeListGeometries
+    ''' (0x14217ED30: DFS pre-order, hidden geometry included, NiSwitchNode only its active child); Nothing when no geometry of the list has
+    ''' a world sphere of radius &gt; 0. The order between the NIFs of an actor is the preview's (registration).</item>
+    ''' <item>Skyrim SE (prop+0x60, SetFadeNode 0x1414E7F80 -&gt; 0x1414E86A0, s3_re.md 2.2-2.5): a loose NIF - its root when it is a fade node
+    ''' (NifSceneVisibility.SseAsFadeNode; the clone writes SetFadeNode(clone, clone) after copying the children, 0x1414E5868 -&gt;
+    ''' 0x1414E58A5..58AB, so a shape under a nested fade node takes the root too), type 0, its centre the root's sphere as the frame's
+    ''' update leaves it (NifSceneVisibility.SseFrameSphere, the slot 44 table); a root that is not a fade node: the default node
+    ''' [0x1433D3CA0] (InList False). A piece mounted on an actor: the actor's 3D root (0x1402199C0, 0x14021A88C, 0x14021F69C), type 3, its
+    ''' centre the actor node's bound with the focus shadow's seat (ActorNodeBound, D-S3-2); a skeleton whose root is not a fade node: D-S3-3.</item>
+    ''' </list></summary>
+    Private Function FadeNodes(refractores As IEnumerable(Of RenderableMesh)) As Dictionary(Of RenderableMesh, FadeNodeInfo)
+#If DEBUG Then
+        Dim reloj = Stopwatch.StartNew()
+#End If
+        Dim conRefraccion As New HashSet(Of RenderableMesh)(refractores, ReferenceEqualityComparer.Instance)
         Dim resolver = ParentControl.Intent.SkeletonResolver
         Dim groups As New Dictionary(Of Object, (Meshes As List(Of RenderableMesh), IsActor As Boolean))(ReferenceEqualityComparer.Instance)
         For Each m In meshes.Where(Function(x) x?.MeshData?.Shape?.NifContent IsNot Nothing).OrderBy(Function(x) x.RegistrationKey)
@@ -16215,36 +16530,157 @@ Public Class PreviewModel
             End If
             g.Meshes.Add(m)
         Next
-        Dim out As New Dictionary(Of RenderableMesh, (Centre As Vector3?, IsActor As Boolean, InList As Boolean))
+        Dim out As New Dictionary(Of RenderableMesh, FadeNodeInfo)
+        Dim evaluados = 0
         For Each kv In groups
-            Dim isActorGroup = kv.Value.IsActor
-            Dim listados As New HashSet(Of RenderableMesh)
-            Dim spheres As New List(Of EngineWorldBound.Sphere)
-            For Each porNif In kv.Value.Meshes.GroupBy(Function(x) x.MeshData.Shape.NifContent)
-                Dim nif = porNif.Key
-                Dim porBloque As New Dictionary(Of Integer, RenderableMesh)
-                For Each x In porNif
-                    Dim bi As Integer
-                    If x.MeshData.Shape.NifShape IsNot Nothing AndAlso nif.GetBlockIndex(x.MeshData.Shape.NifShape, bi) Then porBloque(bi) = x
-                Next
-                ' Every parentless node is the root BSFadeNode the loader makes of it (0x1417B39B0, load flag 0x10: 0x1417B3BB8..BD6).
-                For Each root In NifSceneVisibility.ParentlessNodes(nif)
-                    For Each geo In NifSceneVisibility.FadeListGeometries(nif, root).Items
-                        Dim x As RenderableMesh = Nothing
-                        If Not porBloque.TryGetValue(geo.Block, x) Then Continue For
-                        listados.Add(x)
-                        Dim sph = x.WorldBoundSphere()
-                        If sph.HasValue Then spheres.Add(sph.Value)
-                    Next
-                Next
+            ' only a group a drawn refracting shape belongs to (reviewer rev-14): the law reads no other group's fade node
+            Dim evaluar = kv.Value.Meshes.Any(Function(m) conRefraccion.Contains(m))
+#If DEBUG Then
+            ' ShadowGate --sse-fade-node [sse-fade-groups] directed mutant: every group of the scene, as before.
+            If Fo4GBufferConstants.GateMutantOn("fade-nodes-every-group") Then evaluar = True
+#End If
+            If Not evaluar Then Continue For
+            evaluados += 1
+            If FrameIsSse Then
+                SseFadeNodesOf(kv.Key, kv.Value.Meshes, kv.Value.IsActor, out)
+            Else
+                Fo4FadeNodesOf(kv.Value.Meshes, kv.Value.IsActor, out)
+            End If
+        Next
+#If DEBUG Then
+        GateFadeGroupsEvaluated = evaluados : GateFadeGroupsInScene = groups.Count : GateFadeNodesTicks = reloj.ElapsedTicks
+#End If
+        Return out
+    End Function
+
+#If DEBUG Then
+    ''' <summary>GATE (ShadowGate --sse-fade-node [sse-fade-groups], reviewer rev-14): the last frame's FadeNodes - the groups it evaluated, the
+    ''' groups of the scene and its time (Stopwatch ticks).</summary>
+    Friend GateFadeGroupsEvaluated As Integer, GateFadeGroupsInScene As Integer, GateFadeNodesTicks As Long
+
+    ''' <summary>GATE (ShadowGate --sse-fade-census, reviewer rev-10): the fade nodes of <paramref name="refractores"/> as the refraction pass
+    ''' reads them (FadeNodes), outside a frame.</summary>
+    Friend Function GateFadeNodesOf(refractores As IEnumerable(Of RenderableMesh)) As Dictionary(Of RenderableMesh, FadeNodeInfo)
+        Return FadeNodes(refractores)
+    End Function
+
+    ''' <summary>GATE (ShadowGate --sse-fade-census): what decides that a loose NIF's fade node sphere is not decided
+    ''' (NifSceneVisibility.GateSseFrameUnknown with the frame's own leaf, SseFadeNodesOf's).</summary>
+    Friend Function GateFadeUndecidedCause(nif As Nifcontent_Class_Manolo) As List(Of String)
+        Return NifSceneVisibility.GateSseFrameUnknown(nif, nif?.GetRootNode(), FrameLeafOf(nif))
+    End Function
+#End If
+
+    ''' <summary>Fallout 4's fade node of one group (FadeNodes): the list's FadeNodeBound centre, InList = the mesh is in its root's list.</summary>
+    Private Sub Fo4FadeNodesOf(group As List(Of RenderableMesh), isActorGroup As Boolean, out As Dictionary(Of RenderableMesh, FadeNodeInfo))
+        Dim listados As New HashSet(Of RenderableMesh)
+        Dim spheres As New List(Of EngineWorldBound.Sphere)
+        For Each porNif In group.GroupBy(Function(x) x.MeshData.Shape.NifContent)
+            Dim nif = porNif.Key
+            Dim porBloque As New Dictionary(Of Integer, RenderableMesh)
+            For Each x In porNif
+                Dim bi As Integer
+                If x.MeshData.Shape.NifShape IsNot Nothing AndAlso nif.GetBlockIndex(x.MeshData.Shape.NifShape, bi) Then porBloque(bi) = x
             Next
-            Dim b = EngineWorldBound.FadeNodeBound(spheres)
-            Dim c As Vector3? = If(b.HasValue, b.Value.Center, CType(Nothing, Vector3?))
-            For Each m In kv.Value.Meshes
-                out(m) = (c, isActorGroup, listados.Contains(m))
+            ' Every parentless node is the root BSFadeNode the loader makes of it (0x1417B39B0, load flag 0x10: 0x1417B3BB8..BD6).
+            For Each root In NifSceneVisibility.ParentlessNodes(nif)
+                For Each geo In NifSceneVisibility.FadeListGeometries(nif, root).Items
+                    Dim x As RenderableMesh = Nothing
+                    If Not porBloque.TryGetValue(geo.Block, x) Then Continue For
+                    listados.Add(x)
+                    Dim sph = x.WorldBoundSphere()
+                    If sph.HasValue Then spheres.Add(sph.Value)
+                Next
             Next
         Next
-        Return out
+        Dim b = EngineWorldBound.FadeNodeBound(spheres)
+        Dim c As Vector3? = If(b.HasValue, b.Value.Center, CType(Nothing, Vector3?))
+        For Each m In group
+            out(m) = New FadeNodeInfo With {.Centre = c, .IsActor = isActorGroup, .InList = listados.Contains(m)}
+        Next
+    End Sub
+
+    ''' <summary>Skyrim SE's fade node of one group (FadeNodes; F2.3).</summary>
+    Private Sub SseFadeNodesOf(key As Object, group As List(Of RenderableMesh), isActorGroup As Boolean, out As Dictionary(Of RenderableMesh, FadeNodeInfo))
+        If isActorGroup Then
+            ' The actor's 3D root: the skeleton's root, the one NifSceneVisibility.SseAsFadeNode tests (D-S3-3); its bound with the focus
+            ' shadow's seat over the group's shapes (D-S3-2), the constructor's (0, 0, 0, 0) when none has a radius (F0.2).
+            Dim skel = TryCast(key, SkeletonInstance)
+            Dim root = skel?.Skeleton?.GetRootNode()
+            Dim noFade = root IsNot Nothing AndAlso Not NifSceneVisibility.SseAsFadeNode(root)
+            Dim b = ActorNodeBound(group)
+            Dim c As Vector3? = If(b.HasValue, b.Value.Center, Vector3.Zero)
+#If DEBUG Then
+            ' ShadowGate --sse-fade-node directed mutant: the shape's own centre (S2's law).
+            If Fo4GBufferConstants.GateMutantOn("sse-fade-own-centre") Then c = Nothing
+#End If
+            For Each m In group
+                out(m) = New FadeNodeInfo With {.Centre = c, .IsActor = True, .InList = True, .SseActorRootNotFade = noFade}
+            Next
+            Exit Sub
+        End If
+        Dim nif = TryCast(key, Nifcontent_Class_Manolo)
+        Dim nifRoot = nif?.GetRootNode()
+        Dim esFade = nifRoot IsNot Nothing AndAlso NifSceneVisibility.SseAsFadeNode(nifRoot)
+#If DEBUG Then
+        ' ShadowGate --sse-fade-node directed mutant: a NiNode root fading as if it were a fade node.
+        If Fo4GBufferConstants.GateMutantOn("sse-ninode-root-fades") AndAlso nifRoot IsNot Nothing Then esFade = True
+#End If
+        Dim centro As Vector3? = Nothing
+        If esFade Then
+            Dim sph = NifSceneVisibility.SseFrameSphere(nif, nifRoot, FrameLeafOf(nif, group))
+            If sph.HasValue Then centro = sph.Value.Center
+#If DEBUG Then
+            ' ShadowGate --sse-fade-node directed mutants: the flat union of the group's spheres in registration order, and the shape's own centre.
+            If Fo4GBufferConstants.GateMutantOn("sse-fade-flat") Then
+                Dim plano = ActorNodeBound(group)
+                centro = If(plano.HasValue, plano.Value.Center, CType(Nothing, Vector3?))
+            End If
+            If Fo4GBufferConstants.GateMutantOn("sse-fade-own-centre") Then centro = Nothing
+#End If
+        End If
+        For Each m In group
+            out(m) = New FadeNodeInfo With {.Centre = centro, .IsActor = False, .InList = esFade}
+        Next
+    End Sub
+
+    ''' <summary>THE FRAME'S LEAF of a NIF's walk (NifSceneVisibility.SseFrameSphere's meshLeaf): the sphere of every shape of
+    ''' <paramref name="nif"/> the preview draws in this scene (RenderableMesh.FrameSphereOrVertexBox), whatever group it is in - a loose NIF's
+    ''' skinned shapes are mounted on the scene's skeleton (an actor group, D-S3-1) and still are leaves of its root (reviewer rev-10: the leaf is
+    ''' every drawn shape; the census of the 330 refracting NIFs found 8 whose root stayed undecided because only the group's own shapes
+    ''' answered). Nothing for a block the preview does not draw.</summary>
+    Private Function FrameLeafOf(nif As Nifcontent_Class_Manolo, Optional grupo As IEnumerable(Of RenderableMesh) = Nothing) As Func(Of NiflySharp.Blocks.NiAVObject, EngineWorldBound.Sphere?)
+        Dim fuente As IEnumerable(Of RenderableMesh) = meshes
+#If DEBUG Then
+        ' ShadowGate --sse-fade-node [sse-fade-mixed] directed mutant: the group's own shapes alone (<paramref name="grupo"/>), as before the census.
+        If grupo IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("sse-fade-leaf-group-only") Then fuente = grupo
+#End If
+        Dim porBloque As New Dictionary(Of NiflySharp.Blocks.NiAVObject, RenderableMesh)(ReferenceEqualityComparer.Instance)
+        For Each x In fuente
+            If x?.MeshData?.Shape Is Nothing OrElse x.MeshData.Shape.NifContent IsNot nif Then Continue For
+            Dim o = TryCast(x.MeshData.Shape.NifShape, NiflySharp.Blocks.NiAVObject)
+            If o IsNot Nothing Then porBloque(o) = x
+        Next
+        Return Function(o As NiflySharp.Blocks.NiAVObject) As EngineWorldBound.Sphere?
+                   Dim x As RenderableMesh = Nothing
+                   If Not porBloque.TryGetValue(o, x) Then Return Nothing
+                   Return x.FrameSphereOrVertexBox().Sphere
+               End Function
+    End Function
+
+    ''' <summary>THE ACTOR NODE'S WORLD BOUND (one seat, D-S3-2; user decision 8-nov-2026): each shape's frame sphere merged in order (NiNode's
+    ''' update: SSE 0x140EE2920, FO4 0x1416BF480 slot +0x198; a sphere of radius 0 is skipped, SSE 0x140EE2969; merge EngineWorldBound.MergeBound),
+    ''' a shape the preview has no engine bound for by its vertex box with the frame's notice (RenderableMesh.FrameSphereOrVertexBox). Nothing
+    ''' when none enters. Readers: the focus shadow's subject (FocusSubject) and Skyrim SE's actor fade node (FadeNodes).</summary>
+    Private Function ActorNodeBound(shapes As IEnumerable(Of RenderableMesh)) As EngineWorldBound.Sphere?
+        Dim acc As EngineWorldBound.Sphere? = Nothing
+        For Each mesh In shapes
+            Dim e = mesh.FrameSphereOrVertexBox()
+            ' The engine's radius 0 is skipped; a vertex box enters as it is (A22).
+            If e.Engine AndAlso e.Sphere.Radius = 0.0F Then Continue For
+            acc = If(acc.HasValue, EngineWorldBound.MergeBound(acc.Value, e.Sphere), e.Sphere)
+        Next
+        Return acc
     End Function
 
     ''' <summary>The engines' per-slot filter state in the frame (SamplerLaw: an inherited slot reads it): reset to FILT 3 every
@@ -16568,6 +17004,7 @@ Public Class PreviewModel
         If GateFo4SkipDecalBase Then baseFo4 = False
         If GateSseSkipDecalBase Then baseSse = False
 #End If
+        Try
         If (DecalBlendedMeshes.Count > 0 OrElse _ovlDecalBlended.Count > 0) AndAlso
            (FrameGBufferStage AndAlso baseFo4 OrElse FrameSseEngineLit AndAlso baseSse) Then
             Dim filters = CType(FrameSamplerFilter.Clone(), Integer())
@@ -16588,12 +17025,18 @@ Public Class PreviewModel
                 ParentControl.EndSseDecalBase()
             End If
             Array.Copy(filters, FrameSamplerFilter, filters.Length)
+            ApplyRasterBias(DepthBiasState.None)
         End If
         Dim colorDeCalcas = True
 #If DEBUG Then
         If GateDecalColourSkip Then colorDeCalcas = False
 #End If
         If colorDeCalcas Then DrawDecalTranslucent(projection, camera)
+        Finally
+            ' The decal lists drew with their bias and viewport range (ApplyRasterBias); the finishes put the base state back (0x14152001D..0B0),
+            ' also when a draw throws - the next frame's prepass and shadow map then start from [0, 1] (reviewer rev-12's note).
+            ApplyRasterBias(DepthBiasState.None)
+        End Try
 #If DEBUG Then
         If Not FrameIsSse AndAlso lod0StageOld Then DrawFo4Sequence(_fo4SeqLodLandscape, projection, camera)
 #End If

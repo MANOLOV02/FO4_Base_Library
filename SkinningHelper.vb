@@ -1315,7 +1315,8 @@ Public Class SkinningHelper
     End Function
 
     ''' <summary>Skyrim SE's AttachSkinnedObject writes the skin root of <paramref name="ns"/> (MountedSkin): a BSTriShape-family shape
-    ''' (AsTriShape, 0x14021D504..511) under a NIF root that does not derive from BSFadeNode (the dispatcher's test, 0x14021CE73..EAB).</summary>
+    ''' (AsTriShape, 0x14021D504..511) under a NIF root that does not derive from BSFadeNode (the dispatcher's test, 0x14021CE73..EAB) -
+    ''' the one test of Skyrim SE's fade-node classes, NifSceneVisibility.SseAsFadeNode (Ola SSE S3, rev-06).</summary>
     Private Shared Function SseMountsSkin(nif As Nifcontent_Class_Manolo, ns As INiShape) As Boolean
         If Not TypeOf ns Is BSTriShape Then Return False
         Dim root = nif.GetRootNode()
@@ -1323,7 +1324,7 @@ Public Class SkinningHelper
         ' ParityGate fo4-attach-law [raiz-montaje-sse] directed mutant: the BSFadeNode root mounted like any other
         If Fo4GBufferConstants.GateMutantOn("ga-sse-fadenode-mounted") Then Return True
 #End If
-        Return Not (TypeOf root Is BSFadeNode OrElse TypeOf root Is BSLeafAnimNode OrElse TypeOf root Is BSTreeNode)
+        Return Not NifSceneVisibility.SseAsFadeNode(root)
     End Function
 
     ''' <summary>The world of the node Fallout 4's biped mounts a skinned object under (the `parent` of BipedAnim::AttachSkinnedObject,

@@ -496,8 +496,6 @@ Public Module FaceTintCompositor
             ("LEGACY-DISPLAY-TONEMAP", LegacyDisplaySource.Tonemap_Glsl),
             ("SSE-LIT-TAIL", SseLitTailSource.Tail_Glsl),
             ("SSE-BASE-SURFACE-LIGHT", SseBaseSurfaceSource.Light_Glsl),
-            ("REFRACTION-VERTEX", RefractionSource.Vertex_Glsl),
-            ("REFRACTION-NORMALS-FRAGMENT", RefractionSource.Normals_Fragment),
             ("REFRACTION-IS-VERTEX", RefractionSource.ImageSpace_Vertex),
             ("REFRACTION-IS-FRAGMENT", RefractionSource.ImageSpace_Fragment),
             ("SSE-COMPOSITE-FRAGMENT", SseCompositeSource.Fragment),

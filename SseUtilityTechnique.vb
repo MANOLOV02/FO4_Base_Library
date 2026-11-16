@@ -133,6 +133,10 @@ Friend Module SseUtilityTechnique
     ''' <summary>The technique of the screen-space shadow mask pass of the directional light (0x141539C51..C69: ((focus + 0x20) &lt;&lt; 8)
     ''' OR &amp;H200002, + 0x2B; focus = 0x14153B0C0): RENDER_SHADOWMASK | RENDER_DEPTH-bit 13 | TEXTURE, bit 8 with focus shadows.</summary>
     Friend Function MaskTechnique(focus As Boolean) As UInteger
+#If DEBUG Then
+        ' ShadowGate --sun-box-law [subject] (Skyrim SE; probador S3 r3 R3-5 / M7): the focus's technique whatever the frame.
+        If Fo4GBufferConstants.GateMutantOn("sse-mask-focus-always") Then focus = True
+#End If
         Return ((If(focus, 1UI, 0UI) + &H20UI) << 8) Or &H200002UI
     End Function
 
@@ -149,6 +153,8 @@ Friend Module SseUtilityTechnique
             v = v And &HDFFFE1E4UI
         End If
 #If DEBUG Then
+        ' ParityGate sse-refraction-technique's directed mutant: a refraction technique's VS key without RENDER_NORMAL_FALLOFF (bit 10).
+        If Fo4GBufferConstants.GateMutantOn("sse-refr-vskey-no400") AndAlso (technique And &H200UI) <> 0UI Then v = v And Not &H400UI
         ' ShadowGate --sse-prepass-law [prepass-equal]: the z-prepass (bit 13 without bit 14) with another VS than its colour pass's: the skin bit dropped.
         If Fo4GBufferConstants.GateMutantOn("sse-prepass-vs-other") AndAlso (technique And &H2000UI) <> 0UI AndAlso (technique And &H4000UI) = 0UI Then v = v And Not 4UI
 #End If
@@ -186,6 +192,21 @@ Friend Module SseUtilityTechnique
             End Select
         End If
         Return r
+    End Function
+
+    ''' <summary>THE TEXTURES BSUtilityShader::SetupMaterial 0x141567010 binds for technique <paramref name="t"/> (Ola SSE S3 F2.4): t0 = the base
+    ''' texture with t AND &amp;H2040080 (0x14156711E; address +0x70 lighting / +0x80 effect, 0x14156713F..165, filter 3: SamplerLaw.UtilityDiffuse);
+    ''' t1 = the diffuse [material + 0x48] with bit 9 RENDER_NORMAL (0x1415672A3..2C4; SamplerLaw.UtilityRefraction). The one owner the draw
+    ''' (RenderableMesh.BindSseUtilityStage) and ParityGate sse-utility-texture-slots read; every PS of the census reads t0 / t1 only under
+    ''' these (s3f_utl_texture_slots.txt).</summary>
+    Friend Function SetupMaterialTextures(t As UInteger) As (T0 As Boolean, T1 As Boolean)
+        Dim t0 = (t And &H2040080UI) <> 0UI
+        Dim t1 = (t And &H200UI) <> 0UI
+#If DEBUG Then
+        ' ParityGate sse-utility-texture-slots / ShadowGate --sse-refraction-normals directed mutant: t0 bound whatever the technique.
+        If Fo4GBufferConstants.GateMutantOn("sse-utl-t0-always") Then t0 = True
+#End If
+        Return (t0, t1)
     End Function
 
     ''' <summary>The g7 VS record of key <paramref name="vsKey"/> (the fxp record whose descriptor is the key, BeginTechnique

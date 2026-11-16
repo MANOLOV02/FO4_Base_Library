@@ -195,7 +195,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
         _fbo = Gl43.CreateFramebuffer()
         _glossT3 = Tex(SizedInternalFormat.Rgba8, w, h)
         _glossCleared = Tex(SizedInternalFormat.Rgba8, 1, 1)
-        Dim clearedAlpha = CByte(Fo4DeferredTargets.GlossClearAlpha * 255.0F)   ' the G-buffer's clear, its one owner
+        Dim clearedAlpha = Fo4DeferredTargets.GlossClearAlphaByte   ' the G-buffer's clear as RT 0x1E stores it, its one owner
         Gl43.TexSubImage2D(_glossCleared, TextureTarget.Texture2D, 0, 0, 0, 1, 1, PixelFormat.Rgba, PixelType.UnsignedByte, New Byte() {0, 0, 0, clearedAlpha})
         EnsureGeometry()
         _w = w : _h = h

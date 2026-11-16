@@ -125,6 +125,8 @@ Friend Module SseRenderPassLaw
         DecalOpaque
         DecalTranslucent
         Translucent
+        ''' <summary>List 5 (group 4, [acc+0x130]+0x98): the refraction normals, drawn by 0x141520A10 after the world (Ola SSE S3 F2.5).</summary>
+        RefractionNormals
     End Enum
 
     ''' <summary>Why a shape has no colour pass (SsePass.Drawn = False).</summary>
@@ -283,6 +285,139 @@ Friend Module SseRenderPassLaw
         Return Nothing
     End Function
 
+    ''' <summary>b51 = byte [0x143436311] (RE_SSE_PASS_GROUPS_DEPTH 15): 1 only in an interior cell or a kNoSky / kFixedDimensions worldspace
+    ''' (0x140657C90). The preview's weathers are exterior ones (the decision of Render.vb's decal bias): 0. The one seat of b51.</summary>
+    Friend Const PreviewB51 As Boolean = False
+
+    ''' <summary>ToggleDepthBias [0x1420D683A], .data 1 (the console's ToggleDepthBias only writes it): list 3 takes the bias index 6 + b51
+    ''' (0x14151FDA8; 0 without it).</summary>
+    Friend Const ToggleDepthBias As Boolean = True
+
+    ''' <summary>The flags the finishes call 0x14151FF00 (list 4) with: the world's opaque finish 0x41 | cl &lt;&lt; 4 (0x14153A019..A02F: bit 4
+    ''' at most, bit 5 never); the z-prepass 0x141538FA0 0x21; a shadow map's render 0x14155D270 r9 | 0x400 with r9 0 or 0x100 (0x14155D3C7..3D7:
+    ''' 0x400 / 0x500, bit 5 never, s3_re.md 3.2).</summary>
+    Friend Const WorldOpaqueFinishFlags As UInteger = &H41UI
+    Friend Const PrepassFinishFlags As UInteger = &H21UI
+    Friend Const ShadowFinishFlags As UInteger = &H400UI
+    Friend Const ShadowFinishFlagsFirstLoop As UInteger = &H500UI
+
+    ''' <summary>The state 0x14151FF00 draws list 4 with (0x14151FF25..FB6): DepthMode = the depth-stencil mode (table 0x143330230: 1 =
+    ''' DepthEnable 1, WriteMask 0, LESS_EQUAL; 3 = with write), BiasIndex = the rasterizer bias index, Nothing = the one the caller left.</summary>
+    Friend Structure SseList4State
+        Public DepthMode As Integer
+        Public BiasIndex As Integer?
+    End Structure
+
+    ''' <summary>THE ONE LAW OF LIST 4 (X11, Ola SSE S3 F2.6): flags AND 0x20 -&gt; depth 3, the bias untouched (0x14151FF25..F29); else depth 1
+    ''' ([0x1420CFC88] = 1, 0x14151FF2B..F50) and bias 0xA + b51 (0x14151FF57..F7E). The z-prepass (0x21) keeps its decals' depth; the
+    ''' world's colour frame and the shadow maps (bit 5 never) draw them without writing depth - a shadow map gets no mark from them.
+    ''' After the list, depth 3 and bias 0 (0x14152001D..0B0).</summary>
+    Friend Function List4DepthState(finishFlags As UInteger, b51 As Boolean) As SseList4State
+        Dim bit5 = (finishFlags And &H20UI) <> 0UI
+#If DEBUG Then
+        ' ParityGate sse-list4-state's directed mutant: flags AND 0x20 ignored.
+        If Fo4GBufferConstants.GateMutantOn("sse-list4-bit5-ignored") Then bit5 = False
+#End If
+        If bit5 Then Return New SseList4State With {.DepthMode = 3, .BiasIndex = Nothing}
+        Dim idx = &HA + If(b51, 1, 0)
+#If DEBUG Then
+        ' ParityGate sse-list4-state's directed mutant: list 4 with list 3's bias index.
+        If Fo4GBufferConstants.GateMutantOn("sse-list4-bias6") Then idx = 6 + If(b51, 1, 0)
+        ' ShadowGate --sse-shadow-decals' directed mutant: list 4 writing depth (depth 3) in a shadow map's finish only (flags 0x400 /
+        ' 0x500, ShadowFinishFlags / ShadowFinishFlagsFirstLoop) - X11 taken back alone; the world's colour finish (0x41) keeps depth 1,
+        ' as before S3 (S2's colour list 4 did not write depth either), so the mutant does not move the colour frame.
+        If Fo4GBufferConstants.GateMutantOn("sse-shadow-decal-writes") AndAlso (finishFlags And ShadowFinishFlags) <> 0UI Then Return New SseList4State With {.DepthMode = 3, .BiasIndex = idx}
+#End If
+        Return New SseList4State With {.DepthMode = 1, .BiasIndex = idx}
+    End Function
+
+    ''' <summary>The bias index of a colour decal list (RE_SSE_PASS_GROUPS_DEPTH 15): list 3 ToggleDepthBias ? 6 + b51 : 0 (0x14151FDA8); list 4 the
+    ''' world finish's List4DepthState; any other list 0.</summary>
+    Friend Function ColourBiasIndex(list As SseList, b51 As Boolean) As Integer
+        Select Case list
+            Case SseList.DecalOpaque
+#If DEBUG Then
+                ' ParityGate sse-list4-state [bias] directed mutant (Ola SSE S3, probador H3 / P12): list 3 without + b51.
+                If Fo4GBufferConstants.GateMutantOn("sse-list3-no-b51") Then Return If(ToggleDepthBias, 6, 0)
+#End If
+                Return If(ToggleDepthBias, 6 + If(b51, 1, 0), 0)
+            Case SseList.DecalTranslucent : Return If(List4DepthState(WorldOpaqueFinishFlags, b51).BiasIndex, 0)
+            Case Else : Return 0
+        End Select
+    End Function
+
+    ''' <summary>One row of Skyrim SE's rasterizer bias table: DepthBias (int), SlopeScaledDepthBias, DepthBiasClamp of the descriptors
+    ''' 0x14102B6C0 builds into 0x1433309B0 (index = ((fill x 3 + cull) x 12 + bias) x 2 + scissor), and the viewport offset
+    ''' [0x143330200 + 4 bias] that 0x14102B680 writes and the flush 0x141010DE0 subtracts from MaxDepth (0x1410110B2..10D0).</summary>
+    Friend Structure SseRasterBias
+        Public DepthBias As Integer
+        Public Slope As Single
+        Public Clamp As Single
+        Public ViewportOffset As Single
+    End Structure
+
+    ''' <summary>THE RASTERIZER BIAS TABLE (12 indices; impl\emu_bias_bits.txt: the two builders run under Unicorn, the copy of
+    ''' s1\f3\verif\emu_states.py, bits exact). Clamp -100 (0xC2C80000) in every row.</summary>
+    Friend Function RasterBias(index As Integer) As SseRasterBias
+        Dim clamp = BitConverter.Int32BitsToSingle(&HC2C80000)
+        Dim row = Function(db As Integer, slope As Integer, offset As Integer) New SseRasterBias With {
+                      .DepthBias = db, .Slope = BitConverter.Int32BitsToSingle(slope), .Clamp = clamp, .ViewportOffset = BitConverter.Int32BitsToSingle(offset)}
+        Select Case index
+            Case 0 : Return row(0, 0, 0)
+            Case 1 : Return row(-3, &HBECCCCCD, &H377BA882)
+            Case 2 : Return row(-9, &HBF99999A, 0)
+            Case 3 : Return row(-3, &HBECCCCCD, 0)
+            Case 4 : Return row(3, &H3ECCCCCD, 0)
+            Case 5 : Return row(6, &H3F4CCCCD, 0)
+            Case 6 : Return row(-1, &HBF266666, &H37DA1A93)
+            Case 7 : Return row(0, 0, &H377BA882)
+            Case 8 : Return row(-1, &HBF266666, &H37EAE18B)
+            Case 9 : Return row(0, 0, &H378E9B39)
+            Case 10 : Return row(-1, &HBF266666, &H37FBA882)
+            Case 11 : Return row(0, 0, &H379F6230)
+            Case Else : Throw New ArgumentOutOfRangeException(NameOf(index), index, "Skyrim SE's rasterizer bias indices are 0..11")
+        End Select
+    End Function
+
+    ''' <summary>The MaxDepth of a draw's viewport (the flush 0x141010DE0, F0.7): the viewport's base (1.0) for index 0, else base minus the
+    ''' index's offset (subss 0x1410110BD), in float32.</summary>
+    Friend Function ViewportMaxDepth(index As Integer) As Single
+        If index = 0 Then Return 1.0F
+        Dim off = RasterBias(index).ViewportOffset
+#If DEBUG Then
+        ' ParityGate sse-raster-bias / ShadowGate --sse-decal-viewport directed mutants: the offset off, and added instead of subtracted.
+        If Fo4GBufferConstants.GateMutantOn("sse-viewport-offset-off") Then Return 1.0F
+        If Fo4GBufferConstants.GateMutantOn("sse-viewport-offset-sign") Then Return 1.0F + off
+#End If
+        Return 1.0F - off
+    End Function
+
+    ''' <summary>The list of a shadow accumulator a caster lands in (slot 0x2B 0x14151B1E0 in modes 0xD..0xF, the registration 0x14151EC10):
+    ''' a decal the shadow accumulator registers (ShadowMapCastsCut lets it through: ZBuffer_Write, bit 18 and blend) gets group 3
+    ''' (0x14151B72E..733) -&gt; list 4 (0x14151ECF2..ECFD), drawn by 0x14151FF00 (List4DepthState); bit 61 group 0xB -&gt; list 9 (0x14151B71A..72A);
+    ''' the rest the batch by technique (0x14151ED16..ED1D). The shadow finish 0x1415206A0 draws the batches, list 1, list 9 and list 4
+    ''' last (0x1415206DE..7A7).</summary>
+    Friend Enum SseShadowList
+        Batch
+        List9
+        List4
+    End Enum
+
+    Friend Function ShadowMapList(s As SseShapeInputs) As SseShadowList
+#If DEBUG Then
+        ' ShadowGate attribution switch (S3 F6): X11 taken back whole - a registered decal drawn in the batch with the batch's state, as every
+        ' caster was before S3 - to measure what X11 changes in a frame (sse-shadow-decal-writes takes back only list 4's depth write).
+        If (s.Decal OrElse s.DynamicDecal) AndAlso Fo4GBufferConstants.GateMutantOn("sse-shadow-list4-batch") Then Return SseShadowList.Batch
+        ' ParityGate sse-list4-state [depth] directed mutant (Ola SSE S3, probador H3 / P4): bit 61 decided before the decal. The engine tests
+        ' bit 61 first (group 0xB, 0x14151B71A..72A) and the decal then overwrites it (group 3, 0x14151B72E..733): the decal wins.
+        If s.TreeAnim AndAlso Fo4GBufferConstants.GateMutantOn("sse-shadowlist-tree-first") Then Return SseShadowList.List9
+#End If
+        ' The decal's group 3 overwrites bit 61's 0xB (0x14151B72A then 0x14151B733): a decal goes to list 4 whatever bit 61 holds.
+        If s.Decal OrElse s.DynamicDecal Then Return SseShadowList.List4
+        If s.TreeAnim Then Return SseShadowList.List9
+        Return SseShadowList.Batch
+    End Function
+
     ''' <summary>The lists of the opaque finish 0x14151EF40 in the order it draws them (RE_SSE_PASS_GROUPS_DEPTH 3.2): the batch
     ''' RenderBatches[1, 0x5C00002F], list 9 (group 0xB), list 8 (group 0xF), list 1 (group 7), list 0 (group 6).</summary>
     Friend Enum SseOpaqueSlot
@@ -302,6 +437,7 @@ Friend Module SseRenderPassLaw
     ''' <item>List 0xD (billboards): linked; group 0x12 prepends (r9b = 1, 0x14151E792 -&gt; 0x14151E77B; 0x14155DDBD..DD7) -
     ''' RegistrationReverse. Group 0x11 appends (0x14151E778) and is drawn after them; it is BSSkyShader's (0x1415536C8, Addendum
     ''' r19b-5), which the preview never produces: the preview's list 0xD holds group 0x12 only.</item>
+    ''' <item>List 5 (the refraction normals, Ola SSE S3): a batch - PassBatches (0x141520BE5..BFD).</item>
     ''' <item>Lists 3 / 4 (decals): batches - PassBatches (0x141521190 with the list index, 0x14151FDDF..FE13 / 0x14151FFE8..20012).
     ''' Group 2 reaches list 3 only with byte [acc+0x12C] (0x14151E632): the world accumulator's ctor 0x14151DEA0 sets it to 1
     ''' (0x14151E0DD), only the console command ToggleDecals 0x140377E70 changes it (Addendum r19b-5) - Classify routes group 2 there.</item>
@@ -317,6 +453,14 @@ Friend Module SseRenderPassLaw
 #End If
                 Return EngineListWalk.RegistrationReverse
             Case SseList.DecalOpaque, SseList.DecalTranslucent : Return EngineListWalk.PassBatches
+            Case SseList.RefractionNormals
+                ' List 5 is a batch (lists 1..0xC, holder ctor 0x14155E1C0): 0x141520A10 draws it with 0x141521190(acc, 1, 0x5C006074, 0,
+                ' list 5) (0x141520BE5..BFD), the same subgroup law 0x14155FF40 as the opaque batch.
+#If DEBUG Then
+                ' ShadowGate --sse-refraction-order's directed mutant: list 5 in registration order.
+                If Fo4GBufferConstants.GateMutantOn("sse-refr-mesh-order") Then Return EngineListWalk.Registration
+#End If
+                Return EngineListWalk.PassBatches
             Case SseList.Translucent : Return EngineListWalk.AlphaSorted
             Case Else : Return EngineListWalk.None
         End Select
@@ -540,9 +684,10 @@ Friend Module SseRenderPassLaw
 
         ' ---- depth of the colour pass (3.2, 3.3, 11) ----
         If decal Then
-            ' Decal lists draw with their default whatever the flags: list 3 = 3 (test + write), list 4 = 1 (test).
+            ' Decal lists draw with their default whatever the flags: list 3 = 3 (test + write, 0x14151FD7C..DA1); list 4 = List4DepthState of
+            ' the world's opaque finish (flags 0x41 | cl &lt;&lt; 4, bit 5 never: depth 1, test without write).
             r.DepthFunc = SseDepthFunc.LessEqual
-            r.DepthWrite = r.Group = 2
+            r.DepthWrite = If(r.Group = 2, True, List4DepthState(WorldOpaqueFinishFlags, PreviewB51).DepthMode = 3)
         ElseIf Not s.ZTest Then
             r.DepthFunc = SseDepthFunc.Off                                           ' 0x141557D22 / 0x14154A769
         ElseIf Not s.ZWrite Then

@@ -34,17 +34,26 @@ Friend NotInheritable Class GateSseLitPass
                                                  "NumLightNumShadowLight", "ShadowLightMaskSelect"}
 End Class
 
-''' <summary>DEBUG ONLY (ShadowGate --sun-box-law [receiver]): one Fallout 4 sun pass that casts (Fo4DeferredTargets.RunLights) as the GL holds it
-''' right before its draw - read back from the GL: ShadowMapProj[0..5], ShadowWorldScale[0..1], FadeDistances and LightVector of the program in
-''' use, and the layers of the texture view bound at unit 5 (GL_TEXTURE_VIEW_NUM_LAYERS).</summary>
 ''' <summary>ShadowGate --ray-law: a Fallout 4 light's diffuse, per pixel, with its shadow (sun and focus) and without any.</summary>
 Friend NotInheritable Class GateLightFactor
     Friend WithShadow As Single()
     Friend Without As Single()
 End Class
 
+''' <summary>DEBUG ONLY (ShadowGate --sun-box-law [receiver], --shadow-bias [sb consumers]): one Fallout 4 pass that receives a light's shadow - a sun
+''' pass that casts (Fo4DeferredTargets.RunLights; Fo4DeferredTargets.GateFo4SunLights) or a focus pass (DrawFocusPass; GateFo4FocusLights) - as the
+''' GL holds it right before its draw, read back from the GL: the technique and program it drew with, ShadowMapProj[0..5], ShadowWorldScale[0..1],
+''' FadeDistances, LightVector and AppShadowBiasGrowth of that program, and the layers of the texture view bound at unit 5
+''' (GL_TEXTURE_VIEW_NUM_LAYERS).</summary>
 Friend NotInheritable Class GateFo4SunLight
     Friend LightIndex As Integer
+    ''' <summary>The technique of the pass (Fo4DeferredLightLaw.SunTechnique / FocusTechnique) and the GL program it drew with.</summary>
+    Friend Technique As UInteger
+    Friend Program As Integer
+    ''' <summary>The program's AppShadowBiasGrowth (the rig's Shadow Bias deviation on the receiver); Nothing = not an active uniform.</summary>
+    Friend BiasGrowth As Single?
+    ''' <summary>The program's AppShadowLift (1 - the rig's Darkness, Fo4DeferredLightLaw.RigShadowLift; probador S3 r2 H1); Nothing = not an active uniform.</summary>
+    Friend Lift As Single?
     Friend ShadowLayer As Integer
     Friend ReadOnly Proj As Single()() = New Single(5)() {}
     Friend ReadOnly WorldScale As Single()() = New Single(1)() {}
@@ -52,8 +61,8 @@ Friend NotInheritable Class GateFo4SunLight
     Friend LightVector As Single()
     Friend ViewLayers As Integer
 
-    Friend Shared Function Capture(program As Integer, lightIndex As Integer, layer As Integer, view As Integer) As GateFo4SunLight
-        Dim r As New GateFo4SunLight With {.LightIndex = lightIndex, .ShadowLayer = layer}
+    Friend Shared Function Capture(technique As UInteger, program As Integer, lightIndex As Integer, layer As Integer, view As Integer) As GateFo4SunLight
+        Dim r As New GateFo4SunLight With {.Technique = technique, .Program = program, .LightIndex = lightIndex, .ShadowLayer = layer}
         Dim leer = Function(name As String) As Single()
                        Dim loc = OpenTK.Graphics.OpenGL4.GL.GetUniformLocation(program, name)
                        If loc < 0 Then Return Nothing
@@ -65,6 +74,10 @@ Friend NotInheritable Class GateFo4SunLight
         For i = 0 To 1 : r.WorldScale(i) = leer($"ShadowWorldScale[{i}]") : Next
         r.Fade = leer("FadeDistances")
         r.LightVector = leer("LightVector")
+        Dim sesgo = leer("AppShadowBiasGrowth")
+        r.BiasGrowth = If(sesgo Is Nothing, CType(Nothing, Single?), sesgo(0))
+        Dim lift = leer("AppShadowLift")
+        r.Lift = If(lift Is Nothing, CType(Nothing, Single?), lift(0))
         ' GL 4.3 core (Gl43): the view bound to its target, glGetTexParameteriv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_VIEW_NUM_LAYERS).
         Dim n, prev As Integer
         OpenTK.Graphics.OpenGL4.GL.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.TextureBinding2DArray, prev)
@@ -88,6 +101,68 @@ Friend NotInheritable Class GateSseCasterDraw
     ''' <summary>The program's World[0..3] (a rigid caster's VS: the eye enters as World's translation minus it, SseUtilityConstants.UtlWorld);
     ''' Nothing = not an active uniform.</summary>
     Friend World As Single()()
+    ''' <summary>Ola SSE S3 (X11): the caster was drawn as list 4 (RenderDepthIntoSse, SseRenderPassLaw.ShadowMapList) and with depth writes.</summary>
+    Friend List4 As Boolean
+    Friend DepthWrite As Boolean = True
+End Class
+
+''' <summary>DEBUG ONLY: which draw of a Skyrim SE decal a GateDecalRaster was read at.</summary>
+Friend Enum GateDecalDraw
+    ''' <summary>The base depth draw of a translucent decal (RenderableMesh.ApplyDecalBaseState).</summary>
+    BaseDepth
+    ''' <summary>The base surface draw of a translucent decal (DrawDecalBaseSurface / DrawSseEffectBaseSurface).</summary>
+    BaseSurface
+    ''' <summary>A colour draw (DrawSseEngineLit, DrawSseEngineEffect, ApplyMaterial): the decal lists' raster state.</summary>
+    Colour
+End Enum
+
+''' <summary>DEBUG ONLY (Ola SSE S3 F6, ShadowGate [sse-decal-base-raster] and [sse-decal-colour-raster]): the raster state one draw of a
+''' Skyrim SE frame ran with, read back from GL at the draw (PreviewModel.GateDecalRasterLog): the base pass's depth and surface draws of a
+''' translucent decal - both into DecalBaseTarget's one D24S8 depth, so their polygon offset's GL values compare directly - and every colour
+''' draw with its list (SseRenderPassLaw.SseList) and the depth format of the framebuffer it draws into (Gl43.DepthBias converts the D3D bias
+''' with that format's unit).</summary>
+Friend NotInheritable Class GateDecalRaster
+    Friend Mesh As Object
+    Friend Shape As String
+    Friend Draw As GateDecalDraw
+    ''' <summary>The colour draw's list (SsePass().List); SseList.None for the base draws.</summary>
+    Friend List As SseRenderPassLaw.SseList
+    ''' <summary>The draw takes its list's bias (RenderableMesh.ResolveDepthBias: a material and not in wireframe; the index comes from the list
+    ''' alone, reviewer rev-13 - a decal predicate is not copied here).</summary>
+    Friend TakesListBias As Boolean
+    ''' <summary>Gl43.GateDrawDepthFormatKey at the draw; Nothing = no depth buffer.</summary>
+    Friend DepthFormatKey As String
+    Friend OffsetFill As Boolean
+    Friend Factor As Single
+    Friend Units As Single
+    Friend DepthNear As Double
+    Friend DepthFar As Double
+
+    ''' <summary>The current GL state (POLYGON_OFFSET_FILL, POLYGON_OFFSET_FACTOR / UNITS, DEPTH_RANGE; GL 4.6 Tables 23.7 / 23.10) and
+    ''' the draw framebuffer's depth format.</summary>
+    Friend Shared Function Read(mesh As Object, shape As String, draw As GateDecalDraw, list As SseRenderPassLaw.SseList, takesListBias As Boolean) As GateDecalRaster
+        Dim r As New GateDecalRaster With {.Mesh = mesh, .Shape = shape, .Draw = draw, .List = list, .TakesListBias = takesListBias,
+                                           .DepthFormatKey = Gl43.GateDrawDepthFormatKey()}
+        r.OffsetFill = OpenTK.Graphics.OpenGL4.GL.IsEnabled(OpenTK.Graphics.OpenGL4.EnableCap.PolygonOffsetFill)
+        OpenTK.Graphics.OpenGL4.GL.GetFloat(OpenTK.Graphics.OpenGL4.GetPName.PolygonOffsetFactor, r.Factor)
+        OpenTK.Graphics.OpenGL4.GL.GetFloat(OpenTK.Graphics.OpenGL4.GetPName.PolygonOffsetUnits, r.Units)
+        Dim range(1) As Double
+        OpenTK.Graphics.OpenGL4.GL.GetDouble(OpenTK.Graphics.OpenGL4.GetPName.DepthRange, range)
+        r.DepthNear = range(0) : r.DepthFar = range(1)
+        Return r
+    End Function
+
+    ''' <summary>This record's state as one comparable line (StateTextOf).</summary>
+    Friend Function StateText() As String
+        Return StateTextOf(OffsetFill, Factor, Units, DepthNear, DepthFar)
+    End Function
+
+    ''' <summary>A raster state as one comparable line, the floats by their bits (the rasterizer reads these values, not a rounding of
+    ''' them). With the offset off its factor and units are not read by the rasterizer (GL 4.6 14.6.5) and are not part of the state.</summary>
+    Friend Shared Function StateTextOf(offsetFill As Boolean, factor As Single, units As Single, near As Double, far As Double) As String
+        Dim off = If(offsetFill, $"on factor 0x{BitConverter.SingleToInt32Bits(factor):X8} units 0x{BitConverter.SingleToInt32Bits(units):X8}", "off")
+        Return $"offset {off} range [{near.ToString("R", Globalization.CultureInfo.InvariantCulture)}, {far.ToString("R", Globalization.CultureInfo.InvariantCulture)}]"
+    End Function
 End Class
 #End If
 

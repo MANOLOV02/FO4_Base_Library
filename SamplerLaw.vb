@@ -29,6 +29,9 @@ Friend Module SamplerLaw
         ''' <summary>Skyrim SE's debug views (Fragment_SSE, U5 of Ola SSE S2): the z-prepass's t7 of an effect - its palette, the utility
         ''' PS 11465 / 11466's - for the prepass's cut (Render ApplySseEditViewDepthCut), at its own unit.</summary>
         EditViewPrepassT7 = 14
+        ''' <summary>Skyrim SE's utility PS t1 (the refraction normals' records, layout(binding = 1) of SseUtlPs_rec11290; Ola SSE S3 F2.4): a g7
+        ''' draw binds each texture at its engine slot.</summary>
+        UtilityRefractionT1 = 1
     End Enum
 
     Friend Const FiltInherit As Integer = -1
@@ -123,5 +126,11 @@ Friend Module SamplerLaw
     ''' address [mat+0x70], filter 3; RenderableMesh.DrawFo4EnginePrepass).</summary>
     Friend Function UtilityDiffuse(s As SamplerInputs) As SlotSampler
         Return New SlotSampler With {.Unit = AppUnit.Diffuse, .EngineSlot = 0, .Addr = s.Clamp And 3, .Filt = 3}
+    End Function
+
+    ''' <summary>Skyrim SE's utility t1 (BSUtilityShader::SetupMaterial 0x141567010, with technique bit 9 RENDER_NORMAL: 0x1415672A3..2C4): the
+    ''' diffuse [material + 0x48] at slot 1, address [material + 0x70] (0x1415672CB..2DF), filter 3 (0x1415672E5..2FB). Ola SSE S3 F2.4.</summary>
+    Friend Function UtilityRefraction(s As SamplerInputs) As SlotSampler
+        Return New SlotSampler With {.Unit = AppUnit.UtilityRefractionT1, .EngineSlot = 1, .Addr = s.Clamp And 3, .Filt = 3}
     End Function
 End Module

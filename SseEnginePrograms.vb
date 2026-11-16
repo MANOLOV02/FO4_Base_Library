@@ -63,6 +63,13 @@ Friend NotInheritable Class SseEnginePrograms
                             ByRef errorText As String, ByRef state As ProgramState) As Sse_Engine_Shader_Class
         state = ProgramState.Built
         Dim p As Sse_Engine_Shader_Class = Nothing
+#If DEBUG Then
+        ' GATE ONLY (ShadowGate --sse-refraction-normals / --sse-decal-viewport, Ola SSE S3): the probed copy of a record's program.
+        If GateProgramOverride IsNot Nothing Then
+            p = GateProgramOverride(family, key)
+            If p IsNot Nothing Then Return p
+        End If
+#End If
         If list.Programs.TryGetValue(key, p) Then Return p
         If list.Errors.TryGetValue(key, errorText) Then state = ProgramState.Failed : Return Nothing
         Dim ps As Sse_Engine_Shader_Class() = Nothing
@@ -76,6 +83,12 @@ Friend NotInheritable Class SseEnginePrograms
         End Select
         Return Nothing
     End Function
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY: when not Nothing, a program it returns for (family "ut" / "lit" / "eff" / "effsurf", (VS key, PS key, CPU route)) is drawn
+    ''' instead of the record's (a probed copy the gate built); Nothing = the record's.</summary>
+    Friend Shared GateProgramOverride As Func(Of String, (UInteger, UInteger, Boolean), Sse_Engine_Shader_Class) = Nothing
+#End If
 
     ''' <summary>The g7 program of utility technique <paramref name="t"/> (SetupTechnique 0x141566710: VS key, PS key, the null PS), on the
     ''' draw's vertex route. Nothing with <paramref name="errorText"/> = the programs the engine does not have (the pass is not drawn,

@@ -1188,6 +1188,13 @@ Friend NotInheritable Class Fo4DeferredTargets
             Return 1.0F
         End Get
     End Property
+    ''' <summary>GlossClearAlpha as RT 0x1E (R8G8B8A8_UNORM, _gloss) stores it: f x (2^8 - 1) to the nearest integer (GL 4.6 2.3.5.2) - the
+    ''' byte Fo4ImageSpaceChain's cleared t3 texel holds and the one ShadowGate --decal-base-surface reads where no base was drawn.</summary>
+    Friend Shared ReadOnly Property GlossClearAlphaByte As Byte
+        Get
+            Return CByte(GlossClearAlpha * 255.0F)
+        End Get
+    End Property
     ''' <summary>The draw buffer of the decals' base surface coverage: DecalBaseTarget.Begin attaches the coverage target after the
     ''' caller's colours (BeginDecalBase: the GBufferTargetCount G-buffer RTs), and Fragment_DecalBaseSurface writes oCoverage at
     ''' Fo4DeferredAppSource.SurfaceCoverageLocationGlsl - the one number, read here; ShadowGate --decal-base-surface checks it is
@@ -1587,13 +1594,16 @@ Friend NotInheritable Class Fo4DeferredTargets
     ''' <summary>DEBUG ONLY (ShadowGate --sun-box-law [receiver]): each sun pass that casts, as the GL holds it before its draw (GateFo4SunLight).
     ''' Nothing = no capture.</summary>
     Friend Shared GateFo4SunLights As List(Of GateFo4SunLight) = Nothing
+    ''' <summary>DEBUG ONLY (ShadowGate --shadow-bias [sb consumers]): each focus pass (DrawFocusPass), as the GL holds it before its draw
+    ''' (GateFo4SunLight). Nothing = no capture.</summary>
+    Friend Shared GateFo4FocusLights As List(Of GateFo4SunLight) = Nothing
 #End If
 
     ''' <summary>THE FOCUS SHADOW'S PASS over a light's targets (0x1421F6530..69E2, after the sun): technique Fo4DeferredLightLaw.FocusTechnique, rec3271 with the focus map as its t5
     ''' and cascade 0 (SplitDistances: .y = [pass + 0x4D], .z = that + 1, 0x142247D30..56, written 0x14224828B; the pass's bytes 0x4D.. are 0, 0x1421F671C), blend mode 3 = DEST_COLOR / ZERO (0x1421F68DF, table 0x141855271: the factor multiplies the light
     ''' the sun left), the two targets (RT 0x21, 0x22, 0x1421F661E..654). The engine bounds it with a volume (special stencil states 1 and 2, the sphere of the bound + 2000 along the
     ''' light, 0x14226F950..9B1); in the preview all that is seen receives it (user decision 8-nov-2026): the whole screen. Its constants as the sun's, with the rig's knobs.</summary>
-    Private Sub DrawFocusPass(p As Shader_Base_Class, f As Fo4DeferredFrame, light As Fo4DeferredLight)
+    Private Sub DrawFocusPass(p As Shader_Base_Class, f As Fo4DeferredFrame, light As Fo4DeferredLight, lightIndex As Integer)
         p.Use()
         p.SetVector4("SplitDistances", New Vector4(0.0F, 0.0F, 1.0F, 0.0F))
         p.SetVector4Array("ShadowMapProj", Fo4DeferredLightLaw.ShadowMapProjRows(light.FocusFit.ViewProj, f.View, f.Eye))
@@ -1602,6 +1612,8 @@ Friend NotInheritable Class Fo4DeferredTargets
 #If DEBUG Then
         If Fo4GBufferConstants.GateMutantOn("rig-knobs-off") Then lift = 0.0F : scale = 1.0F : biasGrowth = 0.0F
         If Fo4GBufferConstants.GateMutantOn("shadow-bias-off") Then biasGrowth = 0.0F
+        ' ShadowGate --fo4-rig-knobs [rig 3] (probador S3 r2 N2): the focus pass without the rig's Darkness, the sun's kept.
+        If Fo4GBufferConstants.GateMutantOn("focus-pass-lift-zero") Then lift = 0.0F
 #End If
         p.SetVector4("ShadowSampleParam", Fo4DeferredLightLaw.ShadowSampleParam(f.ShadowMap.Size, scale))
         p.SetFloat("AppShadowLift", lift)
@@ -1611,6 +1623,7 @@ Friend NotInheritable Class Fo4DeferredTargets
         GL.BindSampler(5, _shadowCompare)
 #If DEBUG Then
         GateFo4FocusPasses += 1
+        If GateFo4FocusLights IsNot Nothing Then GateFo4FocusLights.Add(GateFo4SunLight.Capture(Fo4DeferredLightLaw.FocusTechnique, p.ProgramId, lightIndex, light.FocusLayer, f.ShadowMap.LayerView(light.FocusLayer)))
 #End If
         GL.BlendFuncSeparate(BlendingFactorSrc.DstColor, BlendingFactorDest.Zero, BlendingFactorSrc.One, BlendingFactorDest.Zero)
 #If DEBUG Then
@@ -1759,7 +1772,7 @@ Friend NotInheritable Class Fo4DeferredTargets
                 Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, view)
                 GL.BindSampler(5, _shadowCompare)
 #If DEBUG Then
-                If GateFo4SunLights IsNot Nothing Then GateFo4SunLights.Add(GateFo4SunLight.Capture(p.ProgramId, lightIndex, light.ShadowLayer, view))
+                If GateFo4SunLights IsNot Nothing Then GateFo4SunLights.Add(GateFo4SunLight.Capture(tech, p.ProgramId, lightIndex, light.ShadowLayer, view))
 #End If
             End If
             DrawQuad(p, f)
@@ -1782,10 +1795,12 @@ Friend NotInheritable Class Fo4DeferredTargets
                     Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 1, New Single() {0, 0, 0, 0})
                     DrawQuad(p, f)
                     Gl43.UnbindTextureUnit(5) : GL.BindSampler(5, 0)
-                    DrawFocusPass(foco, f, light)
+                    DrawFocusPass(foco, f, light, lightIndex)
                     lf.WithShadow = GateLeerUno()
                     GateLightFactors(lightIndex) = lf
+                    ' the measuring draw is not the frame's pass: neither the count nor the capture keeps it
                     GateFo4FocusPasses -= 1
+                    If GateFo4FocusLights IsNot Nothing Then GateFo4FocusLights.RemoveAt(GateFo4FocusLights.Count - 1)
                     Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, f.ShadowMap.SplitsView(light.ShadowLayer))
                     GL.BindSampler(5, _shadowCompare)
                     p.Use()
@@ -1795,7 +1810,7 @@ Friend NotInheritable Class Fo4DeferredTargets
                     Gl43.UnbindTextureUnit(5) : GL.BindSampler(5, 0)
                 End If
 #End If
-                DrawFocusPass(foco, f, light)
+                DrawFocusPass(foco, f, light, lightIndex)
             End If
             If aislada Then SumLightOne(progs)
             ambientDrawn = ambientDrawn OrElse fuse

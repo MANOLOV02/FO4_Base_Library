@@ -437,21 +437,6 @@ Public Class PostProcess_Sse_Shader_Class
     End Sub
 End Class
 
-''' <summary>The refraction-normals pass of each game: its game's VS (the shape's skinning and position, plus the
-''' RefractionSource vertex terms) and the normals PS.</summary>
-Public Class Refraction_Normals_Sse_Shader_Class
-    Inherits Shader_Base_Class
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Shader_Class_SSE.Vertex_SSE, RefractionSource.Normals_Fragment)
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-End Class
-
 ''' <summary>ISRefraction (both games; the constants per game, RefractionLaw.ImageSpaceConstants).</summary>
 Public Class Refraction_ImageSpace_Shader_Class
     Inherits Shader_Base_Class

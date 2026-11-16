@@ -125,6 +125,10 @@ Friend Module Fo4DeferredLightLaw
     ''' the rig's other receivers bound it. The PS's shadow factor becomes mix(1, s, D) (Fo4DFLightSource.AppShadowDarknessLines); D = 1
     ''' (every preset) gives lift 0, the game's factor bit for bit, and so does a program whose uniform was never set (GL's 0).</summary>
     Friend Function RigShadowLift(darkness As Single) As Single
+#If DEBUG Then
+        ' ShadowGate --fo4-rig-knobs [rig 3] (probador S3 r3 R3-2 / M5): another curve with the same ends, 1 - D^2.
+        If Fo4GBufferConstants.GateMutantOn("rig-lift-square") Then Return 1.0F - Math.Clamp(darkness, 0.0F, 1.0F) * Math.Clamp(darkness, 0.0F, 1.0F)
+#End If
         Return 1.0F - Math.Clamp(darkness, 0.0F, 1.0F)
     End Function
 
