@@ -19,12 +19,6 @@ Friend Module SseSaoConstants
     ''' user chose (3-oct-2026).</summary>
     Friend Const DofMaxDepthParticipation As Single = 10000.0F
 
-    ''' <summary>The levels of the CameraZ pyramid the preview builds: the engine makes n = min(max(floor(log2 W)+1,
-    ''' floor(log2 H)+1), 12) ([0x143436358], RE 1.3) and RawAO reads mips 1..4 only (16012 asm 80-81), so levels 0..min(4, n-1).</summary>
-    Friend Function PyramidLevels(w As Integer, h As Integer) As Integer
-        Return Math.Min(5, CameraZMipCount(w, h))
-    End Function
-
     ''' <summary>Number of CameraZ mips [0x143436358] = min(max(floor(log2 W)+1, floor(log2 H)+1), 12) (RE 1.3).</summary>
     Friend Function CameraZMipCount(w As Integer, h As Integer) As Integer
         Dim lw As Integer = 0, lh As Integer = 0

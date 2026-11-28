@@ -282,6 +282,19 @@ Public Class NifRenderableShape
         })
     End Sub
 
+    Private _wholeMount As GameAttachLaw.WholeMountResult?
+
+    ''' <summary>S5 F2 P2 (L2): see IRuntimeSkinOverride.WholeMountResult.</summary>
+    Public ReadOnly Property WholeMountResult As GameAttachLaw.WholeMountResult? Implements IRuntimeSkinOverride.WholeMountResult
+        Get
+            Return _wholeMount
+        End Get
+    End Property
+
+    Public Sub RecordWholeMount(result As GameAttachLaw.WholeMountResult) Implements IRuntimeSkinOverride.RecordWholeMount
+        _wholeMount = result
+    End Sub
+
     Public ReadOnly Property HasPhysics As Boolean Implements IRenderableShape.HasPhysics
         Get
             Return _hasPhysics
@@ -316,6 +329,12 @@ Public Class NifRenderableShape
             _gameAttach = value
         End Set
     End Property
+    ''' <summary>S5 F2.1, see <see cref="IRenderableShape.ActorAssembly"/>: Loose (the default) until a host that assembles an actor writes
+    ''' the fact (NPC Manager); Nif Explorer and the pickers leave it Loose.</summary>
+    Public Property ActorAssembly As ActorAssembly = ActorAssembly.Loose Implements IRenderableShape.ActorAssembly
+    ''' <summary>S5 F7g (D-S5-20): see <see cref="IRenderableShape.ConnectPointMount"/>. NPC Manager writes it for a connect point's chunk;
+    ''' Nothing elsewhere.</summary>
+    Public Property ConnectPointMount As ConnectPointMount Implements IRenderableShape.ConnectPointMount
     ''' <summary>Ver <see cref="IRenderableShape.OccluderConDispositivo"/>. False = sin dispositivo.</summary>
     Public Property OccluderConDispositivo As Boolean = False Implements IRenderableShape.OccluderConDispositivo
     ''' <summary>Ver <see cref="IRenderableShape.OccluderSlotMask"/>. 0 = la raza no reserva ninguno.</summary>
@@ -348,8 +367,8 @@ Public Class NifRenderableShape
 
     ''' <summary>Ola 7e: the shapes of <paramref name="nif"/> the loader does not take (Nifcontent_Class_Manolo.TakesShape, the one law: a
     ''' shape it leaves out is a particle system or one with an unsupported shader), each with its name, its NIF block and its frame
-    ''' notice - a particle system (7c-1: the preview does not draw particles), a shape with the water shader or, in Fallout 4, the sky
-    ''' shader (user decisions 20-oct-2026: "Water shader not supported", "Sky shader not supported"). The preview's notice (PreviewModel.LoadShapesParallel / ReportUndrawnShapes) and Nif Explorer's
+    ''' notice - a particle system (7c-1: the preview does not draw particles), a shape with the water shader or the sky shader (both
+    ''' games since S5 F5.2; user decisions 20-oct-2026: "Water shader not supported", "Sky shader not supported"). The preview's notice (PreviewModel.LoadShapesParallel / ReportUndrawnShapes) and Nif Explorer's
     ''' status for a NIF with no other shape read them.</summary>
     Friend Shared Function UntakenShapesOf(nif As Nifcontent_Class_Manolo) As List(Of (Name As String, Block As Integer, Id As PreviewModel.FrameNoticeId, Reason As String))
         Dim result As New List(Of (Name As String, Block As Integer, Id As PreviewModel.FrameNoticeId, Reason As String))
@@ -382,5 +401,12 @@ Public Class NifRenderableShape
     ''' every shape. One owner for Nif Explorer's status and Wardrobe Manager's Create from NIF.</summary>
     Public Shared Function UntakenShapeSummary(nif As Nifcontent_Class_Manolo) As String
         Return String.Join(", ", UntakenShapeReasons(nif).GroupBy(Function(r) r).Select(Function(g) $"{g.Key} ({g.Count()})"))
+    End Function
+
+    ''' <summary>S5 X16: the loader leaves a shape out of one of <paramref name="nifs"/> (UntakenShapesOf): a preview scene built from them
+    ''' is not empty even when none of their shapes is taken - its frame says why (RenderIntent.SourceNifs). The one test the pipeline
+    ''' and the hosts that decide between loading and clearing the preview read.</summary>
+    Public Shared Function LeavesShapesOut(nifs As IEnumerable(Of Nifcontent_Class_Manolo)) As Boolean
+        Return nifs IsNot Nothing AndAlso nifs.Any(Function(n) n IsNot Nothing AndAlso UntakenShapesOf(n).Count > 0)
     End Function
 End Class

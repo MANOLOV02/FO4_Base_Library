@@ -171,6 +171,14 @@
     </AssemblyAttribute>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- S4 (plan_impl_s456 11h rev-76): Tools/ViewportAjenoGate reads PreviewControl.GateCleanReports (Friend, Debug) after the double
+         Clean of its sibling control (Clean then Dispose): the seat's records of both Cleans. NADA se vuelve Public por esto. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>ViewportAjenoGate</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
   <!-- Shared\ NO se compila dentro de esta lib: son fuentes que cada APP linkea a su propio ensamblado.
        CrashReport tiene que sobrevivir a que este DLL no cargue (cuarentena del antivirus, extraccion
        parcial) — adentro de la lib se caeria junto con ella y el usuario volveria al silencio.

@@ -45,13 +45,17 @@ Friend NotInheritable Class DecalBaseTarget
     Private _w As Integer, _h As Integer
     ''' <summary>Skyrim SE only: the sampled copy of the frame's depth the mark reads (Fallout 4 passes the G-buffer's, Begin).</summary>
     Private _copy As Integer
-    Private _aux As Integer, _fbo As Integer, _emptyVao As Integer, _point As Integer
+    Private _aux As Integer, _fbo As Integer, _emptyVao As Integer
+    ''' <summary>The control's sampler seat (the mark's t0, 11e).</summary>
+    Private ReadOnly _samplers As TextureSamplers
     Private _alpha As Integer, _coverage As Integer, _fboDepth As Integer, _fboCoverage As Integer
     Private _colourCount As Integer
 
     ''' <param name="deferred">Fallout 4's G-buffer base (alpha and coverage targets); False for Skyrim SE's forward base.</param>
-    Sub New(deferred As Boolean)
+    ''' <param name="samplers">The control's sampler seat (TextureSamplers.Requerida).</param>
+    Sub New(deferred As Boolean, samplers As TextureSamplers)
         _deferred = deferred
+        _samplers = TextureSamplers.Requerida(samplers, NameOf(DecalBaseTarget))
     End Sub
 
 #If DEBUG Then
@@ -158,12 +162,6 @@ Friend NotInheritable Class DecalBaseTarget
             ok = ok AndAlso Gl43.CheckFramebufferStatus(_fboCoverage, FramebufferTarget.Framebuffer) = FramebufferStatus.FramebufferComplete
         End If
         _emptyVao = GL.GenVertexArray()
-        _point = GL.GenSampler()
-        For Each p In {SamplerParameterName.TextureWrapS, SamplerParameterName.TextureWrapT}
-            GL.SamplerParameter(_point, p, CInt(TextureWrapMode.ClampToEdge))
-        Next
-        GL.SamplerParameter(_point, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.Nearest))
-        GL.SamplerParameter(_point, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Nearest))
         If Not ok Then Free() : Return False
         _w = w : _h = h
         Return True
@@ -231,7 +229,14 @@ Friend NotInheritable Class DecalBaseTarget
         If _deferred AndAlso Fo4DeferredTargets.GateDecalBaseNearest Then depthMark = 1.0F
 #End If
         mark.SetFloat("uDepth", depthMark)
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, copy) : GL.BindSampler(0, _point)
+        ' t0 the depth copy with POINT (FILT 0, ADDR 0), through the seat at each bind.
+        Dim filt = 0
+#If DEBUG Then
+        ' ShadowGate --fo4-decal-base [decal-base sampler]: FILT 1 (the mutant on the argument, rev-73).
+        If Fo4GBufferConstants.GateMutantOn("decal-base-sampler-filt1") Then filt = 1
+#End If
+        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, copy)
+        _samplers.BindTo("decal-base-mark", 0, 0, filt, 0.0F, TextureSamplers.HasMips(copy, TextureTarget.Texture2D))
         FullscreenPass.Draw(mark, _emptyVao, 1, writesDepth:=True)
         GL.BindSampler(0, 0)
         GL.ColorMask(False, False, False, False)
@@ -343,9 +348,8 @@ Friend NotInheritable Class DecalBaseTarget
             If t <> 0 Then GL.DeleteTexture(t)
         Next
         If _emptyVao <> 0 Then GL.DeleteVertexArray(_emptyVao)
-        If _point <> 0 Then GL.DeleteSampler(_point)
         _fbo = 0 : _fboDepth = 0 : _fboCoverage = 0 : _copy = 0 : _aux = 0 : _alpha = 0 : _coverage = 0
-        _emptyVao = 0 : _point = 0 : _colourCount = 0
+        _emptyVao = 0 : _colourCount = 0
         _w = 0 : _h = 0
     End Sub
 End Class

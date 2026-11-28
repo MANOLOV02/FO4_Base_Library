@@ -109,10 +109,28 @@ Public Structure SkinnedGeometry
     ''' geometry is extracted (ExtractSkinnedGeometry); the pose updates (RecomputeGPUBoneMatrices) read it. A geometry no extraction made
     ''' keeps the default, Untraced: the notes as before 7b.</summary>
     Friend RestTrace As RestLawTrace
+    ''' <summary>S5 F2 P1: where the drawn chain of the shape's NIF starts (GameAttachLaw.ChainOriginOf), fixed when the geometry is extracted
+    ''' (ExtractSkinnedGeometry), as RestTrace; the pose updates (RecomputeGPUBoneMatrices) and EngineWorldBound read it. A geometry no
+    ''' extraction made keeps the default, File.</summary>
+    Friend ChainOrigin As GameAttachLaw.NifChainOrigin
+    ''' <summary>S5 F2 P2 (S6f): where the actor's live tree binds the skin bones the skeleton does not resolve
+    ''' (GameAttachLaw.MovedBoneWorlds), written by the seat when the buckets are rebuilt (PreviewModel.AssignMovedBones), which then
+    ''' recomputes this geometry's bone matrices; Nothing = not a shape the skinned attach mounts, or the seat has not run: the file's world.
+    ''' The three readers (ExtractSkinnedGeometry, RecomputeGPUBoneMatrices multi-bone and single-bone) read it through MovedBoneWorld.</summary>
+    Friend MovedBones As GameAttachLaw.ShapeMovedBones
     ''' <summary>O-PT (chunk C8): each palette bone's posed global (without skin-to-bone) and the skin root's - what
     ''' EngineWorldBound.Centre places the bone spheres with. Written where BoneMatsPose is.</summary>
     Public BoneWorldPose() As Transform_Class
     Public SkinRootPose As Transform_Class
+    ''' <summary>S5 F7i: the decision SkinRootPose was written with (SkinningHelper.MountedSkin: the mount's parent, else the file's root), kept
+    ''' as ChainOrigin and RestTrace are. Its inputs include the host's assembly (IsActorPiece, through GameAttachLaw.Fo4ConnectPointSkinOf),
+    ''' which the host declares before the meshes are built (NPC Manager: NpcRenderHost.EscribirEnsamblajeAntesDeCargar); the gate
+    ''' CierreEnLoteNpcGate [npc-assembly-fixed] reads it against the law of the frame.</summary>
+    Friend SkinRootMounted As Boolean
+    ''' <summary>S5 F7h (D-S5-20, re_npc_cp.md 2.3): the world of the point's parent P of a model a connect point hangs
+    ''' (IRenderableShape.ConnectPointMount) in this frame, by the bones' rule and from the same skeleton and cache
+    ''' (SkinningHelper.ConnectPointParentWorld); Nothing = no mount. Written where BoneWorldPose / SkinRootPose are; EngineWorldBound reads it.</summary>
+    Public ConnectPointParentPose As Transform_Class
     ''' <summary>D-L6: per palette bone, the local box of the referenced vertices (ReferencedVertex) it weighs (&gt; 0); BoneBoxesValid =
     ''' built for the current Vertices; BoneBoxesUsable = every referenced vertex has a weight &gt; 0 and none a weight &lt; 0 (else the exact
     ''' box is used: a weight &lt; 0 breaks the convex combination the box rests on - the 6 Sotha Sil shapes, rev-25).</summary>
@@ -201,6 +219,14 @@ End Structure
 
 Public Class SkinningHelper
 
+    ''' <summary>A frame vector (normal, tangent, bitangent) of the file as the app holds it: normalised in Double, rounded to Single, zero when it has no length. The one law of the
+    ''' live arrays (SkinnedGeometry.Normals / Tangents / Bitangents).</summary>
+    Friend Shared Function FileFrameVector(v As System.Numerics.Vector3) As Vector3
+        Dim d As New Vector3d(v.X, v.Y, v.Z)
+        Dim l = d.Length
+        Return If(l > 0.000001, RecalcTBN.ASng(d / l), Vector3.Zero)
+    End Function
+
     ''' <summary>
     ''' Rangos para un <c>Parallel.ForEach</c> sobre <paramref name="n"/> elementos, con
     ''' <b><c>n = 0</c> permitido</b>.
@@ -221,14 +247,6 @@ Public Class SkinningHelper
     ''' píxel (compositores, bakers) NO usan esto a propósito: un bitmap de 0 píxeles sería otro bug y
     ''' taparlo lo escondería.
     ''' </summary>
-    ''' <summary>A frame vector (normal, tangent, bitangent) of the file as the app holds it: normalised in Double, rounded to Single, zero when it has no length. The one law of the
-    ''' live arrays (SkinnedGeometry.Normals / Tangents / Bitangents).</summary>
-    Friend Shared Function FileFrameVector(v As System.Numerics.Vector3) As Vector3
-        Dim d As New Vector3d(v.X, v.Y, v.Z)
-        Dim l = d.Length
-        Return If(l > 0.000001, RecalcTBN.ASng(d / l), Vector3.Zero)
-    End Function
-
     Public Shared Function RangosDe(n As Integer) As Partitioner(Of Tuple(Of Integer, Integer))
         If n <= 0 Then Return Partitioner.Create(Array.Empty(Of Tuple(Of Integer, Integer))())
         Return Partitioner.Create(0, n)
@@ -626,6 +644,14 @@ Public Class SkinningHelper
     ''' first (they are responsible for the side effect on shared instances).</param>
     Public Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, Optional skeleton As SkeletonInstance = Nothing,
                                                   Optional geometriaSinNormales As Boolean = False) As SkinnedGeometry
+        Return ExtractSkinnedGeometry(shape, singleboneskinning, RecalculateNormals, skeleton, geometriaSinNormales, Nothing)
+    End Function
+
+    ''' <summary>ExtractSkinnedGeometry with the S6f seat's result for the shape (<paramref name="moved"/>, GameAttachLaw.MovedBoneWorlds;
+    ''' Nothing for a geometry the seat has not seen yet - a load: the seat runs at the next bucket rebuild and recomputes the matrices of the
+    ''' meshes it changes), kept in the geometry (SkinnedGeometry.MovedBones).</summary>
+    Friend Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, skeleton As SkeletonInstance,
+                                                  geometriaSinNormales As Boolean, moved As GameAttachLaw.ShapeMovedBones) As SkinnedGeometry
         Dim effectiveSkel As SkeletonInstance = If(skeleton, SkeletonInstance.Default)
         Dim shapeGeom = shape.Geometry
         If shapeGeom Is Nothing Then Throw New InvalidOperationException("IRenderableShape.Geometry is null")
@@ -723,6 +749,10 @@ Public Class SkinningHelper
         Dim layerRep As New NodeRestLayer.ChainReport()
         ' Ola 7b ronda 3: the rest-layer law the trace covers for this shape, once (GameAttachLaw.RestTraceOf); kept in the geometry.
         Dim trace = GameAttachLaw.RestTraceOf(shape)
+        ' S5 F2 P1: where the drawn chain of its NIF starts, once (GameAttachLaw.ChainOriginOf); kept in the geometry. Its NIF-own nodes read
+        ' the node chain's origin (GameAttachLaw.NodeChainOrigin).
+        Dim origin = GameAttachLaw.ChainOriginOf(shape)
+        Dim nodeOrigin = GameAttachLaw.NodeChainOrigin(origin)
         Dim matsDrawn() As Matrix4d = Nothing
         For k = 0 To bones.Count - 1
             Dim localT = boneTrans(k)
@@ -731,25 +761,32 @@ Public Class SkinningHelper
             Dim poseT As Transform_Class
             Dim SkeletonBone As HierarchiBone_class = Nothing
 
+            ' Single-bone draws bone 0 only: only its chain goes to the notice (RecomputeGPUBoneMatrices' single-bone branch, the same).
+            Dim boneRep = If(singleboneskinning AndAlso k > 0, Nothing, layerRep)
+            Dim movedBone = False
             If effectiveSkel.SkeletonDictionary.TryGetValue(boneName, SkeletonBone) Then
                 bindT = SkeletonBone.OriginalGetGlobalTransform
+            ElseIf MovedBoneWorld(moved, bones(k), effectiveSkel, Nothing, singleboneskinning, boneRep, bindT, poseT) Then
+                movedBone = True                                         ' S6f: the actor's live tree (GameAttachLaw.MovedBoneWorlds)
             Else
                 bindT = Transform_Class.GetGlobalTransform(bones(k), shape.NifContent)
             End If
 
             matsBind(k) = bindT.ComposeTransforms(localT).ToMatrix4d()
 
-            If Not singleboneskinning AndAlso Not IsNothing(SkeletonBone) Then
+            If movedBone Then
+                matsPose(k) = poseT.ComposeTransforms(localT).ToMatrix4d()
+            ElseIf Not singleboneskinning AndAlso Not IsNothing(SkeletonBone) Then
                 poseT = SkeletonBone.GetGlobalTransform()
                 matsPose(k) = poseT.ComposeTransforms(localT).ToMatrix4d()
             Else
                 poseT = bindT
                 matsPose(k) = matsBind(k)
             End If
-            ' Single-bone draws bone 0 only: only its chain goes to the notice (RecomputeGPUBoneMatrices' single-bone branch, the same).
-            Dim boneRep = If(singleboneskinning AndAlso k > 0, Nothing, layerRep)
-            If IsNothing(SkeletonBone) Then
-                Dim drawnT = NifOwnDrawnWorld(bones(k), shape.NifContent, ownDrawn, boneRep, trace)
+            If movedBone Then
+                ' drawn by the seat: its chain's rest layer went to the notice in MovedBoneWorld
+            ElseIf IsNothing(SkeletonBone) Then
+                Dim drawnT = NifOwnDrawnWorld(bones(k), shape.NifContent, ownDrawn, boneRep, nodeOrigin, trace)
                 If drawnT IsNot Nothing Then
                     If matsDrawn Is Nothing Then matsDrawn = CType(matsPose.Clone(), Matrix4d())
                     poseT = drawnT
@@ -970,7 +1007,7 @@ Public Class SkinningHelper
                     Mtot = Matrix4d.Identity
                 Else
                     ' (A) Unskinned puro: shape.T/R/S × parent chain (drawn: NodeRestLayer).
-                    Mtot = ShapeGlobalTransform(shape, layerRep)
+                    Mtot = ShapeGlobalTransform(shape, origin, layerRep)
                 End If
 
                 perVertexMtot.Llenar(AMatrix4(Mtot))
@@ -1045,9 +1082,13 @@ Public Class SkinningHelper
             .BoneMatsDrawn = matsDrawn,
             .NifOwnDrawn = ownDrawn,
             .BoneWorldPose = If(shape.IsSkinned AndAlso bones.Count > 0, boneWorld, Nothing),
-            .SkinRootPose = SkinRootWorld(shape, effectiveSkel, Nothing, singleboneskinning, ownDrawn, layerRep, trace),
+            .SkinRootPose = SkinRootWorld(shape, effectiveSkel, Nothing, singleboneskinning, ownDrawn, layerRep, nodeOrigin, trace),
+            .SkinRootMounted = MountedSkin(shape),
+            .ConnectPointParentPose = ConnectPointParentWorld(shape, effectiveSkel, Nothing, singleboneskinning),
             .RestLayer = NodeRestLayer.Summary(layerRep),
             .RestTrace = trace,
+            .ChainOrigin = origin,
+            .MovedBones = moved,
             .DrawTriangleOrder = drawOrder,
             .DrawTriangleRotation = drawRotation,
             .DrawTriangleOrderFor = flatIndices,
@@ -1234,11 +1275,11 @@ Public Class SkinningHelper
     ''' Nothing without a skin, or when the file's root is not a node.</summary>
     Friend Shared Function SkinRootWorld(shape As IRenderableShape, skel As SkeletonInstance, cache As SkeletonGlobalTransformCache,
                                          singleBone As Boolean, ownDrawn As Boolean, report As NodeRestLayer.ChainReport,
-                                         Optional trace As RestLawTrace = RestLawTrace.Untraced) As Transform_Class
+                                         origin As GameAttachLaw.NifChainOrigin, Optional trace As RestLawTrace = RestLawTrace.Untraced) As Transform_Class
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
         If nif Is Nothing OrElse ns?.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return Nothing
-        If MountedSkin(shape, trace) Then Return MountParentWorld()
+        If MountedSkin(shape) Then Return MountParentWorld()
         Dim rootNode = TryCast(FileSkinRoot(nif, nif.GetBlock(ns.SkinInstanceRef)).Root, NiNode)
         If rootNode Is Nothing Then Return Nothing
         Dim bone As HierarchiBone_class = Nothing
@@ -1246,10 +1287,26 @@ Public Class SkinningHelper
         If es IsNot Nothing AndAlso es.SkeletonDictionary.TryGetValue(rootNode.Name.String, bone) Then
             Return If(singleBone, CachedBindMount(bone, cache), CachedDisplay(bone, cache))
         End If
-        ' Off the mount (MountedSkin returned above): the file's root by the rule of a NIF-own node. The one trace that notes a NIF-own
-        ' node as a skin bone (Fallout 4's biped, NodeRestLayer.NoteMounted) always mounts (MountedSkin: a Fallout 4 NIF on its biped;
-        ' RestTraceOf gives RestLawTrace.Biped to no other), so a skin root never reaches that note here (rev-03).
-        Return NifOwnWorld(rootNode, nif, ownDrawn, report, trace)
+        ' Off the mount (MountedSkin returned above): the file's root by the rule of a NIF-own node - the root LinkObject linked at load
+        ' (0x1416D7851; Skyrim SE 0x140F09775), which the biped's attach does not rewrite for a shape it does not keep.
+        Return NifOwnWorld(rootNode, nif, ownDrawn, report, origin, trace)
+    End Function
+
+    ''' <summary>S5 F7h (D-S5-20; out\s5f7g\re_npc_cp\re_npc_cp.md 2.3, the coordinator's contract): the world of the point's parent P of
+    ''' <paramref name="shape"/>'s connect point mount in this frame - the engine reads it in every frame (0x1416D54A0 -&gt; 0x1416D7D50). P
+    ''' named in the actor's skeleton (ConnectPointMount.ParentBoneName): that bone by the bones' rule with the same skeleton and cache as
+    ''' BoneWorldPose (posed, CachedDisplay; bind in single-bone mode, CachedBindMount - SkinRootWorld's rule); else the world the host
+    ''' gave when it mounted (ConnectPointMount.ParentWorld). Nothing without a mount.</summary>
+    Friend Shared Function ConnectPointParentWorld(shape As IRenderableShape, skel As SkeletonInstance, cache As SkeletonGlobalTransformCache,
+                                                   singleBone As Boolean) As Transform_Class
+        Dim cp = shape?.ConnectPointMount
+        If cp Is Nothing Then Return Nothing
+        Dim es = If(skel, SkeletonInstance.Default)
+        Dim bone As HierarchiBone_class = Nothing
+        If cp.ParentBoneName IsNot Nothing AndAlso es IsNot Nothing AndAlso es.SkeletonDictionary.TryGetValue(cp.ParentBoneName, bone) Then
+            Return If(singleBone, CachedBindMount(bone, cache), CachedDisplay(bone, cache))
+        End If
+        Return cp.ParentWorld
     End Function
 
     ''' <summary>The skin root the file declares: <c>Known</c> when <paramref name="skin"/> is a skin instance (NiSkinInstance /
@@ -1265,8 +1322,11 @@ Public Class SkinningHelper
     ''' <summary>THE ONE DECISION OF THE MOUNT LAW (SkinRootWorld: the skin root; EngineWorldBound.WorldBound: the geometry's world,
     ''' MountedShapeWorld): True when the preview places <paramref name="shape"/>'s skin as the game's biped mounts it. Per engine
     ''' (NifSceneVisibility.TracedEngine: a Fallout 4 or a Skyrim SE NIF; any other NIF keeps its file's rule):
-    ''' FALLOUT 4. (1) The biped (<paramref name="trace"/> = RestLawTrace.Biped) with a skin instance: Fallout4.exe's AttachSkinnedObject
-    ''' 0x14035E960 writes [skin+0x48] := the mount's parent (0x14035EE87..EE98) and hangs the geometry from it (0x14035EEA3).
+    ''' (1) THE BIPED: the shape the attach keeps (GameAttachLaw.BipedAttachFateOf = Kept, the one seat of the attach of both games; S5 F2
+    ''' P2, out\s5f2\informe_s5f2.md R2-5.4): only for it does the attach write the skin root - a skinned direct child of the root moved into
+    ''' the actor. A shape of a whole model (Skyrim SE S6d-0: 0x14021D170 with parent 0 skips 0x14021D840..851) or Outside keeps the file's.
+    ''' FALLOUT 4 (Fallout4.exe): AttachSkinnedObject 0x14035E960 writes [skin+0x48] := the mount's parent (0x14035EE87..EE98) and hangs the geometry
+    ''' from it (0x14035EEA3).
     ''' SKYRIM SE (SkyrimSE.exe, the same law at its own addresses): the dispatcher 0x14021CE30 (the mount's parent: a node named
     ''' "SkinAttachment" under [biped+8] (fixed string +0x230, 0x14022514F; 0x14021CF1C..F4A), else the parent of [biped+8] or its
     ''' grandparent, 0x14021CF53..FB2) calls AttachSkinnedObject 0x14021D170, which for each direct child of the root that is a
@@ -1287,8 +1347,10 @@ Public Class SkinningHelper
     ''' +0x130, 0x140EFC870; vfunc +0x1B0 null on BSTriShape, 0x14026D4C0) and NiGeometry's 0x140F0C600 (skin +0x128, 0x140F0C668) call
     ''' 0x140F09CB0, which reads the root's world with no null test (mov rcx, [rbp+0x20] / add rcx, 0x7C, 0x140F09E6F..E78; read
     ''' [rcx+0x14] at 0x1406BDFD4).
-    ''' A root the file names keeps the file's rule off the biped (Untraced, ConnectPoint), unchanged.</summary>
-    Friend Shared Function MountedSkin(shape As IRenderableShape, trace As RestLawTrace) As Boolean
+    ''' A root the file names keeps the file's rule off the biped (Untraced, ConnectPoint), unchanged - except (3) S5 F7g: Fallout 4's connect
+    ''' point with Skinned = 1 re-skins a direct child AsBSTriShape onto R, the actor's root (GameAttachLaw.Fo4ConnectPointSkin.Remounted,
+    ''' 0x1418708C0: [skin+0x48] := R at 0x141870AD6).</summary>
+    Friend Shared Function MountedSkin(shape As IRenderableShape) As Boolean
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
         If nif Is Nothing OrElse ns?.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return False
@@ -1296,8 +1358,11 @@ Public Class SkinningHelper
         If skin Is Nothing Then Return False
         Dim engine = NifSceneVisibility.TracedEngine(nif)
         If Not engine.HasValue Then Return False
+        ' S5 F7g (out\s5f7g\re_skinbound\re_skinbound.md 1.4): a geometry Fallout 4's connect point re-skins (Skinned = 1, a direct child
+        ' AsBSTriShape: 0x1418708C0) has its skin root written to R, the actor's root (0x141870AD6) - the mount's parent of the preview.
+        If GameAttachLaw.Fo4ConnectPointSkinOf(shape) = GameAttachLaw.Fo4ConnectPointSkin.Remounted Then Return True
         Dim sseMountable = engine.Value AndAlso SseMountsSkin(nif, ns)
-        Dim biped = If(engine.Value, sseMountable AndAlso GameAttachLaw.WornBySseBiped(shape), trace = RestLawTrace.Biped)
+        Dim biped = GameAttachLaw.BipedAttachFateOf(shape).Fate = GameAttachLaw.BipedAttachFate.Kept
 #If DEBUG Then
         ' ParityGate fo4-attach-law [raiz-montaje] / [raiz-montaje-sse] directed mutant: the biped's root read from the file (the law before
         ' the mount)
@@ -1318,10 +1383,13 @@ Public Class SkinningHelper
     ''' (AsTriShape, 0x14021D504..511) under a NIF root that does not derive from BSFadeNode (the dispatcher's test, 0x14021CE73..EAB) -
     ''' the one test of Skyrim SE's fade-node classes, NifSceneVisibility.SseAsFadeNode (Ola SSE S3, rev-06).</summary>
     Private Shared Function SseMountsSkin(nif As Nifcontent_Class_Manolo, ns As INiShape) As Boolean
-        If Not TypeOf ns Is BSTriShape Then Return False
+        ' S5 F2 P1: the one classification of Skyrim SE's GetAsBSGeometry (GameAttachLaw.SseGetAsBSGeometry, vt+0x38), shared with the
+        ' dispatcher's predicate and the attach's walk.
+        If Not GameAttachLaw.SseGetAsBSGeometry(TryCast(ns, NiObject)) Then Return False
         Dim root = nif.GetRootNode()
 #If DEBUG Then
-        ' ParityGate fo4-attach-law [raiz-montaje-sse] directed mutant: the BSFadeNode root mounted like any other
+        ' ParityGate fo4-attach-law [raiz-nula] directed mutant: the BSFadeNode root mounted like any other (S5 F2 P2: this test now decides only
+        ' the null root off the biped; the biped's own mount reads BipedAttachFateOf)
         If Fo4GBufferConstants.GateMutantOn("ga-sse-fadenode-mounted") Then Return True
 #End If
         Return Not NifSceneVisibility.SseAsFadeNode(root)
@@ -1344,29 +1412,28 @@ Public Class SkinningHelper
     ''' geometries (0x14035EC52..ECCA; NiNode ctor 0x1416BE500 -&gt; NiAVObject ctor 0x1416C91F0 -&gt; 0x1416B6A50: local = rows
     ''' [0x1429248D0] [0x142924750] [0x142924A50] = identity, T [0x143448450..458] = 0, S 1.0) - either way parent x the geometry's own
     ''' local, which the attach does not touch (AttachParent 0x1416C9080) and which keeps its controller chain. The local is the one the
-    ''' preview's rule for the shape's own NIF chain gives (NodeRestLayer.DrawnLocal when <paramref name="ownDrawn"/>, else the file's) -
-    ''' the file's chain above the geometry (the NIF root and any node) is not in the game's world.</summary>
+    ''' preview's rule for the shape's own NIF chain gives (NodeRestLayer's Remounted origin when <paramref name="ownDrawn"/>, the one
+    ''' seat of that world: NodeRestLayer.DrawnGlobal(.., GameAttachLaw.NifChainOrigin.Remounted); else the file's local) - the file's chain
+    ''' above the geometry (the NIF root and any node) is not in the game's world.</summary>
     Friend Shared Function MountedShapeWorld(ns As INiShape, nif As Nifcontent_Class_Manolo, ownDrawn As Boolean) As Transform_Class
         Dim o = TryCast(ns, NiAVObject)
-        Dim local As Transform_Class = Nothing
-        If ownDrawn AndAlso o IsNot Nothing Then
-            Dim driven As Boolean, hole As String = Nothing
-            local = NodeRestLayer.DrawnLocal(o, nif, driven, hole)
-        End If
-        If local Is Nothing Then local = New Transform_Class(ns)
-        Return MountParentWorld().ComposeTransforms(local)
+        If ownDrawn AndAlso o IsNot Nothing Then Return NodeRestLayer.DrawnGlobal(o, nif, GameAttachLaw.NifChainOrigin.Remounted)
+        Return MountParentWorld().ComposeTransforms(New Transform_Class(ns))
     End Function
 
     ''' <summary>THE world transform of a shape's own NIF block AS DRAWN: shape T/R/S x the parent chain (Outfit Studio Anim.cpp:692-704
     ''' GetTransformShapeToGlobal), each local with what its NiTransformControllers write at rest (NodeRestLayer.DrawnGlobal, ola 0c
     ''' parte 2; the file's bits when no controller writes). The one place the RENDER composes it: ExtractSkinnedGeometry and
     ''' RecomputeGPUBoneMatrices place an unskinned shape with it (uploaded as its single bone); Render.vb SseLitSpace takes the SSE
-    ''' lighting PS's model space from it when the shape has no single placement. EspacioDeShape (the gizmos), SkinBakeMath,
-    ''' FaceGenBuildPipeline, NifContent_Class and FO4_FaceTint_CLI (SkinnedPositions) compose the FILE's transform on their own
-    ''' (Transform_Class.GetGlobalTransform): editing, bakes and builds read the file. <paramref name="report"/> (optional) collects
-    ''' what the layer did.</summary>
-    Friend Shared Function ShapeGlobalTransform(shape As IRenderableShape, Optional report As NodeRestLayer.ChainReport = Nothing) As Matrix4d
-        Return NodeRestLayer.DrawnGlobal(TryCast(shape?.Geometry?.BackingShape, NiAVObject), shape?.NifContent, report).ToMatrix4d()
+    ''' lighting PS's model space from it when the shape has no single placement. EspacioDeShape (the merge / conform space reconciliation,
+    ''' SYNC with Outfit Studio's OutfitProject::PrepareCopyGeo: it writes the file), SkinBakeMath, FaceGenBuildPipeline, NifContent_Class and
+    ''' FO4_FaceTint_CLI (SkinnedPositions) compose the FILE's transform on their own (Transform_Class.GetGlobalTransform): editing, bakes
+    ''' and builds read the file. S5 F2 P1: the chain starts at <paramref name="origin"/> (GameAttachLaw.ChainOriginOf, fixed by the
+    ''' mesh or the geometry: a worn whole NIF from its identity root, L1; a kept shape under the mount's parent, Remounted).
+    ''' <paramref name="report"/> (optional) collects what the layer did.</summary>
+    Friend Shared Function ShapeGlobalTransform(shape As IRenderableShape, origin As GameAttachLaw.NifChainOrigin,
+                                                Optional report As NodeRestLayer.ChainReport = Nothing) As Matrix4d
+        Return NodeRestLayer.DrawnGlobal(TryCast(shape?.Geometry?.BackingShape, NiAVObject), shape?.NifContent, origin, report).ToMatrix4d()
     End Function
 
     ''' <summary>Ola 0c parte 2: is the shape's own NIF chain drawn with NodeRestLayer? An unskinned shape: yes. A skinned one: only when
@@ -1387,23 +1454,47 @@ Public Class SkinningHelper
     ''' the law before 7b - reports the blocks the layer would move as excluded; Fallout 4's biped notes a skin bone the skeleton does not
     ''' resolve by its own controller (a skin root never comes here on that trace: SkinRootWorld, rev-03).</summary>
     Friend Shared Function NifOwnDrawnWorld(node As NiNode, nif As Nifcontent_Class_Manolo, ownDrawn As Boolean, report As NodeRestLayer.ChainReport,
-                                            Optional trace As RestLawTrace = RestLawTrace.Untraced) As Transform_Class
-        If ownDrawn Then Return NodeRestLayer.DrawnGlobalOrNothing(node, nif, report)
-#If DEBUG Then
-        ' ParityGate fo4-attach-law directed mutants, Fallout 4's biped: the bone not noted at all / the whole chain noted (the law before 7b)
-        If trace = RestLawTrace.Biped Then
-            If Fo4GBufferConstants.GateMutantOn("ga-reparented-off") Then Return Nothing
-            If Fo4GBufferConstants.GateMutantOn("ga-chain-annotated") Then NodeRestLayer.GateNoteChain(node, nif, report) : Return Nothing
-        End If
-#End If
+                                            origin As GameAttachLaw.NifChainOrigin, Optional trace As RestLawTrace = RestLawTrace.Untraced) As Transform_Class
+        ' S5 F2 P1 (R5): the node's chain from <paramref name="origin"/> (the shape's GameAttachLaw.NodeChainOrigin): a NIF-own node that is
+        ' the root of a worn whole NIF starts from the identity (L1).
+        If ownDrawn Then Return NodeRestLayer.DrawnGlobalOrNothing(node, nif, origin, report)
         NodeRestLayer.NoteMounted(node, nif, report, trace, unresolvedBone:=True)
         Return Nothing
     End Function
 
+    ''' <summary>S6f, THE reader of the seat (GameAttachLaw.MovedBoneWorlds) for the three readers of a skin bone the skeleton does not
+    ''' resolve (ExtractSkinnedGeometry, RecomputeGPUBoneMatrices multi-bone and single-bone): True when the seat placed
+    ''' <paramref name="bone"/> by the law - a bone of a shape the skinned attach mounts - with its bind and posed worlds: the anchor's
+    ''' (Nothing: [biped+8], the actor's frame, the preview's identity, re.md H6; else the skeleton bone of that name: its bind / posed world,
+    ''' bind in single-bone mode) x the seat's chain; the chain's rest layer goes to <paramref name="report"/>. False: the file's world, as
+    ''' before S6f - a loose piece, a connect point, an untraced shape, a geometry the seat has not seen, a Skyrim SE physics bone (user
+    ''' decision 19-nov-2026 (2)).</summary>
+    Friend Shared Function MovedBoneWorld(moved As GameAttachLaw.ShapeMovedBones, bone As NiNode, skel As SkeletonInstance,
+                                          cache As SkeletonGlobalTransformCache, singleBone As Boolean, report As NodeRestLayer.ChainReport,
+                                          ByRef bindT As Transform_Class, ByRef poseT As Transform_Class) As Boolean
+        Dim mb As GameAttachLaw.MovedBone = Nothing
+        If moved Is Nothing OrElse bone Is Nothing OrElse Not moved.Bones.TryGetValue(bone, mb) OrElse mb.Kind <> GameAttachLaw.MovedBoneKind.Law Then Return False
+        Dim anchor As HierarchiBone_class = Nothing
+        If mb.AnchorName IsNot Nothing AndAlso skel IsNot Nothing Then skel.SkeletonDictionary.TryGetValue(mb.AnchorName, anchor)
+        If anchor Is Nothing Then
+            bindT = mb.Chain
+            poseT = mb.Chain
+        Else
+            bindT = CachedBindMount(anchor, cache).ComposeTransforms(mb.Chain)
+            poseT = If(singleBone, bindT, CachedDisplay(anchor, cache).ComposeTransforms(mb.Chain))
+        End If
+        If report IsNot Nothing Then
+            report.Driven.AddRange(mb.Report.Driven)
+            report.Holes.AddRange(mb.Report.Holes)
+            report.Paths.AddRange(mb.Report.Paths)
+        End If
+        Return True
+    End Function
+
     ''' <summary>NifOwnDrawnWorld, or the file's world (Transform_Class.GetGlobalTransform) when it gives Nothing.</summary>
     Friend Shared Function NifOwnWorld(node As NiNode, nif As Nifcontent_Class_Manolo, ownDrawn As Boolean, report As NodeRestLayer.ChainReport,
-                                       Optional trace As RestLawTrace = RestLawTrace.Untraced) As Transform_Class
-        Return If(NifOwnDrawnWorld(node, nif, ownDrawn, report, trace), Transform_Class.GetGlobalTransform(node, nif))
+                                       origin As GameAttachLaw.NifChainOrigin, Optional trace As RestLawTrace = RestLawTrace.Untraced) As Transform_Class
+        Return If(NifOwnDrawnWorld(node, nif, ownDrawn, report, origin, trace), Transform_Class.GetGlobalTransform(node, nif))
     End Function
 
     ''' <summary>Matrix4d -> Matrix4. Se usa al GUARDAR en <c>PerVertexSkinMatrix</c>: el blend sigue
@@ -2700,13 +2791,18 @@ Public Class SkinningHelper
                 Dim poseT As Transform_Class
                 Dim bindT As Transform_Class
 
+                Dim movedBone = False
                 If effectiveSkel.SkeletonDictionary.TryGetValue(boneName, SkeletonBone) Then
                     bindT = CachedBindMount(SkeletonBone, globalCache)
+                ElseIf MovedBoneWorld(geo.MovedBones, bones(k), effectiveSkel, globalCache, False, layerRep, bindT, poseT) Then
+                    movedBone = True                                     ' S6f: the actor's live tree (GameAttachLaw.MovedBoneWorlds)
                 Else
                     bindT = Transform_Class.GetGlobalTransform(bones(k), shape.NifContent)
                 End If
 
-                If Not IsNothing(SkeletonBone) Then
+                If movedBone Then
+                    ' poseT: the seat's
+                ElseIf Not IsNothing(SkeletonBone) Then
                     poseT = CachedDisplay(SkeletonBone, globalCache)
                 Else
                     poseT = bindT
@@ -2716,8 +2812,10 @@ Public Class SkinningHelper
                 Dim matPose = poseT.ComposeTransforms(localT).ToMatrix4d()
                 geo.BoneMatsBind(k) = matBind
                 geo.BoneMatsPose(k) = matPose
-                If IsNothing(SkeletonBone) Then
-                    Dim drawnT = NifOwnDrawnWorld(bones(k), shape.NifContent, ownDrawn, layerRep, geo.RestTrace)
+                If movedBone Then
+                    ' drawn by the seat: its chain's rest layer went to the notice in MovedBoneWorld
+                ElseIf IsNothing(SkeletonBone) Then
+                    Dim drawnT = NifOwnDrawnWorld(bones(k), shape.NifContent, ownDrawn, layerRep, GameAttachLaw.NodeChainOrigin(geo.ChainOrigin), geo.RestTrace)
                     If drawnT IsNot Nothing Then
                         If matsDrawn Is Nothing Then matsDrawn = CType(geo.BoneMatsPose.Clone(), Matrix4d())
                         poseT = drawnT
@@ -2739,7 +2837,9 @@ Public Class SkinningHelper
             ' La paleta se arma DESPUES del loop y con BuildPosePalette, no inline: es la misma
             ' fórmula que usan Extract y la recomposición perezosa, y tiene que salir del mismo sitio.
             ' Cuesta una segunda pasada sobre ≤60 huesos.
-            geo.SkinRootPose = SkinRootWorld(shape, effectiveSkel, globalCache, singleboneskinning, ownDrawn, layerRep, geo.RestTrace)
+            geo.SkinRootPose = SkinRootWorld(shape, effectiveSkel, globalCache, singleboneskinning, ownDrawn, layerRep, GameAttachLaw.NodeChainOrigin(geo.ChainOrigin), geo.RestTrace)
+            geo.SkinRootMounted = MountedSkin(shape)
+            geo.ConnectPointParentPose = ConnectPointParentWorld(shape, effectiveSkel, globalCache, singleboneskinning)
             geo.RestLayer = NodeRestLayer.Summary(layerRep)
             precomputedBoneMatrices = BuildPosePalette(If(geo.BoneMatsDrawn, geo.BoneMatsPose), GlobalTransform)
             For k = 0 To bones.Count - 1
@@ -2798,7 +2898,11 @@ Public Class SkinningHelper
                     If Fo4GBufferConstants.GateMutantOn("ga-f1-annotated") Then NodeRestLayer.GateNoteChain(bones(0), shape.NifContent, layerRep)
 #End If
                 Else
-                    bindT = NifOwnWorld(bones(0), shape.NifContent, ownDrawn, layerRep, geo.RestTrace)
+                    ' S6f: the actor's live tree (GameAttachLaw.MovedBoneWorlds); single-bone is rigid: the bind world.
+                    Dim poseIgnored As Transform_Class = Nothing
+                    If Not MovedBoneWorld(geo.MovedBones, bones(0), effectiveSkel, globalCache, True, layerRep, bindT, poseIgnored) Then
+                        bindT = NifOwnWorld(bones(0), shape.NifContent, ownDrawn, layerRep, GameAttachLaw.NodeChainOrigin(geo.ChainOrigin), geo.RestTrace)
+                    End If
                 End If
                 Mtot = GlobalTransform * bindT.ComposeTransforms(localT).ToMatrix4d()
             ElseIf shape.IsSkinned Then
@@ -2806,8 +2910,8 @@ Public Class SkinningHelper
                 ' Identity, igual que OS Anim.cpp:711 (shapeSkinning lookup miss → MatTransform()).
                 Mtot = Matrix4d.Identity
             Else
-                ' (3) Unskinned puro: shape.T/R/S + parent chain (dibujado: NodeRestLayer).
-                Mtot = ShapeGlobalTransform(shape, layerRep)
+                ' (3) Unskinned puro: shape.T/R/S + parent chain (dibujado: NodeRestLayer, desde el origen de la geometria: S5 F2 P1).
+                Mtot = ShapeGlobalTransform(shape, geo.ChainOrigin, layerRep)
             End If
             geo.NifOwnDrawn = ownDrawn
             geo.RestLayer = NodeRestLayer.Summary(layerRep)

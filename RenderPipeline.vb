@@ -24,6 +24,8 @@ End Interface
 ''' </summary>
 Public Class RenderRequest
     Public Property Shapes As IEnumerable(Of IRenderableShape)
+    ''' <summary>Ver <see cref="RenderIntent.SourceNifs"/>. Nothing = only the shapes' own NIFs.</summary>
+    Public Property SourceNifs As IEnumerable(Of Nifcontent_Class_Manolo) = Nothing
     Public Property SkeletonResolver As ISkeletonResolver = Nothing
     Public Property MorphResolver As IMorphResolver = Nothing
     ''' <summary>Ver <see cref="RenderIntent.BaseGeometryProvider"/>. Nothing = base del NIF.</summary>
@@ -198,6 +200,12 @@ End Class
 Public Class RenderIntent
     ' ── Input state (set by apps) ──
     Public Property Shapes As IEnumerable(Of IRenderableShape)
+    ''' <summary>The NIFs the host built <see cref="Shapes"/> from (S5 X16, s5_propuesta.md 267 / 389: a Skyrim SE sky NIF loads, is not
+    ''' drawn and the frame says so). The shapes the loader leaves out of each of them (NifRenderableShape.UntakenShapesOf, the one
+    ''' producer Nif Explorer and Create from NIF read too) go to the frame's notice together with those of the shapes' own NIFs, also
+    ''' when a NIF gives no shape at all: a scene with no shape but with shapes left out is not empty - it loads nothing and its frame
+    ''' carries the notice. Nothing (default) = only the shapes' own NIFs. Set with <see cref="Shapes"/> by every host that loads NIFs.</summary>
+    Public Property SourceNifs As IEnumerable(Of Nifcontent_Class_Manolo)
     Public Property FloorOffset As Double = 0
     Public Property ResetCamera As Boolean = True
     Public Property RecalculateNormals As Boolean = True

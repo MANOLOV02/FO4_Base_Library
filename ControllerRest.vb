@@ -198,8 +198,7 @@ Friend Module ControllerRestLaw
         If fi Is Nothing Then Return Nothing
         Dim t = ControllerTimeAtRest(c)
         If Not t.HasValue Then Return Nothing
-        If SameOrUnordered(t.Value, NegMax) Then Return If(fi.Value = NegMax, CType(Nothing, Single?), fi.Value)
-        Dim v As Single? = If(data IsNot Nothing AndAlso data.Data.Keys IsNot Nothing AndAlso data.Data.Keys.Count > 0, FloatAt(data.Data, t.Value), fi.Value)
+        Dim v = FloatInterpolatorAt(fi, data, t.Value)
         If v.HasValue AndAlso v.Value = NegMax Then Return Nothing
         Return v
     End Function
@@ -210,10 +209,25 @@ Friend Module ControllerRestLaw
         Dim invalid = Function(p As System.Numerics.Vector3) p.X = NegMax AndAlso p.Y = NegMax AndAlso p.Z = NegMax
         Dim t = ControllerTimeAtRest(c)
         If Not t.HasValue Then Return Nothing
-        If SameOrUnordered(t.Value, NegMax) Then Return If(invalid(pi.Value), CType(Nothing, System.Numerics.Vector3?), pi.Value)
-        Dim v = If(data IsNot Nothing AndAlso data.Data.Keys IsNot Nothing AndAlso data.Data.Keys.Count > 0, Point3At(data.Data, t.Value), pi.Value)
+        Dim v = Point3InterpolatorAt(pi, data, t.Value)
         If v.HasValue AndAlso invalid(v.Value) Then Return Nothing
         Return v
+    End Function
+
+    ''' <summary>S5 F7f (task 4): NiFloatInterpolator::Update's value at time <paramref name="t"/> from the state the load leaves (FO4
+    ''' 0x14173D540 = SSE 0x140F616A0): t equal to its lastTime -FLT_MAX (or unordered) =&gt; the pose ([+0x18]); otherwise the keys
+    ''' (FloatAt, the GenInterp) or, without keys, the pose. Nothing = a key of type 0 (FloatAt's: the caller's stack). The validity of the
+    ''' value is each caller's (FloatAtRest: equal to -FLT_MAX; NiLookAtInterpolator's child: ucomiss / je, FO4 0x14173D56C..570).</summary>
+    Friend Function FloatInterpolatorAt(fi As NiFloatInterpolator, data As NiFloatData, t As Single) As Single?
+        If SameOrUnordered(t, NegMax) Then Return fi.Value
+        Return If(data IsNot Nothing AndAlso data.Data.Keys IsNot Nothing AndAlso data.Data.Keys.Count > 0, FloatAt(data.Data, t), fi.Value)
+    End Function
+
+    ''' <summary>S5 F7f (task 4): NiPoint3Interpolator::Update's value at time <paramref name="t"/> (FO4 0x141762270 = SSE 0x140F84CF0), as
+    ''' FloatInterpolatorAt with the Point3 GenInterp (Point3At). Nothing = past its last key or of an unknown type (not determinable).</summary>
+    Friend Function Point3InterpolatorAt(pi As NiPoint3Interpolator, data As NiPosData, t As Single) As System.Numerics.Vector3?
+        If SameOrUnordered(t, NegMax) Then Return pi.Value
+        Return If(data IsNot Nothing AndAlso data.Data.Keys IsNot Nothing AndAlso data.Data.Keys.Count > 0, Point3At(data.Data, t), pi.Value)
     End Function
 
     ''' <summary>cos of a falloff angle as the effect controller writes it (vars 1 and 2: cos(v * 0.0174532924), 0x14224BB57).</summary>

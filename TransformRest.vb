@@ -11,11 +11,13 @@ Imports NiflySharp.Enums
 ''' <para>A controller whose interpolator is a NiPathInterpolator (FO4 7, SSE 28 in the corpus): its rest on the path is postponed
 ''' (user order 20-oct-2026) - nothing is written, its block keeps the file's position, and `onPath` says so (the frame notice
 ''' PathControllerAtRest).</para>
-''' <para>Holes, declared: a controller whose interpolator is a NiLookAtInterpolator (SSE 5) is NOT TRACED - nothing; a Point3
+''' <para>S5 F7f (task 4, user decision D-S5-12 of 22-nov-2026; out\s5f7f\re_lookat\re_lookat.md): a NiLookAtInterpolator (SSE 5 in the
+''' corpus, FO4 0) is the law LookAtAtRest over the drawn worlds of its controlled object's parent and of its Look At, which only the
+''' drawing layer knows (NodeRestLayer: LookAtInputs); called without them it is a hole that says so.</para>
+''' <para>Holes, declared: a Point3
 ''' QUADRATIC / TBC channel evaluated past its last key reads that
 ''' key's B / C coefficients, which the load never writes (KeyFillLaw.Point3Coefficients; the key array comes from the allocator
-''' 0x141657DE0 with only the time set, 0x141771FA0): not determinable; the sin / cos of the exe beyond 10000 (QuaternionLaw.SinCos):
-''' not determinable; a float key of type 0 returns the caller's stack (0x14174C3A0 = SSE 0x140F6EC50: ret): not determinable. Each
+''' 0x141657DE0 with only the time set, 0x141771FA0): not determinable; a float key of type 0 returns the caller's stack (0x14174C3A0 = SSE 0x140F6EC50: ret): not determinable. Each
 ''' gives Nothing with the reason in `hole`.</para></summary>
 Friend Module TransformRestLaw
 
@@ -37,16 +39,43 @@ Friend Module TransformRestLaw
         Return Not (v = NegMax OrElse Single.IsNaN(v))
     End Function
 
+    ''' <summary>rev-L3-3 of the S5 closing: THE one seat of what the controller writes from an interpolator's output (TransformRest's law:
+    ''' FO4 0x1417455BA..5E9 / 0x1417455EE..5FD / 0x14174573D..759, SSE 0x140F6987C..9A, 0x140F698B0..BF, 0x140F699F4..A10) - each valid
+    ''' component (Valid of T.x / R.x / S): the translation, the rotation matrix of the quaternion (RotationMatrix) and the scale as |s|
+    ''' (andps 0x141745752 / 0x140F69A09). The NiTransformInterpolator branch and the NiLookAtInterpolator branch of TransformAtRest both call
+    ''' it.</summary>
+    Private Function EscrituraValida(t As Vector3, r As EngineQuat, s As Single) As TransformRest
+        Dim w As New TransformRest()
+        If Valid(t.X) Then w.Translation = t
+        If Valid(r.X) Then w.Rotation = RotationMatrix(r)
+        If Valid(s) Then w.Scale = BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(s) And &H7FFFFFFF)
+        Return w
+    End Function
+
     ''' <summary>NiTransformController::Update (FO4 0x141745490, SSE 0x140F69760) at the controller's first update: its time from
     ''' ControllerRestLaw.ControllerTimeAtRest (Nothing = no write), the interpolator's output (TransformInterpolatorAt) written per
     ''' valid component. <paramref name="hole"/> = why nothing is determinable (Nothing when the law simply writes nothing).
     ''' <paramref name="onPath"/> = a path controller the game updates at rest (its time has a value) and the preview does not
     ''' evaluate: nothing written, the file's position stays.</summary>
     Friend Function TransformAtRest(c As NiTransformController, interp As NiInterpolator, data As NiTransformData, ByRef hole As String,
-                                    Optional ByRef onPath As Boolean = False) As TransformRest?
+                                    Optional ByRef onPath As Boolean = False, Optional lookAt As LookAtInputs? = Nothing) As TransformRest?
         hole = Nothing
         onPath = False
         Dim t = ControllerRestLaw.ControllerTimeAtRest(c)
+        ' S5 F7f (task 4, re_lookat 2.5): the controller's "do not update" preamble (FO4 0x14174551C, SSE 0x140F697E5: inactive, or the time
+        ' equal to the stored one) asks the interpolator vt+0x1C8 / vt+0x1B8, which NiLookAtInterpolator answers True (FO4 0x14175E7A0 / SSE
+        ' 0x140F81050: mov al, 1; ret) - it updates every frame, the controller inactive too, with the time [ctrl+0x30]: the controller's time
+        ' at rest, or the -FLT_MAX of the ctor (0x1416CADBE / 0x140EF827E) when the preamble never wrote it.
+        Dim la = TryCast(interp, NiLookAtInterpolator)
+        If la IsNot Nothing Then
+            If Not lookAt.HasValue Then
+                hole = $"{interp.GetType().Name}: its law needs the drawn worlds of the controlled object's parent and of its Look At (NodeRestLayer)"
+                Return Nothing
+            End If
+            Dim sal = LookAtAtRest(la, If(t.HasValue, t.Value, NegMax), lookAt.Value, hole)
+            If Not sal.HasValue Then Return Nothing
+            Return EscrituraValida(sal.Value.T, sal.Value.R, sal.Value.S)
+        End If
         If Not t.HasValue Then Return Nothing
 #If DEBUG Then
         ' Ola 7e tester (ParityGate transform-rest-law (12), ShadowGate --notice-classes c5 / s4): HEAD's law, the path a hole.
@@ -59,20 +88,12 @@ Friend Module TransformRestLaw
             onPath = True
             Return Nothing
         End If
-        If TypeOf interp Is NiLookAtInterpolator Then
-            hole = $"{interp.GetType().Name}: NOT TRACED"
-            Return Nothing
-        End If
         Dim ti = TryCast(interp, NiTransformInterpolator)
         If ti Is Nothing Then Return Nothing
         Dim o = TransformInterpolatorAt(ti, data, t.Value, hole)
         If Not o.HasValue Then Return Nothing
         Dim v = o.Value
-        Dim r As New TransformRest()
-        If Valid(v.T.X) Then r.Translation = v.T
-        If Valid(v.R.X) Then r.Rotation = RotationMatrix(v.R)
-        If Valid(v.S) Then r.Scale = BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(v.S) And &H7FFFFFFF)
-        Return r
+        Return EscrituraValida(v.T, v.R, v.S)
     End Function
 
     ''' <summary>NiTransformInterpolator::Update (FO4 0x14173F610 = SSE 0x140F63840) at time <paramref name="t"/> from the state the
@@ -179,13 +200,278 @@ Friend Module TransformRestLaw
             h(ax) = a * 0.5F
         Next
         Dim x = QuaternionLaw.SinCos(h(0)), y = QuaternionLaw.SinCos(h(1)), z = QuaternionLaw.SinCos(h(2))
-        If Not x.HasValue OrElse Not y.HasValue OrElse Not z.HasValue Then
-            hole = "XYZ angle beyond 10000: the exe's sin / cos path 0x1422C00D4 is not transcribed"
-            Return Nothing
-        End If
-        Dim sx = x.Value.S, cx = x.Value.C, sy = y.Value.S, cy = y.Value.C, sz = z.Value.S, cz = z.Value.C
+        Dim sx = x.S, cx = x.C, sy = y.S, cy = y.C, sz = z.S, cz = z.C
         Return New EngineQuat(((cz * cy) * cx) + ((sz * sy) * sx), ((cz * cy) * sx) - ((sz * sy) * cx),
                               ((cz * sy) * cx) + ((sz * cy) * sx), ((sz * cy) * cx) - ((cz * sy) * sx))
+    End Function
+
+    ''' <summary>S5 F7f (task 4): what NodeRestLayer gives NiLookAtInterpolator's law - the drawn worlds of the frame (re_lookat 3.3: the
+    ''' stable frame's value is the law over the drawn worlds of the parent and of the Look At).</summary>
+    Friend Structure LookAtInputs
+        ''' <summary>The NIF, for the child interpolators' blocks.</summary>
+        Friend Nif As Nifcontent_Class_Manolo
+        ''' <summary>The Look At's world translation ([look+0xA0..A8]); Nothing = the file's Look At pointer resolves to no object.</summary>
+        Friend LookT As Vector3?
+        ''' <summary>The Look At is the controlled object itself: its world is built by the same expression as the position w (SSE
+        ''' 0x1403059A0, FO4 0x140344820), so d = (0, 0, 0) exactly (re_lookat 3.3).</summary>
+        Friend LookIsSelf As Boolean
+        ''' <summary>The controlled object's parent's drawn world ([obj+0x28] / [obj+0x30]: R, t, s); Nothing = no parent.</summary>
+        Friend Parent As Transform_Class
+        ''' <summary>The controlled object's local translation at the update ([obj+0x60] / [obj+0x6C]): what the earlier controllers of its
+        ''' chain wrote, else its base local's.</summary>
+        Friend LocalT As Vector3
+        ''' <summary>Skyrim SE's law (its roll by sincosf of the negated angle); False = Fallout 4's (0x1404E8390).</summary>
+        Friend IsSse As Boolean
+    End Structure
+
+    ''' <summary>S5 F7f (task 4): NiLookAtInterpolator::Update (FO4 0x14175DBB0, 437 instructions; SSE 0x140F80500, 404; re_lookat 2) at time
+    ''' <paramref name="t"/> from the state the load leaves: its cache = the file's NiQuatTransform (T, R w x y z, S; FO4 0x14173B630 / SSE
+    ''' 0x140F60100). No Look At: nothing (FO4 0x14175DBDB..DC0C). The position: the translation child's value (vt+0x150 / vt+0x138; a failed
+    ''' child leaves nothing, FO4 0x14175DC92..CA0) or the object's local translation, into the parent's world (LookAtLocalRotation). The roll
+    ''' child and the scale child likewise (FO4 0x14175E219 / 0x14175DF45). Valid when any of the cache's three is not -FLT_MAX
+    ''' (FO4 0x14175E37C..3CF). A child of a class not transcribed (NiBlendFloat / NiBlendPoint3 with a count, NiBSpline*: open, re_lookat 1.4)
+    ''' is a hole; any other class not a NiFloatInterpolator / NiPoint3Interpolator is the base's Update, False (FO4 0x14174B2D0 / 0x14174B2B0).</summary>
+    Friend Function LookAtAtRest(li As NiLookAtInterpolator, t As Single, inp As LookAtInputs, ByRef hole As String) As (T As Vector3, R As EngineQuat, S As Single)?
+        If Not inp.LookT.HasValue AndAlso Not inp.LookIsSelf Then Return Nothing
+        Dim nif = inp.Nif
+        Dim tr = li.Transform
+        Dim cT = tr.Translation, cR = EngineQuat.FromFile(tr.Rotation), cS = tr.Scale
+        ' a child: Nothing = no child; (Ok False) = its Update returned false (or a hole, with the reason in hole)
+        Dim hijo = Function(r As NiflySharp.NiRef) As NiInterpolator
+                       If r Is Nothing OrElse r.Index < 0 OrElse nif Is Nothing Then Return Nothing
+                       Return nif.GetBlock(Of NiInterpolator)(r.Index)
+                   End Function
+        Dim noTranscrito = Function(x As NiInterpolator) TypeOf x Is NiBlendFloatInterpolator OrElse TypeOf x Is NiBlendPoint3Interpolator OrElse
+                                                         x.GetType().Name.StartsWith("NiBSpline", StringComparison.Ordinal)
+        ' --- the position (2.2)
+        Dim p As Vector3
+        Dim ti = hijo(li.Interpolator_Translation)
+        If ti IsNot Nothing Then
+            Dim v As Vector3? = Nothing
+            Dim pi = TryCast(ti, NiPoint3Interpolator)
+            If pi IsNot Nothing Then
+                v = ControllerRestLaw.Point3InterpolatorAt(pi, nif.GetBlock(pi.Data), t)
+                If Not v.HasValue Then hole = "Look At translation: past its last key or of an unknown type: not determinable" : Return Nothing
+                If Not Valid(v.Value.X) Then v = Nothing
+            ElseIf noTranscrito(ti) Then
+                hole = $"Look At translation interpolator {ti.GetType().Name}: its Update is not transcribed (re_lookat 1.4, open)"
+                Return Nothing
+            End If
+            If Not v.HasValue Then Return Nothing                                   ' 0x14175DC92..CA0: the cache invalid, nothing written
+            p = v.Value : cT = p
+        Else
+            p = inp.LocalT
+        End If
+        ' --- the roll (2.6): its child is updated only on the path that builds the base (0x14175E219 / 0x140F80A4F, after B A^T)
+        Dim ri = hijo(li.Interpolator_Roll)
+        Dim holaRoll As String = Nothing
+        Dim leerRoll As Func(Of (Fail As Boolean, Roll As Single?)) = Nothing
+        If ri IsNot Nothing Then
+            leerRoll = Function()
+                           Dim fi = TryCast(ri, NiFloatInterpolator)
+                           If fi IsNot Nothing Then
+                               Dim v = ControllerRestLaw.FloatInterpolatorAt(fi, nif.GetBlock(fi.Data), t)
+                               If Not v.HasValue Then holaRoll = "Look At roll: a key of type 0 (the caller's stack): not determinable" : Return (True, Nothing)
+                               If Not Valid(v.Value) Then Return (True, Nothing)
+                               Return (False, v)
+                           End If
+                           If noTranscrito(ri) Then holaRoll = $"Look At roll interpolator {ri.GetType().Name}: its Update is not transcribed (re_lookat 1.4, open)"
+                           Return (True, Nothing)
+                       End Function
+        End If
+        Dim q = LookAtLocalRotation(CUShort(li.Flags), If(inp.LookT, New Vector3()), inp.LookIsSelf, inp.Parent, p, leerRoll, inp.IsSse, hole)
+        If holaRoll IsNot Nothing Then hole = holaRoll
+        If Not q.HasValue Then Return Nothing
+        cR = q.Value
+        ' --- the scale
+        Dim si = hijo(li.Interpolator_Scale)
+        If si IsNot Nothing Then
+            Dim v As Single? = Nothing
+            Dim fi = TryCast(si, NiFloatInterpolator)
+            If fi IsNot Nothing Then
+                v = ControllerRestLaw.FloatInterpolatorAt(fi, nif.GetBlock(fi.Data), t)
+                If Not v.HasValue Then hole = "Look At scale: a key of type 0 (the caller's stack): not determinable" : Return Nothing
+                If Not Valid(v.Value) Then v = Nothing
+            ElseIf noTranscrito(si) Then
+                hole = $"Look At scale interpolator {si.GetType().Name}: its Update is not transcribed (re_lookat 1.4, open)"
+                Return Nothing
+            End If
+            If Not v.HasValue Then Return Nothing
+            cS = v.Value
+        End If
+        If ControllerRestLaw.SameOrUnordered(cS, NegMax) AndAlso ControllerRestLaw.SameOrUnordered(cR.X, NegMax) AndAlso
+           ControllerRestLaw.SameOrUnordered(cT.X, NegMax) Then Return Nothing
+        Return (cT, cR, cS)
+    End Function
+
+    ''' <summary>w, the controlled object's position <paramref name="p"/> in its parent's world as NiLookAtInterpolator::Update builds it
+    ''' (((p.x A11 + p.y A21) + p.z A31) s + t.x, ...; no parent: w = p; the exe's expression, re_lookat 2.0). LookAtLocalRotation's and
+    ''' NodeRestLayer's (S5 F7g: the descendant Look At's |d|^2) one expression.</summary>
+    Friend Function LookAtPosition(parent As Transform_Class, p As Vector3) As Vector3
+        If parent Is Nothing Then Return p
+        Dim m = parent.Rotation
+        Dim s = parent.Scale, pt = parent.Translation
+        Return New Vector3((((p.X * m.M11) + (p.Y * m.M21)) + (p.Z * m.M31)) * s + pt.X,
+                           (((p.X * m.M12) + (p.Y * m.M22)) + (p.Z * m.M32)) * s + pt.Y,
+                           (((p.X * m.M13) + (p.Y * m.M23)) + (p.Z * m.M33)) * s + pt.Z)
+    End Function
+
+    ''' <summary>|d|^2 = ((dy dy + dx dx) + dz dz), d = Look At - w component by component (re_lookat 2.0).</summary>
+    Friend Function LookAtDistance2(d As Vector3) As Single
+        Return ((d.Y * d.Y) + (d.X * d.X)) + (d.Z * d.Z)
+    End Function
+
+    ''' <summary>The identity path of NiLookAtInterpolator::Update: |d|^2 not &gt;= 0.001 [0x3A83126F] (NaN too; 0x14175DED7 / 0x140F8079D).</summary>
+    Friend Function LookAtIdentityPath(l2 As Single) As Boolean
+        Return Not (l2 >= BitConverter.UInt32BitsToSingle(&H3A83126FUI))
+    End Function
+
+    ''' <summary>S5 F7f (task 4, re_lookat 2.0 / 2.3 / 2.4 / 2.6): the rotation NiLookAtInterpolator writes into its cache [+0x3C], in the
+    ''' app's Matrix33 (FO4's memory as is, SSE's transposed: the two games run the same operations in the same order, but for the roll).
+    ''' <paramref name="rollOf"/>: the roll child's Update, called only on the base's path (Nothing = no roll child). w = the position <paramref name="p"/> in the parent's world (((p.x A11 + p.y A21) + p.z A31) s + t.x, ...; no parent: A = I, w = p);
+    ''' d = Look At - w; |d|^2 = ((dy dy + dx dx) + dz dz) not &gt;= 0.001 [0x3A83126F] (NaN too) =&gt; the identity, no parent space and no roll
+    ''' (FO4 0x14175DED7, 0x14175DEE4..F08); else n = d / |d| (1 / sqrtss, divss; |d| &lt;= 1e-6 [0x358637BD]: 0), the up Y when 0.999 &lt; nz &lt; 1.001
+    ''' or -1.001 &lt; nz &lt; -0.999 (FO4 0x14175DFA7..DFCE) else Z, u = up - n (n . up) normalized (1e-6), Flags bit 0 clear: n negated
+    ''' (FO4 0x14175E09A..0A0), c = u x n, the rows by the axis (Flags &gt;&gt; 1) &amp; 3: 0 (n, u, -c), 1 (c, n, -u), 2 (c, u, n), 3 the exe
+    ''' reads its own uninitialised stack (FO4 0x14175E0F5 / SSE 0x140F80951: the engine has no value - a hole); L = B A^T (FO4 0x1416B8520 / SSE
+    ''' 0x140EDEBF0); the roll: FO4 0x1404E8390 (QuaternionLaw.Fo4RollSinCos) with its rows (sn a2 + cs a1) + 0 a3, (cs a2 + (-sn) a1) + 0 a3,
+    ''' (0 a2 + 0 a1) + 1 a3 (0x14175E23F..36A); SSE sincosf of the NEGATED angle (SenoDelMotor.SinCos, 0x140F80A5D..A6D) with a1 c +
+    ''' a2 (-s), a2 c + a1 s (0x140F80A72..B7F); then matrix -&gt; quaternion (0x1416CD820 = 0x140EF9250).</summary>
+    Friend Function LookAtLocalRotation(fl As UShort, lookT As Vector3, lookIsSelf As Boolean, parent As Transform_Class, p As Vector3,
+                                        rollOf As Func(Of (Fail As Boolean, Roll As Single?)), isSse As Boolean, ByRef hole As String) As EngineQuat?
+        Dim f = Function(u As UInteger) BitConverter.UInt32BitsToSingle(u)
+        Dim a(2, 2) As Single
+        If parent IsNot Nothing Then
+            Dim m = parent.Rotation
+            a(0, 0) = m.M11 : a(0, 1) = m.M12 : a(0, 2) = m.M13
+            a(1, 0) = m.M21 : a(1, 1) = m.M22 : a(1, 2) = m.M23
+            a(2, 0) = m.M31 : a(2, 1) = m.M32 : a(2, 2) = m.M33
+        Else
+            a(0, 0) = 1.0F : a(1, 1) = 1.0F : a(2, 2) = 1.0F                      ' .data 0x142F4C490..4BC / 0x1420CED98..DBB
+        End If
+        Dim w = LookAtPosition(parent, p)
+        If lookIsSelf Then lookT = w                                               ' the same expression: d = (0, 0, 0) exactly
+        Dim dx As Single = lookT.X - w.X, dy As Single = lookT.Y - w.Y, dz As Single = lookT.Z - w.Z
+        Dim l2 = LookAtDistance2(New Vector3(dx, dy, dz))
+        Dim lm(2, 2) As Single
+        Dim identidad = LookAtIdentityPath(l2)
+#If DEBUG Then
+        ' ParityGate lookat-law directed mutant: the identity base of |d|^2 < 0.001 not taken.
+        If Fo4GBufferConstants.GateMutantOn("lookat-no-identity") Then identidad = False
+#End If
+        If identidad Then
+            lm(0, 0) = 1.0F : lm(1, 1) = 1.0F : lm(2, 2) = 1.0F                  ' 0x14175DEE4..F03: no parent space, no roll
+            Return MatrixToQuaternion(lm)
+        End If
+        Dim ln = MathF.Sqrt(l2)
+        Dim nx = 0.0F, ny = 0.0F, nz = 0.0F
+        Dim eps = f(&H358637BDUI)
+        If ln > eps Then
+            Dim inv As Single = 1.0F / ln
+            nx = inv * dx : ny = inv * dy : nz = inv * dz
+        End If
+        Dim arribaY = (Not (nz >= f(&H3F8020C5UI)) AndAlso nz > f(&H3F7FBE77UI)) OrElse (nz > f(&HBF8020C5UI) AndAlso Not (nz >= f(&HBF7FBE77UI)))
+        Dim upx As Single = 0.0F, upy As Single = 0.0F, upz As Single = 0.0F, dt As Single
+        If arribaY Then
+            upy = 1.0F : dt = ny
+        Else
+            upz = 1.0F : dt = nz
+        End If
+        Dim ux As Single = upx - (nx * dt), uy As Single = upy - (ny * dt), uz As Single = upz - (nz * dt)
+        Dim ul = MathF.Sqrt(((uy * uy) + (ux * ux)) + (uz * uz))
+        If ul > eps Then
+            Dim k As Single = 1.0F / ul
+            ux = k * ux : uy = k * uy : uz = k * uz
+        Else
+            ux = 0.0F : uy = 0.0F : uz = 0.0F
+        End If
+        Dim niega = (fl And 1US) = 0US
+#If DEBUG Then
+        ' ParityGate lookat-law directed mutant: Flags bit 0 ignored (the direction never negated).
+        If Fo4GBufferConstants.GateMutantOn("lookat-sign") Then niega = False
+#End If
+        If niega Then nx = -nx : ny = -ny : nz = -nz
+        Dim cx As Single = (nz * uy) - (ny * uz), cy As Single = (nx * uz) - (nz * ux), cz As Single = (ny * ux) - (nx * uy)
+        Dim b(2, 2) As Single
+        Dim fila = Sub(i As Integer, x As Single, y As Single, z As Single)
+                       b(i, 0) = x : b(i, 1) = y : b(i, 2) = z
+                   End Sub
+        Dim eje = (CInt(fl) >> 1) And 3
+#If DEBUG Then
+        ' ParityGate lookat-law directed mutant: the axis read from bit 0 (Flags And 3).
+        If Fo4GBufferConstants.GateMutantOn("lookat-axis") Then eje = CInt(fl) And 3
+#End If
+        Select Case eje
+            Case 0 : fila(0, nx, ny, nz) : fila(1, ux, uy, uz) : fila(2, -cx, -cy, -cz)
+            Case 1 : fila(0, cx, cy, cz) : fila(1, nx, ny, nz) : fila(2, -ux, -uy, -uz)
+            Case 2 : fila(0, cx, cy, cz) : fila(1, ux, uy, uz) : fila(2, nx, ny, nz)
+            Case Else
+                hole = "Look At Flags axis 3: the exe reads its own uninitialised stack (0x14175E0F5 / 0x140F80951): the engine has no value"
+                Return Nothing
+        End Select
+        For i = 0 To 2
+            For j = 0 To 2
+                lm(i, j) = ((b(i, 0) * a(j, 0)) + (b(i, 1) * a(j, 1))) + (b(i, 2) * a(j, 2))      ' L = B A^T
+            Next
+        Next
+        Dim roll As Single? = Nothing
+        If rollOf IsNot Nothing Then
+            Dim rr = rollOf()
+            If rr.Fail Then Return Nothing                                         ' 0x14175DF53..63 / 0x140F80BBC..CC: nothing written
+            roll = rr.Roll
+        End If
+        Dim conRoll = roll.HasValue
+#If DEBUG Then
+        ' ParityGate lookat-law directed mutant: the roll child ignored.
+        If Fo4GBufferConstants.GateMutantOn("lookat-no-roll") Then conRoll = False
+#End If
+        If conRoll Then
+            If Not isSse Then
+                Dim sc = QuaternionLaw.Fo4RollSinCos(roll.Value)
+                Dim sn = sc.S, cs = sc.C
+                For j = 0 To 2
+                    Dim a1 = lm(0, j), a2 = lm(1, j), a3 = lm(2, j)
+                    lm(0, j) = ((sn * a2) + (cs * a1)) + (0.0F * a3)
+                    lm(1, j) = ((cs * a2) + ((-sn) * a1)) + (0.0F * a3)
+                    lm(2, j) = ((0.0F * a2) + (0.0F * a1)) + (1.0F * a3)
+                Next
+            Else
+                Dim s, c As Single
+                Havok.Motor.SenoDelMotor.SinCos(-roll.Value, s, c)
+                For j = 0 To 2
+                    Dim a1 = lm(0, j), a2 = lm(1, j)
+                    lm(0, j) = (a1 * c) + (a2 * (-s))
+                    lm(1, j) = (a2 * c) + (a1 * s)
+                Next
+            End If
+        End If
+        Return MatrixToQuaternion(lm)
+    End Function
+
+    ''' <summary>S5 F7f (task 4, re_lookat 2.4): matrix -&gt; quaternion (FO4 0x1416CD820 = SSE 0x140EF9250, the same operations; m 0-based
+    ''' rows of the app's Matrix33). trace (m00 + m11) + m22 &gt; 0 (comiss; jbe: NaN goes below): s = sqrt(tr + 1), w = s 0.5, k = 0.5 / s,
+    ''' x = (m12 - m21) k, y = (m20 - m02) k, z = (m01 - m10) k; else i = m11 &gt; m00 ? 1 : 0 (cmova), m22 &gt; m(i,i) ? 2, j = next(i),
+    ''' k = next(j) with next = {1, 2, 0} (.data 0x142F4C600 / 0x1420CF028), s = sqrt(((m(i,i) - m(j,j)) - m(k,k)) + 1), q(i) = s 0.5,
+    ''' k2 = 0.5 / s, w = (m(j,k) - m(k,j)) k2, q(j) = (m(j,i) + m(i,j)) k2, q(k) = (m(i,k) + m(k,i)) k2.</summary>
+    Friend Function MatrixToQuaternion(m As Single(,)) As EngineQuat
+        Dim tr As Single = (m(0, 0) + m(1, 1)) + m(2, 2)
+        If tr > 0.0F Then
+            Dim s = MathF.Sqrt(tr + 1.0F)
+            Dim k As Single = 0.5F / s
+            Return New EngineQuat(s * 0.5F, (m(1, 2) - m(2, 1)) * k, (m(2, 0) - m(0, 2)) * k, (m(0, 1) - m(1, 0)) * k)
+        End If
+        Dim sig = {1, 2, 0}
+        Dim i = If(m(1, 1) > m(0, 0), 1, 0)
+        If m(2, 2) > m(i, i) Then i = 2
+        Dim j = sig(i), kk = sig(j)
+        Dim s2 = MathF.Sqrt(((m(i, i) - m(j, j)) - m(kk, kk)) + 1.0F)
+        Dim q(2) As Single
+        q(i) = s2 * 0.5F
+        Dim k2 As Single = 0.5F / s2
+        Dim qw As Single = (m(j, kk) - m(kk, j)) * k2
+        q(j) = (m(j, i) + m(i, j)) * k2
+        q(kk) = (m(i, kk) + m(kk, i)) * k2
+        Return New EngineQuat(qw, q(0), q(1), q(2))
     End Function
 
     ''' <summary>The rotation matrix the controller writes into the node (FO4 0x1417455EE..73A into [+0x30] by rows; SSE 0x140F698B0..9EF

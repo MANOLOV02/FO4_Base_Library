@@ -164,6 +164,49 @@ Friend NotInheritable Class GateDecalRaster
         Return $"offset {off} range [{near.ToString("R", Globalization.CultureInfo.InvariantCulture)}, {far.ToString("R", Globalization.CultureInfo.InvariantCulture)}]"
     End Function
 End Class
+
+''' <summary>DEBUG ONLY (S5 F2 tramo p3; propuesta_raiz.md 6, ShadowGate --layer-placement / --layer-placement-sse / --worn-root): the PLACEMENT HALF
+''' of PreviewModel.GateDrawLog - one entry each time a draw of a mesh (a shape, Layer Nothing, or one of its overlay layers) hands the geometry's
+''' world to a site's constant writers, appended right after the site binds it (PreviewModel.GateDrawPlacementLog; RenderableMesh.GateNotePlacement).
+''' <see cref="DrawIndex"/>: the GateDrawLog entry of the draw (its Count - 1 then; -1 with GateDrawLog off). <see cref="Rows"/>: the vec4 rows of
+''' the site's placement uniform READ BACK from the GL program (glGetUniformfv) - Fallout 4's World (G-buffer, position capture), cb2 (z-prepass)
+''' and WorldViewProj (effect), Skyrim SE's World (z-prepass); Nothing when the site writes no such uniform or the program has none.
+''' <see cref="World"/>: the row-vector world matrix the site's writers took (Fallout 4's effect: EffectGeometryWorld); <see cref="Ni"/>: Skyrim SE's
+''' geometry NiTransform the site's writers took (Lighting, effect, utility); <see cref="Space"/>: the lighting PS's model space of the app's
+''' program (uSseLitSpace). The count of a site's entries for one (mesh, layer) is the count of that draw's passes through the site.</summary>
+Friend NotInheritable Class GateDrawPlacement
+    Friend Mesh As PreviewModel.RenderableMesh
+    Friend Layer As OverlayMaterialLayer
+    Friend Site As String
+    Friend DrawIndex As Integer
+    Friend Rows As Vector4()
+    Friend World As Matrix4?
+    Friend Ni As SseLightingConstants.SseNiTransform?
+    Friend Space As Matrix3?
+    ''' <summary>The technique the site drew with (Skyrim SE's z-prepass: the slot 0x2B technique; Nothing elsewhere).</summary>
+    Friend Technique As UInteger?
+    ''' <summary>The closed list of sites (every writer of GateNotePlacement): Fallout 4's G-buffer record (ApplyFo4GBufferDraw), effect
+    ''' (ApplyFo4EffectDraw), z-prepass (DrawFo4EnginePrepass) and an overlay layer's position capture (EnginePositions); Skyrim SE's Lighting pass
+    ''' (BindSseLitPass), effect (BindSseEffectStage), utility stage (BindSseUtilityStage), z-prepass (DrawSseEnginePrepass) and the app program's
+    ''' lighting space (ApplyMaterial, uSseLitSpace).</summary>
+    Friend Const SiteGBuffer As String = "gbuffer", SiteEffect As String = "effect", SitePrepass As String = "prepass", SiteCapture As String = "capture",
+                 SiteSseLit As String = "sse-lit", SiteSseEffect As String = "sse-effect", SiteSseUtility As String = "sse-utility",
+                 SiteSsePrepass As String = "sse-prepass", SiteSseLitSpace As String = "sse-litspace"
+    ''' <summary>The vec4 rows of the uniform array <paramref name="name"/> of <paramref name="program"/> as the GL holds them (name[0], name[1], ...
+    ''' while the element is active; a plain vec4 by its name); Nothing when the program has none.</summary>
+    Friend Shared Function ReadRows(program As Integer, name As String) As Vector4()
+        Dim r As New List(Of Vector4)
+        For i = 0 To 15
+            Dim loc = OpenTK.Graphics.OpenGL4.GL.GetUniformLocation(program, $"{name}[{i}]")
+            If loc < 0 AndAlso i = 0 Then loc = OpenTK.Graphics.OpenGL4.GL.GetUniformLocation(program, name)
+            If loc < 0 Then Exit For
+            Dim v(3) As Single
+            OpenTK.Graphics.OpenGL4.GL.GetUniform(program, loc, v)
+            r.Add(New Vector4(v(0), v(1), v(2), v(3)))
+        Next
+        Return If(r.Count = 0, Nothing, r.ToArray())
+    End Function
+End Class
 #End If
 
 ''' <summary>THE GATES' EXACT ARITHMETIC (ParityGate sse-editor-box in Debug and Release, ShadowGate --sse-bone-bounds; no caller in the app): a finite Double as an exact integer, x * 2^1100

@@ -864,6 +864,188 @@ Friend Module SseLightingConstants
         Return New Vector4(SpecMaskBegin, SpecMaskSpan + SpecMaskBegin, shader408, sel * spec)
     End Function
 
+    ' ---------------------------------------------------------------------------------------------------------------------------
+    ' X12: the LOD fades of BSLightingShaderProperty (slot 42, s5_re.md 7.1)
+    ' ---------------------------------------------------------------------------------------------------------------------------
+
+    ''' <summary>The thresholds slot 42 reads at 0x1420D6BB8..BCC: 0x141519140 (called from 0x1414EAD43) copies the .data values of the
+    ''' Settings :LightingShader there (in the image the six destinations hold 1.0 until that copy runs; the exe's .data values, user decision
+    ''' 3-oct-2026): fSpecularLODFadeStart 0x1420D6BE0 0.09 (0x3DB851EC) -&gt; BB8 (0x141519140..150), fSpecularLODFadeEnd 0x1420D6BF8 0.1
+    ''' (0x3DCCCCCD) -&gt; BBC (0x141519148, 0x141519170), fEnvmapLODFadeStart 0x1420D6C10 0.09 -&gt; BC0 (0x141519158..160), fEnvmapLODFadeEnd
+    ''' 0x1420D6C28 0.1 -&gt; BC4 (0x141519178, 0x141519190), fDecalLODFadeStart 0x1420D6C40 0.05 (0x3D4CCCCD) -&gt; BC8 (0x141519168,
+    ''' 0x141519180), fDecalLODFadeEnd 0x1420D6C58 0.06 (0x3D75C28F) -&gt; BCC (0x141519198, 0x1415191A8). The refraction step reads its two
+    ''' Settings directly (RefractionLaw.RefractionLodFadeStart / End).</summary>
+    Friend ReadOnly SpecularLodFadeStart As Single = BitConverter.UInt32BitsToSingle(&H3DB851ECUI)
+    Friend ReadOnly SpecularLodFadeEnd As Single = BitConverter.UInt32BitsToSingle(&H3DCCCCCDUI)
+    Friend ReadOnly EnvmapLodFadeStart As Single = BitConverter.UInt32BitsToSingle(&H3DB851ECUI)
+    Friend ReadOnly EnvmapLodFadeEnd As Single = BitConverter.UInt32BitsToSingle(&H3DCCCCCDUI)
+    Friend ReadOnly DecalLodFadeStart As Single = BitConverter.UInt32BitsToSingle(&H3D4CCCCDUI)
+    Friend ReadOnly DecalLodFadeEnd As Single = BitConverter.UInt32BitsToSingle(&H3D75C28FUI)
+    ''' <summary>fEyeEnvmapLODEnd:LightingShader (0x1420D6CA0, .data 0.05): the copy writes it to 0x1420D6BD0 (0x141519188 / 0x1415191A0)
+    ''' and no instruction of .text reads that destination (ripx2, s5_re.md 10.4): no step uses it.</summary>
+    Friend ReadOnly EyeEnvmapLodEnd As Single = BitConverter.UInt32BitsToSingle(&H3D4CCCCDUI)
+    ''' <summary>[0x141B3EAC4] = 1/30000 (0x380BCF65), the decal metric's scale on the default fade node (mulss 0x14151A353).</summary>
+    Friend ReadOnly DecalDefaultNodeScale As Single = BitConverter.UInt32BitsToSingle(&H380BCF65UI)
+
+    ''' <summary>What slot 42 reads from the property (r15) for its LOD fades.</summary>
+    Friend Structure SseLodFadeProperty
+        ''' <summary>The property's flags qword [prop+0x38] (SLSF1 | SLSF2 &lt;&lt; 32), r14 (0x14151A1F5); slot 42 never stores it back.</summary>
+        Public Flags As ULong
+        ''' <summary>+0x100 / +0x104 as the last build left them: the ctor's 1.0 (0x141518E67 / 0x141518E71), not copied by the clone
+        ''' 0x1415185B0, untouched by load and save; a step that returns false leaves them.</summary>
+        Public Prop100 As Single
+        Public Prop104 As Single
+        ''' <summary>+0x30, the property alpha the last build stored (0x14151A4AA).</summary>
+        Public Prop30 As Single
+        ''' <summary>The material's alpha [[prop+0x78]+0x80] (0x14151A46C..470).</summary>
+        Public MaterialAlpha As Single
+        ''' <summary>[prop+0x60] is the default fade node [0x1433D3CA0] (0x14151A2EF..2FA): a property with no fade node of its own.</summary>
+        Public FadeNodeIsDefault As Boolean
+    End Structure
+
+    ''' <summary>The property's fade node [prop+0x60] as slot 42 reads it: its metric x [fade+0x144] and the previous one [fade+0x148]
+    ''' (RefractionLaw.FadeNodeLodMetric, 0x14151A27B / 283) and its current fade [fade+0x130] (0x14151A23E).</summary>
+    Friend Structure SseLodFadeNode
+        Public X As Single
+        Public XPrevious As Single
+        Public Fade130 As Single
+    End Structure
+
+    ''' <summary>The draw's context: the third argument of slot 42 (r8d: 0x1B leaves for 0x1414E7DD0's list before the fades,
+    ''' 0x14151A1DF..1F0), the accumulator's first-person byte [acc+0xB9] (0x14151A22D..234: the whole block skipped), the accumulator's
+    ''' camera [acc+0x16C..0x174] and the geometry's world bound (centre [geom+0xE4..0xEC], radius [geom+0xF0]) the decal reads on the
+    ''' default fade node.</summary>
+    Friend Structure SseLodFadeView
+        Public PassBuildArgument As Integer
+        Public FirstPerson As Boolean
+        Public AccumulatorEye As Vector3
+        Public GeometryBoundCentre As Vector3
+        Public GeometryBoundRadius As Single
+    End Structure
+
+    ''' <summary>What the block leaves.</summary>
+    Friend Structure SseLodFadeResult
+        ''' <summary>False: the build left before the fades (PassBuildArgument 0x1B); nothing below was computed.</summary>
+        Public Ran As Boolean
+        Public Prop100 As Single
+        Public Prop104 As Single
+        ''' <summary>r14 after the block: bit 0 (Specular) cleared when the specular step returns false, bit 7 (Envmap) when the envmap
+        ''' step does and bit 60 is clear - for the passes of this build only.</summary>
+        Public Flags As ULong
+        ''' <summary>xmm9: the fade node's +0x130, times the decal's factor (0 when the decal step returns false).</summary>
+        Public PassFade As Single
+        ''' <summary>The refraction step returned false: the build ends with no passes (0x14151A45F -&gt; 0x14151B190); +0x30 is not stored.</summary>
+        Public NoPasses As Boolean
+        ''' <summary>+0x30 = the material alpha times PassFade (0x14151A470..47B, stored 0x14151A4AA); the old value when NoPasses.</summary>
+        Public Prop30 As Single
+        ''' <summary>[prop+0x34] = 0x7FFFFFFF ("changed": the next build of passes is forced): by a step (RefractionLaw.LodFadeStep) or by
+        ''' the new alpha crossing 1.0 against the old (setb 0x14151A484 against seta 0x14151A493, 0x14151A499..4A6).</summary>
+        Public Marked As Boolean
+    End Structure
+
+    ''' <summary>THE LOD FADES OF BSLightingShaderProperty, Skyrim SE's slot 42 GetRenderPasses 0x14151A160: the block 0x14151A22D..A465 and
+    ''' where its alpha lands (0x14151A46C..4AA), in the exe's order, with the step F = RefractionLaw.LodFadeStep (0x1414E8480) and the
+    ''' fade node's x = RefractionLaw.FadeNodeLodMetric:
+    ''' <list type="number">
+    ''' <item>specular: flags AND 0x20000000001 (movabs r9 0x14151A21F, test 0x14151A28B) -&gt; F(x, x', 0.09, 0.1, &amp;+0x100)
+    ''' (0x14151A290..2BB); false: bit 0 cleared (0x14151A2CB);</item>
+    ''' <item>decal: flags AND 0xC000000 (Decal / Dynamic_Decal, 0x14151A2CF) and not flags AND 0x20800000000 (0x14151A2DC..2E9); on the
+    ''' default fade node x_d = maxss(minss((sqrt((dx dx + dy dy) + dz dz) - radius) / 30000, 1), 0) with d = the geometry's bound
+    ''' centre - the accumulator's camera (0x14151A300..360) and 0x1414E8420(x_d, 0.05, 0.06, &amp;f) (0x14151A365..382: x_d &gt; end -&gt;
+    ''' f = 0, false; x_d &lt; start or unordered -&gt; f = 1; else f = minss(maxss((x_d - end) / (start - end), 0), 1), 0x1414E8420..46F); on
+    ''' its own node F(x, x', 0.05, 0.06, &amp;f) (0x14151A389..3B2); false: the pass fade = 0, true: times f (0x14151A3B7..3C1);</item>
+    ''' <item>envmap: flags bit 7 (test r14b / jns 0x14151A3C8) -&gt; F(x, x', 0.09, 0.1, &amp;+0x104) (0x14151A3CD..3F8); false and not bit 60:
+    ''' bit 7 cleared (0x14151A401..410);</item>
+    ''' <item>refraction: flags AND &amp;H8004 and not bit 35 kNoFade (0x14151A415..42B) -&gt; F(x, x', 0.025, 0.03, &amp;+0x104) (0x14151A42D..458);
+    ''' false: no passes (0x14151A45F);</item>
+    ''' <item>+0x30 = [[prop+0x78]+0x80] times the pass fade (0x14151A46C..47B, 0x14151A4AA).</item>
+    ''' </list>
+    ''' The stores at [rsp+0x58] / [rsp+0x5C] inside the block (0x14151A247..276: the geometry's flag bit 27 and the fade node's type nibble
+    ''' +0x152 against the first pass's +0x1E) are the rebuild test of the pass list read after it (0x14151A51E, 0x14151A829), not a fade.
+    ''' The readers of +0x100 / +0x104 are MaterialData and SsrParams.
+    ''' <para>NO CONSUMER (user decision D-S5-1, 15-nov-2026: the preview does not apply Skyrim SE's LOD fade of the lighting property; its
+    ''' frame passes 1.0 for +0x100 / +0x104, clears no bit and dims no decal - Render.vb's MaterialData / SSRParams). Transcribed whole (rule
+    ''' 8) and proven alone by ParityGate sse-lod-fade; the refraction pass keeps RefractionLaw.LodFade (the same step), which D-S5-1 does not
+    ''' touch.</para></summary>
+    Friend Function LodFades(prop As SseLodFadeProperty, fadeNode As SseLodFadeNode, view As SseLodFadeView) As SseLodFadeResult
+        Dim r As New SseLodFadeResult With {.Prop100 = prop.Prop100, .Prop104 = prop.Prop104, .Flags = prop.Flags, .Prop30 = prop.Prop30}
+        If view.PassBuildArgument = &H1B Then Return r
+        r.Ran = True
+        Dim fade As Single = 1.0F                                         ' xmm9 = xmm10 = 1.0 (0x14151A206..20F)
+#If DEBUG Then
+        ' ParityGate sse-lod-fade [specular] / [envmap] / [decal] / [refraction]: the ctor's 1.0 kept, no step run (the app's frame).
+        If Fo4GBufferConstants.GateMutantOn("lodfade-ctor-only") Then view.FirstPerson = True
+#End If
+        If Not view.FirstPerson Then
+            Dim x = fadeNode.X, xp = fadeNode.XPrevious
+            Dim m As Boolean
+            fade = fadeNode.Fade130
+            If (r.Flags And &H20000000001UL) <> 0UL Then
+                Dim v As Single = r.Prop100
+                Dim ok = RefractionLaw.LodFadeStep(x, xp, SpecularLodFadeStart, SpecularLodFadeEnd, v, m)
+                r.Marked = r.Marked OrElse m
+                r.Prop100 = v
+                If Not ok Then r.Flags = r.Flags And Not 1UL
+            End If
+            If (r.Flags And &HC000000UL) <> 0UL AndAlso (r.Flags And &H20800000000UL) = 0UL Then
+                Dim f As Single = 1.0F
+                Dim ok As Boolean
+                Dim porDefecto = prop.FadeNodeIsDefault
+#If DEBUG Then
+                ' ParityGate sse-lod-fade [decal]: the default fade node read as the property's own (F over the node's x).
+                If Fo4GBufferConstants.GateMutantOn("lodfade-decal-own-node") Then porDefecto = False
+#End If
+                If porDefecto Then
+                    Dim c = view.GeometryBoundCentre, e = view.AccumulatorEye
+                    Dim dx As Single = c.X - e.X, dy As Single = c.Y - e.Y, dz As Single = c.Z - e.Z
+                    Dim xd As Single = (MathF.Sqrt((dx * dx + dy * dy) + dz * dz) - view.GeometryBoundRadius) * DecalDefaultNodeScale
+                    xd = SseD3dx9.MaxPs(SseD3dx9.MinPs(xd, 1.0F), 0.0F)
+                    ok = DecalLodFadeStep(xd, DecalLodFadeStart, DecalLodFadeEnd, f)
+                Else
+                    ok = RefractionLaw.LodFadeStep(x, xp, DecalLodFadeStart, DecalLodFadeEnd, f, m)
+                    r.Marked = r.Marked OrElse m
+                End If
+                fade = If(ok, fade * f, 0.0F)
+            End If
+            If (r.Flags And &H80UL) <> 0UL Then
+                Dim v As Single = r.Prop104
+                Dim ok = RefractionLaw.LodFadeStep(x, xp, EnvmapLodFadeStart, EnvmapLodFadeEnd, v, m)
+                r.Marked = r.Marked OrElse m
+                r.Prop104 = v
+                If Not ok AndAlso (r.Flags And &H1000000000000000UL) = 0UL Then r.Flags = r.Flags And Not &H80UL
+            End If
+            If (r.Flags And &H8004UL) <> 0UL AndAlso (r.Flags And &H800000000UL) = 0UL Then
+                Dim v As Single = r.Prop104
+                Dim ok = RefractionLaw.LodFadeStep(x, xp, RefractionLaw.RefractionLodFadeStart, RefractionLaw.RefractionLodFadeEnd, v, m)
+                r.Marked = r.Marked OrElse m
+                r.Prop104 = v
+                If Not ok Then
+                    r.NoPasses = True
+                    r.PassFade = fade
+                    Return r
+                End If
+            End If
+        End If
+        r.PassFade = fade
+        Dim alpha As Single = prop.MaterialAlpha * fade
+        ' setb (alpha < 1.0 or unordered) against seta (1.0 > the old +0x30, ordered): different -> the mark (0x14151A480..4A6).
+        Dim debajo = Not (alpha >= 1.0F)
+        Dim antes = 1.0F > prop.Prop30
+        If debajo <> antes Then r.Marked = True
+        r.Prop30 = alpha
+        Return r
+    End Function
+
+    ''' <summary>The decal step on the default fade node, 0x1414E8420(x_d, start, end, *f): x_d &gt; end (comiss / jbe 0x1414E8423..26) -&gt;
+    ''' *f = 0, false (0x1414E8428..32); x_d &lt; start or unordered (jb 0x1414E8433..36) -&gt; *f = 1, true (0x1414E8460..6F); x_d &gt; end
+    ''' (0x1414E8438..3B, the same exit); else *f = minss(maxss((x_d - end) / (start - end), 0), 1), true (0x1414E843D..5F). No mark.</summary>
+    Friend Function DecalLodFadeStep(xd As Single, start As Single, [end] As Single, ByRef f As Single) As Boolean
+        If xd > [end] Then f = 0.0F : Return False
+        If xd < start OrElse Single.IsNaN(xd) OrElse Single.IsNaN(start) OrElse xd > [end] Then f = 1.0F : Return True
+        f = SseD3dx9.MinPs(SseD3dx9.MaxPs((xd - [end]) / (start - [end]), 0.0F), 1.0F)
+        Return True
+    End Function
+
     ''' <summary>bEnableProjecteUVDiffuseNormals:Display (Setting 0x1420D8D70, .data 1; the console 0x14037BE60 rewrites it) and
     ''' bEnableProjecteUVDiffuseNormalsOnCubemap:Display (Setting 0x1420D8D88, .data 0); fProjectedUVDiffuseNormalTilingScale:Display
     ''' (0x1420D8DB8, .data 0.5) and fProjectedUVNormalDetailTilingScale:Display (0x1420D8DD0, .data 1.2).</summary>

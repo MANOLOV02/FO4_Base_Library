@@ -151,9 +151,7 @@ Friend Module KeyFillLaw
         If typ = 2 Then
             Dim a(n - 1) As EngineQuat
             For i = 0 To n - 1
-                Dim x = Intermediate(q(Math.Max(i - 1, 0)), q(i), q(Math.Min(i + 1, n - 1)))
-                If Not x.HasValue Then Return New RotationFill With {.Kind = kt, .Hole = "rotation intermediate: an Exp angle beyond 10000 (0x1422C00D4 not transcribed)"}
-                a(i) = x.Value
+                a(i) = Intermediate(q(Math.Max(i - 1, 0)), q(i), q(Math.Min(i + 1, n - 1)))
             Next
             r.A = a
         ElseIf typ = 3 Then
@@ -161,8 +159,7 @@ Friend Module KeyFillLaw
             For i = 0 To n - 1
                 Dim ip = Math.Max(i - 1, 0), inx = Math.Min(i + 1, n - 1)
                 Dim x = TbcRotation(keys(ip).Time, q(ip), keys(i).Time, q(i), keys(i).TBC, keys(inx).Time, q(inx))
-                If Not x.HasValue Then Return New RotationFill With {.Kind = kt, .Hole = "rotation TBC: an Exp angle beyond 10000 (0x1422C00D4 not transcribed)"}
-                a(i) = x.Value.A : b(i) = x.Value.B
+                a(i) = x.A : b(i) = x.B
             Next
             r.A = a : r.B = b
         End If
@@ -175,7 +172,7 @@ Friend Module KeyFillLaw
     ''' bias; loaders 0x141772EF0 / 0x140F95F10 read them sequentially): fp = ((t - t_prev) r) m, A = q Exp(0.5 ((Lp a1 + Ln a2) - Ln))
     ''' with a1 = (fp (1 + 2nd)) (1 + 3rd), a2 = (fp (1 - 2nd)) (1 - 3rd); fn = ((t_next - t) r) m, B = q Exp(0.5 (Lp - (Lp b1 + Ln b2)))
     ''' with b1 = (fn (1 - 2nd)) (1 + 3rd), b2 = (fn (1 + 2nd)) (1 - 3rd) (0x1416CD000 set, 0x1416CD0A0 add, 0x1416CD0C0 subtract).</summary>
-    Private Function TbcRotation(tp As Single, qp As EngineQuat, tc As Single, qc As EngineQuat, tbc As TBC, tn As Single, qn As EngineQuat) As (A As EngineQuat, B As EngineQuat)?
+    Private Function TbcRotation(tp As Single, qp As EngineQuat, tc As Single, qc As EngineQuat, tbc As TBC, tn As Single, qn As EngineQuat) As (A As EngineQuat, B As EngineQuat)
         Dim lp = QLog(QMul(QConj(qp), qc))
         Dim ln = QLog(QMul(QConj(qc), qn))
         Dim r = 1.0F / (tn - tp)
@@ -185,24 +182,21 @@ Friend Module KeyFillLaw
         Dim a2 = (fp * (1.0F - tbc.B)) * (1.0F - tbc.C)
         Dim sa = New EngineQuat(lp.W * a1 + ln.W * a2, lp.X * a1 + ln.X * a2, lp.Y * a1 + ln.Y * a2, lp.Z * a1 + ln.Z * a2)
         Dim ea = QExp(New EngineQuat((sa.W - ln.W) * 0.5F, (sa.X - ln.X) * 0.5F, (sa.Y - ln.Y) * 0.5F, (sa.Z - ln.Z) * 0.5F))
-        If Not ea.HasValue Then Return Nothing
         Dim fn = ((tn - tc) * r) * m
         Dim b1 = (fn * (1.0F - tbc.B)) * (tbc.C + 1.0F)
         Dim b2 = (fn * (tbc.B + 1.0F)) * (1.0F - tbc.C)
         Dim sb = New EngineQuat(lp.W * b1 + ln.W * b2, lp.X * b1 + ln.X * b2, lp.Y * b1 + ln.Y * b2, lp.Z * b1 + ln.Z * b2)
         Dim eb = QExp(New EngineQuat((lp.W - sb.W) * 0.5F, (lp.X - sb.X) * 0.5F, (lp.Y - sb.Y) * 0.5F, (lp.Z - sb.Z) * 0.5F))
-        If Not eb.HasValue Then Return Nothing
-        Return (QMul(qc, ea.Value), QMul(qc, eb.Value))
+        Return (QMul(qc, ea), QMul(qc, eb))
     End Function
 
     ''' <summary>The squad intermediate (FO4 0x1416CD400 = SSE 0x140EF8E30): c* = conj(c), q = c Exp(((Log(c* n) + Log(c* p)) x -0.25)).</summary>
-    Private Function Intermediate(p As EngineQuat, c As EngineQuat, n As EngineQuat) As EngineQuat?
+    Private Function Intermediate(p As EngineQuat, c As EngineQuat, n As EngineQuat) As EngineQuat
         Dim inv = QConj(c)
         Dim l1 = QLog(QMul(inv, n))
         Dim l0 = QLog(QMul(inv, p))
         Dim k = BitConverter.Int32BitsToSingle(&HBE800000)
         Dim e = QExp(New EngineQuat((l1.W + l0.W) * k, (l1.X + l0.X) * k, (l1.Y + l0.Y) * k, (l1.Z + l0.Z) * k))
-        If Not e.HasValue Then Return Nothing
-        Return QMul(c, e.Value)
+        Return QMul(c, e)
     End Function
 End Module

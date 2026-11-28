@@ -56,4 +56,74 @@ Friend Module EngineCameraLaw
                            0.0F, 0.0F, -iz, 0.0F,
                            -((l + r) * ix), -((t + b) * iy), -(n * iz), 1.0F)
     End Function
+
+    ''' <summary>S5 F7f (P-7d-2, out\s5f7f\re_p7d2\re_p7d2.md 1.1): Fallout 4's NiCamera frustum, +0x160..+0x178 (left, right, top, bottom,
+    ''' near, far, ortho; the ctor 0x1416D0A30, the setter 0x1416D0B70). The preview's own is ViewFrustum's.</summary>
+    Friend Structure Fo4CameraFrustum
+        Public Left, Right, Top, Bottom, Near, Far As Single
+        Public Ortho As Boolean
+    End Structure
+
+    ''' <summary>S5 F7f (P-7d-2, re_p7d2 3.1): the app's view as the engine's frustum - tanV / tanH exactly as Perspective builds M22 / M11
+    ''' (the editor's field of view, PreviewControl.PreviewFovYDegrees; the engine's 2 / (r - l), 2 / (t - b) of a symmetric frustum), near
+    ''' and far the frame's (FrustumNear, FarWithoutWorld), perspective (+0x178 = 0).</summary>
+    Friend Function ViewFrustum(fovY As Single, aspect As Single, near As Single, far As Single) As Fo4CameraFrustum
+        Dim tanV = MathF.Tan(fovY * 0.5F)
+        Dim tanH = aspect * tanV
+        Return New Fo4CameraFrustum With {.Left = -tanH, .Right = tanH, .Top = tanV, .Bottom = -tanV, .Near = near, .Far = far, .Ortho = False}
+    End Function
+
+    ''' <summary>0x1416CF1C0(out, normal, point) (re_p7d2 1.2, 17 instructions, not normalized): out.xyz = n; out.d =
+    ''' ((p.y n.y) + (n.x p.x)) + (p.z n.z) (0x1416CF1D3..1F6).</summary>
+    Private Function PlaneOf(n As Vector3, p As Vector3) As Vector4
+        Dim d As Single = ((p.Y * n.Y) + (n.X * p.X)) + (p.Z * n.Z)
+        Return New Vector4(n.X, n.Y, n.Z, d)
+    End Function
+
+    ''' <summary>S5 F7f (P-7d-2): 0x1416CFAC0(planes, camera+0x160, camera+0x70) (re_p7d2 1.3, 364 instructions), the six planes of Fallout 4's
+    ''' camera, normal INWARD (inside = n . x - d &gt;= 0): <paramref name="d"/> = the +0x70 row (the view direction), <paramref name="u"/> = +0x80
+    ''' (up), <paramref name="r"/> = +0x90 (right), <paramref name="t"/> = +0xA0 (the eye; the scale +0xAC is not read). 0 near (D through
+    ''' D near + T), 1 far (-D through D far + T); ortho: R, -R, -U, U through X field + T; perspective: through T with k(x) = 1 / sqrt(x x + 1)
+    ''' (movaps, mulss, addss 1.0, sqrtss, divss). Each component is (first k-term) + (second a-term), the operand order of the exe (float
+    ''' addition and multiplication are commutative: the grouping is what rounds). The group's planes (0x1421CCCC0 -&gt; 0x1417DFC60) copy only
+    ''' these 96 bytes: the mask 0x3F at +0x60 / +0x64 reaches neither the group nor its batches.</summary>
+    Friend Function Fo4CameraPlanes(f As Fo4CameraFrustum, d As Vector3, u As Vector3, r As Vector3, t As Vector3) As Vector4()
+        Dim p(5) As Vector4
+#If DEBUG Then
+        ' ParityGate fo4-camera-planes directed mutants (Fo4GBufferConstants.GateMutantOn): near through the eye (no D near), the normals
+        ' outward, left and right swapped, the perspective normals without k.
+        Dim sinNear = Fo4GBufferConstants.GateMutantOn("p7d2-near-no-dnear")
+        Dim afuera = Fo4GBufferConstants.GateMutantOn("p7d2-normals-out")
+        If Fo4GBufferConstants.GateMutantOn("p7d2-lr-swapped") Then
+            Dim l0 = f.Left : f.Left = f.Right : f.Right = l0
+        End If
+        Dim sinK = Fo4GBufferConstants.GateMutantOn("p7d2-no-k")
+#Else
+        Const sinNear As Boolean = False, afuera As Boolean = False, sinK As Boolean = False
+#End If
+        Dim nearPt = If(sinNear, t, New Vector3(d.X * f.Near + t.X, d.Y * f.Near + t.Y, d.Z * f.Near + t.Z))
+        p(0) = PlaneOf(d, nearPt)                                                                              ' 0x1416CFB43..BED
+        p(1) = PlaneOf(-d, New Vector3(d.X * f.Far + t.X, d.Y * f.Far + t.Y, d.Z * f.Far + t.Z))               ' 0x1416CFBC4..C4B
+        If f.Ortho Then                                                                                         ' 0x1416CFC4E
+            p(2) = PlaneOf(r, New Vector3(r.X * f.Left + t.X, r.Y * f.Left + t.Y, r.Z * f.Left + t.Z))          ' 0x1416CFC5C..CDD
+            p(3) = PlaneOf(-r, New Vector3(r.X * f.Right + t.X, r.Y * f.Right + t.Y, r.Z * f.Right + t.Z))      ' 0x1416CFCE0..D66
+            p(4) = PlaneOf(-u, New Vector3(u.X * f.Top + t.X, u.Y * f.Top + t.Y, u.Z * f.Top + t.Z))            ' 0x1416CFD69..DDB
+            p(5) = PlaneOf(u, New Vector3(u.X * f.Bottom + t.X, u.Y * f.Bottom + t.Y, u.Z * f.Bottom + t.Z))    ' 0x1416CFDDE..E0D, D005A..D0081
+        Else
+            Dim k As Single = If(sinK, 1.0F, 1.0F / MathF.Sqrt(f.Left * f.Left + 1.0F))
+            Dim a As Single = -(f.Left * k)                                                                     ' 0x1416CFE12..E53
+            p(2) = PlaneOf(New Vector3(r.X * k + d.X * a, r.Y * k + d.Y * a, r.Z * k + d.Z * a), t)             ' 0x1416CFE42..EC2
+            k = If(sinK, 1.0F, 1.0F / MathF.Sqrt(f.Right * f.Right + 1.0F)) : a = f.Right * k
+            Dim nk As Single = -k                                                                               ' 0x1416CFEC5..EE6
+            p(3) = PlaneOf(New Vector3(r.X * nk + d.X * a, r.Y * nk + d.Y * a, r.Z * nk + d.Z * a), t)          ' 0x1416CFEE9..F44
+            k = If(sinK, 1.0F, 1.0F / MathF.Sqrt(f.Top * f.Top + 1.0F)) : a = f.Top * k : nk = -k               ' 0x1416CFF47..F81
+            p(4) = PlaneOf(New Vector3(u.X * nk + d.X * a, u.Y * nk + d.Y * a, u.Z * nk + d.Z * a), t)          ' 0x1416CFF84..FF1
+            k = If(sinK, 1.0F, 1.0F / MathF.Sqrt(f.Bottom * f.Bottom + 1.0F)) : a = -(f.Bottom * k)             ' 0x1416CFFF4..D001D
+            p(5) = PlaneOf(New Vector3(u.X * k + d.X * a, u.Y * k + d.Y * a, u.Z * k + d.Z * a), t)             ' 0x1416D0011..D0081
+        End If
+        If afuera Then
+            For i = 0 To 5 : p(i) = -p(i) : Next
+        End If
+        Return p
+    End Function
 End Module

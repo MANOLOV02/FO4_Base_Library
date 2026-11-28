@@ -127,6 +127,11 @@ Friend Module SseRenderPassLaw
         Translucent
         ''' <summary>List 5 (group 4, [acc+0x130]+0x98): the refraction normals, drawn by 0x141520A10 after the world (Ola SSE S3 F2.5).</summary>
         RefractionNormals
+        ''' <summary>List 2 ([acc+0x130]+0x80, a batch: the holder ctor's +0x26 = 0 at 0x14155E576 before its store 0x14155E586): the passes
+        ''' of a multi-index shape's SECOND PROPERTY ([geo+0x1B0]), group 0xC forced at registration (0x14151E7BE..817), drawn right after
+        ''' list 3 by 0x14151FD60 (0x14151FE50..E8F). Only a STAT with a directional material reaches it (SecondPropertyGate); the preview
+        ''' never registers one (Ola SSE S5 F3, rule 8: the law is written whole, gate ParityGate sse-list2).</summary>
+        SecondProperty
     End Enum
 
     ''' <summary>Why a shape has no colour pass (SsePass.Drawn = False).</summary>
@@ -331,8 +336,9 @@ Friend Module SseRenderPassLaw
         Return New SseList4State With {.DepthMode = 1, .BiasIndex = idx}
     End Function
 
-    ''' <summary>The bias index of a colour decal list (RE_SSE_PASS_GROUPS_DEPTH 15): list 3 ToggleDepthBias ? 6 + b51 : 0 (0x14151FDA8); list 4 the
-    ''' world finish's List4DepthState; any other list 0.</summary>
+    ''' <summary>The bias index of a colour decal list (RE_SSE_PASS_GROUPS_DEPTH 15): list 3 ToggleDepthBias ? 6 + b51 : 0 (0x14151FDA8); list 2
+    ''' (the second property, drawn after list 3) ToggleDepthBias ? 8 + b51 : 0 (0x14151FE18..E4A); list 4 the world finish's List4DepthState;
+    ''' any other list 0.</summary>
     Friend Function ColourBiasIndex(list As SseList, b51 As Boolean) As Integer
         Select Case list
             Case SseList.DecalOpaque
@@ -341,6 +347,13 @@ Friend Module SseRenderPassLaw
                 If Fo4GBufferConstants.GateMutantOn("sse-list3-no-b51") Then Return If(ToggleDepthBias, 6, 0)
 #End If
                 Return If(ToggleDepthBias, 6 + If(b51, 1, 0), 0)
+            Case SseList.SecondProperty
+                ' List 2, drawn after list 3 in the same finish 0x14151FD60: ToggleDepthBias ? 8 + b51 : 0 (0x14151FE18..E4A).
+#If DEBUG Then
+                ' ParityGate sse-list2 [list2-draw] directed mutant: list 2 drawn with list 3's bias index.
+                If Fo4GBufferConstants.GateMutantOn("list2-bias-of-list3") Then Return If(ToggleDepthBias, 6 + If(b51, 1, 0), 0)
+#End If
+                Return If(ToggleDepthBias, 8 + If(b51, 1, 0), 0)
             Case SseList.DecalTranslucent : Return If(List4DepthState(WorldOpaqueFinishFlags, b51).BiasIndex, 0)
             Case Else : Return 0
         End Select
@@ -462,6 +475,10 @@ Friend Module SseRenderPassLaw
 #End If
                 Return EngineListWalk.PassBatches
             Case SseList.Translucent : Return EngineListWalk.AlphaSorted
+            Case SseList.SecondProperty
+                ' List 2 is a batch (+0x26 = 0, 0x14155E576): 0x14151FD60 tests its bit 0 (0x14151FE63..E68) and draws it with
+                ' 0x141521190(acc, 1, 0x5C006074, flags, 2) (0x14151FE76..E8F), the batch walk of list 3.
+                Return EngineListWalk.PassBatches
             Case Else : Return EngineListWalk.None
         End Select
     End Function
@@ -615,6 +632,23 @@ Friend Module SseRenderPassLaw
         Return (t And (&HFFFFFE05UI Or ((t >> 1) And 2UI))) Or 1UI
     End Function
 
+    ''' <summary>rev-L4-8 of the S5 closing: THE group -&gt; list map of Classify (3.1), one seat the gate sse-list2 [list2-app] reads whole
+    ''' (no group of the preview's pass law lands in list 2, SecondProperty: the map has no 0xC).</summary>
+    Friend Function ListOfGroup(group As Integer) As SseList
+#If DEBUG Then
+        ' ParityGate sse-list2 [list2-app]'s directed mutant: group 0xC mapped to list 2
+        If Fo4GBufferConstants.GateMutantOn("list2-classify-group-c") AndAlso group = &HC Then Return SseList.SecondProperty
+#End If
+        Select Case group
+            Case 0, 6 : Return SseList.OpaqueBatch
+            Case 1 : Return SseList.Translucent
+            Case 2 : Return SseList.DecalOpaque   ' only with byte [acc+0x12C] (0x14151E632): 1 in the world accumulator (Addendum r19b-5)
+            Case 3 : Return SseList.DecalTranslucent
+            Case &H12 : Return SseList.Billboard
+            Case Else : Return SseList.None
+        End Select
+    End Function
+
     Friend Function Classify(s As SseShapeInputs) As SsePass
         Dim r As New SsePass With {.Drawn = True}
         Dim decal = s.Decal OrElse s.DynamicDecal
@@ -655,14 +689,7 @@ Friend Module SseRenderPassLaw
         End If
 
         ' ---- list (3.1) ----
-        Select Case r.Group
-            Case 0, 6 : r.List = SseList.OpaqueBatch
-            Case 1 : r.List = SseList.Translucent
-            Case 2 : r.List = SseList.DecalOpaque   ' only with byte [acc+0x12C] (0x14151E632): 1 in the world accumulator (Addendum r19b-5)
-            Case 3 : r.List = SseList.DecalTranslucent
-            Case &H12 : r.List = SseList.Billboard
-            Case Else : r.List = SseList.None
-        End Select
+        r.List = ListOfGroup(r.Group)
         If Not r.Drawn Then r.List = SseList.None
 
         ' ---- prepass: slot 0x2B (FOGTAIL 1.2 / 1.3) and the registration filter (1.4) ----
@@ -878,5 +905,499 @@ Friend Module SseRenderPassLaw
     ''' of the same list: RestoreGeometry left mode 4 (EQUAL); the first one of the list gets 3.</summary>
     Friend Function BillboardInheritsEqual(s As SseShapeInputs, afterAnotherEffectPass As Boolean) As Boolean
         Return afterAnotherEffectPass AndAlso s.ZTest AndAlso s.ZWrite AndAlso Not (s.AlphaPropertyPresent AndAlso s.Blend)
+    End Function
+
+    ' =====================================================================================================================================
+    ' LIST 2: THE SECOND PROPERTY OF A STATIC WITH A DIRECTIONAL MATERIAL (E4, Ola SSE S5 F3; s5_re.md 2, s5\verif\veredicto_verif.md 1.2,
+    ' re-read on SkyrimSE.exe 1.7.104.0 in s456\impl\out\s5f3\re). Rule 8: the preview loads no world reference, so no frame of the app
+    ' reaches any of this (its census: informe_s5f3.md); the law is written whole and held by ParityGate sse-list2.
+    ' =====================================================================================================================================
+
+    ''' <summary>The form type byte [form+0x1A] of TESObjectSTAT that the load gate compares (cmp byte [rax+0x1A], 0x22: 0x14027822A in
+    ''' 0x140277E20, 0x140276581 in 0x140276430).</summary>
+    Friend Const StaticFormType As Byte = &H22
+
+    ''' <summary>[0x1420D684D], .data 1, no RIP writer (s5\verif 1.2); its one reader 0x141533DD6: 0 skips the conversion walk
+    ''' (0x141533DDD je 0x141533EB9, the converted flag stays 0).</summary>
+    Friend Const DirectionalConversionExeDefault As Boolean = True
+
+    ''' <summary>The group every pass of the second property is registered with (mov byte [pass+0x1C], 0xC, 0x14151E800).</summary>
+    Friend Const SecondPropertyGroup As Integer = &HC
+
+    ''' <summary>The depth-stencil mode list 2 is drawn with: the finish 0x14151FD60 sets mode 3 (test + write) before list 3
+    ''' (0x14151FD7C..DA1) and nothing between list 3 and list 2 changes it (0x14151FE18..E8F).</summary>
+    Friend Const SecondPropertyDepthMode As Integer = 3
+
+    ''' <summary>The MATO's directional material as the engine holds it at [mato+0x48] (an object: a vtable at +0, its slot 1 called at
+    ''' 0x141534967), the fields in the order of xEdit's TES5 MATO DATA (Falloff Scale, Falloff Bias, Noise UV Scale, Material UV Scale,
+    ''' Projection Vector, Normal Dampener, Single Pass Color, Single Pass, Is Snow) from +0x08, which the exe's reads agree with: the vector
+    ''' at +0x18..0x20 (0x141533DE3..E03, 0x140278A54), the colour at +0x28..0x30 (0x1402782CA..2D8), Single Pass at +0x34 (0x14027827A),
+    ''' Is Snow at +0x38 (0x140278254, 0x1402782F5). Its writer: BGSMaterialObject::Load (slot 6, 0x1403212D0) on the 'DATA' subrecord
+    ''' (0x140321361) reads 0x34 bytes to [mato+0x50] = [mato+0x48]+8 (0x1403213E2 -&gt; 0x140321A50, 0x140321AD8..ADE).</summary>
+    Friend Structure SseDirectionalMaterial
+        Public FalloffScale As Single                          ' +0x08
+        Public FalloffBias As Single                           ' +0x0C
+        Public NoiseUvScale As Single                          ' +0x10
+        Public MaterialUvScale As Single                       ' +0x14
+        Public Projection As OpenTK.Mathematics.Vector3        ' +0x18..0x20
+        Public NormalDampenerBits As UInteger                  ' +0x24 (copied as a dword, 0x141534A53..A56)
+        Public SinglePassColor As OpenTK.Mathematics.Vector3   ' +0x28..0x30
+        Public SinglePass As UInteger                          ' +0x34
+        Public IsSnow As UInteger                              ' +0x38
+        ''' <summary>The material object's own properties ([mato+0x48]+0x40, count +0x50: 0x14153496A..97C), the source of every second
+        ''' property (0x141534990..9E9).</summary>
+        Public Properties As SseLightingPropertyState()
+    End Structure
+
+    ''' <summary>The base form the load gate reads: [base+0x1A] the form type, DNAM's Material [base+0x70] (the MATO; its data at +0x48) and
+    ''' DNAM's Max Angle [base+0x68] (degrees; xEdit TES5 STAT DNAM "Max Angle (30-120)", "Material").</summary>
+    Friend Structure SseDirectionalBase
+        Public FormType As Byte
+        Public HasMaterial As Boolean
+        Public MaxAngle As Single
+        Public Material As SseDirectionalMaterial
+    End Structure
+
+    ''' <summary>What the load of a reference does with its base's directional material (SecondPropertyGate).</summary>
+    Friend Enum SseDirectionalPath
+        ''' <summary>Not a STAT (0x14027822E jne 0x140278324) or a STAT without a DNAM Material (setne dl = 0 at 0x14027823B, then
+        ''' 0x140278C2B / 0x140278A14 je): neither walk runs.</summary>
+        None
+        ''' <summary>Single Pass != 0 ([mato+0x48+0x34], 0x14027827A..286 sets [rbp+0x970]): the material is handed to the model's own
+        ''' properties by 0x141516EE0 (0x140278310, 0x140278652; not list 2), the model is cached as ".Ds" (0x140278CCC) and neither the
+        ''' conversion (0x140278D07..D0A, 0x1402786A2..6A5) nor the second property (0x140278A16..A19) runs.</summary>
+        SinglePass
+        ''' <summary>Single Pass 0: the conversion walk 0x141533D80 and the second-property walk 0x141533FC0 (SecondPropertyLoadSteps).</summary>
+        SecondProperty
+    End Enum
+
+    ''' <summary>THE GATE of list 2 at load (TESObjectSTAT / TESBoundObject slot 64 = 0x140277E20 and slot 71 = 0x140276430, the only callers
+    ''' of 0x141533D80 and 0x141533FC0, s5\verif 1.2): the reference's base [refr+0x40] is a STAT ([base+0x1A] = 0x22, 0x14027822A..22E /
+    ''' 0x140276581..585) whose DNAM has a Material ([base+0x70] != 0, 0x140278234..23E / 0x140276587..58E), and the MATO's Single Pass picks
+    ''' the path (0x14027826B..286 / 0x1402765C1..5CA).</summary>
+    Friend Function SecondPropertyGate(base As SseDirectionalBase) As SseDirectionalPath
+        Dim isStatic = base.FormType = StaticFormType
+#If DEBUG Then
+        ' ParityGate sse-list2 [list2-gate] directed mutant: any form with a DNAM Material passes.
+        If Fo4GBufferConstants.GateMutantOn("list2-any-form") Then isStatic = True
+#End If
+        If Not isStatic OrElse Not base.HasMaterial Then Return SseDirectionalPath.None
+        Dim singlePass = base.Material.SinglePass <> 0UI
+#If DEBUG Then
+        ' ParityGate sse-list2 [list2-gate] directed mutant: Single Pass ignored (the plan's gate before S5 F3's census).
+        If Fo4GBufferConstants.GateMutantOn("list2-single-pass-ignored") Then singlePass = False
+#End If
+        Return If(singlePass, SseDirectionalPath.SinglePass, SseDirectionalPath.SecondProperty)
+    End Function
+
+    ''' <summary>Which load runs the two walks (TESObjectSTAT's vtable 0x141818E98, s456\impl\out\s5f3\re\v10).</summary>
+    Friend Enum SseDirectionalLoadSite
+        ''' <summary>Slot 64 0x140277E20 with the reference's scale = 1.0 (ucomiss / je 0x140278C29 at 0x140278324..327).</summary>
+        Load3DScaleOne
+        ''' <summary>Slot 64 0x140277E20 with another scale (0x14027832D..80C: the model cached under "%s.%.2f" with the scale).</summary>
+        Load3DScaled
+        ''' <summary>Slot 71 0x140276430: converts the cached model only (0x140276800..837); it never calls 0x141533FC0.</summary>
+        CacheLoad
+    End Enum
+
+    Friend Structure SseDirectionalLoadSteps
+        ''' <summary>The conversion walk 0x141533D80 runs on the model (SecondPropertyConversionWalk).</summary>
+        Public RunConversion As Boolean
+        ''' <summary>The second-property walk 0x141533FC0 runs (SecondPropertyAttachWalk).</summary>
+        Public AttachSecondProperty As Boolean
+    End Structure
+
+    ''' <summary>The two walks of the SecondProperty path at each site. <paramref name="modelCached"/> = the model cache 0x140FC93D0 answered
+    ''' for the name the site builds ("Data\Meshes\" + model, + ".Dm" for this path, 0x140278C6D..CFE / 0x1402784A5..532 / 0x14027666B..6F4;
+    ''' at a scale other than 1 the first lookup is the "%s.%.2f" name, 0x1402783B8..465); <paramref name="convertedAny"/> = the walk's
+    ''' returned flag (SecondPropertyConversionWalk). The cache's answer is an input of this law: the model cache is a law of its own
+    ''' (lookup 0x140FC93D0, store 0x140FC9780 at 0x140278917), outside list 2.
+    ''' <list type="bullet">
+    ''' <item>Scale 1.0: cached -&gt; no conversion and bl = 1 (0x140278D05 jne 0x140278D61); not cached -&gt; conversion (0x140278D41),
+    ''' bl = its flag (0x140278D46); then 0x141533FC0 when bl (0x140278A12..A2B).</item>
+    ''' <item>Another scale: the scaled model cached -&gt; it is reused and the load returns without either walk (0x14027846C jne
+    ''' 0x140278811 .. 0x14027889C jmp 0x140278C0C .. 0x140278C24 jmp 0x140278B3F); otherwise the conversion runs on the model
+    ''' (0x1402786DE, [rsp+0x30] = its flag) and 0x141533FC0 when the flag is set (0x140278800 .. 0x140278A0A .. A2B).</item>
+    ''' <item>Slot 71: not cached -&gt; conversion (0x1402767F5 / 0x140276800..837); never the second property.</item>
+    ''' </list></summary>
+    Friend Function SecondPropertyLoadSteps(site As SseDirectionalLoadSite, path As SseDirectionalPath, modelCached As Boolean,
+                                            convertedAny As Boolean) As SseDirectionalLoadSteps
+        Dim r As New SseDirectionalLoadSteps
+        If path <> SseDirectionalPath.SecondProperty Then Return r
+        Select Case site
+            Case SseDirectionalLoadSite.Load3DScaleOne
+                r.RunConversion = Not modelCached
+                r.AttachSecondProperty = modelCached OrElse convertedAny
+            Case SseDirectionalLoadSite.Load3DScaled
+                If modelCached Then Return r
+                r.RunConversion = True
+                r.AttachSecondProperty = convertedAny
+            Case SseDirectionalLoadSite.CacheLoad
+                r.RunConversion = Not modelCached
+        End Select
+        Return r
+    End Function
+
+    ''' <summary>The context 0x141533D80 hands the converter ([rsp+0x50], 0x141533E5E..E8D): +0..+8 the direction, +0xC the angle's cosine,
+    ''' +0x10 a pointer to the converted flag. The converter reads only +0xC (0x14153468D) and +0x10 (0x1415345FF).</summary>
+    Friend Structure SseConversionContext
+        Public Direction As OpenTK.Mathematics.Vector3
+        Public AngleCos As Single
+    End Structure
+
+    ''' <summary>The context of 0x141533D80 from the reference and its base, in the exe's float32 ops: v = -Projection (xorps with
+    ''' 0x80000000, 0x141533DE3..E03), Direction = v times the 3x3 the reference fills by 0x1402EEE20 (0x140278D21..D2B), normalized by
+    ''' 0x141515490 (zero when the length is not above 1e-6, [0x141B5BDB0]); AngleCos = cosf(MaxAngle * 0.017453292 [0x1418121C8])
+    ''' (0x141533E35..E40, the CRT's cosf through 0x1415A98E8), 0 when |cos| is not above 0.01 ([0x141B5BDD0], 0x141533E48..E5B).</summary>
+    Friend Function SecondPropertyContext(base As SseDirectionalBase, rotation As Single()) As SseConversionContext
+        Dim v As New OpenTK.Mathematics.Vector3(-base.Material.Projection.X, -base.Material.Projection.Y, -base.Material.Projection.Z)
+        Dim a = MathF.Cos(base.MaxAngle * BitConverter.Int32BitsToSingle(&H3C8EFA35))
+        If Not (Math.Abs(a) > BitConverter.Int32BitsToSingle(&H3C23D70A)) Then a = 0.0F
+        Return New SseConversionContext With {.Direction = RotateNormalized(v, rotation), .AngleCos = a}
+    End Function
+
+    ''' <summary>0x141515490 in its float32 order: x' = (y m3 + x m0) + z m6, y' = (x m1 + y m4) + z m7, z' = (x m2 + y m5) + z m8; len =
+    ''' sqrtss((x'^2 + y'^2) + z'^2); above 1e-6 each times 1 / len (0x141515529..53D), else (0, 0, 0) (0x141515543..549).</summary>
+    Friend Function RotateNormalized(v As OpenTK.Mathematics.Vector3, m As Single()) As OpenTK.Mathematics.Vector3
+        Dim x As Single = (v.Y * m(3) + v.X * m(0)) + v.Z * m(6)
+        Dim y As Single = (v.X * m(1) + v.Y * m(4)) + v.Z * m(7)
+        Dim z As Single = (v.X * m(2) + v.Y * m(5)) + v.Z * m(8)
+        Dim len = MathF.Sqrt((x * x + y * y) + z * z)
+        If Not (len > BitConverter.Int32BitsToSingle(&H358637BD)) Then Return New OpenTK.Mathematics.Vector3(0.0F, 0.0F, 0.0F)
+        Dim inv As Single = 1.0F / len
+        Return New OpenTK.Mathematics.Vector3(x * inv, y * inv, z * inv)
+    End Function
+
+    ''' <summary>The 19 classes whose RTTI hierarchy holds BSGeometry (s5\verif\geomclasses.py; s456\impl\out\s5f3\re\v5.txt, primary
+    ''' vtables of every complete-object locator).</summary>
+    Friend Enum SseGeometryClass
+        BSGeometry
+        BSTriShape
+        BSDynamicTriShape
+        BSInstanceTriShape
+        BSMultiStreamInstanceTriShape
+        BSMeshLODTriShape
+        BSMultiIndexTriShape
+        BSLODMultiIndexTriShape
+        BSSkinnedDecalTriShape
+        BSSubIndexTriShape
+        BSSubIndexLandTriShape
+        BSLines
+        BSDynamicLines
+        BSParticleShaderGeometry
+        BSStripParticleSystem
+        NiParticles
+        NiParticleSystem
+        NiMeshParticleSystem
+        NiParticleMeshes
+    End Enum
+
+    ''' <summary>SLOT 53 (+0x1A8) of a geometry, the cast the accumulator (0x14151E58E) and the attach walk (0x14153493E) call: 0x141575450
+    ''' (mov rax, rcx: the multi-index shape itself) in BSMultiIndexTriShape (vtable 0x141B4C5A0) and BSLODMultiIndexTriShape (0x141B4FCB0);
+    ''' 0x14026D4B0 (xor eax, eax: null) in the other 17 (census v5.txt: 17 / 2).</summary>
+    Friend Function SlotFiftyThreeIsMultiIndex(cls As SseGeometryClass) As Boolean
+#If DEBUG Then
+        ' ParityGate sse-list2 [list2-slot53] directed mutant: the LOD class without its slot 53.
+        If cls = SseGeometryClass.BSLODMultiIndexTriShape AndAlso Fo4GBufferConstants.GateMutantOn("list2-slot53-lod-null") Then Return False
+#End If
+        Return cls = SseGeometryClass.BSMultiIndexTriShape OrElse cls = SseGeometryClass.BSLODMultiIndexTriShape
+    End Function
+
+    ''' <summary>One geometry the conversion walk reaches (an AsTriShape answer, slot 9 +0x48, 0x141534463..472).</summary>
+    Friend Structure SseConversionGeometry
+        ''' <summary>The exact class (GetRTTI, slot 2, compared with four NiRTTI objects: BSTriShape 0x14331C6A8, BSMultiIndexTriShape
+        ''' 0x143698BD8, BSMeshLODTriShape 0x143698B88, BSLODMultiIndexTriShape 0x1436991C8, 0x141534478..4D8).</summary>
+        Public Cls As SseGeometryClass
+        ''' <summary>[geo+0x128] is a BSLightingShaderProperty (NiRTTI 0x1433D49D8, 0x141534501..524).</summary>
+        Public LightingProperty As Boolean
+        ''' <summary>SLSF1 26 Decal of that property (bit 26 of [prop+0x38], the mask &amp;H4000000, 0x141534530..534).</summary>
+        Public Decal As Boolean
+        ''' <summary>[geo+0x120] (the NiAlphaProperty) present, and its flags +0x30 bit 0 (blend) and bit 9 (test), 0x141534539..553.</summary>
+        Public AlphaPropertyPresent As Boolean
+        Public AlphaBlend As Boolean
+        Public AlphaTest As Boolean
+        ''' <summary>[[geo+0x138]+0x28] (the index data of the renderer data) not null (0x1415345BE..5CC).</summary>
+        Public IndexDataPresent As Boolean
+        ''' <summary>[geo+0x158] (u16), the triangle count (0x1415345CE).</summary>
+        Public Triangles As UShort
+        ''' <summary>The parent [geo+0x30] (0x1415346A6..6AD).</summary>
+        Public HasParent As Boolean
+        ''' <summary>The index buffer 0x14100D7E0 returned (0x1415345F6..5F9): False only when the pool fails.</summary>
+        Public BufferAllocated As Boolean
+    End Structure
+
+    Friend Enum SseConversionAction
+        ''' <summary>Left as it is (0x14153473B).</summary>
+        Skip
+        ''' <summary>Already a BSMultiIndexTriShape: it takes the buffer itself (0x141534613..627).</summary>
+        InPlace
+        ''' <summary>A BSTriShape: a new BSMultiIndexTriShape (0x1D8 bytes, ctor-from-shape 0x141575020, 0x141534630..64A) takes the buffer and
+        ''' replaces it in its parent: the parent's DetachChild (slot 55, 0x1415346D0) then AttachChild (slot 53, firstAvailable = 1,
+        ''' 0x1415346D6..6E2).</summary>
+        Replace
+        ''' <summary>A BSTriShape without a parent: the new shape is built, takes the buffer and is released (0x1415346AD je 0x14153470D,
+        ''' 0x14153471D..737); the tree does not change, the converted flag is set.</summary>
+        BuiltAndReleased
+    End Enum
+
+    Friend Structure SseConversionResult
+        Public Action As SseConversionAction
+        ''' <summary>The index count of the buffer: [geo+0x158] * 3 (lea r12d, [rax + rax*2], 0x1415345D5).</summary>
+        Public IndexCount As UInteger
+        ''' <summary>[mi+0x168] = IndexCount / 3 (mul 0xAAAAAAAB, shr edx, 1: 0x141534671..679; 0x1415752AE).</summary>
+        Public BufferTriangles As UInteger
+        ''' <summary>[mi+0x1C8] = the context's AngleCos (0x141534686..69F: the fourth float of +0x1BC).</summary>
+        Public AngleCos As Single
+        ''' <summary>The context's flag byte set to 1 (0x1415345FF..603) - before the shape is chosen, so also for BuiltAndReleased.</summary>
+        Public SetsConvertedFlag As Boolean
+    End Structure
+
+    ''' <summary>THE CONVERTER 0x1415343E0 on one geometry, in its order: one of the four classes (0x1415344E9..4FB), a lighting property
+    ''' (0x141534557..559), no alpha test (bit 9) and no blend (bit 0) (0x14153455F..56A), a decal only when already multi-index
+    ''' (0x141534570..578), neither BSMeshLODTriShape nor BSLODMultiIndexTriShape (0x14153457E..58A), the index data and the buffer
+    ''' (0x1415345C9..5F9). The walk over the tree is SecondPropertyConversionWalk.</summary>
+    Friend Function SecondPropertyConversion(g As SseConversionGeometry, ctx As SseConversionContext) As SseConversionResult
+        Dim r As New SseConversionResult With {.Action = SseConversionAction.Skip}
+        Dim tri = g.Cls = SseGeometryClass.BSTriShape
+        Dim multi = g.Cls = SseGeometryClass.BSMultiIndexTriShape
+        Dim meshLod = g.Cls = SseGeometryClass.BSMeshLODTriShape
+        Dim lodMulti = g.Cls = SseGeometryClass.BSLODMultiIndexTriShape
+        If Not (tri OrElse multi OrElse meshLod OrElse lodMulti) Then Return r
+        If Not g.LightingProperty Then Return r
+        Dim blend = g.AlphaPropertyPresent AndAlso g.AlphaBlend
+        Dim test = g.AlphaPropertyPresent AndAlso g.AlphaTest
+#If DEBUG Then
+        ' ParityGate sse-list2 [list2-convert] directed mutants: the alpha exclusion dropped; a decal BSTriShape converted; BSMeshLODTriShape converted.
+        If Fo4GBufferConstants.GateMutantOn("list2-alpha-ok") Then blend = False : test = False
+        If Fo4GBufferConstants.GateMutantOn("list2-decal-tri-ok") AndAlso tri Then multi = multi OrElse g.Decal
+        If Fo4GBufferConstants.GateMutantOn("list2-meshlod-ok") Then meshLod = False
+#End If
+        If test OrElse blend Then Return r
+        If g.Decal AndAlso Not multi Then Return r
+        If meshLod OrElse lodMulti Then Return r
+        If Not g.IndexDataPresent OrElse Not g.BufferAllocated Then Return r
+        r.IndexCount = CUInt(g.Triangles) * 3UI
+        r.BufferTriangles = r.IndexCount \ 3UI
+        r.AngleCos = ctx.AngleCos
+        r.SetsConvertedFlag = True
+        r.Action = If(g.Cls = SseGeometryClass.BSMultiIndexTriShape, SseConversionAction.InPlace,
+                      If(g.HasParent, SseConversionAction.Replace, SseConversionAction.BuiltAndReleased))
+        Return r
+    End Function
+
+    ''' <summary>The converted flag of 0x141533D80 over a model's geometries (the converter recurses into every child of every node by
+    ''' AsNode, slot 3 +0x18, and never stops early: a geometry returns 0, 0x14153473B): 0 when [0x1420D684D] is 0 (0x141533DD6..DDD),
+    ''' else 1 when one geometry set it. After the walk 0x141533D80 calls 0x1414E7F80 on the root when it is a fade node (slot 5,
+    ''' 0x141533E9F..EB3).</summary>
+    Friend Function SecondPropertyConversionWalk(geometries As IEnumerable(Of SseConversionGeometry), ctx As SseConversionContext,
+                                                 Optional conversionByte As Boolean = DirectionalConversionExeDefault) As Boolean
+        If Not conversionByte Then Return False
+        Dim flag = False
+        For Each g In geometries
+            If SecondPropertyConversion(g, ctx).SetsConvertedFlag Then flag = True
+        Next
+        Return flag
+    End Function
+
+    ''' <summary>A shader property as the list-2 code reads and writes it.</summary>
+    Friend Structure SseLightingPropertyState
+        ''' <summary>Its RTTI is BSLightingShaderProperty (0x1433D49D8).</summary>
+        Public IsLighting As Boolean
+        ''' <summary>[prop+0x38], SLSF1 in the low dword and SLSF2 in the high one.</summary>
+        Public Flags As ULong
+        ''' <summary>[prop+0x34], set to 0x7FFFFFFF by SetFlag when a bit changes (0x1414E7F11 / 0x1414E7F26).</summary>
+        Public LastRenderPassState As Integer
+        ''' <summary>[prop+0x60], the fade node (an identity; 0 = null).</summary>
+        Public FadeNode As Long
+        ''' <summary>[prop+0x70] (an identity; 0 = null) and the byte +0x20 of that object, which the accumulator copies (0x14151E5A8, 0x14151E7D4).</summary>
+        Public Field70 As Long
+        Public Field70Byte20 As Byte
+        ''' <summary>[[prop+0x78]+0x58] (an identity; 0 = null).</summary>
+        Public Material58 As Long
+        ''' <summary>[[prop+0x78]+0x8C] and [[prop+0x78]+0x38..0x40], read by slot 39 for the specular bit (0x1415192DC..2F0).</summary>
+        Public SpecularStrength As Single
+        Public SpecularColor As OpenTK.Mathematics.Vector3
+    End Structure
+
+    ''' <summary>BSShaderProperty::SetFlag 0x1414E7EF0: bit <paramref name="bit"/> of [prop+0x38] set or cleared; when it changes, [prop+0x34] =
+    ''' 0x7FFFFFFF.</summary>
+    Friend Sub PropertySetFlag(ByRef p As SseLightingPropertyState, bit As Integer, value As Boolean)
+        Dim m = 1UL << bit
+        Dim had = (p.Flags And m) <> 0UL
+        If value Then
+            If Not had Then p.LastRenderPassState = &H7FFFFFFF
+            p.Flags = p.Flags Or m
+        Else
+            If had Then p.LastRenderPassState = &H7FFFFFFF
+            p.Flags = p.Flags And Not m
+        End If
+    End Sub
+
+    ''' <summary>The geometry side slot 39 of BSLightingShaderProperty reads: [geo+0x148] the vertex desc, [geo+0x130] the skin instance, and
+    ''' the NiAVObject flags [geo+0xF4] it writes.</summary>
+    Friend Structure SseBindGeometry
+        Public VertexDesc As ULong
+        Public SkinInstance As Boolean
+        Public AvFlags As UInteger
+        ''' <summary>The log line 0x1401C9850 (category 0xA) was written: "%s : %s has no texcoords and will not render (use the effect
+        ''' shader for an object with no texture)." ([0x141B3EA60]).</summary>
+        Public LoggedNoTexcoords As Boolean
+    End Structure
+
+    ''' <summary>SLOT 39 (+0x138) of BSLightingShaderProperty, 0x1415191C0: a property bound to a geometry, in its order.
+    ''' <list type="number">
+    ''' <item>Bit 37 (SLSF2 5) := ((low dword of the vertex desc &gt;&gt; 22) AND 0x3C) != 0 (0x1415191D4..1EF).</item>
+    ''' <item>Vertex desc AND 0x80200000000000 = 0 (bits 45 / 55): the log line and NiAVObject flag bit 0 (0x14151921D..24C).</item>
+    ''' <item>Vertex desc AND 0x401000000000000 = 0 (bits 48 / 58) and SLSF1 12 clear: flag bit 0 (0x14151925A..274).</item>
+    ''' <item>Bit 61 (SLSF2 29) without bit 37: bit 61 cleared (0x14151927B..2AA).</item>
+    ''' <item>Bit 17 (SLSF1 17) without a skin instance: bit 17 cleared (0x1415192B3..2CF).</item>
+    ''' <item>Bit 0 (SLSF1 0) with each of strength * colour r / g / b equal to 0 or unordered (ucomiss / jne against [0x14331D6F0..6F8] =
+    ''' 0, NaN taken as equal): bit 0 cleared (0x1415192D8..332).</item>
+    ''' </list>
+    ''' The fade-node walk 0x1415191F4..21B only names the log line's object. The preview's own properties are not bound through this
+    ''' slot today (informe_s5f3.md: a finding for the coordinator, outside list 2).</summary>
+    Friend Sub LightingPropertyBind(ByRef p As SseLightingPropertyState, ByRef g As SseBindGeometry)
+        PropertySetFlag(p, 37, ((CUInt(g.VertexDesc And &HFFFFFFFFUL) >> 22) And &H3CUI) <> 0UI)
+        If (g.VertexDesc And &H80200000000000UL) = 0UL Then
+            g.LoggedNoTexcoords = True
+            g.AvFlags = g.AvFlags Or 1UI
+        End If
+        If (g.VertexDesc And &H401000000000000UL) = 0UL AndAlso (p.Flags And &H1000UL) = 0UL Then g.AvFlags = g.AvFlags Or 1UI
+        If (p.Flags And (1UL << 61)) <> 0UL AndAlso (p.Flags And (1UL << 37)) = 0UL Then PropertySetFlag(p, 61, False)
+        If (p.Flags And &H20000UL) <> 0UL AndAlso Not g.SkinInstance Then PropertySetFlag(p, 17, False)
+        If (p.Flags And 1UL) <> 0UL Then
+            Dim s = p.SpecularStrength
+            Dim r As Single = s * p.SpecularColor.X, gg As Single = s * p.SpecularColor.Y, b As Single = s * p.SpecularColor.Z
+            If ZeroOrUnordered(r) AndAlso ZeroOrUnordered(gg) AndAlso ZeroOrUnordered(b) Then PropertySetFlag(p, 0, False)
+        End If
+    End Sub
+
+    ''' <summary>ucomiss x, 0 followed by jne: not taken when equal or unordered.</summary>
+    Private Function ZeroOrUnordered(x As Single) As Boolean
+        Return x = 0.0F OrElse Single.IsNaN(x)
+    End Function
+
+    ''' <summary>The context of the attach walk 0x141534900 (0x141533FC0 builds it, 0x141534006..018): the MATO's data, the fade node (the
+    ''' first ancestor of the root, the root included, whose AsFadeNode - slot 5 +0x28 - answers, 0x141533FE1..FFB; 0 when none) and the
+    ''' snow byte (r8b of 0x141533FC0 = [mato+0x48+0x38] != 0, 0x14027825A / 0x140278A1F).</summary>
+    Friend Structure SseAttachContext
+        Public Material As SseDirectionalMaterial
+        Public FadeNode As Long
+        Public Snow As Boolean
+    End Structure
+
+    ''' <summary>The attach walk's context for a base (SecondPropertyAttachWalk's input).</summary>
+    Friend Function SecondPropertyAttachContext(base As SseDirectionalBase, fadeNode As Long) As SseAttachContext
+        Return New SseAttachContext With {.Material = base.Material, .FadeNode = fadeNode, .Snow = base.Material.IsSnow <> 0UI}
+    End Function
+
+    ''' <summary>The multi-index fields the attach walk writes from the MATO (0x1415349F0..A56), in float32: +0x1BC FalloffScale, +0x1C0
+    ''' FalloffBias, +0x1C4 1 / NoiseUvScale (divss of [0x141B5BE28] = 1.0), +0x1C8 kept (the converter's AngleCos), +0x1CC maxss(1 /
+    ''' MaterialUvScale, [0x1417ED698] = 1e-4: NaN gives the floor), +0x1D0 the NormalDampener dword.</summary>
+    Friend Structure SseMultiIndexParams
+        Public P1BC As Single
+        Public P1C0 As Single
+        Public P1C4 As Single
+        Public P1C8 As Single
+        Public P1CC As Single
+        Public P1D0Bits As UInteger
+    End Structure
+
+    Friend Function SecondPropertyParams(m As SseDirectionalMaterial, angleCos As Single) As SseMultiIndexParams
+        Dim u = 1.0F / m.MaterialUvScale
+        Dim floor = BitConverter.Int32BitsToSingle(&H38D1B717)
+        Return New SseMultiIndexParams With {.P1BC = m.FalloffScale, .P1C0 = m.FalloffBias, .P1C4 = 1.0F / m.NoiseUvScale, .P1C8 = angleCos,
+                                             .P1CC = If(u > floor, u, floor), .P1D0Bits = m.NormalDampenerBits}
+    End Function
+
+    ''' <summary>THE SECOND PROPERTY of a multi-index shape from one property of the MATO's list: 0x141575320 (called by the attach walk at
+    ''' 0x1415349A9 for each list entry whose RTTI is BSLightingShaderProperty, 0x141534990..9A1) and the two flags the walk adds after it:
+    ''' <list type="number">
+    ''' <item>Not a BSLightingShaderProperty: Nothing (0x141575344..351).</item>
+    ''' <item>The clone 0x140EDC850; SetMaterial(clone, its material, 1) 0x1414E8000 (0x141575364..371).</item>
+    ''' <item>With a lighting primary [geo+0x128]: bit 37 := the primary's bit 37 (0x14157539C..3B1); [[clone+0x78]+0x58] := the primary's
+    ''' when that is not null (0x1415753B6..3D4); [clone+0x70] := the primary's (0x1415753EF..3F3).</item>
+    ''' <item>Slot 39 with the geometry (LightingPropertyBind, 0x141575400); [geo+0x1B0] := the clone (0x141575416).</item>
+    ''' <item>The walk: [second+0x60] := the context's fade node (0x1415349BD), bit 26 (SLSF1 26 Decal) set (0x1415349B8..C8), bit 60 (SLSF2
+    ''' 28) := the snow byte (0x1415349D4..DD).</item>
+    ''' </list>
+    ''' A list with several lighting entries leaves the last one in [geo+0x1B0] (the store replaces the previous, 0x141575406..42F).</summary>
+    Friend Function SecondPropertyOf(primary As SseLightingPropertyState, entry As SseLightingPropertyState, ByRef geo As SseBindGeometry,
+                                     ctx As SseAttachContext) As SseLightingPropertyState?
+        If Not entry.IsLighting Then Return Nothing
+        Dim c = entry
+        If primary.IsLighting Then
+            PropertySetFlag(c, 37, (primary.Flags And (1UL << 37)) <> 0UL)
+            If primary.Material58 <> 0 Then c.Material58 = primary.Material58
+            c.Field70 = primary.Field70
+            c.Field70Byte20 = primary.Field70Byte20
+        End If
+#If DEBUG Then
+        ' ParityGate sse-list2 [list2-second] directed mutant: the clone not bound to the geometry (slot 39 skipped).
+        If Not Fo4GBufferConstants.GateMutantOn("list2-bind-skipped") Then LightingPropertyBind(c, geo)
+#Else
+        LightingPropertyBind(c, geo)
+#End If
+        c.FadeNode = ctx.FadeNode
+        PropertySetFlag(c, 26, True)
+        PropertySetFlag(c, 60, ctx.Snow)
+        Return c
+    End Function
+
+    ''' <summary>The second property the attach walk leaves on a geometry (0x141534900 on it: AsGeometry, slot 7 +0x38, then slot 53 non-null,
+    ''' 0x14153492C..94A): every lighting entry of the MATO's list in order, the last one kept; Nothing when the geometry is not multi-index
+    ''' or the list has no lighting entry. Nodes recurse into their children (0x141534A76..AC3), never stopping early.</summary>
+    Friend Function SecondPropertyAttach(cls As SseGeometryClass, primary As SseLightingPropertyState, ByRef geo As SseBindGeometry,
+                                         ctx As SseAttachContext) As SseLightingPropertyState?
+        If Not SlotFiftyThreeIsMultiIndex(cls) Then Return Nothing
+        Dim kept As SseLightingPropertyState? = Nothing
+        If ctx.Material.Properties Is Nothing Then Return Nothing
+        For Each e In ctx.Material.Properties
+            Dim s = SecondPropertyOf(primary, e, geo, ctx)
+            If s.HasValue Then kept = s
+        Next
+        Return kept
+    End Function
+
+    ''' <summary>One pass of list 2 as the world accumulator registers it.</summary>
+    Friend Structure SseSecondPropertyPass
+        Public Registered As Boolean
+        Public Group As Integer
+        Public List As SseList
+        ''' <summary>The pass ID the batch orders by: the second property's own (PassId of its inputs, GetRenderPasses 0x14151A160 through its
+        ''' slot 42 +0x150, 0x14151E7E2).</summary>
+        Public PassId As UInteger
+        ''' <summary>[[second+0x70]+0x20] := the primary's [[prop+0x70]+0x20], 0 when the primary's +0x70 is null (0x14151E594..5A8, 0x14151E7CA..7D4).</summary>
+        Public Field70Byte20 As Byte
+    End Structure
+
+    ''' <summary>THE REGISTRATION of list 2 in the accumulator 0x14151E4E0, after the primary's passes: only when the primary passed the
+    ''' accumulator's filters (0x14151E4FD..578) and its GetRenderPasses gave a non-empty list (0x14151E5C7..5D6 je 0x14151E825), the geometry's
+    ''' slot 53 answers (0x14151E58E..59D) and [mi+0x1B0] is set (0x14151E7BE..7C8): each pass of the second property's own list
+    ''' (0x14151E7E2..7F3; none when its drawn alpha is 0 or NaN) gets group 0xC and goes to list 2 with r9b = 1 (0x14151E800..817).</summary>
+    Friend Function SecondPropertyRegistration(primaryRegistered As Boolean, primaryHasPasses As Boolean, cls As SseGeometryClass,
+                                               second As SseShapeInputs?, primary As SseLightingPropertyState) As SseSecondPropertyPass
+        Dim r As New SseSecondPropertyPass With {.List = SseList.None}
+        Dim primaryOk = primaryRegistered AndAlso primaryHasPasses
+#If DEBUG Then
+        ' ParityGate sse-list2 [list2-register] directed mutant: list 2 registered without the primary's passes.
+        If Fo4GBufferConstants.GateMutantOn("list2-without-primary") Then primaryOk = primaryRegistered
+#End If
+        If Not primaryOk OrElse Not SlotFiftyThreeIsMultiIndex(cls) OrElse Not second.HasValue Then Return r
+        ' The second property's GetRenderPasses clears its list only for a drawn alpha of 0 or NaN (0x14151A550..554 -> 0x14151B185); a
+        ' refraction or a hair-depth-write pass is in the list and is registered like any other (its draw is the pass's own: rule 13).
+        If Classify(second.Value).NoPass = SseNoPass.LightingAlphaZero Then Return r
+        r.Registered = True
+        r.Group = SecondPropertyGroup
+        r.List = SseList.SecondProperty
+        r.PassId = PassId(second.Value)
+        r.Field70Byte20 = If(primary.Field70 <> 0, primary.Field70Byte20, CByte(0))
+        Return r
+    End Function
+
+    ''' <summary>List 2 is drawn only with byte [acc+0x12C] (0x14151FD6A..D76 je 0x14151FEE0, the same test as list 3): the world
+    ''' accumulator's ctor sets it to 1 (0x14151E0DD), only ToggleDecals changes it (Addendum r19b-5).</summary>
+    Friend Function SecondPropertyListDrawn(acc12C As Boolean) As Boolean
+        Return acc12C
     End Function
 End Module

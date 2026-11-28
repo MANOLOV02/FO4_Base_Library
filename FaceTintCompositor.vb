@@ -496,39 +496,16 @@ Public Module FaceTintCompositor
             ("LEGACY-DISPLAY-TONEMAP", LegacyDisplaySource.Tonemap_Glsl),
             ("SSE-LIT-TAIL", SseLitTailSource.Tail_Glsl),
             ("SSE-BASE-SURFACE-LIGHT", SseBaseSurfaceSource.Light_Glsl),
-            ("REFRACTION-IS-VERTEX", RefractionSource.ImageSpace_Vertex),
-            ("REFRACTION-IS-FRAGMENT", RefractionSource.ImageSpace_Fragment),
-            ("SSE-COMPOSITE-FRAGMENT", SseCompositeSource.Fragment),
-            ("SSE-SAO-VERTEX", SseSaoSource.Vs_Fullscreen),
-            ("SSE-SAO-CAMERAZ", SseSaoSource.Fragment_CameraZ),
-            ("SSE-SAO-MINIFY", SseSaoSource.Fragment_Minify),
-            ("SSE-SAO-MINIFY-CONTRAST", SseSaoSource.Fragment_MinifyContrast),
-            ("SSE-SAO-RAWAO", SseSaoSource.Fragment_RawAO),
-            ("SSE-SAO-BLURH", SseSaoSource.Fragment_BlurH),
-            ("SSE-SAO-BLURV", SseSaoSource.Fragment_BlurV),
             ("GL43-CLIP", Gl43.ClipGlsl),
             ("GL43-CLIP-CAPTURE", Gl43.ClipGlslCapture),
             ("GL43-OFFSET-PROBE-VERTEX", Gl43.OffsetProbeVertex),
             ("GL43-OFFSET-PROBE-FRAGMENT", Gl43.OffsetProbeFragment),
-            ("SSE-SAO-HEADER430", SseSaoSource.Header430),
-            ("SSE-SAO-PRELUDE", SseSaoSource.Prelude),
-            ("SSE-SAO-MINIFYCOMMON", SseSaoSource.MinifyCommon),
-            ("SSE-SAO-BLURCOMMON", SseSaoSource.BlurCommon),
-            ("SSE-SAO-BODY_CAMERAZ", SseSaoSource.Body_CameraZ),
-            ("SSE-SAO-BODY_MINIFY", SseSaoSource.Body_Minify),
-            ("SSE-SAO-BODY_MINIFYCONTRAST", SseSaoSource.Body_MinifyContrast),
-            ("SSE-SAO-BODY_RAWAO", SseSaoSource.Body_RawAO),
-            ("SSE-SAO-BODY_BLURH", SseSaoSource.Body_BlurH),
-            ("SSE-SAO-BODY_BLURV", SseSaoSource.Body_BlurV),
             ("SSE-AONRM-PS_GLSL", SseAoNormalSource.Ps_Glsl),
             ("APP-SKIN-LAW-SSE-GPU-BLEND", AppSkinLaw.SseGpuBlendGlsl),
             ("BACKGROUND-VERTEX", BackgroundFadeSource.Vertex_Background),
             ("BACKGROUND-FRAGMENT", BackgroundFadeSource.Fragment_Background),
             ("POST-FO4-FRAGMENT", PostProcessShaderSource.Fragment_PostFo4),
             ("POST-LUM-WEIGHTS", PostProcessShaderSource.LumWeightsGlsl),
-            ("POST-SSE-FRAGMENT", PostProcessShaderSource.Fragment_PostSse),
-            ("LUMINANCE-PARTIALS-COMPUTE", PostProcessShaderSource.Compute_LumPartials),
-            ("LUMINANCE-RESOLVE-COMPUTE", PostProcessShaderSource.Compute_LumResolve),
             ("D3D11-SEMANTICS", D3d11SemanticsSource.Glsl),
             ("FO4-DEFERRED-APP-FULLSCREEN", Fo4DeferredAppSource.Vertex_Fullscreen),
             ("FO4-DEFERRED-APP-RESOLVE", Fo4DeferredAppSource.Fragment_DirectResolve),
@@ -538,9 +515,11 @@ Public Module FaceTintCompositor
             ("FO4-DEFERRED-APP-DECALBASESURFACE-EFFECT", Fo4DeferredAppSource.Fragment_DecalBaseSurfaceEffect),
             ("FO4-DEFERRED-APP-DECALBASESURFACE-LAW", Fo4DeferredAppSource.DecalBaseSurfaceLaw),
             ("FO4-DEFERRED-APP-POSITIONCAPTURE", Fo4DeferredAppSource.Fragment_PositionCapture),
-            ("FO4-POST-APP-UNPREMULTIPLY", Fo4ImageSpaceAppSource.Fragment_Unpremultiply),
-            ("FO4-POST-APP-ACTORMEAN", Fo4ImageSpaceAppSource.Fragment_ActorMean),
-            ("FO4-POST-APP-PRESENT", Fo4ImageSpaceAppSource.Fragment_Present),
+            ("FO4-POST-APP-UNPREMULTIPLY", ImageSpaceAppSource.Fragment_Unpremultiply),
+            ("FO4-POST-APP-ACTORMEAN", ImageSpaceAppSource.Fragment_ActorMean),
+            ("FO4-POST-APP-PRESENT", ImageSpaceAppSource.Fragment_Present),
+            ("POST-APP-ACTORINPUTS", ImageSpaceAppSource.Fragment_ActorInputs),
+            ("POST-APP-ACTORINPUTS-HELPER", ImageSpaceAppSource.ActorInputs_Helper),
             ("APP-SKIN-LAW", AppSkinLaw.Glsl),
             ("APP-EDIT-VIEWS-COLORRAMP", AppEditViewsSource.ColorRamp),
             ("APP-EDIT-VIEWS-MASKFACTOR", AppEditViewsSource.MaskFactor),
@@ -549,7 +528,14 @@ Public Module FaceTintCompositor
             ("APP-EDIT-VIEWS-EFFECT-FOOT-CLOSE", AppEditViewsSource.EffectEditFootClose)}).
             Concat(Fo4GBufferSource.AllSources()).Concat(Fo4EffectSource.AllSources()).Concat(Fo4LightingSource.AllSources()).
             Concat(Fo4UtilitySource.AllSources()).Concat(SseUtilitySource.AllSources()).Concat(SseLightingSource.AllSources()).Concat(SseEffectSource.AllSources()).Concat(Fo4DFLightSource.AllSources()).Concat(Fo4DFCompositeSource.AllSources()).
-            Concat(Fo4ImageSpaceSource.AllSources()).ToArray()
+            Concat(Fo4ImageSpaceSource.AllSources()).Concat(SseImageSpaceTexts()).ToArray()
+    End Function
+
+    ''' <summary>DEBUG ONLY: the sse-is block's texts of the list (SseImageSpaceSource.AllSources); S4 F4.2 / plan 11c rev-47 mutant
+    ''' glsl-ascii-drops-sse-is: the block out of the list (ParityGate glsl-ascii: its constants found by reflection and not listed).</summary>
+    Private Function SseImageSpaceTexts() As (Name As String, Text As String)()
+        If Fo4GBufferConstants.GateMutantOn("glsl-ascii-drops-sse-is") Then Return Array.Empty(Of (Name As String, Text As String))()
+        Return SseImageSpaceSource.AllSources()
     End Function
 #End If
 

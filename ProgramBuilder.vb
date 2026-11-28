@@ -18,7 +18,7 @@ Friend Enum ProgramState
 End Enum
 
 ''' <summary>F9 (r1 §1.3, r2 rev-01..04): a program a FRAME asked for is still being built by the control's builder thread. The frame is
-''' not presented: DrawSceneFrame catches it and shows "Compiling shaders n/m (once per build)" (PreviewControl.PendingFrame), never a partial frame and
+''' not presented: DrawSceneFrame catches it and shows "Compiling shaders n/m (once per version update)" (PreviewControl.PendingFrame), never a partial frame and
 ''' never a frozen window. Only a slot inside a frame throws it; outside a frame every access waits (ProgramBuilder.Await).</summary>
 Friend NotInheritable Class ProgramPendingException
     Inherits Exception
@@ -321,8 +321,6 @@ Friend NotInheritable Class ProgramBuilder
         End If
     End Sub
 
-    ''' <summary>The control's Clean (r3 rev-04): the close marked and the queue emptied (its requests Failed "closed"); NOTHING is waited
-    ''' for (Debug: GateCloseWaits stays 0). The worker ends in its own time; HiddenContexts disposes its window.</summary>
     ''' <summary>The worker has a request in hand: the driver may be linking it, and destroying this control's window would wait for the link
     ''' (HiddenContexts.DisposeParked).</summary>
     Friend ReadOnly Property RequestInHand As Boolean
@@ -335,6 +333,8 @@ Friend NotInheritable Class ProgramBuilder
         End Get
     End Property
 
+    ''' <summary>The control's Clean (r3 rev-04): the close marked and the queue emptied (its requests Failed "closed"); NOTHING is waited
+    ''' for (Debug: GateCloseWaits stays 0). The worker ends in its own time; HiddenContexts disposes its window.</summary>
     Friend Sub Close()
         Dim w As Worker
         SyncLock _lock
@@ -874,6 +874,7 @@ Friend Module HiddenContexts
         _parked.Add(control)
 #If DEBUG Then
         GateControlsParked += 1
+        control.GateParked = True
 #End If
         Return True
     End Function

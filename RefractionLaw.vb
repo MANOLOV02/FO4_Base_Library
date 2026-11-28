@@ -117,19 +117,54 @@ Friend Module RefractionLaw
     ''' <summary>The pass group of the first-person mask (0x14151A7F3: mov byte [rdi+0x1c], 5): 5, list 6.</summary>
     Friend Const SseFirstPersonMaskGroup As Integer = 5
 
-    ''' <summary>The refraction LOD fade (SSE 0x1414E8480, FO4 0x142169A30, the same law): x = distance * s / 7200;
-    ''' x &gt; fRefractionLODFadeEnd (0.03) -&gt; no pass at all (returns -1, 0x142169A33..4A); x &lt;= fRefractionLODFadeStart (0.025) or
-    ''' NaN -&gt; 1 (0x142169A87..92); between, clamp((x - end) / (start - end), 0, 1) (0x142169A4B..94). The previous frame's x only
-    ''' decides [prop+0x2C], the pass alpha's "changed" mark: it forces GetRenderPasses to rebuild the passes (0x14217A48D..4CA) and
-    ''' changes nothing visible in a still scene, so no state is kept; the override [0x143E5DD4C] stays -1.0 (init 0x14217E8A0, its
-    ''' setter 0x14217EAB0 has no callers): inactive (resultado5 item 7).</summary>
+    ''' <summary>The refraction LOD fade (SSE 0x1414E8480, FO4 0x142169A30, the same law: <see cref="LodFadeStep"/> over
+    ''' <see cref="FadeNodeLodMetric"/>): x = distance * s / 7200; x &gt; fRefractionLODFadeEnd (0.03) -&gt; no pass at all (returns -1,
+    ''' 0x142169A33..4A); x &lt;= fRefractionLODFadeStart (0.025) or NaN -&gt; 1 (0x142169A87..92); between, clamp((x - end) / (start -
+    ''' end), 0, 1) (0x142169A4B..94). The previous frame's x only decides [prop+0x2C], the pass alpha's "changed" mark: it forces
+    ''' GetRenderPasses to rebuild the passes (0x14217A48D..4CA) and changes nothing visible in a still scene, so the step gets x as its
+    ''' own previous value (a still scene); the override [0x143E5DD4C] stays -1.0 (init 0x14217E8A0, its setter 0x14217EAB0 has no
+    ''' callers): inactive (resultado5 item 7).</summary>
     Friend Function LodFade(distance As Single, s As Single) As Single
-        Const FadeStart As Single = 0.025F, FadeEnd As Single = 0.03F
-        ' 1 / 7200 as the exe stores it (0x3911A2B4: SSE 0x141B2F1C0, FO4 0x142903DE8).
-        Dim x = distance * s * BitConverter.Int32BitsToSingle(&H3911A2B4)
-        If x > FadeEnd Then Return -1.0F
-        If Not (x > FadeStart) Then Return 1.0F
-        Return Math.Min(1.0F, Math.Max(0.0F, (x - FadeEnd) / (FadeStart - FadeEnd)))
+        Dim f As Single, changed As Boolean
+        Dim x = FadeNodeLodMetric(distance, s)
+        If Not LodFadeStep(x, x, RefractionLodFadeStart, RefractionLodFadeEnd, f, changed) Then Return -1.0F
+        Return f
+    End Function
+
+    ''' <summary>fRefractionLODFadeStart:LightingShader / fRefractionLODFadeEnd:LightingShader, the .data values the refraction step reads
+    ''' directly (SSE 0x1420D6C70 / 0x1420D6C88, loaded at 0x14151A44A / 0x14151A442): 0.025 (0x3CCCCCCD) / 0.03 (0x3CF5C28F).</summary>
+    Friend ReadOnly RefractionLodFadeStart As Single = BitConverter.Int32BitsToSingle(&H3CCCCCCD)
+    Friend ReadOnly RefractionLodFadeEnd As Single = BitConverter.Int32BitsToSingle(&H3CF5C28F)
+
+    ''' <summary>THE FADE NODE'S LOD METRIC x of both games (SSE BSFadeNode::OnVisible's 0x1414E7120): d = |the node's world bound centre
+    ''' (+0xE4..+0xEC) - the camera| (0x1414E7174..71B9), x = (d * s) * 1/7200 (mulss 0x1414E71CA, then 0x1414E7208 with [0x141B2F1C0] =
+    ''' 0x3911A2B4; FO4 the same constant at 0x142903DE8), stored at [fade+0x144], the previous x at [fade+0x148] (SSE 0x1414E7202..7216).
+    ''' The override [0x1433D3C54] (SSE: init -1, 0x1414E6EF8..F00) replaces it when not -1 (SSE 0x1414E721E..722F); its setter (SSE
+    ''' 0x1414E70F0) has no caller the preview runs: inactive.</summary>
+    Friend Function FadeNodeLodMetric(distance As Single, s As Single) As Single
+        Return distance * s * BitConverter.Int32BitsToSingle(&H3911A2B4)
+    End Function
+
+    ''' <summary>THE LOD FADE STEP of both games, F(x, x', start, end, *out, *mark) = FO4 0x142169A30 and SSE 0x1414E8480 (the same code;
+    ''' the SSE addresses): x &gt; end (comiss / jbe 0x1414E8483..86) -&gt; *out is not written, false; the mark 0x7FFFFFFF when x' &lt;= end or unordered
+    ''' (0x1414E8488..92). x &lt;= start or unordered (0x1414E849B..9E) -&gt; *out = 1.0, true, no mark (0x1414E84D7..E2). Between: *out =
+    ''' minss(maxss((x - end) / (start - end), 0), 1) (0x1414E84AA..C5), true, the mark when x' &gt; end (comiss 0x1414E84A0, jbe
+    ''' 0x1414E84C9; 0x1414E84CB..D0). <paramref name="marked"/> = the step wrote the mark (the "changed" word: SSE [prop+0x34], FO4
+    ''' [prop+0x2C]) - it only forces the next build of passes and changes nothing drawn in a still scene.</summary>
+    Friend Function LodFadeStep(x As Single, xPrevious As Single, start As Single, [end] As Single, ByRef value As Single,
+                                ByRef marked As Boolean) As Boolean
+        marked = False
+        If x > [end] Then
+            marked = Not (xPrevious > [end])
+            Return False
+        End If
+        If Not (x > start) Then
+            value = 1.0F
+            Return True
+        End If
+        value = SseD3dx9.MinPs(SseD3dx9.MaxPs((x - [end]) / (start - [end]), 0.0F), 1.0F)
+        marked = xPrevious > [end]
+        Return True
     End Function
 
     ''' <summary>s of the refraction LOD fade (Tools/re-docs/RE_REFRACTION_BOTH_2026-10-03.md 7, 9; ola 0c pto 25): lodAdjust over the fade
@@ -151,10 +186,11 @@ Friend Module RefractionLaw
     ''' defaults - user decision 3-oct-2026: the exe's defaults, never the installed INI): byte [node+0x11C] 0 or 1 (a NIF root, a
     ''' reference's root; measured live) -&gt; fLODFadeOutMultObjects 4.5 (0x142EDB0C0); 3 (an actor's skeleton.nif root) -&gt;
     ''' fLODFadeOutMultActors 6.0 (0x142EDB090; the player's factor [[0x1432DD370]+0xCC8]+0x78 is not applied: the preview has no
-    ''' player). Skyrim SE: the entry of the fade node's type (SseFadeType) in its table (SseFadeMultiplier): an actor 6.0, an object 5.0.</summary>
+    ''' player). Skyrim SE: the entry of the fade node's type (SseFadeType) in its table (SseFadeMultiplier): an actor 6.0, an object 5.0.
+    ''' S5 F7d: Fallout 4's entry read from its one table (Fo4FadeNodeLaw.Fo4FadeMultiplier, D-S5-15), type 3 or 0.</summary>
     Friend Function LodFadeMultiplier(isSse As Boolean, isActor As Boolean) As Single
         If isSse Then Return SseFadeMultiplier(SseFadeType(isActor))
-        Return If(isActor, 6.0F, 4.5F)
+        Return Fo4FadeNodeLaw.Fo4FadeMultiplier(If(isActor, 3, 0))
     End Function
 
     ''' <summary>The type nibble [fade+0x153] AND 0xF of the fade node the preview's scene gives a Skyrim SE shape (s3_re.md 2.3, 2.4): an
@@ -207,16 +243,33 @@ Friend Module RefractionLaw
     ''' (<paramref name="mountedOnSkeleton"/> = skinned, or a rigid piece anchored to a bone) hangs from that actor's skeleton root - its
     ''' fade node, the Actors entry (byte [node+0x11C] = 3, measured live) - and the group is the <paramref name="skeleton"/> the scene's
     ''' resolver gives it (one actor per SkeletonInstance); without a skeleton, or not mounted, the model is an object: the root of its
-    ''' <paramref name="nif"/> (converted by the loader, 0x1417B3BB8..BD6; idx 0, the Objects entry).</summary>
-    Friend Function FadeGroupOf(mountedOnSkeleton As Boolean, skeleton As Object, nif As Object) As (Key As Object, IsActor As Boolean)
-        If mountedOnSkeleton AndAlso skeleton IsNot Nothing Then Return (skeleton, True)
+    ''' <paramref name="nif"/> (idx 0, the Objects entry).
+    ''' <para>S5 F7f (user decision D-S5-19 of 23-nov-2026, Q3: "el nodo de fade es el de la PROPIA PRENDA (su raiz), tambien sobre el cuerpo"): only an
+    ''' actor's piece (<paramref name="actorPiece"/>, GameAttachLaw.IsActorPiece: NPC Manager and its NpcRenderHost editors) is in its
+    ''' actor's group; a loose piece (Wardrobe Manager alone or on the preset's body, every loose host) is an object of its own NIF's root,
+    ''' skinned or not, in both games. It replaces D-S5-18 (S5 F7d: Skyrim SE's loose rigid piece under the view's actor's root) and, for
+    ''' the loose piece, rev-04.</para></summary>
+    Friend Function FadeGroupOf(actorPiece As Boolean, mountedOnSkeleton As Boolean, skeleton As Object, nif As Object) As (Key As Object, IsActor As Boolean)
+#If DEBUG Then
+        ' ParityGate refraction-law / ShadowGate --sse-fade-node [sse-fade-groups] directed mutant: a loose piece mounted on the view's
+        ' skeleton in its actor's group (rev-04's law for the loose piece, before D-S5-19).
+        If Fo4GBufferConstants.GateMutantOn("fade-loose-actor") Then actorPiece = True
+        ' ShadowGate --sse-fade-node [sse-fade-groups]'s directed mutant (rev-L7-2): a loose RIGID piece too in an actor's group (the torch
+        ' D-S5-19 Q3 names: not mounted on the skeleton, so fade-loose-actor alone leaves it an object)
+        If Fo4GBufferConstants.GateMutantOn("fade-loose-rigid-actor") AndAlso Not actorPiece AndAlso skeleton IsNot Nothing Then actorPiece = True : mountedOnSkeleton = True
+#End If
+        If actorPiece AndAlso mountedOnSkeleton AndAlso skeleton IsNot Nothing Then Return (skeleton, True)
         Return (nif, False)
     End Function
 
-    ''' <summary>The image-space offset scale k of o = k * N.z * (N.xy - 0.5): SSE 0.1 (PS 15822: k = 0.05 N.z, o = 0.1 N.z (N.xy - 0.5)), FO4
-    ''' 0.25 (rec 3658); and the alpha it keeps (SSE S0.a, FO4 C.a) and its tint (SSE manager +0x98 = 0; FO4 (0,0,0,0.3)).</summary>
-    Friend Function ImageSpaceConstants(isSse As Boolean) As (OffsetScale As Single, SceneAlpha As Boolean, Tint As OpenTK.Mathematics.Vector4)
-        If isSse Then Return (0.1F, True, New OpenTK.Mathematics.Vector4(0, 0, 0, 0))
-        Return (0.25F, False, New OpenTK.Mathematics.Vector4(0, 0, 0, 0.3F))
+    ''' <summary>THE CONSTANT OF ISREFRACTION, cb2[0] Tint of both games' record (the offset and the alpha the pass keeps are the records'
+    ''' own text: PS 15822 / i3658, S4 F5): SSE Tint = ISM+0x98..+0xA4 (UpdateParams 0x141565A20), which the ISM init writes (0, 0, 0, 0.3)
+    ''' (0x1414ED859..867: +0x98 = +0x9C = +0xA0 = 0, +0xA4 = 0x3E99999A; S4 F3.10, s4_re 7); FO4 (0, 0, 0, 0.3).</summary>
+    Friend Function ImageSpaceConstants(isSse As Boolean) As OpenTK.Mathematics.Vector4
+#If DEBUG Then
+        ' ParityGate sse-post-law [refraction]: the tint of the ISRefraction ctor (0x1414ED413 / 41A) without the ISM init.
+        If isSse AndAlso Fo4GBufferConstants.GateMutantOn("sse-refr-tint-zero") Then Return New OpenTK.Mathematics.Vector4(0, 0, 0, 0)
+#End If
+        Return New OpenTK.Mathematics.Vector4(0, 0, 0, 0.3F)
     End Function
 End Module

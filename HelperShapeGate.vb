@@ -40,12 +40,22 @@ Public Module HelperShapeGate
     ''' <summary>Lo mismo con el estado ya evaluado y la vista: el render lo pasa memoizado por frame (RenderableMesh.IsDrawable).
     ''' Friend: el estado sólo lo arma la lib.</summary>
     Friend Function IsShapeDrawable(shape As IRenderableShape, vis As NifSceneVisibility.LoadState, drawEngineSkippedForEditing As Boolean) As Boolean
+        Return IsShapeDrawable(shape, vis, drawEngineSkippedForEditing, Config_App.ShowHelperShapesEfectivo())
+    End Function
+
+    ''' <summary>The same with the checkbox "Render hidden shapes" given (<paramref name="showHelpers"/>; the gates set it). S5 F2 P1 (user
+    ''' decision 19-nov-2026, P1 point 1): the checkbox shows the Outside shapes in a composite view too, both games, with the notice
+    ''' (LoadState.AttachShownBy); a model the game does not put on (NotMounted) and a shape its culling cuts stay as the game.</summary>
+    Friend Function IsShapeDrawable(shape As IRenderableShape, vis As NifSceneVisibility.LoadState, drawEngineSkippedForEditing As Boolean,
+                                    showHelpers As Boolean) As Boolean
         Dim skips = vis.GameSkips
 #If DEBUG Then
         ' ParityGate fo4-attach-law / ShadowGate --attach-law directed mutant: the composite view reads only the culling (the law before 7b)
         If Fo4GBufferConstants.GateMutantOn("ga-composite-draws-nested") Then skips = vis.BoundCullReason IsNot Nothing
 #End If
-        Return IsShapeShown(shape, vis) AndAlso DrawnBy(skips, drawEngineSkippedForEditing)
+        If vis.AttachShownBy(showHelpers) Then skips = False
+        If shape Is Nothing OrElse shape.RenderHide Then Return False
+        Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, showHelpers) AndAlso DrawnBy(skips, drawEngineSkippedForEditing)
     End Function
 
     ''' <summary>La parte de la CASILLA: RenderHide, helper shape y ancestro oculto (C-ANC). Sin C-NAN: el aviso del frame la usa
@@ -53,6 +63,20 @@ Public Module HelperShapeGate
     Friend Function IsShapeShown(shape As IRenderableShape, vis As NifSceneVisibility.LoadState) As Boolean
         If shape Is Nothing OrElse shape.RenderHide Then Return False
         Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
+    End Function
+
+    ''' <summary>S5 F2.2: the draw gate of an overlay layer of <paramref name="shape"/> - a geometry of its own whose cull is
+    ''' <paramref name="lv"/> (NifSceneVisibility.LayerState: Fallout 4's F4EE clone, Skyrim SE's skee shape) - with the same rules as a
+    ''' shape's: the checkbox part (IsLayerShown) and the view's (DrawnBy over the layer's GameSkips).</summary>
+    Friend Function IsLayerDrawable(shape As IRenderableShape, lv As NifSceneVisibility.LayerState, drawEngineSkippedForEditing As Boolean) As Boolean
+        Return IsLayerShown(shape, lv) AndAlso DrawnBy(lv.Vis.GameSkips, drawEngineSkippedForEditing)
+    End Function
+
+    ''' <summary>S5 F2.2: the checkbox part of a layer: its shape's RenderHide (the host's toggles and occlusions, which hide its layers),
+    ''' then the layer's own hidden bit (LayerState.HiddenOwn, a helper's part) and its hidden ancestors, through the same ShownBy.</summary>
+    Friend Function IsLayerShown(shape As IRenderableShape, lv As NifSceneVisibility.LayerState) As Boolean
+        If shape Is Nothing OrElse shape.RenderHide Then Return False
+        Return ShownBy(lv.HiddenOwn, lv.Vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
     End Function
 
     ''' <summary>La composición de la casilla, pura (gate scene-visibility): visible si no es helper ni cuelga de un nodo oculto; si

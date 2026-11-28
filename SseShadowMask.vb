@@ -19,8 +19,14 @@ Imports OpenTK.Mathematics
 Friend NotInheritable Class SseShadowMask
     Implements IDisposable
 
-    Private _tex, _fbo, _w, _h, _vao, _vbo, _sampler As Integer
+    Private _tex, _fbo, _w, _h, _vao, _vbo As Integer
     Private ReadOnly _channel(3) As Integer
+    ''' <summary>The control's sampler seat (t4 / t6 of the mask pass, 11e).</summary>
+    Private ReadOnly _samplers As TextureSamplers
+
+    Friend Sub New(samplers As TextureSamplers)
+        _samplers = TextureSamplers.Requerida(samplers, NameOf(SseShadowMask))
+    End Sub
 
     ''' <summary>The target's texture (GATE: read back; the colour pass: through ChannelView).</summary>
     Friend ReadOnly Property Texture As Integer
@@ -49,12 +55,18 @@ Friend NotInheritable Class SseShadowMask
         End Get
     End Property
 
-    ''' <summary>The comparison sampler of t4.</summary>
-    Friend ReadOnly Property Sampler As Integer
-        Get
-            Return _sampler
-        End Get
-    End Property
+    ''' <summary>The comparison sampler of the mask pass's shadow maps (t4 the splits, t6 the focus map) on <paramref name="unit"/> for
+    ''' <paramref name="view"/>: ADDR [0x1420CFCCC] = 0 (0x141568099 xor esi / 0x141568238), FILT [0x1420CFD0C] = 4 (0x141568251), the
+    ''' constructor of states 0x14102B910: ADDR 0 CLAMP / CLAMP / CLAMP (0x14102B988..99D), FILT 4 = 0x94 with ComparisonFunc 2 = LESS
+    ''' (0x14102BA5D..A72) (plan 11e, SkyrimSE.exe 1.7.104.0, impl\re\sse_cmp.txt).</summary>
+    Friend Sub BindComparison(unit As Integer, view As Integer)
+        Dim func = DepthFunction.Less
+#If DEBUG Then
+        ' ShadowGate --sse-shadow-law [mask sampler] directed mutant (rev-L6-4 of the S5 closing): the comparison GREATER
+        If Fo4GBufferConstants.GateMutantOn("sse-mask-cmp-greater") Then func = DepthFunction.Greater
+#End If
+        _samplers.BindComparisonTo("sse-shadow-mask", unit, 0, 4, func, TextureSamplers.HasMips(view, TextureTarget.Texture2DArray))
+    End Sub
 
     ''' <summary>THE VALUE t5 GIVES THE MASK WITH FOCUS SHADOWS (user decision 9-nov-2026: as the game). The engine binds in t5 the stencil of depth-stencil target 0,
     ''' [0x143331F40 + 0x20A8] (0x1415680D7..14156813F; the technique's own bind 0x141566A7A..AD0), the view created only at 0x14100AB65..B81 with format 0x2F,
@@ -98,13 +110,6 @@ Friend NotInheritable Class SseShadowMask
             GL.VertexAttribPointer(CInt(Fo4EngineVertexLayout.Sem.Position0), 2, VertexAttribPointerType.Float, False, 8, 0)
             GL.BindVertexArray(0)
             GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
-            _sampler = GL.GenSampler()
-            GL.SamplerParameter(_sampler, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.Linear))
-            GL.SamplerParameter(_sampler, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Linear))
-            GL.SamplerParameter(_sampler, SamplerParameterName.TextureWrapS, CInt(TextureWrapMode.ClampToEdge))
-            GL.SamplerParameter(_sampler, SamplerParameterName.TextureWrapT, CInt(TextureWrapMode.ClampToEdge))
-            GL.SamplerParameter(_sampler, SamplerParameterName.TextureCompareMode, CInt(TextureCompareMode.CompareRefToTexture))
-            GL.SamplerParameter(_sampler, SamplerParameterName.TextureCompareFunc, CInt(All.Less))
         End If
         If _tex <> 0 AndAlso w = _w AndAlso h = _h Then Return True
         FreeTarget()
@@ -157,7 +162,6 @@ Friend NotInheritable Class SseShadowMask
         FreeTarget()
         If _vao <> 0 Then GL.DeleteVertexArray(_vao) : _vao = 0
         If _vbo <> 0 Then GL.DeleteBuffer(_vbo) : _vbo = 0
-        If _sampler <> 0 Then GL.DeleteSampler(_sampler) : _sampler = 0
     End Sub
 
     Public Sub Dispose() Implements IDisposable.Dispose

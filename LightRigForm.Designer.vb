@@ -1413,7 +1413,7 @@ Partial Class LightRigForm
         chkHiddenSegments.Size = New Size(157, 19)
         chkHiddenSegments.TabIndex = 2
         chkHiddenSegments.Text = "Render hidden segments"
-        ToolTip1.SetToolTip(chkHiddenSegments, "Render mesh segments the NIF marks as not drawn: the with-item variant (e.g. the Pip-Boy forearm) and, with an actor, the segments covered by worn items. Per-triangle; does not affect exports.")
+        ToolTip1.SetToolTip(chkHiddenSegments, "On: draw everything, with a notice of what the game hides. Off: hide what the game hides.")
         ' 
         ' chkShowHelperShapes
         ' 

@@ -20,9 +20,24 @@ Imports NiflySharp.Blocks
 ''' multiple, 2 glossiness, 3 specular strength, 4/5 lighting effect 1/2, 7 SkinTint colour (raw byte / 255, high
 ''' byte dropped), 8 alpha, 9 texture of slot <c>index</c> (verbatim path, ShaderUtilities.cpp:147-180).</item>
 ''' </list>
-''' <para>Holes, declared (engine side, not in skee64): the draw order and the Decal bias of the separate shape; the
-''' float controller the magic template carries; how a path without the textures\ prefix resolves. FACE: the
-''' normal pool [Ovl] stays in the shared fold (render == bake; FaceGen closed) and never reaches Build; a magic
+''' <para>The engine's side of the clone (SkyrimSE.exe; D:\WinTmp\rc\olasse\s5\s5_re.md 4):</para>
+''' <list type="bullet">
+''' <item>Draw order: skee attaches it under "NPC Root [Root]" with AttachChild(false) (OverlayInterface.cpp:259), so it registers
+''' after that node's last child (s5_re.md 1.2 / 1.4): the layer's RegistrationOrder, rank 0 after the shapes, in the list's key
+''' (PreviewModel.EngineMergeList, S5 F2.2).</item>
+''' <item>kAlwaysDraw (flag bit 11, OverlayInterface.cpp:150): Process does not cut it by a radius dword of 0 (0x140FEDA82..A9F) and
+''' skips its sphere test (0x140FEDB5B..C87); the preview culls the layer with its base's box, which holds the clone (s5_re.md 4).</item>
+''' <item>The forced Decal: pass group 3 -&gt; list 4, drawn in batches (Addendum r19b-3); its depth bias is the state index 0xA +
+''' ([0x1434362C0 + 0x51] != 0) (0x14151FF57..FF7E) -&gt; the rasterizer states of 0x14102B6C0: index 10 = (-1, -0.65)
+''' (0x14102B7B7..7BE), 11 = (0, 0) (0x14102B7C7..7CE) - SseRenderPassLaw.List4DepthState / ColourBiasIndex, the one law of every
+''' list-4 draw.</item>
+''' <item>The magic template's float controller: TargetIsRequiredType is false and the property has no consumer of it; its Update runs
+''' (s0_re.md 10). What it writes on BSLightingShaderProperty ([[prop+0x78] + 4 table[var]]) is the controller matrix of S6
+''' (s6_propuesta.md F3.2).</item>
+''' <item>A path without the textures\ prefix: the engine canonizes it (0x140ECDEB0, s0_re.md 10); the texture loader of the app does
+''' the same with the slot's path (s5_re.md 4).</item>
+''' </list>
+''' <para>FACE: the normal pool [Ovl] stays in the shared fold (render == bake; FaceGen closed) and never reaches Build; a magic
 ''' [SOvl] face layer is built here, its slots 1..8 from the head's texture set (headData-&gt;headTexture,
 ''' OverlayInterface.cpp:558-560, 596, 228-232).</para></summary>
 Public Module SseOverlayMaterialFactory

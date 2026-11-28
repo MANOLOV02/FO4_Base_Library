@@ -1,86 +1,29 @@
 Imports OpenTK.Graphics.OpenGL4
 Imports OpenTK.Mathematics
 
-''' <summary>The app's passes of Fallout 4's post (Fo4ImageSpaceChain) that are not transcribed shaders. ASCII only (GLSL).</summary>
-Friend Module Fo4ImageSpaceAppSource
-    ''' <summary>THE ENGINE'S SCENE FROM THE PREVIEW'S (decisions of the PLAN, ola 4, P3 / P5 of D:\WinTmp\rc\ola4\post\post.md 6): the
-    ''' scene target holds the radiance premultiplied by the composite's coverage (r) and the actor's coverage (g) (SceneTargets,
-    ''' rev-19); the engine's RT 1 is the radiance itself. o0 = RT 1 = radiance / coverage (0 where nothing was drawn: the background
-    ''' is UI, composited after the post); o1 = RT 1 x the actor's coverage and o2 = the actor's coverage (g, g, g): the two inputs of
-    ''' the luminance pyramids the mean of the actor's pixels is the ratio of (decision P3: "only the actor, with the engine's box
-    ''' pyramid"). Every pixel of the target is written (texelFetch at gl_FragCoord: the same texel whatever the clip origin).</summary>
-    Friend Const Fragment_Unpremultiply As String = "#version 430
-layout(binding = 0) uniform sampler2D texScene;
-layout(binding = 1) uniform sampler2D texCoverage;
-layout(location = 0) out vec4 oScene;
-layout(location = 1) out vec4 oActor;
-layout(location = 2) out vec4 oWeight;
-void main()
-{
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    vec4 cov = texelFetch(texCoverage, p, 0);
-    vec3 c = cov.r > 0.0 ? texelFetch(texScene, p, 0).rgb / cov.r : vec3(0.0);
-    oScene = vec4(c, 1.0);
-    oActor = vec4(c * cov.g, 1.0);
-    oWeight = vec4(vec3(cov.g), 1.0);
-}
-"
-
-    ''' <summary>THE MEAN LUMINANCE OF THE ACTOR'S PIXELS (decision P3, app): the 1 x 1 level of the actor's radiance pyramid over the
-    ''' 1 x 1 level of its coverage pyramid (both the engine's box pyramid, Fo4ImageSpaceChain.RunPyramid); 0 without an actor pixel
-    ''' (the exposure law then takes it to AutoExposureMax: MiddleGray / (0 + 0.001) clamped). Written where the engine's eye
-    ''' adaptation leaves its result (the tonemap's t2 Avg, the bright pass's t1), in that level's format.</summary>
-    Friend Const Fragment_ActorMean As String = "#version 430
-layout(binding = 0) uniform sampler2D texActor;
-layout(binding = 1) uniform sampler2D texWeight;
-layout(location = 0) out vec4 oMean;
-void main()
-{
-    float a = texelFetch(texActor, ivec2(0), 0).x;
-    float w = texelFetch(texWeight, ivec2(0), 0).x;
-    oMean = vec4(w > 0.0 ? a / w : 0.0);
-}
-"
-
-    ''' <summary>THE PREVIEW'S COMPOSITE (declared, not engine: the background is UI): the presented image of the post - GammaCorrectLUT's
-    ''' output, display values in an RGBA8 target as the engine's presentation RT (post.md 2.6) - mixed over the preview's background
-    ''' (with the ground catcher's factor, target 2 of SceneTargets) by the composite's coverage, as Fragment_PostFo4 composited.</summary>
-    Friend Const Fragment_Present As String = "#version 430
-out vec4 FragColor;
-" & BackgroundFadeSource.Fade_Helper & "
-layout(binding = 0) uniform sampler2D texPresent;
-layout(binding = 1) uniform sampler2D texCoverage;
-layout(binding = 2) uniform sampler2D texBgShadow;
-void main()
-{
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    float cov = texelFetch(texCoverage, p, 0).r;
-    vec3 bg = backgroundAt(gl_FragCoord.xy) * texelFetch(texBgShadow, p, 0).rgb;
-    vec3 o = texelFetch(texPresent, p, 0).rgb;
-    FragColor = vec4(cov <= 0.0 ? bg : mix(bg, o, cov), 1.0);
-}
-"
-End Module
-
 ''' <summary>FALLOUT 4'S POST OF THE WORLD (ola 4; D:\WinTmp\rc\ola4\post\post.md 2): the ImageSpaceManager's effects the default chain
 ''' runs (0x1421FA200: range 0..13, then 15..21) with the exe's Settings and no IMAD, on the transcribed image-space programs
 ''' (Fo4ImageSpaceSource) - in order:
 ''' <list type="number">
-''' <item>the engine's scene from the preview's (Fo4ImageSpaceAppSource.Fragment_Unpremultiply);</item>
+''' <item>the engine's scene from the preview's (ImageSpaceAppSource.Fragment_Unpremultiply), turned to D3D rows (D-S4-5, S4 F4.5);</item>
 ''' <item>HDR (effect 3, ImageSpaceEffectHDR::Render 0x142209D70): HDRDownSample4 (i3706) of the scene into RT 0x46; the luminance
 ''' pyramid RGB2Lum (i3710) / 16Lum (i3708) to 1 x 1 - in the steady state of the PLAN's decision (the eye adaptation's reset form,
 ''' 0x14220A26B..274: the last level is 16Lum's, no 16LightAdapt) and over the actor's pixels (decision P3: two pyramids and their
-''' ratio, Fragment_ActorMean); the bloom (effect 43, radius 7, BrightPassBlur15 i3768 then Blur15 i3736); the tonemap
+''' ratio, ImageSpaceAppSource.Fragment_ActorMean); the bloom (effect 43, radius 7, BrightPassBlur15 i3768 then Blur15 i3736); the tonemap
 ''' HDRTonemapBlendCinematic (i3700);</item>
 ''' <item>ISRefraction (effect 5, i3658) when the frame drew refraction normals;</item>
 ''' <item>GammaCorrectLUT (effect 15, i3648) into the presentation target (RGBA8);</item>
-''' <item>the preview's composite over the background (Fragment_Present).</item>
+''' <item>the preview's composite over the background (ImageSpaceAppSource.Fragment_Present), turned back to GL rows.</item>
 ''' </list>
 ''' Not run (declared): MotionBlur (effect 10: the identity with velocity 0, decision of the PLAN), TemporalAA (effect 18: decision
 ''' of the PLAN, P1), the eye adaptation's history (steady state). Every image-space pass draws the ImageSpaceManager's triangle
 ''' (ISM + 0x28: (-1, 1, 0) uv (0, 0), (-1, -3, 0) uv (0, 2), (3, 1, 0) uv (2, 0); 0x14218D4DD..5B6, chosen by 0x1421856EC..703)
-''' under UPPER_LEFT: storage row r of each input maps to storage row r of each output, whatever the frame's row order.</summary>
+''' under UPPER_LEFT: storage row r of each input maps to storage row r of each output, whatever the frame's row order - so the chain's
+''' targets hold D3D rows, as the engine's (user decision D-S4-5 "Si, como el juego", 15-nov): the scene and the coverage are read turned
+''' from the GL rows EndD3dRowsStage leaves, the refraction normals are turned back to D3D rows (FrameRowMirror.CopyMirrored), RT 0x1E
+''' enters in its own D3D rows, and the display is written turned back to GL rows.</summary>
 Friend NotInheritable Class Fo4ImageSpaceChain
+    Inherits ImageSpaceChainBase
     ' ---- the image-space records the chain draws (Fo4DeferredPrograms.ImageSpaceProgram): named once, used by their passes and asked from
     ' the builder together before the chain runs (F9 r2 "Pedidos juntos": Records) ----
     Friend Const RecDownSample4 As UInteger = 3706UI      ' HDRDownSample4
@@ -95,8 +38,22 @@ Friend NotInheritable Class Fo4ImageSpaceChain
     Friend Shared ReadOnly Records As UInteger() = {RecDownSample4, RecRgb2Lum, Rec16Lum, RecBright, RecBlur, RecTonemap, RecRefraction, RecLut}
 
     Private _w As Integer, _h As Integer
-    Private _vao, _vbo As Integer
-    Private _point, _linear As Integer
+
+    ''' <param name="samplers">The control's sampler seat (ImageSpaceChainBase: every pass binds its inputs' pairs through it).</param>
+    Friend Sub New(samplers As TextureSamplers)
+        MyBase.New(samplers)
+    End Sub
+
+    Protected Overrides ReadOnly Property SamplerSite As String
+        Get
+            Return "fo4-image-space"
+        End Get
+    End Property
+
+    ''' <summary>The ImageSpaceManager's triangle (ISM + 0x28, ImageSpaceChainBase.DrawIsmTriangle; see the class summary).</summary>
+    Protected Overrides Sub DrawGeometry()
+        DrawIsmTriangle()
+    End Sub
     ''' <summary>RT 1 (W x H R11G11B10, 0x142233F0A), the actor's radiance and coverage (the pyramids' inputs), the tonemap's output, the
     ''' refraction's output, the presentation target (RGBA8).</summary>
     Private _rt1, _actor, _weight, _tone, _refracted, _present As Integer
@@ -110,21 +67,18 @@ Friend NotInheritable Class Fo4ImageSpaceChain
     Private _avg As Integer
     ''' <summary>RT 0x44 / 0x45 ((W &gt;&gt; 2) x (H &gt;&gt; 2) R11G11B10, 0x142234190..1EC): the bloom's vertical and horizontal passes.</summary>
     Private _rt44, _rt45 As Integer
-    Private _fbo As Integer
     ''' <summary>The LUT of the image space (SceneTargets.LutVolume) and the identity LUT the engine binds for an empty slot ([0x143D872C8],
     ''' 0x14183F500: 16^3 RGBA8, r, g, b = 17 k, a = 255).</summary>
     Private _lut As Integer, _lutPath As String, _identityLut As Integer
-    ''' <summary>The tonemap's t3: GlossTarget (RT 0x1E of this frame's G-buffer in GL rows, filled by the caller with
-    ''' Fo4DeferredTargets.CopyGlossGlRows), and the texel of its clear (alpha 1.0 = id 255, 0x1421F0BA0..BC1: no pixel bypasses) for a
-    ''' frame whose G-buffer stage did not run (see Run).</summary>
-    Private _glossT3, _glossCleared As Integer
-
-    ''' <summary>The frame-sized RGBA8 texture the caller fills with RT 0x1E in GL rows before Run (0 before Ensure).</summary>
-    Friend ReadOnly Property GlossTarget As Integer
-        Get
-            Return _glossT3
-        End Get
-    End Property
+    ''' <summary>The texel of RT 0x1E's clear (alpha 1.0 = id 255, 0x1421F0BA0..BC1: no pixel bypasses), the tonemap's t3 for a frame whose
+    ''' G-buffer stage did not run (see Run).</summary>
+    Private _glossCleared As Integer
+    ''' <summary>The refraction normals turned back to D3D rows (R11G11B10, RefractionTargets.NormalsFormat of Fallout 4): ISRefraction's t1.</summary>
+    Private _normalsD3d As Integer
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY (GateNoRowTurn, the A/B of S4 F4.1): RT 0x1E turned to GL rows like the unturned scene, S3's tonemap t3.</summary>
+    Private _glossGlRows As Integer
+#End If
 
     ''' <summary>The four taps of HDRDownSample4 / RGB2Lum (0x142F98300: (+-1, +-1) x texel, weight 0.25, static) and the sixteen of
     ''' 16Lum (0x142F98340: {-1.5, -0.5, 0.5, 1.5}^2, 0.0625), read from the exe's .data.</summary>
@@ -159,12 +113,6 @@ Friend NotInheritable Class Fo4ImageSpaceChain
         Return r
     End Function
 
-    Private Shared Function Tex(fmt As SizedInternalFormat, w As Integer, h As Integer) As Integer
-        Dim t = Gl43.CreateTexture(TextureTarget.Texture2D)
-        Gl43.TexStorage2D(t, TextureTarget2d.Texture2D, 1, fmt, w, h)
-        Return t
-    End Function
-
     ''' <summary>Ceil(n / 4), at least 1 (0x14220A08E..0C1: sar 2, + 1 when n AND 3, min 1).</summary>
     Private Shared Function Quarter(n As Integer) As Integer
         Return Math.Max((n + 3) \ 4, 1)
@@ -193,91 +141,17 @@ Friend NotInheritable Class Fo4ImageSpaceChain
         _rt44 = Tex(SizedInternalFormat.R11fG11fB10f, Math.Max(w >> 2, 1), Math.Max(h >> 2, 1))
         _rt45 = Tex(SizedInternalFormat.R11fG11fB10f, Math.Max(w >> 2, 1), Math.Max(h >> 2, 1))
         _fbo = Gl43.CreateFramebuffer()
-        _glossT3 = Tex(SizedInternalFormat.Rgba8, w, h)
+        _normalsD3d = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
+#If DEBUG Then
+        _glossGlRows = Tex(SizedInternalFormat.Rgba8, w, h)
+#End If
         _glossCleared = Tex(SizedInternalFormat.Rgba8, 1, 1)
         Dim clearedAlpha = Fo4DeferredTargets.GlossClearAlphaByte   ' the G-buffer's clear as RT 0x1E stores it, its one owner
         Gl43.TexSubImage2D(_glossCleared, TextureTarget.Texture2D, 0, 0, 0, 1, 1, PixelFormat.Rgba, PixelType.UnsignedByte, New Byte() {0, 0, 0, clearedAlpha})
-        EnsureGeometry()
         _w = w : _h = h
     End Sub
 
-    ''' <summary>The context objects every image-space pass uses, whatever the frame's size: the ImageSpaceManager's triangle and the
-    ''' two samplers (created once, released by FreeAll).</summary>
-    Private Sub EnsureGeometry()
-        If _vao <> 0 Then Return
-        ' The ImageSpaceManager's triangle (position xyz, uv).
-        _vao = GL.GenVertexArray() : _vbo = GL.GenBuffer()
-        GL.BindVertexArray(_vao)
-        GL.BindBuffer(BufferTarget.ArrayBuffer, _vbo)
-        Dim tri = {-1.0F, 1.0F, 0.0F, 0.0F, 0.0F, -1.0F, -3.0F, 0.0F, 0.0F, 2.0F, 3.0F, 1.0F, 0.0F, 2.0F, 0.0F}
-        GL.BufferData(BufferTarget.ArrayBuffer, tri.Length * 4, tri, BufferUsageHint.StaticDraw)
-        GL.EnableVertexAttribArray(0) : GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, False, 20, 0)
-        GL.EnableVertexAttribArray(1) : GL.VertexAttribPointer(1, 2, VertexAttribPointerType.Float, False, 20, 12)
-        GL.BindVertexArray(0) : GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
-        ' FILT 0 / FILT 1 with ADDR 0 (CLAMP): POINT and MIN_MAG_LINEAR_MIP_POINT on single-level targets.
-        _point = GL.GenSampler() : _linear = GL.GenSampler()
-        For Each s In {_point, _linear}
-            For Each p In {SamplerParameterName.TextureWrapS, SamplerParameterName.TextureWrapT, SamplerParameterName.TextureWrapR}
-                GL.SamplerParameter(s, p, CInt(TextureWrapMode.ClampToEdge))
-            Next
-        Next
-        GL.SamplerParameter(_point, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.Nearest))
-        GL.SamplerParameter(_point, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Nearest))
-        GL.SamplerParameter(_linear, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.Linear))
-        GL.SamplerParameter(_linear, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Linear))
-    End Sub
-
-    ''' <summary>The ImageSpaceManager's triangle (ISRefraction of a direct frame draws it too, RefractionTargets).</summary>
-    Friend ReadOnly Property TriangleVao As Integer
-        Get
-            EnsureGeometry()
-            Return _vao
-        End Get
-    End Property
-
-    ''' <summary>POINT (FILT 0, ADDR 0): the sampler the ImageSpaceManager gives an effect's input 1 (0x1421856C1 / 0x1421856D6).</summary>
-    Friend ReadOnly Property PointSampler As Integer
-        Get
-            EnsureGeometry()
-            Return _point
-        End Get
-    End Property
-
-    ''' <summary>LINEAR (FILT 1, ADDR 0): the sampler of an input passed with +0x1C = 1 (ISRefraction's scene, 0x142255B70).</summary>
-    Friend ReadOnly Property LinearSampler As Integer
-        Get
-            EnsureGeometry()
-            Return _linear
-        End Get
-    End Property
-
-    ''' <summary>Draws image-space program <paramref name="p"/> into <paramref name="target"/> (w x h, colour attachment 0) with the
-    ''' textures <paramref name="inputs"/> (unit, texture, linear filter), the ImageSpaceManager's triangle, no depth, no blend.</summary>
-    Private Sub Pass(p As Shader_Base_Class, target As Integer, w As Integer, h As Integer, inputs As (Unit As Integer, Texture As Integer, Linear As Boolean)())
-        Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment0, target, 0)
-        Gl43.DrawBuffer(_fbo, DrawBufferMode.ColorAttachment0)
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
-        GL.Viewport(0, 0, w, h)
-        For Each i In inputs
-            Gl43.BindTextureUnit(i.Unit, TextureTarget.Texture2D, i.Texture)
-            GL.BindSampler(i.Unit, If(i.Linear, _linear, _point))
-        Next
-        GL.Disable(EnableCap.DepthTest) : GL.DepthMask(False) : GL.Disable(EnableCap.Blend) : GL.Disable(EnableCap.CullFace)
-        GL.ColorMask(True, True, True, True)
-        GL.BindVertexArray(_vao)
-        GL.DrawArrays(PrimitiveType.Triangles, 0, 3)
-        GL.BindVertexArray(0)
 #If DEBUG Then
-        GatePassDone?.Invoke(p, target, w, h, inputs)
-#End If
-        For Each i In inputs : Gl43.UnbindTextureUnit(i.Unit) : GL.BindSampler(i.Unit, 0) : Next
-    End Sub
-
-#If DEBUG Then
-    ''' <summary>DEBUG ONLY (ShadowGate --fo4-post-law): called after each pass's draw with its program, target, size and inputs, the
-    ''' inputs still bound - the gate's observer of the chain. Nothing in the app.</summary>
-    Friend Shared GatePassDone As Action(Of Shader_Base_Class, Integer, Integer, Integer, (Unit As Integer, Texture As Integer, Linear As Boolean)())
-
     ''' <summary>DEBUG ONLY, the mutant "post-bloom-row6" of ShadowGate --fo4-post-law: tap <paramref name="i"/> of row 6 of the static
     ''' initializer 0x1401DE380 (radius 6: 1 / 7.298055 (0x142F98CD4) x the constants 0x1429176A8 / B0 / C0 / CC / D8 / E8, the centre 1,
     ''' taps 0 and 14 zero).</summary>
@@ -302,8 +176,8 @@ Friend NotInheritable Class Fo4ImageSpaceChain
 #If DEBUG Then
         If Fo4GBufferConstants.GateMutantOn("post-drp-zw1") Then p.SetVector4("DynamicResolutionParam", Vector4.One)
 #End If
-        p.SetVector4Array("BlurOffsets", Offsets4)
-        Pass(p, dst, _rt46Size.W, _rt46Size.H, {(0, src, True)})
+        p.SetVector4Array("BlurOffsets", TapRows(Offsets4))
+        Pass(p, dst, _rt46Size.W, _rt46Size.H, {New ChainInput(0, src, 0, 1)})
     End Sub
 
     ''' <summary>One luminance pyramid from its level 0 (0x14220A080..263, the no-history form): each next level ceil(/ 4) of the previous,
@@ -316,8 +190,8 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             p.Use()
             p.SetVector4("BlurScale", New Vector4(1.0F / pyr(k - 1).W, 1.0F / pyr(k - 1).H, 0.0F, 0.0F))
             p.SetVector4("DynamicResolutionParam", Vector4.One)
-            p.SetVector4Array("BlurOffsets", If(first, Offsets4, Offsets16))
-            Pass(p, pyr(k).Tex, pyr(k).W, pyr(k).H, {(0, pyr(k - 1).Tex, first)})
+            p.SetVector4Array("BlurOffsets", TapRows(If(first, Offsets4, Offsets16)))
+            Pass(p, pyr(k).Tex, pyr(k).W, pyr(k).H, {New ChainInput(0, pyr(k - 1).Tex, 0, If(first, 1, 0))})
         Next
     End Sub
 
@@ -328,16 +202,40 @@ Friend NotInheritable Class Fo4ImageSpaceChain
     ''' 1.0), the G-buffer draws (id 4 only from technique bit 23 without bit 10, Pipboy_Screen; the hair's blend layers leave
     ''' s^2 + (1 - s) d, which over base hair lands on 4 in a narrow band) and water (ids 2 / 3, not drawn by the preview); decals,
     ''' effects, lights, forward and post do not touch it (Tools/re-docs/RE_FO4_TONEMAP_BYPASS_PROPCOLOR_2026-10-19, tema 1).
-    ''' <paramref name="gloss"/> = RT 0x1E in GL rows like the scene (the caller fills GlossTarget with
-    ''' Fo4DeferredTargets.CopyGlossGlRows when the frame's G-buffer stage ran), 0 otherwise (t3 = the clear's texel);
-    ''' <paramref name="refractionNormals"/> = the frame's refraction normals target, 0 when the frame drew none (ISRefraction's
-    ''' IsActive [0x143E71D99]); <paramref name="refractionTint"/> its Tint (RefractionLaw.ImageSpaceConstants);
-    ''' <paramref name="setBackground"/> uploads the background's uniforms to Fragment_Present.</summary>
+    ''' <paramref name="gloss"/> = RT 0x1E of this frame's G-buffer in its D3D rows (Fo4DeferredTargets.GlossTexture) when the frame's
+    ''' G-buffer stage ran, 0 otherwise (t3 = the clear's texel); <paramref name="refractionNormals"/> = the frame's refraction normals
+    ''' target (in GL rows: EndD3dRowsStage turned it), 0 when the frame drew none (ISRefraction's IsActive [0x143E71D99]);
+    ''' <paramref name="refractionTint"/> its Tint (RefractionLaw.ImageSpaceConstants); <paramref name="rows"/> = the control's
+    ''' FrameRowMirror (the turn of the normals); <paramref name="setBackground"/> uploads the background's uniforms to Fragment_Present.</summary>
     Public Sub Run(progs As Fo4DeferredPrograms, unpremultiply As Shader_Base_Class, actorMean As Shader_Base_Class, present As Shader_Base_Class,
                    imgs As Fo4ImageSpace, sceneTex As Integer, coverageTex As Integer, bgShadowTex As Integer,
                    refractionNormals As Integer, refractionTint As Vector4, displayFbo As Integer, setBackground As Action(Of Shader_Base_Class),
-                   emptyVao As Integer, gloss As Integer)
+                   emptyVao As Integer, gloss As Integer, rows As FrameRowMirror)
         Dim origen = Gl43.Origin                                     ' the caller's origin, restored after the chain
+        ' D-S4-5: the chain in D3D rows (ShadowGate --sse-refraction-rows mutant post-fo4-rows-gl: the chain on GL rows, as S3).
+        Dim turn = TurnRows("post-fo4-rows-gl")
+        Dim t3Frame = gloss
+        Dim normals = refractionNormals
+        If turn Then
+            ' the normals EndD3dRowsStage turned to GL rows, back in the D3D rows the chain's targets hold
+            If refractionNormals <> 0 Then
+                rows.CopyMirrored(refractionNormals, ImageTarget.Texture2D, _normalsD3d, SizedInternalFormat.R11fG11fB10f)
+                normals = _normalsD3d
+            End If
+#If DEBUG Then
+            ' ShadowGate --fo4-h5-scene mutant: the chain reads RT 0x1E turned (GL rows) under its D3D rows.
+            If gloss <> 0 AndAlso Fo4GBufferConstants.GateMutantOn("h5-gloss-flipped") Then
+                rows.CopyMirrored(gloss, ImageTarget.Texture2D, _glossGlRows, SizedInternalFormat.Rgba8)
+                t3Frame = _glossGlRows
+            End If
+#End If
+#If DEBUG Then
+        ElseIf gloss <> 0 Then
+            ' the unturned chain (S3's rows): RT 0x1E turned to GL rows like the scene, as S3's copy of it was
+            rows.CopyMirrored(gloss, ImageTarget.Texture2D, _glossGlRows, SizedInternalFormat.Rgba8)
+            t3Frame = _glossGlRows
+#End If
+        End If
         Gl43.ClipControl(ClipOrigin.UpperLeft)
         Try
             ' 1. RT 1 and the pyramids' inputs.
@@ -348,6 +246,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
             GL.Viewport(0, 0, _w, _h)
             unpremultiply.Use()
+            unpremultiply.SetBool("turnRows", turn)
             Gl43.BindTextureUnit(0, TextureTarget.Texture2D, sceneTex) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, coverageTex)
             FullscreenPass.Draw(unpremultiply, emptyVao, 2)
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment1, 0, 0)
@@ -366,6 +265,16 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _pyrActor(_pyrActor.Count - 1).Tex)
             Gl43.BindTextureUnit(1, TextureTarget.Texture2D, _pyrWeight(_pyrWeight.Count - 1).Tex)
             FullscreenPass.Draw(actorMean, emptyVao, 2)
+#If DEBUG Then
+            ' ShadowGate --effect-exposure: another frame's mean in place of this one's (written right after ActorMean, so the bright pass
+            ' and the tonemap read it; the value as the three channels R11G11B10 stores).
+            If Fo4GBufferConstants.GateAvgLumOverride.HasValue Then
+                Dim v = Fo4GBufferConstants.GateAvgLumOverride.Value
+                Gl43.TexSubImage2D(_avg, TextureTarget.Texture2D, 0, 0, 0, 1, 1, PixelFormat.Rgb, PixelType.Float, New Single() {v, v, v})
+            End If
+            ' ShadowGate --fo4-frame-log (S4 F6/F7): the frame's mean as the bright pass and the tonemap read it, and whether it drew refraction
+            If GateFrameLog IsNot Nothing Then GateFrameLog(GateReadMean(), refractionNormals <> 0)
+#End If
             ' The bloom (effect 43, 0x14220A350..47D; Init 0x142234F10; constants 0x1422351F0): pass 1 BrightPassBlur15 (i3768)
             ' RT 0x46 (FILT 0) -> RT 0x44, BlurBrightPass = (BloomThreshold ISM + 0x88, BloomScale ISM + 0x8C, 0, 0) (0x1422357C6), the
             ' vertical offsets, t1 = the adaptation's result; pass 2 Blur15 (i3737) RT 0x44 -> RT 0x45, the horizontal offsets (both
@@ -379,16 +288,16 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             If Fo4GBufferConstants.GateMutantOn("post-bloom-scale-zero") Then bloomScale = 0.0F
 #End If
             bright.SetVector4("BlurBrightPass", New Vector4(imgs.BloomThreshold, bloomScale, 0.0F, 0.0F))
-            bright.SetVector4Array("BlurOffsets", BloomOffsets(bh, vertical:=True))
-            Pass(bright, _rt44, bw, bh, {(0, _rt46, False), (1, _avg, False)})
+            bright.SetVector4Array("BlurOffsets", TapRows(BloomOffsets(bh, vertical:=True)))
+            Pass(bright, _rt44, bw, bh, {New ChainInput(0, _rt46, 0, 0), New ChainInput(1, _avg, 0, 0)})
             Dim blur = progs.ImageSpaceProgram(RecBlur)
             blur.Use()
             blur.SetVector4Array("BlurOffsets", BloomOffsets(bw, vertical:=False))
-            Pass(blur, _rt45, bw, bh, {(0, _rt44, False)})
+            Pass(blur, _rt45, bw, bh, {New ChainInput(0, _rt44, 0, 0)})
             ' The tonemap HDRTonemapBlendCinematic (i3700; ImageSpaceEffectHDR slot 9 0x14220A730): Param, Cinematic, Tint
             ' (Fo4ImageSpace.UploadTonemap), DynamicResolutionParam (1, 1, 1, 1) (0x14220A921); t0 RT 1 (FILT 0), t1 the bloom RT 0x45
             ' (FILT 1, 0x14220A519), t2 the mean (FILT 0), t3 RT 0x1E (FILT 0, 0x14220A587..5A7; see Run).
-            Dim t3 = If(gloss <> 0, gloss, _glossCleared)
+            Dim t3 = If(t3Frame <> 0, t3Frame, _glossCleared)
 #If DEBUG Then
             ' ShadowGate --fo4-post-law / --fo4-h5-scene mutant: the clear's texel whatever the frame's RT 0x1E (no pixel bypasses).
             If Fo4GBufferConstants.GateMutantOn("h5-t3-cleared") Then t3 = _glossCleared
@@ -397,15 +306,15 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             tone.Use()
             imgs.UploadTonemap(tone)
             tone.SetVector4("DynamicResolutionParam", Vector4.One)
-            Pass(tone, _tone, _w, _h, {(0, _rt1, False), (1, _rt45, True), (2, _avg, False), (3, t3, False)})
+            Pass(tone, _tone, _w, _h, {New ChainInput(0, _rt1, 0, 0), New ChainInput(1, _rt45, 0, 1), New ChainInput(2, _avg, 0, 0), New ChainInput(3, t3, 0, 0)})
             ' 3. ISRefraction (effect 5, i3658; its own Render 0x142255B70, RE_REFRACTION_BOTH 4.6): t0 the tonemapped image with
             ' +0x1C = 1 (FILT 1, bilinear), t1 the refraction normals with +0x1C = 0 (POINT).
             Dim graded = _tone
-            If refractionNormals <> 0 Then
+            If normals <> 0 Then
                 Dim refr = progs.ImageSpaceProgram(RecRefraction)
                 refr.Use()
                 refr.SetVector4("Tint", refractionTint)
-                Pass(refr, _refracted, _w, _h, {(0, _tone, True), (1, refractionNormals, False)})
+                Pass(refr, _refracted, _w, _h, {New ChainInput(0, _tone, 0, 1), New ChainInput(1, normals, 0, 0)})
                 graded = _refracted
             End If
             ' 4. GammaCorrectLUT (effect 15, i3648; writer 0x1421AA3A0): t0 the image (FILT 0), t3..t6 the four LUTs (ADDR 0, FILT 1),
@@ -419,10 +328,16 @@ Friend NotInheritable Class Fo4ImageSpaceChain
 #End If
             Dim lut = EnsureLut(imgs.LutPath)
             For u = 3 To 6
-                Gl43.BindTextureUnit(u, TextureTarget.Texture3D, If(u = 3 AndAlso lut <> 0, lut, IdentityLut()))
-                GL.BindSampler(u, _linear)
+                Dim t3d = If(u = 3 AndAlso lut <> 0, lut, IdentityLut())
+                Gl43.BindTextureUnit(u, TextureTarget.Texture3D, t3d)
+                Samplers.BindTo("fo4-lut", u, 0, 1, 0.0F, TextureSamplers.HasMips(t3d, TextureTarget.Texture3D))
+#If DEBUG Then
+                ' ShadowGate --fo4-post-law mutant (S5 closing, implementer 11): the LUTs read with FILT 0 instead of the descriptor's FILT 1
+                ' (the bind above observed first; the law judges the unit's last bind, on the slot's texture3d target)
+                If Fo4GBufferConstants.GateMutantOn("post-lut-filt0") Then Samplers.BindTo("fo4-lut", u, 0, 0, 0.0F, TextureSamplers.HasMips(t3d, TextureTarget.Texture3D))
+#End If
             Next
-            Pass(lutPass, _present, _w, _h, {(0, graded, False)})
+            Pass(lutPass, _present, _w, _h, {New ChainInput(0, graded, 0, 0)})
             For u = 3 To 6 : Gl43.UnbindTextureUnit(u) : GL.BindSampler(u, 0) : Next
         Finally
             Gl43.ClipControl(origen)
@@ -431,6 +346,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, displayFbo)
         GL.Viewport(0, 0, _w, _h)
         present.Use()
+        present.SetBool("turnRows", turn)
         setBackground(present)
         Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _present) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, coverageTex)
         Gl43.BindTextureUnit(2, TextureTarget.Texture2D, bgShadowTex)
@@ -482,6 +398,20 @@ Friend NotInheritable Class Fo4ImageSpaceChain
     End Function
 
 #If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --fo4-frame-log, S4 F6/F7: the regression against S3 frame by frame): called by every frame's chain
+    ''' right after its mean (and the --effect-exposure override), with that mean and whether the frame drew refraction normals.</summary>
+    Friend Shared GateFrameLog As Action(Of Single, Boolean) = Nothing
+
+    ''' <summary>GATE ONLY (ShadowGate --effect-scenes' DumpHdr, --effect-exposure): the chain's mean of the last frame read back (its .r; 0
+    ''' before Ensure).</summary>
+    Friend Function GateReadMean() As Single
+        If _avg = 0 Then Return 0.0F
+        Dim v(3) As Single
+        GL.PixelStore(PixelStoreParameter.PackAlignment, 4)
+        Gl43.GetTexImage(_avg, TextureTarget.Texture2D, 0, PixelFormat.Rgba, PixelType.Float, 16, v)
+        Return v(0)
+    End Function
+
     ''' <summary>GATE ONLY: the chain's targets of the last frame (ShadowGate --fo4-post-law).</summary>
     Friend ReadOnly Property GateTextures As (Rt1 As Integer, Rt46 As Integer, Avg As Integer, Bloom As Integer, Tone As Integer, Present As Integer)
         Get
@@ -491,86 +421,27 @@ Friend NotInheritable Class Fo4ImageSpaceChain
 #End If
 
     Public Sub Free()
-        For Each t In {_rt1, _actor, _weight, _tone, _refracted, _present, _rt46, _avg, _rt44, _rt45, _glossT3, _glossCleared}
+        For Each t In {_rt1, _actor, _weight, _tone, _refracted, _present, _rt46, _avg, _rt44, _rt45, _glossCleared, _normalsD3d}
             If t <> 0 Then GL.DeleteTexture(t)
         Next
+#If DEBUG Then
+        If _glossGlRows <> 0 Then GL.DeleteTexture(_glossGlRows) : _glossGlRows = 0
+#End If
         For Each pyr In {_pyrActor, _pyrWeight}
             For Each l In pyr : GL.DeleteTexture(l.Tex) : Next
             pyr.Clear()
         Next
-        _rt1 = 0 : _actor = 0 : _weight = 0 : _tone = 0 : _refracted = 0 : _present = 0 : _rt46 = 0 : _avg = 0 : _rt44 = 0 : _rt45 = 0 : _glossT3 = 0 : _glossCleared = 0
+        _rt1 = 0 : _actor = 0 : _weight = 0 : _tone = 0 : _refracted = 0 : _present = 0 : _rt46 = 0 : _avg = 0 : _rt44 = 0 : _rt45 = 0 : _glossCleared = 0 : _normalsD3d = 0
         If _fbo <> 0 Then GL.DeleteFramebuffer(_fbo) : _fbo = 0
         _w = 0 : _h = 0
     End Sub
 
-    ''' <summary>Frees the frame's targets, the triangle, the samplers and the LUTs (the context must be current).</summary>
+    ''' <summary>Frees the frame's targets, the triangle and the LUTs (the context must be current; the samplers are the seat's).</summary>
     Public Sub FreeAll()
         Free()
-        If _vao <> 0 Then GL.DeleteVertexArray(_vao) : _vao = 0
-        If _vbo <> 0 Then GL.DeleteBuffer(_vbo) : _vbo = 0
-        For Each s In {_point, _linear}
-            If s <> 0 Then GL.DeleteSampler(s)
-        Next
-        _point = 0 : _linear = 0
+        FreeIsmTriangle()
         If _lut <> 0 Then GL.DeleteTexture(_lut) : _lut = 0
         If _identityLut <> 0 Then GL.DeleteTexture(_identityLut) : _identityLut = 0
         _lutPath = Nothing
-    End Sub
-End Class
-
-''' <summary>The programs of the chain's app passes (Fo4ImageSpaceAppSource), one context, each built on its first use (S0-A,
-''' LazyProgram: a failure aborts the frame) by the control's builder (F9), the three asked together. Creating the object builds nothing.</summary>
-Friend NotInheritable Class Fo4ImageSpaceAppPrograms
-    ''' <summary>F9: the specs of the three passes (name, spec) - the one place each pairs its texts (the slots and ProgramCatalog).</summary>
-    Friend Shared Function Specs() As (Name As String, Spec As ProgramSpec)()
-        Return {("FO4 post Unpremultiply", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, Fo4ImageSpaceAppSource.Fragment_Unpremultiply)),
-                ("FO4 post ActorMean", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, Fo4ImageSpaceAppSource.Fragment_ActorMean)),
-                ("FO4 post Present", Shader_Base_Class.SpecOf(BackgroundFadeSource.Vertex_Background, Fo4ImageSpaceAppSource.Fragment_Present))}
-    End Function
-    Private ReadOnly _unpremultiply, _actorMean, _present As LazyProgram(Of Fo4_Deferred_Shader_Class)
-
-    ''' <param name="builder">The builder of the control these passes are drawn in (mandatory, F9 r4 rev-19).</param>
-    Friend Sub New(builder As ProgramBuilder)
-        Dim s = Specs()
-        Dim slot = Function(i As Integer) New LazyProgram(Of Fo4_Deferred_Shader_Class)(s(i).Name, builder, s(i).Spec, Function(id As Integer) New Fo4_Deferred_Shader_Class(id, s(i).Spec))
-        _unpremultiply = slot(0)
-        _actorMean = slot(1)
-        _present = slot(2)
-    End Sub
-
-    ''' <summary>F9 (r2 "Pedidos juntos"): the three asked from the builder at once.</summary>
-    Friend Sub RequestAll()
-        For Each s In Slots : s.RequestOnly() : Next
-    End Sub
-
-    Friend ReadOnly Property Unpremultiply As Fo4_Deferred_Shader_Class
-        Get
-            RequestAll()
-            Return _unpremultiply.GetProgram()
-        End Get
-    End Property
-    Friend ReadOnly Property ActorMean As Fo4_Deferred_Shader_Class
-        Get
-            RequestAll()
-            Return _actorMean.GetProgram()
-        End Get
-    End Property
-    Friend ReadOnly Property Present As Fo4_Deferred_Shader_Class
-        Get
-            RequestAll()
-            Return _present.GetProgram()
-        End Get
-    End Property
-    ''' <summary>The three slots (the control's program census and its release).</summary>
-    Friend ReadOnly Property Slots As IReadOnlyList(Of IProgramSlot)
-        Get
-            Return {_unpremultiply, _actorMean, _present}
-        End Get
-    End Property
-    ''' <summary>Deletes the programs built so far; the next use builds them again.</summary>
-    Friend Sub Dispose()
-        For Each s In Slots
-            s.Release()
-        Next
     End Sub
 End Class

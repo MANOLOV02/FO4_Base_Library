@@ -1555,109 +1555,6 @@ Public Class Shader_Class_SseDecalBaseSurface
 #End If
 End Class
 
-''' <summary>THE REFRACTION OF BOTH GAMES, in one place (Tools/re-docs/RE_REFRACTION_BOTH_2026-10-03.md): the refraction-normals
-''' pass of a refracting shape (BSUtilityShader technique bit 9; SSE 0x141520A10, FO4 0x1421D6540) and the image-space
-''' ISRefraction that distorts the scene with it (SSE PS idx 15822, FO4 rec 3658). The normals pass draws the engine's own programs in
-''' both games (Fallout 4's b07 technique, RenderRefractionNormalsFo4; Skyrim SE's g7 records, RenderRefractionNormalsSse, Ola SSE S3);
-''' here the image-space pass (RefractionPass, Render.vb). ASCII only (GLSL).</summary>
-Friend Module RefractionSource
-    ''' <summary>The fullscreen VS of the image-space pass (the engine's passes are a quad with uv; here a triangle).</summary>
-    Friend Const ImageSpace_Vertex As String = "#version 430
-" & Gl43.ClipGlsl & "out vec2 vUv;
-void main(void)
-{
-	vec2 p = vec2((gl_VertexID & 1) * 4 - 1, (gl_VertexID >> 1) * 4 - 1);
-	vUv = p * 0.5 + 0.5;
-	gl_Position = gl43ClipToGl(vec4(p, 0.0, 1.0));
-}
-"
-
-    ''' <summary>ISRefraction. GL uv has v up where D3D has it down: the engine's p.y = v + o.y is v - o.y here (the edge
-    ''' compression is symmetric around 0.5, so it reads the same).</summary>
-    Friend Const ImageSpace_Fragment As String = "#version 430
-// ISRefraction (SSE PS idx 15822, FO4 rec 3658):
-//   N = t1(uv); o = k * N.z * (N.xy - 0.5) (k 0.1 SSE, 0.25 FO4); p = uv displaced by o;
-//   c(p) = p > 0.85 ? (p - 0.85) * 0.78 + 0.85 : p; then p < 0.15 ? 0.15 - (0.15 - p) * 0.78 : c(p) (per component);
-//   q = p + N.z * (c(p) - p); M = t1(q).w; S1 = t0(q); S0 = t0(uv); C = M != 0 ? S1 : S0;
-//   rgb = (0.8 < N.w < 1) ? (1 - Tint.w) C.rgb + dot(lum, S1.rgb) Tint.w Tint.rgb : C.rgb; alpha SSE S0.a, FO4 C.a.
-//   The tint never applies (N.w is 1 on a refracting pixel, 0 on the clear; FO4's target has no alpha: 1).
-//   t0 = the scene, bilinear; t1 = the normals, nearest; both clamped. No dynamic resolution in the preview.
-uniform sampler2D texScene;
-uniform sampler2D texRefractNormals;
-uniform float refractOffsetScale;
-uniform bool bRefractSceneAlpha;
-uniform vec4 refractTint;
-in vec2 vUv;
-out vec4 oColor;
-float compress(float p)
-{
-	float c = p > 0.85 ? (p - 0.85) * 0.78 + 0.85 : p;
-	return p < 0.15 ? 0.15 - (0.15 - p) * 0.78 : c;
-}
-void main(void)
-{
-	vec4 N = texture(texRefractNormals, vUv);
-	vec2 o = refractOffsetScale * N.z * (N.xy - 0.5);
-	vec2 p = vec2(vUv.x - o.x, vUv.y - o.y);
-	vec2 q = p + N.z * (vec2(compress(p.x), compress(p.y)) - p);
-	q = clamp(q, 0.0, 1.0);
-	float M = texture(texRefractNormals, q).w;
-	vec4 S1 = texture(texScene, q);
-	vec4 S0 = texture(texScene, vUv);
-	vec4 C = (M != 0.0) ? S1 : S0;
-	float L = dot(vec3(0.299, 0.587, 0.114), S1.rgb) * refractTint.w;
-	vec3 rgb = (0.8 < N.w && N.w < 1.0) ? (1.0 - refractTint.w) * C.rgb + L * refractTint.rgb : C.rgb;
-	oColor = vec4(rgb, bRefractSceneAlpha ? S0.a : C.a);
-}
-"
-End Module
-
-''' <summary>The SSE SAO composite's colour law as the preview runs it (Sse_Opaque_Composite_Shader_Class): inside the frame's
-''' D3D-order stage (PreviewControl.BeginD3dRowsStage, UPPER_LEFT), on the SAO's full-screen triangle (SseSaoSource.Vs_Fullscreen:
-''' v1 = the D3D uv, row 0 = the top row), so every input is read at the pixel's own texel as the engine's PS reads them with one uv -
-''' the scene, the coverage, kSAO and kSNOW_SPECALPHA are all in the stage's D3D rows. ASCII only.</summary>
-Friend Module SseCompositeSource
-    Friend Const Fragment As String = "#version 430
-// SSE ISSAOCompositeSAOFog (PS 16004): c = scene (+ SSR, + snow); c *= ao; geometry: c = lerp(c, fog, F) * invFrameBufferRange;
-// sky (depth >= 0.999999): no fog, no invFBR; out = saturate(c). Preview: no SSR / snow / fog / AO pass: a mesh pixel gets
-// saturate(scene * invFBR), alpha saturate(scene.a). The engine's geometry is the meshes: a pixel no mesh drew (coverage g,
-// written only by mesh draws, is 0: the background and the app's floor) is left as it is.
-// ROWS: the frame's D3D-order stage (UPPER_LEFT): v1 is the D3D uv of the SAO's triangle, and every input below is in D3D rows.
-uniform sampler2D texScene;
-uniform sampler2D texCoverage;
-// kSAO (RT 0x2E), written by the SAO passes in D3D row order like the scene: read at v1, point sampling at texel centres (RE_SAO_BOTH 1.7).
-uniform sampler2D texSao;
-// kSNOW_SPECALPHA (RT 0x70, R8G8_UNORM; o3 of the snow PS, 0 elsewhere: cleared 0, 0x1406575EA..678), written by the scene draws
-// in the stage's D3D rows like texScene. sseImprovedSnow = cb2[5].w (EyePosition.w = [0x1420D6CE8]); sseDeactivateAoOnSnow = cb2[8].x.
-uniform sampler2D texSnowSpecAlpha;
-uniform float sseImprovedSnow;
-uniform float sseDeactivateAoOnSnow;
-uniform float sseInvFramebufferRange;
-layout(location = 0) in vec2 v1;
-out vec4 oColor;
-void main(void)
-{
-	vec4 c = texture(texScene, v1);
-	if (texture(texCoverage, v1).g == 0.0)
-	{
-		oColor = c;
-		return;
-	}
-	float ao = texture(texSao, v1).x;
-	if (sseImprovedSnow != 0.0)
-	{
-		// PS 16004: mad r2.xyz, t4.x, t4.y, r2 ; snow pixel = t4.y > 1e-5 ; ao = min(ao + cb2[8].x, 1). Sparkles: not drawn (notice).
-		vec2 snow = texture(texSnowSpecAlpha, v1).xy;
-		c.rgb += vec3(snow.x * snow.y);
-		if (snow.y > 0.00001)
-			ao = min(ao + sseDeactivateAoOnSnow, 1.0);
-	}
-	c.rgb *= ao;   // PS 16004 mul r3.xyz, r0.xxxx, r2.xyzx
-	oColor = clamp(vec4(c.rgb * sseInvFramebufferRange, c.a), 0.0, 1.0);
-}
-"
-End Module
-
 ''' <summary>SSE invFrameBufferRange and THE OUTPUT TAIL OF THE SSE LIGHTING PS, in one place (Fragment_SSE calls it; the
 ''' gate ShadowGate --lit-tail runs this same text). Tools/re-docs/RE_SSE_LIGHTING_PREPASS_FOGTAIL_2026-10-03.md 2.
 ''' ASCII only (GLSL).</summary>
@@ -2236,10 +2133,10 @@ Public MustInherit Class Shader_Base_Class
     End Function
 
     ''' <summary>THE GAME'S DISPLAY ENCODE as an exponent, for the ground shadow and the SSE post: FO4 the encode of
-    ''' GammaCorrectLUT, rec3648 L38 = <see cref="EngineGammaEncode"/> (the same token Fragment_PostFo4 raises to, S0-E), SSE 1
-    ''' (fGamma = 1.0, cb12[42].x of PS record 15846).</summary>
+    ''' GammaCorrectLUT, rec3648 L38 = <see cref="EngineGammaEncode"/> (the same token Fragment_PostFo4 raises to, S0-E), SSE
+    ''' cb12[42].x of PS record 15846 = 1 / fGamma (SseImageSpaceLaw.Cb12Row42X, S4 F3.9).</summary>
     Public Shared Function DisplayExponent(isSSE As Boolean) As Single
-        Return If(isSSE, 1.0F, EngineGammaEncode)
+        Return If(isSSE, SseImageSpaceLaw.Cb12Row42X, EngineGammaEncode)
     End Function
 
     ''' <summary>FROM THE GAME'S SCENE SPACE TO LINEAR, as an exponent: FO4 1 (the scene is linear: MaterialColor uses

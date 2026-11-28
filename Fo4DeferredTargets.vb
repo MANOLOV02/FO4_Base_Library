@@ -8,11 +8,15 @@ Friend Module Fo4DeferredAppSource
 void main() {}
 "
 
-    ''' <summary>The full-screen triangle of the app passes (attribute-less; same convention as the SAO's).</summary>
+    ''' <summary>THE APP'S FULL-SCREEN TRIANGLE (attribute-less, draw 3 vertices): the library's one full-screen VS of the app passes and of
+    ''' the gates that draw a full-screen fragment (S4 11d rev-58). z = 1. v1 = the D3D uv of the pixel centre under UPPER_LEFT (clip
+    ''' y = +1 lands on render-target row 0, where the D3D uv has v = 0); a fragment that does not read it is unchanged.</summary>
     Friend Const Vertex_Fullscreen As String = "#version 430
-" & Gl43.ClipGlsl & "void main()
+" & Gl43.ClipGlsl & "layout(location = 0) out vec2 v1;
+void main()
 {
     vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+    v1 = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     gl_Position = gl43ClipToGl(vec4(p, 1.0, 1.0));
 }
 "
@@ -224,7 +228,7 @@ End Class
 ''' transcribed closed list is built by ShadowGate --program-census, not by a start. Creating the object builds nothing.
 ''' <para>F9: every program is built by the control's builder thread (ProgramBuilder, received at construction: r4 rev-19). In a frame a
 ''' record still being built answers Nothing and marks the frame pending (the frame goes on, discovering every record it needs, and is
-''' not presented: "Compiling shaders n/m (once per build)"); outside a frame it is waited for. A record and its variant without early tests are one
+''' not presented: "Compiling shaders n/m (once per version update)"); outside a frame it is waited for. A record and its variant without early tests are one
 ''' request (r3 rev-12).</para></summary>
 Friend NotInheritable Class Fo4DeferredPrograms
     Private ReadOnly _builder As ProgramBuilder
@@ -1168,7 +1172,31 @@ Friend NotInheritable Class Fo4DeferredTargets
     ''' <summary>A rig light with a focus shadow alone (RunLights): its diffuse and specular, and their framebuffer over the frame's depth.</summary>
     Private _lightOneD, _lightOneS, _fboOne As Integer
     ''' <summary>The translucent decals' base (BeginDecalBase / EndDecalBase), with its alpha and coverage targets.</summary>
-    Private ReadOnly _base As New DecalBaseTarget(deferred:=True)
+    Private ReadOnly _base As DecalBaseTarget
+    ''' <summary>The control's sampler seat (TextureSamplers: every sampler of the deferred passes is bound through it, 11e / 11h).</summary>
+    Private ReadOnly _samplers As TextureSamplers
+
+    Friend Sub New(samplers As TextureSamplers)
+        _samplers = TextureSamplers.Requerida(samplers, NameOf(Fo4DeferredTargets))
+        _base = New DecalBaseTarget(deferred:=True, samplers:=samplers)
+    End Sub
+
+    ''' <summary>FILT 0 = POINT with ADDR 0 (CLAMP) on <paramref name="unit"/> for the texture bound there: the lights' inputs
+    ''' (0x142248F07..FF2) and the composite's (DF 4.2).</summary>
+    Private Sub BindPoint(site As String, unit As Integer, tex As Integer, Optional addr As Integer = 0)
+        _samplers.BindTo(site, unit, addr, 0, 0.0F, TextureSamplers.HasMips(tex, TextureTarget.Texture2D))
+    End Sub
+
+    ''' <summary>s5 of a light with shadow: ADDR 0 = CLAMP, FILT 4 (0x142248363..387), ComparisonFunc 2 = LESS (0x1418564A6..4B7), through
+    ''' the seat's comparison row (TextureSamplers.GetComparison). The function is computed at each bind (rev-73).</summary>
+    Private Sub BindShadowCompare(view As Integer)
+        Dim func = DepthFunction.Less
+#If DEBUG Then
+        ' ShadowGate --fo4-light-law's mutant (Fo4GBufferConstants.GateMutantOn, the one switch): the comparison LESS_EQUAL, on the argument.
+        If Fo4GBufferConstants.GateMutantOn("dfl-cmp-lequal") Then func = DepthFunction.Lequal
+#End If
+        _samplers.BindComparisonTo("fo4-deferred-shadow", 5, 0, 4, func, TextureSamplers.HasMips(view, TextureTarget.Texture2DArray))
+    End Sub
     ''' <summary>This frame's G-buffer stage drew the base (BeginDecalBase succeeded since BeginGBuffer): composite 2 takes the coverage
     ''' of its pixels from it and the direct resolve mixes by the coverage.</summary>
     Private _baseDrawn As Boolean
@@ -1208,7 +1236,6 @@ Friend NotInheritable Class Fo4DeferredTargets
         End Get
     End Property
     Private _quadVao, _quadVbo, _triVao, _triVbo, _emptyVao As Integer
-    Private _point, _cubeSampler, _shadowCompare, _aoSampler As Integer
     ''' <summary>The 1x1 inputs the composite's pass 2 reads where the preview runs no producer (Fo4DeferredTargets.RunComposite2):
     ''' t9 = 1 (no AO: user decision 14-oct-2026 Q-AO, declared - the preview runs no SAO), t14 = 0 (no SSR: the SSLR chain's owner
     ''' is not traced, re.md H-9;
@@ -1249,15 +1276,6 @@ Friend NotInheritable Class Fo4DeferredTargets
     End Property
 #End If
 
-#If DEBUG Then
-    ''' <summary>GATE ONLY: the samplers of the deferred passes (ShadowGate --fo4-light-law / --fo4-deferred-law: their states against
-    ''' the exe's).</summary>
-    Friend ReadOnly Property GateSamplers As (Point As Integer, Cube As Integer, ShadowCompare As Integer, Ao As Integer)
-        Get
-            Return (_point, _cubeSampler, _shadowCompare, _aoSampler)
-        End Get
-    End Property
-#End If
 
     Public ReadOnly Property GBufferFramebuffer As Integer
         Get
@@ -1365,43 +1383,7 @@ Friend NotInheritable Class Fo4DeferredTargets
         GL.EnableVertexAttribArray(0) : GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, False, 0, 0)
         GL.BindVertexArray(0)
         _emptyVao = GL.GenVertexArray()
-        ' Samplers: FILT 0 = POINT single level (lights 0x142248F07..FF2, composite DF 4.2); t8 cube array CLAMP + ANISOTROPIC
-        ' (ENV 3.1): LINEAR_MIPMAP_LINEAR, anisotropy clamp(iMaxAnisotropy, 1, 16) = 16, seamless.
-        _point = GL.GenSampler()
-        For Each p In {SamplerParameterName.TextureWrapS, SamplerParameterName.TextureWrapT}
-            GL.SamplerParameter(_point, p, CInt(TextureWrapMode.ClampToEdge))
-        Next
-        GL.SamplerParameter(_point, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.Nearest))
-        GL.SamplerParameter(_point, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Nearest))
-        _cubeSampler = GL.GenSampler()
-        For Each p In {SamplerParameterName.TextureWrapS, SamplerParameterName.TextureWrapT, SamplerParameterName.TextureWrapR}
-            GL.SamplerParameter(_cubeSampler, p, CInt(TextureWrapMode.ClampToEdge))
-        Next
-        GL.SamplerParameter(_cubeSampler, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.LinearMipmapLinear))
-        GL.SamplerParameter(_cubeSampler, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Linear))
-        Gl43.SamplerAnisotropy(_cubeSampler, 16.0F)
-        ' s5 of the sun with shadow: ADDR 0 = CLAMP, FILT 4 (0x142248363..387) = Filter 0x94 COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
-        ' ComparisonFunc 2 = LESS (0x1418564A6..4B7), MaxLOD FLT_MAX: on the one-level map, LINEAR_MIPMAP_NEAREST / LINEAR, compare
-        ' ref LESS texel (GL 4.3 8.22.1: r = 1 when ref &lt; D_t, the D3D11 comparison of the source against the texel).
-        _shadowCompare = GL.GenSampler()
-        For Each p In {SamplerParameterName.TextureWrapS, SamplerParameterName.TextureWrapT}
-            GL.SamplerParameter(_shadowCompare, p, CInt(TextureWrapMode.ClampToEdge))
-        Next
-        GL.SamplerParameter(_shadowCompare, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.LinearMipmapNearest))
-        GL.SamplerParameter(_shadowCompare, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Linear))
-        GL.SamplerParameter(_shadowCompare, SamplerParameterName.TextureCompareMode, CInt(TextureCompareMode.CompareRefToTexture))
-        GL.SamplerParameter(_shadowCompare, SamplerParameterName.TextureCompareFunc, CInt(All.Less))
-#If DEBUG Then
-        ' ShadowGate --fo4-light-law's mutant (Fo4GBufferConstants.GateMutantOn, the one switch): the comparison LESS_EQUAL.
-        If Fo4GBufferConstants.GateMutantOn("dfl-cmp-lequal") Then GL.SamplerParameter(_shadowCompare, SamplerParameterName.TextureCompareFunc, CInt(All.Lequal))
-#End If
-        ' t9 of the composite: ADDR 0 (CLAMP), FILT 1 (bilinear, one mip) (0x1422173FC..423).
-        _aoSampler = GL.GenSampler()
-        For Each p In {SamplerParameterName.TextureWrapS, SamplerParameterName.TextureWrapT}
-            GL.SamplerParameter(_aoSampler, p, CInt(TextureWrapMode.ClampToEdge))
-        Next
-        GL.SamplerParameter(_aoSampler, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.LinearMipmapNearest))
-        GL.SamplerParameter(_aoSampler, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Linear))
+        ' Samplers: through the control's seat at each bind (BindPoint, BindShadowCompare, the composite's t8 / t9; plan 11e).
         _noAo = Texel({255, 255, 255, 255})
         _noSsr = Texel({0, 0, 0, 0})
         If Not ok Then Free() : Return False
@@ -1439,6 +1421,10 @@ Friend NotInheritable Class Fo4DeferredTargets
         RunCameraZ(progs, near, far)
     End Sub
 
+    ''' <summary>The record of CameraZAndMipsCS (RunCameraZ): the post's one image-space program outside its chain
+    ''' (Fo4ImageSpaceChain.Records); ParityGate program-catalog-domain reads it as part of the domain.</summary>
+    Friend Const RecCameraZ As UInteger = 3860UI
+
     ''' <summary>RT 0x28 and its mips 1, 2 (the composite's t15, DF 17.3): CameraZAndMipsCS 3860 (slot 0 of the SAO CS, its render
     ''' 0x14220D540; RE_SAO_BOTH 2.4, 2.5, 5.7, 5.8): t0 = the depth (DS 1, POINT, LOD 0), u0 / u1 / u2 = RT 0x29 / 0x2A / 0x2B = mips
     ''' 0 / 1 / 2 of RT 0x28 (a mip the target does not have, n &lt; 3, is no image: its writes are dropped, as a null UAV's), CB0[0] =
@@ -1446,10 +1432,6 @@ Friend NotInheritable Class Fo4DeferredTargets
     ''' ((W &gt;&gt; 1) + 7) &gt;&gt; 3 x ((H &gt;&gt; 1) + 7) &gt;&gt; 3 (0x14220D10F..112, 0x14220D164..1A7; W' = ceil(W sx), sx = 1). It runs in
     ''' every frame: RT 0x28 is the composite's input whatever the post does (the SAO's own passes, slots 1..9, are not run: user
     ''' decision 14-oct-2026 Q-AO, no AO).</summary>
-    ''' <summary>The record of CameraZAndMipsCS (RunCameraZ): the post's one image-space program outside its chain
-    ''' (Fo4ImageSpaceChain.Records); ParityGate program-catalog-domain reads it as part of the domain.</summary>
-    Friend Const RecCameraZ As UInteger = 3860UI
-
     Private Sub RunCameraZ(progs As Fo4DeferredPrograms, near As Single, far As Single)
         Dim p = progs.ImageSpaceProgram(RecCameraZ)
         p.Use()
@@ -1458,7 +1440,7 @@ Friend NotInheritable Class Fo4DeferredTargets
         ' ShadowGate --fo4-camz's mutants (Fo4GBufferConstants.GateMutantOn, the one switch).
         If Fo4GBufferConstants.GateMutantOn("camz-clipinfos") Then p.SetVector4("g_ClipInfos", New Vector4(near - far, near * far, far, 0.0F))
 #End If
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _depthCopy) : GL.BindSampler(0, _point)
+        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _depthCopy) : BindPoint("fo4-deferred-camz", 0, _depthCopy)
         For lvl = 0 To 2
             If lvl < _linZLevels Then
                 GL.BindImageTexture(lvl, _linZ, lvl, False, 0, TextureAccess.WriteOnly, SizedInternalFormat.R32f)
@@ -1513,7 +1495,13 @@ Friend NotInheritable Class Fo4DeferredTargets
     Private Sub BindGBufferInputs()
         ' Lights: t0 = RT 0x1A, t1 = RT 0x1B, t2 = RT 0x1E, t3 = depth copy (0x142248EAE..F02).
         Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _albedo) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, _normal) : Gl43.BindTextureUnit(2, TextureTarget.Texture2D, _gloss) : Gl43.BindTextureUnit(3, TextureTarget.Texture2D, _depthCopy)
-        For u = 0 To 3 : GL.BindSampler(u, _point) : Next
+        Dim addr = 0
+#If DEBUG Then
+        ' ShadowGate --fo4-light-law [light-law]: the lights' ADDR 3 (the mutant on the argument, rev-73).
+        If Fo4GBufferConstants.GateMutantOn("deferred-lights-sampler-addr3") Then addr = 3
+#End If
+        BindPoint("fo4-deferred-lights", 0, _albedo, addr) : BindPoint("fo4-deferred-lights", 1, _normal, addr)
+        BindPoint("fo4-deferred-lights", 2, _gloss, addr) : BindPoint("fo4-deferred-lights", 3, _depthCopy, addr)
     End Sub
 
     Private Sub LightState()
@@ -1582,14 +1570,6 @@ Friend NotInheritable Class Fo4DeferredTargets
         Next
     End Sub
 
-    ''' <summary>The light stage (DF 3, 15.5; ola 4): RT 0x21/0x22 cleared to 0, then every rig light as a directional light with the
-    ''' sun's technique of the exe's Settings (Fo4DeferredLightLaw.SunTechnique: with its shadow map when it casts), the ambient fused
-    ''' into the first one (AMBIENT, 0x1421F5E9F..ECB: the preview has no tiled lighting, no entry in the list 0x143E62198 and no
-    ''' [ssn + 0x150]) - or, with no light, alone (0x20000 rec3107, 0x1421F739E..7470) -, additive. A light that casts: t5 = the view of
-    ''' its two layers of the frame's map (ShadowMapTarget.SplitsView: cascades 0 and 1), s5 = the comparison sampler, and the
-    ''' receiver's constants of Fo4DeferredLightLaw (ShadowMapProj rows 0..5, ShadowWorldScale 0..1, ShadowSampleParam, FadeDistances,
-    ''' ShadowFadeParam) of both cascades (EngineSunBox; user decision 6-nov-2026). APP (rev-E08): the rig's Darkness (AppShadowLift) and Softness (the radius
-    ''' scale in ShadowSampleParam.z), the game's values for the default rig; the Shadow Bias (AppShadowBiasGrowth, 26-oct-2026).</summary>
 #If DEBUG Then
     ''' <summary>DEBUG ONLY (ShadowGate --sun-box-law [receiver]): each sun pass that casts, as the GL holds it before its draw (GateFo4SunLight).
     ''' Nothing = no capture.</summary>
@@ -1620,7 +1600,7 @@ Friend NotInheritable Class Fo4DeferredTargets
         p.SetFloat("AppShadowBiasGrowth", biasGrowth)
         p.SetVector4("ShadowFadeParam", Fo4DeferredLightLaw.ShadowFadeParam())
         Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, f.ShadowMap.LayerView(light.FocusLayer))
-        GL.BindSampler(5, _shadowCompare)
+        BindShadowCompare(f.ShadowMap.LayerView(light.FocusLayer))
 #If DEBUG Then
         GateFo4FocusPasses += 1
         If GateFo4FocusLights IsNot Nothing Then GateFo4FocusLights.Add(GateFo4SunLight.Capture(Fo4DeferredLightLaw.FocusTechnique, p.ProgramId, lightIndex, light.FocusLayer, f.ShadowMap.LayerView(light.FocusLayer)))
@@ -1686,6 +1666,14 @@ Friend NotInheritable Class Fo4DeferredTargets
         GL.Enable(EnableCap.DepthTest)
     End Sub
 
+    ''' <summary>The light stage (DF 3, 15.5; ola 4): RT 0x21/0x22 cleared to 0, then every rig light as a directional light with the
+    ''' sun's technique of the exe's Settings (Fo4DeferredLightLaw.SunTechnique: with its shadow map when it casts), the ambient fused
+    ''' into the first one (AMBIENT, 0x1421F5E9F..ECB: the preview has no tiled lighting, no entry in the list 0x143E62198 and no
+    ''' [ssn + 0x150]) - or, with no light, alone (0x20000 rec3107, 0x1421F739E..7470) -, additive. A light that casts: t5 = the view of
+    ''' its two layers of the frame's map (ShadowMapTarget.SplitsView: cascades 0 and 1), s5 = the comparison sampler, and the
+    ''' receiver's constants of Fo4DeferredLightLaw (ShadowMapProj rows 0..5, ShadowWorldScale 0..1, ShadowSampleParam, FadeDistances,
+    ''' ShadowFadeParam) of both cascades (EngineSunBox; user decision 6-nov-2026). APP (rev-E08): the rig's Darkness (AppShadowLift) and Softness (the radius
+    ''' scale in ShadowSampleParam.z), the game's values for the default rig; the Shadow Bias (AppShadowBiasGrowth, 26-oct-2026).</summary>
     Public Sub RunLights(progs As Fo4DeferredPrograms, f As Fo4DeferredFrame)
         SkippedLightTechniques.Clear()
 #If DEBUG Then
@@ -1770,7 +1758,7 @@ Friend NotInheritable Class Fo4DeferredTargets
                 p.SetVector4("FadeDistances", Fo4DeferredLightLaw.FadeDistances(f.Near, f.Far, splitEnd0))
                 p.SetVector4("ShadowFadeParam", Fo4DeferredLightLaw.ShadowFadeParam())
                 Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, view)
-                GL.BindSampler(5, _shadowCompare)
+                BindShadowCompare(view)
 #If DEBUG Then
                 If GateFo4SunLights IsNot Nothing Then GateFo4SunLights.Add(GateFo4SunLight.Capture(tech, p.ProgramId, lightIndex, light.ShadowLayer, view))
 #End If
@@ -1783,7 +1771,7 @@ Friend NotInheritable Class Fo4DeferredTargets
                 If GateLightFactors IsNot Nothing Then
                     Dim lf As New GateLightFactor
                     Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, f.ShadowMap.SplitsView(light.ShadowLayer))
-                    GL.BindSampler(5, _shadowCompare)
+                    BindShadowCompare(f.ShadowMap.SplitsView(light.ShadowLayer))
                     p.Use()
                     p.SetFloat("AppShadowLift", 1.0F)
                     Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 0, New Single() {0, 0, 0, 0})
@@ -1802,7 +1790,7 @@ Friend NotInheritable Class Fo4DeferredTargets
                     GateFo4FocusPasses -= 1
                     If GateFo4FocusLights IsNot Nothing Then GateFo4FocusLights.RemoveAt(GateFo4FocusLights.Count - 1)
                     Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, f.ShadowMap.SplitsView(light.ShadowLayer))
-                    GL.BindSampler(5, _shadowCompare)
+                    BindShadowCompare(f.ShadowMap.SplitsView(light.ShadowLayer))
                     p.Use()
                     Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 0, New Single() {0, 0, 0, 0})
                     Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 1, New Single() {0, 0, 0, 0})
@@ -1854,7 +1842,7 @@ Friend NotInheritable Class Fo4DeferredTargets
         p.SetBool("uDecalBaseCoverage", False)                                         ' RT 2 has no coverage output (draw buffer 0 only)
         Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _albedo) : Gl43.BindTextureUnit(3, TextureTarget.Texture2D, _gloss) : Gl43.BindTextureUnit(4, TextureTarget.Texture2D, _emit)
         Gl43.BindTextureUnit(5, TextureTarget.Texture2D, _lightD) : Gl43.BindTextureUnit(6, TextureTarget.Texture2D, _lightS)
-        For Each u In {0, 3, 4, 5, 6} : GL.BindSampler(u, _point) : Next
+        For Each ut In {(0, _albedo), (3, _gloss), (4, _emit), (5, _lightD), (6, _lightS)} : BindPoint("fo4-deferred-composite1", ut.Item1, ut.Item2) : Next
         GL.BindVertexArray(_triVao) : GL.DrawArrays(PrimitiveType.Triangles, 0, 3) : GL.BindVertexArray(0)
         For Each u In {0, 3, 4, 5, 6} : Gl43.UnbindTextureUnit(u) : GL.BindSampler(u, 0) : Next
         GL.UseProgram(0)
@@ -1872,20 +1860,14 @@ Friend NotInheritable Class Fo4DeferredTargets
                                 ClearBufferMask.DepthBufferBit Or ClearBufferMask.StencilBufferBit, BlitFramebufferFilter.Nearest)
     End Sub
 
-    ''' <summary>RT 0x1E (the G-buffer's gloss / material id, D3D rows: the end of the D3D-order stage does not turn it) mirrored by
-    ''' <paramref name="rows"/> (the control's FrameRowMirror) into <paramref name="dst"/>, an RGBA8 texture of the frame's size, in GL
-    ''' rows like the scene the post reads: the tonemap's t3 (Fo4ImageSpaceChain.Run, 0x14220A587..5A7). RT 0x1E itself stays in D3D
-    ''' rows.</summary>
-    Friend Sub CopyGlossGlRows(rows As FrameRowMirror, dst As Integer)
-#If DEBUG Then
-        ' ShadowGate --fo4-h5-scene mutant: the copy without turning the rows (RT 0x1E's D3D rows under the scene's GL rows).
-        If Fo4GBufferConstants.GateMutantOn("h5-gloss-nomirror") Then
-            GL.CopyImageSubData(_gloss, ImageTarget.Texture2D, 0, 0, 0, 0, dst, ImageTarget.Texture2D, 0, 0, 0, 0, _w, _h, 1)
-            Return
-        End If
-#End If
-        rows.CopyMirrored(_gloss, ImageTarget.Texture2D, dst, SizedInternalFormat.Rgba8)
-    End Sub
+    ''' <summary>RT 0x1E (the G-buffer's gloss / material id, R8G8B8A8_UNORM) in its D3D rows - the end of the D3D-order stage does not turn
+    ''' it, and the post reads it so (S4 F4.5, D-S4-5: the chain in D3D rows): the tonemap's t3 (Fo4ImageSpaceChain.Run, 0x14220A587..5A7).
+    ''' 0 before Ensure.</summary>
+    Friend ReadOnly Property GlossTexture As Integer
+        Get
+            Return _gloss
+        End Get
+    End Property
 
     ''' <summary>Composite pass 2 into the scene target (D3D rows, still UPPER_LEFT: GREATER at z = 1 against the G-buffer depth
     ''' blitted straight; draw buffers {A0, A1} = radiance and coverage, rev-19): the technique of the exe's Settings
@@ -1926,9 +1908,20 @@ Friend NotInheritable Class Fo4DeferredTargets
         Gl43.BindTextureUnit(8, TextureTarget.TextureCubeMapArray, envArray) : Gl43.BindTextureUnit(10, TextureTarget.Texture2D, _rt2) : Gl43.BindTextureUnit(15, TextureTarget.Texture2D, _linZ)
         Gl43.BindTextureUnit(9, TextureTarget.Texture2D, _noAo) : Gl43.BindTextureUnit(14, TextureTarget.Texture2D, _noSsr)
         Gl43.BindTextureUnit(11, TextureTarget.Texture2D, _base.CoverageTexture)
-        For Each u In {1, 2, 3, 4, 5, 6, 7, 10, 11, 14, 15} : GL.BindSampler(u, _point) : Next
-        GL.BindSampler(8, _cubeSampler)
-        GL.BindSampler(9, _aoSampler)
+        For Each ut In {(1, _normal), (2, _env), (3, _gloss), (4, _emit), (5, _lightD), (6, _lightS), (7, _depthCopy), (10, _rt2),
+                        (11, _base.CoverageTexture), (14, _noSsr), (15, _linZ)}
+            BindPoint("fo4-deferred-composite2", ut.Item1, ut.Item2)
+        Next
+        ' t8 the cube array: ADDR 0, FILT 3 (anisotropic 16, ENV 3.1; 0x142248F07..FF2); t9 the AO: ADDR 0, FILT 1 (0x1422173FC..423).
+        Dim cubeAddr = 0
+#If DEBUG Then
+        ' ShadowGate --fo4-deferred-law [deferred-law]: the cube's FILT 1 (the mutant on the argument, rev-73).
+        Dim cubeFilt = If(Fo4GBufferConstants.GateMutantOn("deferred-cube-sampler-filt1"), 1, 3)
+#Else
+        Dim cubeFilt = 3
+#End If
+        _samplers.BindTo("fo4-deferred-cube", 8, cubeAddr, cubeFilt, 0.0F, TextureSamplers.HasMips(envArray, TextureTarget.TextureCubeMapArray))
+        _samplers.BindTo("fo4-deferred-ao", 9, 0, 1, 0.0F, TextureSamplers.HasMips(_noAo, TextureTarget.Texture2D))
         GL.BindVertexArray(_triVao) : GL.DrawArrays(PrimitiveType.Triangles, 0, 3) : GL.BindVertexArray(0)
         For Each u In {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15} : Gl43.UnbindTextureUnit(u) : GL.BindSampler(u, 0) : Next
         GL.UseProgram(0)
@@ -1979,10 +1972,6 @@ Friend NotInheritable Class Fo4DeferredTargets
             If b <> 0 Then GL.DeleteBuffer(b)
         Next
         _quadVao = 0 : _triVao = 0 : _emptyVao = 0 : _quadVbo = 0 : _triVbo = 0
-        For Each s In {_point, _cubeSampler, _shadowCompare, _aoSampler}
-            If s <> 0 Then GL.DeleteSampler(s)
-        Next
-        _point = 0 : _cubeSampler = 0 : _shadowCompare = 0 : _aoSampler = 0
         _w = 0 : _h = 0
     End Sub
 End Class

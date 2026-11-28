@@ -9,8 +9,8 @@ Imports System.Threading
 ''' (no GL) - the CENSUS -, each entry marked Asked when the app's request sites can ask for it. THE CATALOG is the asked entries
 ''' (AllDigests): exactly the domain the app can ask for. The others are transcribed programs the app never asks for (a declared gap of
 ''' their stages, the UI mask, a census-only family, an image-space program the post does not run): only the census builds them
-''' (CensusOnlySpecs). Its owners of the texts are the programs' own spec functions (Fo4DeferredPrograms' shared specs, the control's
-''' slot rows, the post's and the SAO's Specs); this module only walks the closed lists that say which exist. Its readers:
+''' (CensusOnlySpecs). Its owners of the texts are the programs' own spec functions (Fo4DeferredPrograms' and SseEnginePrograms' shared
+''' specs, the control's slot rows, the post's app passes' Specs); this module only walks the closed lists that say which exist. Its readers:
 ''' <list type="bullet">
 ''' <item>ShadowGate --program-census builds every entry, family by family (one block per family); ShadowGate registers the census-only
 ''' ones at its start (Register: a Tools host's own programs);</item>
@@ -43,11 +43,28 @@ Friend Module ProgramCatalog
     End Structure
 
     ''' <summary>The families, in the census's order: the control's slots and its holders' (both games), the programs outside them (the
-    ''' labels, the facetint compositor, Gl43's offset probe), then Fallout 4's transcribed lists and Skyrim SE's (s1_propuesta.md §F3 point 8).</summary>
-    Friend ReadOnly Families As String() = {"app-sets", "other", "fo4-gbuffer", "fo4-effect", "fo4-b10", "fo4-b11", "fo4-b07", "fo4-imagespace", "fo4-b06", "sse-lighting", "sse-utility", "sse-effect"}
+    ''' labels, the facetint compositor, Gl43's offset probe), then Fallout 4's transcribed lists and Skyrim SE's (s1_propuesta.md §F3 point 8;
+    ''' S4 F4.2: Skyrim SE's image space, the sse-is block).</summary>
+    Friend ReadOnly Families As String() = {"app-sets", "other", "fo4-gbuffer", "fo4-effect", "fo4-b10", "fo4-b11", "fo4-b07", "fo4-imagespace", "fo4-b06", "sse-lighting", "sse-utility", "sse-effect", "sse-imagespace"}
 
     ''' <summary>Every entry of <paramref name="family"/> (one of Families).</summary>
     Friend Function Entries(family As String) As IEnumerable(Of Entry)
+#If DEBUG Then
+        ' GATE (S4 F6/F7, plan 11n: mutants catalog-incomplete-<family>): the family without its first PROGRAM - every entry whose spec has
+        ' the first entry's program digest (an entry can be the twin of another: the same program text, s4f67a sse-lighting) -, a list left
+        ' incomplete (ShadowGate --program-census --block <family>: the block's closed list has a load the family does not build).
+        If Fo4GBufferConstants.GateMutantOn("catalog-incomplete-" & family) Then
+            Dim todas = EntriesOf(family).ToList()
+            If todas.Count = 0 Then Return todas
+            Dim digesto = Function(e As Entry) Convert.ToHexString(ProgramCompiler.ProgramDigest(e.Spec()))
+            Dim primero = digesto(todas(0))
+            Return todas.Where(Function(e) digesto(e) <> primero).ToList()
+        End If
+#End If
+        Return EntriesOf(family)
+    End Function
+
+    Private Function EntriesOf(family As String) As IEnumerable(Of Entry)
         Select Case family
             Case "app-sets" : Return AppSets()
             Case "other" : Return Others()
@@ -61,6 +78,7 @@ Friend Module ProgramCatalog
             Case "sse-lighting" : Return SseLightingEntries()
             Case "sse-utility" : Return SseUtilityEntries()
             Case "sse-effect" : Return SseEffectEntries()
+            Case "sse-imagespace" : Return SseImageSpaceEntries()
             Case Else : Throw New ArgumentOutOfRangeException(NameOf(family), family, "not a family of the program catalog")
         End Select
     End Function
@@ -79,11 +97,7 @@ Friend Module ProgramCatalog
             Dim sp = s.Spec
             Yield New Entry("app-sets", s.Name, Function() sp, True)
         Next
-        For Each s In SseSaoPrograms.Specs()
-            Dim sp = s.Spec
-            Yield New Entry("app-sets", s.Name, Function() sp, True)
-        Next
-        For Each s In Fo4ImageSpaceAppPrograms.Specs()
+        For Each s In ImageSpaceAppPrograms.Specs()
             Dim sp = s.Spec
             Yield New Entry("app-sets", s.Name, Function() sp, True)
         Next
@@ -317,6 +331,41 @@ Friend Module ProgramCatalog
                 Dim esElPrimero = primero.Add(pr.Ps)
                 If Fo4ImageSpaceSource.VertexStages(pr.Vs).Fn <> "" AndAlso Fo4ImageSpaceSource.PixelShaders(pr.Ps).Fn <> "" Then
                     Yield New Entry("fo4-imagespace", $"image-space {pr.Vs}/{pr.Ps} {pr.Name}", Function() Fo4DeferredPrograms.ImageSpacePairSpec(pr.Vs, pr.Ps),
+                                    esElPrimero AndAlso pedidos.Contains(pr.Ps))
+                End If
+            End If
+        Next
+    End Function
+
+    ''' <summary>S4 F4.2: the image-space records Skyrim SE's post asks for - its closed lists: the SAO's six passes (SseSaoPrograms.Records),
+    ''' ISSnowSSS / ISCopySubRegionCS and the four composites (SseSaoTargets.SnowCompositeRecords), and the chain's drawn records
+    ''' (SseImageSpaceChain.DrawnRecords).</summary>
+    Friend Function SsePostImageSpaceRecords() As IEnumerable(Of UInteger)
+        Return SseSaoPrograms.Records.Concat(SseSaoTargets.SnowCompositeRecords).Concat(SseImageSpaceChain.DrawnRecords).Distinct()
+    End Function
+
+    ''' <summary>S4 F4.2, sse-is (s4_propuesta.md Fase 4 point 2, decision D-S4-2 "Todos, conectar 64"): Skyrim SE's image space as Fallout 4's
+    ''' (ImageSpaceEntries) - every VS / PS pair and every CS of the tail's loads (SseImageSpaceSource.Programs: 126 loads, the 233 records
+    ''' 107 VS / 107 PS / 19 CS) whose stages are transcribed. Asked: a record the post asks for (SsePostImageSpaceRecords) in the program
+    ''' SseEnginePrograms.ImageSpaceSpec builds for it (the CS, or the pair of the first load with that PS - each PS of the tail is in one load).</summary>
+    Private Iterator Function SseImageSpaceEntries() As IEnumerable(Of Entry)
+#If DEBUG Then
+        ' GATE (rev-47, mutant catalog-drops-sse-imagespace): the family out of the catalog (ParityGate program-catalog-domain: the domain has
+        ' the post's records, the catalog does not; program-catalog-manifest: the family enumerates nothing).
+        If Fo4GBufferConstants.GateMutantOn("catalog-drops-sse-imagespace") Then Return
+#End If
+        Dim pedidos As New HashSet(Of UInteger)(SsePostImageSpaceRecords())
+        Dim primero As New HashSet(Of UInteger)
+        For Each p In SseImageSpaceSource.Programs
+            Dim pr = p
+            If pr.Cs <> 0UI Then
+                If SseImageSpaceSource.ComputeStages(pr.Cs).Fn = "" Then Continue For
+                Yield New Entry("sse-imagespace", $"SSE image-space CS {pr.Cs} {pr.Name}", Function() Shader_Base_Class.ComputeSpecOf(SseImageSpaceSource.ComputeOf(pr.Cs)),
+                                pedidos.Contains(pr.Cs))
+            Else
+                Dim esElPrimero = primero.Add(pr.Ps)
+                If SseImageSpaceSource.VertexStages(pr.Vs).Fn <> "" AndAlso SseImageSpaceSource.PixelShaders(pr.Ps).Fn <> "" Then
+                    Yield New Entry("sse-imagespace", $"SSE image-space {pr.Vs}/{pr.Ps} {pr.Name}", Function() SseEnginePrograms.ImageSpacePairSpec(pr.Vs, pr.Ps),
                                     esElPrimero AndAlso pedidos.Contains(pr.Ps))
                 End If
             End If

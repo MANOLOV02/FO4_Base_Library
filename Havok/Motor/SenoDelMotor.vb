@@ -128,13 +128,15 @@ Namespace Havok.Motor
         End Function
 
         ''' <summary>
-        ''' `sincosf` — `0x1422BF150`: |x| &lt; 0,000122070312 ⇒ `(x, 1 − (|x|·|x|)·0,5)`; si no, el
-        ''' kernel vectorial sobre `(x, |x| + π/2, 0, 0)` (`0x1422BF16D`/`0x1422BF175`; las lanes altas
-        ''' vienen en 0 del `xorps`/`movss` del llamador `0x1418C409C`/`0x1418C40A5`).
+        ''' `sincosf` — `0x1422BF150`: |x| &lt; 0,000122070312 o sin orden (NaN) ⇒ `(x, 1 − (|x|·|x|)·0,5)`;
+        ''' si no, el kernel vectorial sobre `(x, |x| + π/2, 0, 0)` (`0x1422BF16D`/`0x1422BF175`; las lanes
+        ''' altas vienen en 0 del `xorps`/`movss` del llamador `0x1418C409C`/`0x1418C40A5`). S5 F7g: la sede
+        ''' única del seno del `.exe` (QuaternionLaw.SinCos la llama).
         ''' </summary>
         Friend Sub SinCos(x As Single, ByRef s As Single, ByRef c As Single)
             Dim ax = BitsF(U32(x) And &H7FFFFFFFUI)                          ' 0x1422BF154
-            If ax < Chico Then                                               ' 0x1422BF15C comiss / jb
+            ' `comiss; jb` (0x1422BF15C): el caso sin orden (NaN) pone CF = 1 y salta como el chico
+            If Not (ax >= Chico) Then                                        ' 0x1422BF15C comiss / jb
                 s = x                                                        ' 0x1422BF192 unpcklps
                 c = 1.0F - (ax * ax) * 0.5F                                  ' 0x1422BF17D…18F
                 Return

@@ -117,8 +117,49 @@ Friend Module SamplerLaw
         Return r
     End Function
 
-    ''' <summary>t14, the mask of the colour pass (SetupTechnique 0x1415486F0..746): address 0, filter = iShadowMaskQuarter != 4 (cl, setne 0x141548731; Setting 0x1420D7300, .data 4): 0, point.</summary>
-    Friend ReadOnly MaskSlot As New SlotSampler With {.Unit = AppUnit.Diffuse, .EngineSlot = 14, .Addr = 0, .Filt = 0, .Lod = 0}
+    ''' <summary>The class feature of BSLightingShaderMaterialLODLandscape (0xF0 bytes, ctor 0x1421D24F0): the factory 0x1421CEB20 builds it
+    ''' for the block's Shader Type 9 and 18 (table 0x1421CEE7C; Fo4EngineMaterial.InlineFeature); a material file never does (0x14216B610's
+    ''' cascade, Fo4EngineMaterial.CascadaDelFactory).</summary>
+    Friend Const Fo4LodLandscapeFeature As Integer = &H12
+
+    ''' <summary>One texture of a Fallout 4 LOD_LANDSCAPE bind: the slot's sampler (EngineSlot = its unit) and the engine texture it holds.</summary>
+    Friend Structure Fo4LodLandscapeBind
+        Public Sampler As SlotSampler
+        Public Texture As EngineDefaultTextureLaw.EngineTexture
+    End Structure
+
+    ''' <summary>FALLOUT 4'S G-BUFFER LOD_LANDSCAPE BINDS (BSDFPrePassShader::SetupMaterial 0x142204D0B..EA6, technique bit 9 = the
+    ''' property's flag 33, F4SPF2 bit 1 LOD_Landscape of the NIF, which no material file sets: fo4_suelta_re.md 7.1): t13 = [mat+0xD0],
+    ''' t15 = [mat+0xD8], each its renderer texture [+0x38] or the NULL SRV when the pointer or that texture is null (0x142204D24..D3D,
+    ''' 0x142204DD5..DEE); ADDR 3 on both (+0x394 0x142204DB7..DC7, +0x39C 0x142204E5D..E6D), FILT 3 on t15 (+0x3DC 0x142204E96..EA6); no
+    ''' write of t13's filter (+0x3D4) there: t13 inherits the slot's last (<see cref="FiltInherit"/>). Only
+    ''' BSLightingShaderMaterialLODLandscape has those members: its ctor puts DefaultTexture_NormalMap in +0xD0 (0x1421D2552..2570 from
+    ''' [0x143D872A8] = [0x143D871A0]+0x108, created 1x1 R8G8B8A8_UNORM 0xFFFF8080 at 0x14182CABB..CB5B: EngineTexture.Fo4NormalMap) and 0 in
+    ''' +0xD8 (0x1421D2579: EngineTexture.SrvNull); a file's material keeps them (only the terrain LOD loader 0x1407D12E9..132B writes Noise /
+    ''' DetailNormals there). Returns: no bind without bit 9 (empty); the two binds on that class; Nothing on any other class - its +0xD0 /
+    ''' +0xD8 are not textures (past the object or other fields, fo4_suelta_re.md 7.2) and the app binds neither, with its notice (user
+    ''' decision D-S5-5, 15-nov-2026: "No atarlas y avisar"; FrameNoticeId.Fo4LodLandscapeOutsideMaterial).</summary>
+    Friend Function Fo4LodLandscapeSlots(technique As UInteger, materialFeature As Integer) As Fo4LodLandscapeBind()
+        If (technique And (1UI << 9)) = 0UI Then Return Array.Empty(Of Fo4LodLandscapeBind)()
+#If DEBUG Then
+        ' ParityGate sampler-law [lodland]: D-S5-5 ignored, the two binds on any class.
+        If Fo4GBufferConstants.GateMutantOn("lodland-any-class") Then materialFeature = Fo4LodLandscapeFeature
+#End If
+        If materialFeature <> Fo4LodLandscapeFeature Then Return Nothing
+        Dim r As New List(Of Fo4LodLandscapeBind) From {
+            New Fo4LodLandscapeBind With {.Texture = EngineDefaultTextureLaw.EngineTexture.Fo4NormalMap,
+                                          .Sampler = New SlotSampler With {.Unit = AppUnit.Diffuse, .EngineSlot = 13, .Addr = 3, .Filt = FiltInherit, .Lod = 0}},
+            New Fo4LodLandscapeBind With {.Texture = EngineDefaultTextureLaw.EngineTexture.SrvNull,
+                                          .Sampler = New SlotSampler With {.Unit = AppUnit.Diffuse, .EngineSlot = 15, .Addr = 3, .Filt = 3, .Lod = 0}}}
+#If DEBUG Then
+        ' ShadowGate --draw-order [unit-binds] and ParityGate sampler-law: t15's bind dropped (the app before S5 F6.2).
+        If Fo4GBufferConstants.GateMutantOn("unit-binds-t15-unbound") Then r.RemoveAll(Function(b) b.Sampler.EngineSlot = 15)
+#End If
+        Return r.ToArray()
+    End Function
+
+    ''' <summary>t14, the mask of the colour pass (SetupTechnique 0x1415486F0..746): address 0, filter = iShadowMaskQuarter != 4 (cl, setne 0x141548731; Setting 0x1420D7300, .data 4, SseImageSpaceLaw.ShadowMaskQuarterExeDefault): 0, point.</summary>
+    Friend ReadOnly MaskSlot As New SlotSampler With {.Unit = AppUnit.Diffuse, .EngineSlot = 14, .Addr = 0, .Filt = If(SseImageSpaceLaw.ShadowMaskQuarterExeDefault <> 4, 1, 0), .Lod = 0}
 
     ''' <summary>The utility draws' t0 (z-prepass alpha test, shadow maps, refraction normals): SSE lighting +0x70 / effect +0x80,
     ''' FILT 3 (0x141567010); FO4 always mat+0x48 with mat+0x70 - the shadow map's BSUtilityShader (0x142240F40) and the z-prepass's

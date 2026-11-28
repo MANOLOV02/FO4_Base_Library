@@ -27,6 +27,8 @@ Friend NotInheritable Class SseEnginePrograms
         Friend ReadOnly Errors As New Dictionary(Of (UInteger, UInteger, Boolean), String)
     End Class
     Private ReadOnly _utility As New RecordPrograms, _lighting As New RecordPrograms, _effect As New RecordPrograms, _effectSurface As New RecordPrograms
+    ''' <summary>S4 F4.2: the image-space programs (SseImageSpaceSource), keyed (VS, PS, False) for a VS / PS pair and (0, CS, False) for a CS.</summary>
+    Private ReadOnly _imageSpace As New RecordPrograms
 
     Friend Sub New(builder As ProgramBuilder)
         _builder = builder
@@ -58,6 +60,95 @@ Friend NotInheritable Class SseEnginePrograms
         Return Shader_Base_Class.SpecOf(SseEffectSource.VertexOf(vs, cpuRoute, surface:=True), SseEffectSource.AppSurfaceFragment)
     End Function
 
+    ''' <summary>S4 F4.2: the image-space program of PS or CS record <paramref name="rec"/> (SseImageSpaceSource.Programs: the CS alone, or the
+    ''' PS with the VS of its load - each PS of the tail is in one load, so its VS is one).</summary>
+    Friend Shared Function ImageSpaceSpec(rec As UInteger) As ProgramSpec
+        If SseImageSpaceSource.ComputeStages.ContainsKey(rec) Then Return Shader_Base_Class.ComputeSpecOf(SseImageSpaceSource.ComputeOf(rec))
+        Return ImageSpacePairSpec(ImageSpaceVertexOf(rec), rec)
+    End Function
+
+    ''' <summary>An image-space (VS, PS) pair of the tail.</summary>
+    Friend Shared Function ImageSpacePairSpec(vs As UInteger, ps As UInteger) As ProgramSpec
+        Return Shader_Base_Class.SpecOf(SseImageSpaceSource.VertexOf(vs), ImageSpaceFragmentOf(ps))
+    End Function
+
+    ''' <summary>A Debug gate's copy of the pair of PS record <paramref name="ps"/> (SseSaoPrograms.ConMutacionDeGate): its fragment text
+    ''' through <paramref name="m"/>, built under <paramref name="derivativeHint"/>.</summary>
+    Friend Shared Function ImageSpaceSpec(ps As UInteger, m As Func(Of String, String), derivativeHint As OpenTK.Graphics.OpenGL4.HintMode) As ProgramSpec
+        Return Shader_Base_Class.SpecOf(SseImageSpaceSource.VertexOf(ImageSpaceVertexOf(ps)), m(ImageSpaceFragmentOf(ps)), DerivativeHint:=derivativeHint)
+    End Function
+
+    ''' <summary>The fragment text of PS record <paramref name="ps"/> (SseImageSpaceSource.FragmentOf: the block's app view).</summary>
+    Private Shared Function ImageSpaceFragmentOf(ps As UInteger) As String
+        Dim t = SseImageSpaceSource.FragmentOf(ps)
+#If DEBUG Then
+        ' ShadowGate --sse-sao-scene [sse-sao-sky]: CameraZ 15997 without the app's sky line of decision C (APP sao-decision-c-sky of the
+        ' sse-is block): the transcription's z of a depth of 1 (the far plane) instead of zmax.
+        If ps = 15997UI AndAlso Fo4GBufferConstants.GateMutantOn("sao-decision-c-off") Then
+            Const SkyLine As String = "    if (appSceneDepth == 1.0) r0.x = g_ClipInfos.w;"
+            Dim at = t.IndexOf(SkyLine, StringComparison.Ordinal)
+            If at < 0 OrElse t.IndexOf(SkyLine, at + 1, StringComparison.Ordinal) >= 0 Then Throw New InvalidOperationException("sao-decision-c-off: the sky line of 15997 is not in its text exactly once")
+            t = Gl43.GateHarnessText("sao-decision-c-off: gate mutant of 15997", t.Remove(at, SkyLine.Length))
+        End If
+        ' ShadowGate --sse-composite [sse-composite]: the composite 16004 without the app's coverage test (APP comp-coverage of the sse-is
+        ' block, S4 F2.3): the background and the floor pass through the engine's law.
+        If ps = 16004UI AndAlso Fo4GBufferConstants.GateMutantOn("comp-coverage-ignored") Then
+            Const CoverageLine As String = "if (textureLod(sismAppCoverage, r1.xy, 0.0).g == 0.0) { o0 = r2; return; }"
+            Dim at = t.IndexOf(CoverageLine, StringComparison.Ordinal)
+            If at < 0 OrElse t.IndexOf(CoverageLine, at + 1, StringComparison.Ordinal) >= 0 Then Throw New InvalidOperationException("comp-coverage-ignored: the coverage line of 16004 is not in its text exactly once")
+            t = Gl43.GateHarnessText("comp-coverage-ignored: gate mutant of 16004", t.Remove(at, CoverageLine.Length))
+        End If
+#End If
+        Return t
+    End Function
+
+    ''' <summary>The VS of the load whose PS is <paramref name="ps"/> (SseImageSpaceSource.Programs).</summary>
+    Private Shared Function ImageSpaceVertexOf(ps As UInteger) As UInteger
+        Return SseImageSpaceSource.Programs.First(Function(x) x.Ps = ps).Vs
+    End Function
+
+    ''' <summary>The key of image-space record <paramref name="rec"/> in the image-space list: (VS, PS, False), or (0, CS, False).</summary>
+    Private Shared Function ImageSpaceKey(rec As UInteger) As (UInteger, UInteger, Boolean)
+        If SseImageSpaceSource.ComputeStages.ContainsKey(rec) Then Return (0UI, rec, False)
+        Return (ImageSpaceVertexOf(rec), rec, False)
+    End Function
+
+    ''' <summary>S4 F4.2 (F9 r2 "pedidos juntos", Fallout 4's Fo4DeferredPrograms.RequestImageSpace): a chain's closed list asked from the builder
+    ''' at once, before the chain runs. A record already built, failed, pending or with a declared gap is not asked again.</summary>
+    Friend Sub RequestImageSpace(records As IEnumerable(Of UInteger))
+        For Each rec In records
+            If SseImageSpaceSource.GapOf(rec) <> "" Then Continue For
+            Dim key = ImageSpaceKey(rec)
+            Dim clave = $"is|{key}"
+            If _imageSpace.Programs.ContainsKey(key) OrElse _imageSpace.Errors.ContainsKey(key) OrElse _requests.Pending.ContainsKey(clave) Then Continue For
+            Dim sp As ProgramSpec
+            Try
+                sp = ImageSpaceSpec(rec)
+            Catch ex As Exception
+                _imageSpace.Errors(key) = ex.Message
+                Continue For
+            End Try
+            _requests.Pending(clave) = _builder.Request({Nothing}, {sp})
+        Next
+    End Sub
+
+    ''' <summary>S4 F4.2: the image-space program of PS or CS record <paramref name="rec"/>, built on its first use, with the contract of Fallout 4's
+    ''' chain (Fo4DeferredPrograms.ImageSpaceProgram): a declared gap throws InvalidOperationException (the chains use none: their records are
+    ''' closed lists); a build that fails is remembered and thrown as ProgramUnavailableException (the frame aborts, the card with Retry); in a
+    ''' frame, a record still being built throws ProgramPendingException (the chain's records were asked whole, RequestImageSpace); outside a
+    ''' frame it is waited for.</summary>
+    Friend Function ImageSpaceProgram(rec As UInteger) As Sse_Engine_Shader_Class
+        Dim gap = SseImageSpaceSource.GapOf(rec)
+        If gap <> "" Then Throw New InvalidOperationException($"SSE image-space record {rec}: {gap}")
+        Dim errorText As String = Nothing, state As ProgramState
+        Dim p = Record(_imageSpace, "is", ImageSpaceKey(rec), Function() ImageSpaceSpec(rec), errorText, state)
+        Select Case state
+            Case ProgramState.Built : Return p
+            Case ProgramState.Failed : Throw New ProgramUnavailableException($"SSE image-space record {rec}: {errorText}", Nothing)
+            Case Else : Throw New ProgramPendingException($"SSE image-space record {rec}")
+        End Select
+    End Function
+
     ''' <summary>One record through the builder, remembered in <paramref name="list"/>.</summary>
     Private Function Record(list As RecordPrograms, family As String, key As (UInteger, UInteger, Boolean), specOf As Func(Of ProgramSpec),
                             ByRef errorText As String, ByRef state As ProgramState) As Sse_Engine_Shader_Class
@@ -85,7 +176,7 @@ Friend NotInheritable Class SseEnginePrograms
     End Function
 
 #If DEBUG Then
-    ''' <summary>GATE ONLY: when not Nothing, a program it returns for (family "ut" / "lit" / "eff" / "effsurf", (VS key, PS key, CPU route)) is drawn
+    ''' <summary>GATE ONLY: when not Nothing, a program it returns for (family "ut" / "lit" / "eff" / "effsurf" / "is", (VS key, PS key, CPU route); "is" = (VS, PS, False) or (0, CS, False)) is drawn
     ''' instead of the record's (a probed copy the gate built); Nothing = the record's.</summary>
     Friend Shared GateProgramOverride As Func(Of String, (UInteger, UInteger, Boolean), Sse_Engine_Shader_Class) = Nothing
 #End If
@@ -142,6 +233,7 @@ Friend NotInheritable Class SseEnginePrograms
         _lighting.Errors.Clear()
         _effect.Errors.Clear()
         _effectSurface.Errors.Clear()
+        _imageSpace.Errors.Clear()
     End Sub
 
     ''' <summary>Every program deleted, every request still in the builder let go (the control's Clean, the context current).</summary>
@@ -152,6 +244,7 @@ Friend NotInheritable Class SseEnginePrograms
         _lighting.Programs.Clear() : _lighting.Errors.Clear()
         _effect.Programs.Clear() : _effect.Errors.Clear()
         _effectSurface.Programs.Clear() : _effectSurface.Errors.Clear()
+        _imageSpace.Programs.Clear() : _imageSpace.Errors.Clear()
         _requests.AbandonAll()
     End Sub
 End Class

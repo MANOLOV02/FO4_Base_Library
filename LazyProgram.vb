@@ -32,7 +32,7 @@ End Interface
 ''' <summary>ONE PROGRAM BUILT ON ITS FIRST USE (S0-A, user decision P2 of 29-oct-2026: on demand in both games and builds), BY THE CONTROL'S
 ''' BUILDER THREAD (F9: ProgramBuilder - the UI thread never compiles nor links it). The frame asks for a program where it binds it
 ''' (GetProgram): the first ask requests the slot's spec from the builder; INSIDE A FRAME (ProgramBuilder.InFrame) a program still being
-''' built throws ProgramPendingException - the frame is not presented, its card says "Compiling shaders n/m (once per build)" (PreviewControl.PendingFrame)
+''' built throws ProgramPendingException - the frame is not presented, its card says "Compiling shaders n/m (once per version update)" (PreviewControl.PendingFrame)
 ''' -, OUTSIDE A FRAME the ask waits for it (ProgramBuilder.Await: the gates, the captures that wait). A finished program is wrapped on the
 ''' UI thread (ProgramBuilder.Wrap, then the slot's wrap function: the program's class on the built id). A build that fails throws
 ''' ProgramUnavailableException, now and on every later ask (the error is remembered, never retried by itself nor in a loop: only a

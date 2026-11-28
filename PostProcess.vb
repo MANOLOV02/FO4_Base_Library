@@ -168,9 +168,9 @@ End Class
 ''' cb2[2] = (ReceiveBloomThreshold ISM+0xD8, Reinhard 1 / (1.1 White)^2 (White ISM+0xDC), bUseFilmicCurve);
 ''' cb2[3] = (Saturation ISM+0xEC + [0x1420D7CF0], 0, Contrast ISM+0xF4 (-0.3 if byte 0x14343635E), Brightness
 ''' ISM+0xF0 (+0.25 if that byte)); cb2[4] = (tint rgb ISM+0xFC..0x104, amount ISM+0xF8). The filmic flag
-''' [0x1420D7DC8] is 0 in the binary and no installed INI sets it: Reinhard. Holes, declared at their static values:
-''' the saturation boost [0x1420D7CF0] = 0 and the byte 0x14343635E = 0. The display exponent cb12[42].x is 1 under
-''' the user's SkyrimPrefs.ini (fGamma=1.0).</para></summary>
+''' [0x1420D7DC8] is 0 in the binary: Reinhard. fGlobalSaturationBoost:Display [0x1420D7CF0] is 0.0 in .data; the byte 0x14343635E is
+''' written only by MapMenu (0x14099C451 = 1 when the map opens, 0x14099C473 = 0 when it closes; S4 F0.8): 0 in the preview. The display
+''' exponent cb12[42].x = 1 / fGamma (SseImageSpaceLaw.Cb12Row42X, S4 F3.9).</para></summary>
 Friend NotInheritable Class SseImageSpace
     Public ReadOnly ReceiveBloomThreshold As Single
     Public ReadOnly White As Single
@@ -179,28 +179,37 @@ Friend NotInheritable Class SseImageSpace
     Public ReadOnly Contrast As Single
     Public ReadOnly TintColor As Vector3
     Public ReadOnly TintAmount As Single
+    ''' <summary>The rest of the image space's HDR data (TESImageSpace::LoadForm 0x1402A62B0, S4 F0.7): HNAM (0x24 bytes to
+    ''' form+0x20..+0x43, 0x1402A64F1..523) = EyeAdaptSpeed, BloomBlurRadius, BloomThreshold, BloomScale, ReceiveBloomThreshold, White,
+    ''' SunlightScale, SkyScale, EyeAdaptStrength; ENAM (0x1402A652B..65C1) gives ENAM[0..3] to the first four and leaves
+    ''' EyeAdaptStrength at the ctor's 3.5 (0x141536A42..AA5). The ISM copies them to +0xC8 / +0xCC / +0xD0 / +0xD4 / +0xE8 (0x141536F80):
+    ''' the bloom's radius and threshold (SseImageSpaceLaw.BloomRadiusIndex / BlurBrightPass), the eye adaptation's speed and strength
+    ''' (SseImageSpaceLaw.LightAdaptParam).</summary>
+    Public ReadOnly EyeAdaptSpeed As Single
+    Public ReadOnly BloomBlurRadius As Single
+    Public ReadOnly BloomThreshold As Single
+    Public ReadOnly BloomScale As Single
+    Public ReadOnly EyeAdaptStrength As Single
+    ''' <summary>The ISM's fade ISM+0x118..+0x124 as (w, r, g, b) = (+0x118, +0x11C, +0x120, +0x124): 0x141536F50 zeroes it and only an
+    ''' IMAD writes it; the preview applies no IMAD: 0 (SseImageSpaceLaw.TonemapRecord / FadeConstant).</summary>
+    Public ReadOnly Fade As Vector4 = Vector4.Zero
 
     Friend Sub New(receiveBloomThreshold As Single, white As Single, saturation As Single, brightness As Single,
-                    contrast As Single, tintColor As Vector3, tintAmount As Single)
+                    contrast As Single, tintColor As Vector3, tintAmount As Single, eyeAdaptSpeed As Single, bloomBlurRadius As Single,
+                    bloomThreshold As Single, bloomScale As Single, eyeAdaptStrength As Single)
         Me.ReceiveBloomThreshold = receiveBloomThreshold : Me.White = white : Me.Saturation = saturation
         Me.Brightness = brightness : Me.Contrast = contrast : Me.TintColor = tintColor : Me.TintAmount = tintAmount
+        Me.EyeAdaptSpeed = eyeAdaptSpeed : Me.BloomBlurRadius = bloomBlurRadius : Me.BloomThreshold = bloomThreshold
+        Me.BloomScale = bloomScale : Me.EyeAdaptStrength = eyeAdaptStrength
     End Sub
 
-    ''' <summary>IMGS ISSkyrimClearDAY_SN (0x0010A212).</summary>
+    ''' <summary>IMGS ISSkyrimClearDAY_SN (0x0010A212): HNAM EyeAdaptSpeed 35, BloomBlurRadius 7, BloomThreshold 0.8, BloomScale 4.0,
+    ''' EyeAdaptStrength 5.0 (s4_re 3.4; PreviewImagingTableGen re-reads the winning record).</summary>
     Public Shared ReadOnly SkyrimClearSnDay As New SseImageSpace(
         receiveBloomThreshold:=0.8F, white:=1.075F, saturation:=2.0F, brightness:=1.2F, contrast:=1.35F,
-        tintColor:=New Vector3(0.8862745F, 0.9137255F, 0.9137255F), tintAmount:=0.72F)
+        tintColor:=New Vector3(0.8862745F, 0.9137255F, 0.9137255F), tintAmount:=0.72F,
+        eyeAdaptSpeed:=35.0F, bloomBlurRadius:=7.0F, bloomThreshold:=0.8F, bloomScale:=4.0F, eyeAdaptStrength:=5.0F)
 
-    ''' <summary>The constants of PS record 15846 (cb2[2..4]) and the display exponent.</summary>
-    Public Sub Upload(post As Shader_Base_Class)
-        Dim w = 1.1F * White
-        post.SetVector4("sseHdr", New Vector4(ReceiveBloomThreshold, 1.0F / (w * w), 0.0F, 0.0F))
-        post.SetVector4("sseCinematic", New Vector4(Saturation, 0.0F, Contrast, Brightness))
-        ' cb2[4] of PS record 15846 = (TintColor * TintAmount, TintAmount): premultiplied on the copy into the ISM
-        ' (0x141536f80, ISM+0xFC..0x104) and uploaded by SetVector(3) at 0x14153dae6. SkyrimSE.exe 1.7.104.0.
-        post.SetVector4("sseTint", New Vector4(TintColor * TintAmount, TintAmount))
-        post.SetFloat("sseDisplayExponent", Shader_Base_Class.DisplayExponent(True))
-    End Sub
 End Class
 
 ''' <summary>GLSL OF THE FO4 POST PROCESS, IN ONE PLACE.
@@ -211,83 +220,6 @@ Friend Module PostProcessShaderSource
     ''' <summary>Luminance weights of the engine's image space shaders: the eye-adaptation CS (i3720/i3722)
     ''' and the cinematic stage of the HDR PS (i3700) both use (0.2125, 0.7154, 0.0721).</summary>
     Friend Const LumWeightsGlsl As String = "const vec3 LUM_W = vec3(0.2125, 0.7154, 0.0721);"
-
-    ''' <summary>Pass 1 of the mean luminance: one 16x16 group per tile, each writes (sum lum*w, sum w).
-    ''' Engine: arithmetic mean of the luminance with 4:1 tree reductions (CS i3720/i3722), Inf/NaN zeroed
-    ''' (PS i3710) - no log average. PREVIEW DECISION (declared): the mean is taken over the ACTOR's pixels,
-    ''' weighted by actor coverage (the background and the floor are UI and do not exist in the engine's
-    ''' frame); the engine samples a grid of its scene target, the preview takes every pixel.</summary>
-    Friend Const Compute_LumPartials As String =
-"#version 430
-layout(local_size_x = 16, local_size_y = 16) in;
-
-uniform sampler2D texScene;
-uniform sampler2D texCoverage;
-
-layout(std430, binding = 7) writeonly buffer LumPartials { vec2 partials[]; };
-
-shared vec2 acc[256];
-
-" & LumWeightsGlsl & "
-
-void main()
-{
-    ivec2 size = textureSize(texCoverage, 0);
-    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    vec2 v = vec2(0.0);
-    if (p.x < size.x && p.y < size.y)
-    {
-        vec4 cov = texelFetch(texCoverage, p, 0);
-        if (cov.g > 0.0)
-        {
-            // The scene target holds radiance premultiplied by the composite coverage (r).
-            float l = dot(texelFetch(texScene, p, 0).rgb / cov.r, LUM_W);
-            // i3710: a non-finite luminance counts as 0.
-            if (isnan(l) || isinf(l)) l = 0.0;
-            v = vec2(l * cov.g, cov.g);
-        }
-    }
-    uint i = gl_LocalInvocationIndex;
-    acc[i] = v;
-    barrier();
-    for (uint s = 128u; s > 0u; s >>= 1)
-    {
-        if (i < s) acc[i] += acc[i + s];
-        barrier();
-    }
-    if (i == 0u)
-        partials[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = acc[0];
-}"
-
-    ''' <summary>Pass 2: one group folds every partial into the mean. No actor pixel: mean 0, and the
-    ''' exposure law itself takes it to AutoExposureMax (MG / (0 + 0.001) clamped).</summary>
-    Friend Const Compute_LumResolve As String =
-"#version 430
-layout(local_size_x = 256) in;
-
-uniform int partialCount;
-
-layout(std430, binding = 7) readonly buffer LumPartials { vec2 partials[]; };
-layout(std430, binding = 8) writeonly buffer LumResult { float avgLum; };
-
-shared vec2 acc[256];
-
-void main()
-{
-    uint i = gl_LocalInvocationIndex;
-    vec2 v = vec2(0.0);
-    for (uint k = i; k < uint(partialCount); k += 256u)
-        v += partials[k];
-    acc[i] = v;
-    barrier();
-    for (uint s = 128u; s > 0u; s >>= 1)
-    {
-        if (i < s) acc[i] += acc[i + s];
-        barrier();
-    }
-    if (i == 0u)
-        avgLum = (acc[0].y > 0.0) ? acc[0].x / acc[0].y : 0.0;
-}"
 
     ''' <summary>THE FO4 POST LAW: ImageSpace HDR (PS i3700) followed by GammaCorrectLUT (PS i3648), then the
     ''' UI composite over the preview background.
@@ -363,96 +295,10 @@ void main()
     FragColor = vec4(mix(bg, o, cov.r), 1.0);
 }"
 
-    ''' <summary>THE SKYRIM SE POST LAW: ImageSpace HDR PS record 15846 (Fade twin 15848), transcribed, then the UI composite
-    ''' over the background like the FO4 pass.
-    ''' <para>lum = max(dot(scene, LUM_W), 1e-5); L = lum * t2.y / t2.x; Reinhard Lt = L (1 + L cb2[2].y) / (1 + L);
-    ''' c = scene * Lt / lum + bloom * sat(cb2[2].x - Lt); l = dot(c, LUM_W); c = l + cb2[3].x (c - l);
-    ''' c = lerp(c, l * cb2[4].rgb, cb2[4].w); c = t2.x + cb2[3].z (cb2[3].w c - t2.x); out = pow(sat(c), cb12[42].x).</para>
-    ''' <para>t2 is the eye-adaptation texture: its x and y are the SAME mean luminance (PS record 15856 writes
-    ''' dot(scene, LUM_W) into x, y and z of the first level and 15854 / 15860 average it down), adapted toward the
-    ''' frame's value at two different speeds (PS record 15858 / 15862). In the steady state the preview shows, both equal
-    ''' the mean: t2.y / t2.x = 1 and t2.x = the mean (the same actor-weighted mean as the FO4 pass). Hole: bloom = 0.</para></summary>
-    Friend Const Fragment_PostSse As String =
-"#version 430
-
-out vec4 FragColor;
-" & BackgroundFadeSource.Fade_Helper & "
-uniform sampler2D texScene;
-uniform sampler2D texCoverage;
-uniform sampler2D texBgShadow;
-// x ReceiveBloomThreshold, y 1/(1.1 White)^2 (cb2[2])
-uniform vec4 sseHdr;
-// x Saturation, z Contrast, w Brightness (cb2[3])
-uniform vec4 sseCinematic;
-// rgb tint, w amount (cb2[4])
-uniform vec4 sseTint;
-// cb12[42].x
-uniform float sseDisplayExponent;
-
-layout(std430, binding = 8) readonly buffer LumResult { float avgLum; };
-
-" & LumWeightsGlsl & "
-
-void main()
-{
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    vec4 cov = texelFetch(texCoverage, p, 0);
-    vec3 bg = backgroundAt(gl_FragCoord.xy) * texelFetch(texBgShadow, p, 0).rgb;
-    if (cov.r <= 0.0)
-    {
-        FragColor = vec4(bg, 1.0);
-        return;
-    }
-    vec3 scene = texelFetch(texScene, p, 0).rgb / cov.r;
-    float adapted = avgLum;                       // t2.x = t2.y in the steady state
-
-    float lum = max(dot(LUM_W, scene), 0.00001);
-    // lum * t2.y / t2.x. Guard: with no shape pixel in frame the shape-only mean is 0 and 0/0 is NaN, which the clamp below
-    // turns black (the floor alone went black). 0/0 -> 1, the value the ratio has for every other mean here (t2.x = t2.y).
-    float L = lum * ((adapted > 0.0) ? adapted / adapted : 1.0);
-    float Lt = (L * sseHdr.y + 1.0) * L / (L + 1.0);
-    vec3 c = scene * (Lt / lum);                  // + bloom * sat(cb2[2].x - Lt): no bloom pass (hole)
-    float l = dot(c, LUM_W);
-    c = sseCinematic.x * (c - vec3(l)) + vec3(l);
-    c = sseTint.w * (l * sseTint.rgb - c) + c;
-    c = sseCinematic.z * (sseCinematic.w * c - vec3(adapted)) + vec3(adapted);
-    vec3 o = pow(clamp(c, 0.0, 1.0), vec3(sseDisplayExponent));
-
-    FragColor = vec4(mix(bg, o, cov.r), 1.0);
-}"
-
 End Module
 
-''' <summary>Program of the SSE post pass: fullscreen triangle of the background + <see cref="PostProcessShaderSource.Fragment_PostSse"/>.</summary>
-Public Class PostProcess_Sse_Shader_Class
-    Inherits Shader_Base_Class
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(BackgroundFadeSource.Vertex_Background, PostProcessShaderSource.Fragment_PostSse)
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-End Class
-
-''' <summary>ISRefraction (both games; the constants per game, RefractionLaw.ImageSpaceConstants).</summary>
-Public Class Refraction_ImageSpace_Shader_Class
-    Inherits Shader_Base_Class
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(RefractionSource.ImageSpace_Vertex, RefractionSource.ImageSpace_Fragment)
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-End Class
-
-''' <summary>THE FULL-SCREEN TRIANGLE OF EVERY IMAGE-SPACE PASS (the post, ISRefraction, the SSE SAO and its composite), in one
-''' place: the caller binds its framebuffer, uses <paramref name="program"/> and sets its inputs; Draw turns the depth test, the
+''' <summary>THE FULL-SCREEN TRIANGLE OF THE APP'S FULL-SCREEN PASSES (the chains' app passes - Unpremultiply, ActorInputs, ActorMean,
+''' Present -, the decal base's mark and the gates' full-screen fragments), in one place: the caller binds its framebuffer, uses <paramref name="program"/> and sets its inputs; Draw turns the depth test, the
 ''' depth write, the blend and the culling off, draws the attribute-less triangle (the core profile needs a VAO bound), unbinds
 ''' texture units 0..unitsUsed-1 (targets are attachments again later: no unit may keep them, feedback loop) and leaves the program
 ''' unbound and the culling ENABLED, the state the scene draws expect. The depth test / write and the blend are restored by the
@@ -483,78 +329,14 @@ Friend NotInheritable Class FullscreenPass
     End Sub
 End Class
 
-''' <summary>A FULL-SCREEN PASS OVER THE FRAME'S COLOUR (attachment 0 of a framebuffer, or the window's back buffer): the colour is
-''' copied first (t0 "texScene", bilinear, clamped) and the program writes the frame. The image-space passes of the engines that read
-''' the scene they write (ISRefraction, the SSE SAO composite) go through it.</summary>
-Friend NotInheritable Class SceneColorPass
-    Private _copy As Integer, _fmt As SizedInternalFormat, _w As Integer, _h As Integer
-
-    Public Sub Apply(program As Shader_Base_Class, targetFbo As Integer, fmt As SizedInternalFormat, w As Integer, h As Integer,
-                     emptyVao As Integer, bindInputs As Action(Of Shader_Base_Class))
-        If _copy = 0 OrElse w <> _w OrElse h <> _h OrElse fmt <> _fmt Then
-            If _copy <> 0 Then GL.DeleteTexture(_copy)
-            _copy = Gl43.CreateTexture(TextureTarget.Texture2D)
-            Gl43.TexStorage2D(_copy, TextureTarget2d.Texture2D, 1, fmt, w, h)
-            For Each prm In {TextureParameterName.TextureMinFilter, TextureParameterName.TextureMagFilter}
-                Gl43.TexParameter(_copy, TextureTarget.Texture2D, prm, CInt(TextureMinFilter.Linear))
-            Next
-            For Each prm In {TextureParameterName.TextureWrapS, TextureParameterName.TextureWrapT}
-                Gl43.TexParameter(_copy, TextureTarget.Texture2D, prm, CInt(TextureWrapMode.ClampToEdge))
-            Next
-            _fmt = fmt : _w = w : _h = h
-        End If
-        GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, targetFbo)
-        GL.ReadBuffer(If(targetFbo = 0, ReadBufferMode.Back, ReadBufferMode.ColorAttachment0))
-        Gl43.CopyTexSubImage2D(_copy, TextureTarget.Texture2D, 0, 0, 0, 0, 0, w, h)
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, targetFbo)
-        If targetFbo <> 0 Then GL.DrawBuffer(DrawBufferMode.ColorAttachment0) Else GL.DrawBuffer(DrawBufferMode.Back)
-        GL.Viewport(0, 0, w, h)
-        GL.ColorMask(True, True, True, True)
-        program.Use()
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _copy)
-        program.SetInt("texScene", 0)
-        bindInputs?.Invoke(program)
-        FullscreenPass.Draw(program, emptyVao, 4)
-        GL.DepthMask(True)
-        GL.Enable(EnableCap.DepthTest)
-    End Sub
-
-    Public Sub Free()
-        If _copy <> 0 Then GL.DeleteTexture(_copy) : _copy = 0
-        _w = 0 : _h = 0
-    End Sub
-End Class
-
-''' <summary>THE SKYRIM SE SAO COMPOSITE over the opaque scene (Tools/re-docs/AUDIT_SSE_RE_2026-10-03.md, follow-up 2): the world
-''' render runs it after the opaque finish (decals and list 0xD included) and before the alpha finish (0x141539F10 -> 0x141541F40,
-''' 0x14153A1CA), ISSAOCompositeSAOFog PS 16004 with the default INIs (bSAOEnable 1, bSAOApplyFog 1): per geometry pixel
-''' saturate(lerp(ao * (scene + ssr), fogColor, F) * invFrameBufferRange); a sky pixel (depth >= 0.999999) gets saturate(ao *
-''' (scene + ssr)), no fog and no invFBR. The preview: no fog (user decision), no SSR and no snow terms, and no AO pass (not
-''' computed by the preview). The engine's geometry is the meshes; the preview's background and its floor are app elements the
-''' engine does not have (the floor is matched to the background at the horizon): a pixel no mesh drew (coverage g = 0, which
-''' only mesh draws write) is left as it is.
-''' <para>The program: the SSE SAO composite (PS 16004 as the preview runs it, SseCompositeSource) on the SAO's full-screen triangle: it
-''' runs inside the frame's D3D-order stage, where the D3D uv addresses the pixel's own texel of every target
-''' (PreviewControl.ApplySseOpaqueComposite).</para></summary>
-Public Class Sse_Opaque_Composite_Shader_Class
-    Inherits Shader_Base_Class
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(SseSaoSource.Vs_Fullscreen, SseCompositeSource.Fragment)
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-End Class
-
-''' <summary>One pass of the Skyrim SE SAO: the full-screen VS of the transcription + one of SseSaoSource's six fragments.</summary>
+''' <summary>A full-screen fragment of the gates of the Skyrim SE SAO (ShadowGate --sse-sao-law's harness programs): the library's one
+''' full-screen VS (Fo4DeferredAppSource.Vertex_Fullscreen, S4 P-S4-d / 11c rev-44: v1 = the D3D uv of the pixel centre; its z = 1 is
+''' not read - FullscreenPass.Draw turns the depth test off) + the fragment. The SAO itself runs the engine's records (SseSaoPrograms).</summary>
 Public Class Sse_Sao_Pass_Shader_Class
     Inherits Shader_Base_Class
     ''' <summary>F9: the spec of the pass whose fragment is <paramref name="fragment"/>.</summary>
     Friend Shared Function SpecOfPass(fragment As String, Optional derivativeHint As OpenTK.Graphics.OpenGL4.HintMode = OpenTK.Graphics.OpenGL4.HintMode.DontCare) As ProgramSpec
-        Return SpecOf(SseSaoSource.Vs_Fullscreen, fragment, DerivativeHint:=derivativeHint)
+        Return SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, fragment, DerivativeHint:=derivativeHint)
     End Function
     Sub New(fragment As String, Optional derivativeHint As OpenTK.Graphics.OpenGL4.HintMode = OpenTK.Graphics.OpenGL4.HintMode.DontCare)
         MyBase.New(SpecOfPass(fragment, derivativeHint))
@@ -569,121 +351,177 @@ Public Class Sse_Sao_Pass_Shader_Class
     End Sub
 End Class
 
-''' <summary>The six SAO programs (CameraZ 15997, Minify 16006, MinifyContrast 16008, RawAO 16012, BlurH 15991, BlurV 15993), each
-''' built on its first use (S0-A, LazyProgram: a failure aborts the frame) by the control's builder (F9), the six asked together.
+''' <summary>THE SIX PASSES OF THE SKYRIM SE SAO, the engine's records (S4 F4.3, s4_re 6): CameraZ 100 (VS 15996 / PS 15997, with the
+''' app's decision C of 3-oct-2026 marked in the sse-is block), Minify 105 (16005 / 16006), MinifyContrast 106 (16007 / 16008), RawAO
+''' 108 (16011 / 16012, the user's decision of 5-nov), BlurH 96 (15990 / 15991), BlurV 97 (15992 / 15993) - the PS listed, each with
+''' the VS of its load (SseImageSpaceSource.Programs). The control's passes are SseEnginePrograms' image-space family (ImageSpaceProgram:
+''' asked together, built on their first use, a failure aborts the frame); a Debug gate's copy builds its own (ConMutacionDeGate).
 ''' Creating the object builds nothing.</summary>
 Friend NotInheritable Class SseSaoPrograms
-    Private ReadOnly _slots As LazyProgram(Of Sse_Sao_Pass_Shader_Class)()
-    Friend ReadOnly Property CameraZ As Sse_Sao_Pass_Shader_Class
-        Get
-            RequestAll()
-            Return _slots(0).GetProgram()
-        End Get
-    End Property
-    Friend ReadOnly Property Minify As Sse_Sao_Pass_Shader_Class
-        Get
-            RequestAll()
-            Return _slots(1).GetProgram()
-        End Get
-    End Property
-    Friend ReadOnly Property MinifyContrast As Sse_Sao_Pass_Shader_Class
-        Get
-            RequestAll()
-            Return _slots(2).GetProgram()
-        End Get
-    End Property
-    Friend ReadOnly Property RawAO As Sse_Sao_Pass_Shader_Class
-        Get
-            RequestAll()
-            Return _slots(3).GetProgram()
-        End Get
-    End Property
-    Friend ReadOnly Property BlurH As Sse_Sao_Pass_Shader_Class
-        Get
-            RequestAll()
-            Return _slots(4).GetProgram()
-        End Get
-    End Property
-    Friend ReadOnly Property BlurV As Sse_Sao_Pass_Shader_Class
-        Get
-            RequestAll()
-            Return _slots(5).GetProgram()
-        End Get
-    End Property
-    ''' <summary>The six slots (the control's program census and its release).</summary>
-    Friend ReadOnly Property Slots As IReadOnlyList(Of IProgramSlot)
-        Get
-            Return _slots
-        End Get
-    End Property
+    ''' <summary>The PS records of the six passes, in pass order (CameraZ, Minify, MinifyContrast, RawAO, BlurH, BlurV).</summary>
+    Friend Shared ReadOnly Records As UInteger() = {15997UI, 16006UI, 16008UI, 16012UI, 15991UI, 15993UI}
 
-    ''' <param name="builder">The builder of the control the passes are drawn in (mandatory, F9 r4 rev-19).</param>
-    Friend Sub New(builder As ProgramBuilder)
-        Me.New(builder, Function(s As String) s, OpenTK.Graphics.OpenGL4.HintMode.DontCare)
+    ''' <summary>The control's programs (Nothing in a gate's copy).</summary>
+    Private ReadOnly _engine As SseEnginePrograms
+    ''' <summary>A gate's copy: its own six programs (Nothing for the control's).</summary>
+    Private ReadOnly _slots As LazyProgram(Of Sse_Engine_Shader_Class)()
+
+    ''' <param name="engine">The control's SseEnginePrograms (mandatory): the six records are its image-space family.</param>
+    Friend Sub New(engine As SseEnginePrograms)
+        If engine Is Nothing Then Throw New ArgumentNullException(NameOf(engine))
+        _engine = engine
     End Sub
 
-    ''' <summary>F9 (r2 "Pedidos juntos"): the six asked from the builder at once (the SAO runs them one after another).</summary>
+    Private Function PassProgram(k As Integer) As Shader_Base_Class
+        RequestAll()
+        If _slots IsNot Nothing Then Return _slots(k).GetProgram()
+        Return _engine.ImageSpaceProgram(Records(k))
+    End Function
+
+    Friend ReadOnly Property CameraZ As Shader_Base_Class
+        Get
+            Return PassProgram(0)
+        End Get
+    End Property
+    Friend ReadOnly Property Minify As Shader_Base_Class
+        Get
+            Return PassProgram(1)
+        End Get
+    End Property
+    Friend ReadOnly Property MinifyContrast As Shader_Base_Class
+        Get
+            Return PassProgram(2)
+        End Get
+    End Property
+    Friend ReadOnly Property RawAO As Shader_Base_Class
+        Get
+            Return PassProgram(3)
+        End Get
+    End Property
+    Friend ReadOnly Property BlurH As Shader_Base_Class
+        Get
+            Return PassProgram(4)
+        End Get
+    End Property
+    Friend ReadOnly Property BlurV As Shader_Base_Class
+        Get
+            Return PassProgram(5)
+        End Get
+    End Property
+
+    ''' <summary>F9 (r2 "Pedidos juntos"): the six asked at once (the SAO runs them one after another).</summary>
     Friend Sub RequestAll()
-        For Each s In _slots : s.RequestOnly() : Next
+        If _slots IsNot Nothing Then
+            For Each s In _slots : s.RequestOnly() : Next
+            Return
+        End If
+        _engine.RequestImageSpace(Records)
     End Sub
 
 #If DEBUG Then
-    ''' <summary>DEBUG ONLY (ShadowGate --sse-sao-law and its probe): the six passes with each fragment text through
-    ''' <paramref name="gateMutation"/> (Nothing = the identity), built under <paramref name="derivativeHint"/> (F9 r8 rev-06: the
-    ''' harness's rev-G2 data loop states the hint it sets in the passes' spec). A named factory, not a second constructor (ola 9
-    ''' ronda 4: the overload needed a dead Boolean on the private constructor to keep the signatures apart).</summary>
+    ''' <summary>DEBUG ONLY (ShadowGate --sse-sao-law and its probe): the six passes with each record's fragment text through
+    ''' <paramref name="gateMutation"/> (Nothing = the identity), built under <paramref name="derivativeHint"/> (F9 r8 rev-06), by
+    ''' <paramref name="builder"/> - a copy of the gate's own, not the control's records.</summary>
     Friend Shared Function ConMutacionDeGate(builder As ProgramBuilder, gateMutation As Func(Of String, String),
                                              Optional derivativeHint As OpenTK.Graphics.OpenGL4.HintMode = OpenTK.Graphics.OpenGL4.HintMode.DontCare) As SseSaoPrograms
         Return New SseSaoPrograms(builder, If(gateMutation, Function(s As String) s), derivativeHint)
     End Function
-#End If
 
-    ''' <summary>F9: the specs of the six passes, in slot order (name, spec): each fragment text through <paramref name="m"/> (the
-    ''' identity but for a Debug gate's mutation) under <paramref name="derivativeHint"/> - the one place they pair their texts (the slots
-    ''' and ProgramCatalog).</summary>
-    Friend Shared Function Specs(Optional m As Func(Of String, String) = Nothing,
-                                 Optional derivativeHint As OpenTK.Graphics.OpenGL4.HintMode = OpenTK.Graphics.OpenGL4.HintMode.DontCare) As (Name As String, Spec As ProgramSpec)()
-        Dim f = If(m, Function(s As String) s)
-        Return Array.ConvertAll({("CameraZ", SseSaoSource.Fragment_CameraZ), ("Minify", SseSaoSource.Fragment_Minify),
-                                 ("MinifyContrast", SseSaoSource.Fragment_MinifyContrast), ("RawAO", SseSaoSource.Fragment_RawAO),
-                                 ("BlurH", SseSaoSource.Fragment_BlurH), ("BlurV", SseSaoSource.Fragment_BlurV)},
-                                Function(p) ("SSE SAO " & p.Item1, Sse_Sao_Pass_Shader_Class.SpecOfPass(f(p.Item2), derivativeHint)))
-    End Function
-
-    ''' <summary>The six passes of Specs(<paramref name="m"/>, <paramref name="derivativeHint"/>), each built on its first use by
-    ''' <paramref name="builder"/>.</summary>
     Private Sub New(builder As ProgramBuilder, m As Func(Of String, String), derivativeHint As OpenTK.Graphics.OpenGL4.HintMode)
         _slots = Array.ConvertAll(Specs(m, derivativeHint),
-                                  Function(s) New LazyProgram(Of Sse_Sao_Pass_Shader_Class)(s.Name, builder, s.Spec, Function(id As Integer) New Sse_Sao_Pass_Shader_Class(id, s.Spec)))
+                                  Function(s) New LazyProgram(Of Sse_Engine_Shader_Class)(s.Name, builder, s.Spec, Function(id As Integer) New Sse_Engine_Shader_Class(id, s.Spec)))
     End Sub
+#End If
 
-    ''' <summary>Deletes the passes built so far; the next use builds them again.</summary>
+    ''' <summary>The specs of the six passes in pass order (name, spec): with no mutation and the default hint, exactly the control's
+    ''' (SseEnginePrograms.ImageSpaceSpec); a Debug gate passes its mutation <paramref name="m"/> of each fragment text and its
+    ''' <paramref name="derivativeHint"/>.</summary>
+    Friend Shared Function Specs(Optional m As Func(Of String, String) = Nothing,
+                                 Optional derivativeHint As OpenTK.Graphics.OpenGL4.HintMode = OpenTK.Graphics.OpenGL4.HintMode.DontCare) As (Name As String, Spec As ProgramSpec)()
+        Return Array.ConvertAll(Records,
+                                Function(r) ($"SSE SAO rec{r}",
+                                             If(m Is Nothing AndAlso derivativeHint = OpenTK.Graphics.OpenGL4.HintMode.DontCare,
+                                                SseEnginePrograms.ImageSpaceSpec(r),
+                                                SseEnginePrograms.ImageSpaceSpec(r, If(m, Function(s As String) s), derivativeHint))))
+    End Function
+
+    ''' <summary>Deletes a gate copy's programs built so far (the control's belong to SseEnginePrograms).</summary>
     Friend Sub Dispose()
+        If _slots Is Nothing Then Return
         For Each s In _slots
             s.Release()
         Next
     End Sub
 End Class
 
-''' <summary>THE TARGETS AND THE RUN OF THE SKYRIM SE SAO (Tools/re-docs/RE_SAO_BOTH_2026-10-03.md 1.5): CameraZ into level 0 of an
-''' R32F pyramid (RT 0x31/0x32), Minify / MinifyContrast into levels 1..min(4, n-1) (RawAO reads mips &lt;= 4), RawAO 16012 into an
-''' RGBA8 target (RT 0x3E), BlurH into RT 0x42 and BlurV into kSAO (RT 0x2E). Every pass runs under
-''' glClipControl(UPPER_LEFT): the SAO targets are in D3D row order, and so are its two scene inputs (depth, normals): the SAO runs
-''' inside the frame's D3D-order stage (PreviewControl.BeginD3dRowsStage), so every texture is read with the D3D uv as the engine reads
-''' it, no flip (SseSaoSource.Prelude). The samplers are the engine's table (RE 1.5): FILT 0 point, FILT 1 bilinear mip-point, FILT 2
-''' trilinear, all CLAMP; the blurs inherit the RawAO slot-0 sampler (FILT 2). The caller's clip origin is restored after the passes.</summary>
+''' <summary>THE TARGETS AND THE RUN OF THE SKYRIM SE SAO (0x141541F40; Tools/re-docs/RE_SAO_BOTH_2026-10-03.md 1.3-1.6, S4 F0.5 / F4.3):
+''' CameraZ into level 0 of the R32F pyramid (RT 0x31 / 0x32), Minify / MinifyContrast into every next level - the n levels of
+''' [0x143436358] (SseSaoConstants.CameraZMipCount) -, RawAO 16012 into an RGBA8 target (RT 0x3E), BlurH into RT 0x42 and BlurV into
+''' kSAO (RT 0x2E). Every pass is an ImageSpaceChainBase pass on the ImageSpaceManager's square (ISM + 0x48) under
+''' glClipControl(UPPER_LEFT): the SAO targets and its two scene inputs (depth, normals) are in D3D row order (the frame's D3D-order
+''' stage, PreviewControl.BeginD3dRowsStage), so every texture is read with the D3D uv as the engine reads it, no flip. Each input with
+''' its pair from the block (all ADDR 0): CameraZ t0 FILT 0; Minify t0 FILT 0 for a level &lt;= 4, FILT 1 above (0x1415422AD..309);
+''' RawAO t0 the whole pyramid FILT 2, t1 the normals FILT 1; BlurH / BlurV t0 FILT 3, the state the block leaves after the RawAO draw
+''' (0x141542738..759; S4 F0.5 corrects RE_SAO_BOTH 1.5). The caller's clip origin is restored after the passes.
+''' <para>S4 F4.4: the same targets draw the two passes of the world render that follow the block over the opaque scene, on the same
+''' square and in the same D3D rows: ISSnowSSS (the object ISM+0x1E8, RunSnowSss) into RT 0x71, and the composite, the block's own second
+''' call (RunComposite), from RT 0x71 back into the scene; each reports its binds under its own site.</para></summary>
 Friend NotInheritable Class SseSaoTargets
+    Inherits ImageSpaceChainBase
+
     Private _w As Integer, _h As Integer, _levels As Integer
     Private _pyramid As Integer
     Private _views As Integer()
     Private _ao As Integer, _blurH As Integer, _kSao As Integer
-    Private _fbo As Integer
-    Private _sFilt0 As Integer, _sFilt1 As Integer, _sFilt2 As Integer
+    ''' <summary>RT 0x71 (SseImageSpaceLaw.TargetSize: W x H R11G11B10_FLOAT, 0x14153BA9F): what ISSnowSSS writes and the composite reads
+    ''' as its t0 (S4 F4.4).</summary>
+    Private _snowSss As Integer
 
 #If DEBUG Then
     ''' <summary>GATE ONLY (ShadowGate --sse-sao-law mutant): run the passes under LOWER_LEFT instead of glClipControl(UPPER_LEFT).</summary>
     Friend Shared GateNoClipControl As Boolean
+    ''' <summary>GATE ONLY (ShadowGate --sse-sao-scene --before, step (1) of S4 F4.3): the passes drawn on S3's full-screen triangle
+    ''' ((-1,-1) (3,-1) (-1,3), uv = (x / 2 + 1/2, 1/2 - y / 2)) through the same engine VS, instead of the ISM's square. The gate sets it
+    ''' and restores it in a Finally; nothing in the app.</summary>
+    Friend Shared GateOldTriangle As Boolean
+    ''' <summary>GATE ONLY (ShadowGate --sse-sao-scene --before, steps (1) and (2) of S4 F4.3): BlurH / BlurV read their t0 with S3's FILT 2
+    ''' instead of the block's FILT 3. The gate sets it and restores it in a Finally; nothing in the app.</summary>
+    Friend Shared GateBlurFilt2 As Boolean
+    Private _triVao, _triVbo As Integer
 #End If
+
+    Friend Sub New(samplers As TextureSamplers)
+        MyBase.New(samplers)
+    End Sub
+
+    Protected Overrides ReadOnly Property SamplerSite As String
+        Get
+            Return "sse-sao"
+        End Get
+    End Property
+
+    ''' <summary>The ImageSpaceManager's square (ISM + 0x48); S3's triangle only under the gate's GateOldTriangle.</summary>
+    Protected Overrides Sub DrawGeometry()
+#If DEBUG Then
+        If GateOldTriangle Then
+            If _triVao = 0 Then
+                _triVao = GL.GenVertexArray() : _triVbo = GL.GenBuffer()
+                GL.BindVertexArray(_triVao)
+                GL.BindBuffer(BufferTarget.ArrayBuffer, _triVbo)
+                Dim v = {-1.0F, -1.0F, 0.0F, 0.0F, 1.0F, 3.0F, -1.0F, 0.0F, 2.0F, 1.0F, -1.0F, 3.0F, 0.0F, 0.0F, -1.0F}
+                GL.BufferData(BufferTarget.ArrayBuffer, v.Length * 4, v, BufferUsageHint.StaticDraw)
+                GL.EnableVertexAttribArray(0) : GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, False, 20, 0)
+                GL.EnableVertexAttribArray(1) : GL.VertexAttribPointer(1, 2, VertexAttribPointerType.Float, False, 20, 12)
+                GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
+            End If
+            GL.BindVertexArray(_triVao)
+            GL.DrawArrays(PrimitiveType.Triangles, 0, 3)
+            GL.BindVertexArray(0)
+            Return
+        End If
+#End If
+        DrawIsmQuad()
+    End Sub
 
     ''' <summary>kSAO, in D3D row order (0 before the first Run).</summary>
     Public ReadOnly Property KSaoTexture As Integer
@@ -699,50 +537,44 @@ Friend NotInheritable Class SseSaoTargets
             Return _pyramid
         End Get
     End Property
-#End If
-#If DEBUG Then
     Friend ReadOnly Property RawAoTexture As Integer
         Get
             Return _ao
         End Get
     End Property
-#End If
-#If DEBUG Then
     Friend ReadOnly Property BlurHTexture As Integer
         Get
             Return _blurH
         End Get
     End Property
 #End If
+    ''' <summary>The levels of the pyramid of the last Run (CameraZMipCount of its size).</summary>
     Friend ReadOnly Property Levels As Integer
         Get
             Return _levels
         End Get
     End Property
 
-    Private Shared Function NewSampler(minF As TextureMinFilter, magF As TextureMagFilter, maxLod As Single) As Integer
-        Dim s = GL.GenSampler()
-        GL.SamplerParameter(s, SamplerParameterName.TextureWrapS, CInt(TextureWrapMode.ClampToEdge))
-        GL.SamplerParameter(s, SamplerParameterName.TextureWrapT, CInt(TextureWrapMode.ClampToEdge))
-        GL.SamplerParameter(s, SamplerParameterName.TextureMinFilter, CInt(minF))
-        GL.SamplerParameter(s, SamplerParameterName.TextureMagFilter, CInt(magF))
-        GL.SamplerParameter(s, SamplerParameterName.TextureMinLod, -Single.MaxValue)
-        GL.SamplerParameter(s, SamplerParameterName.TextureMaxLod, maxLod)
-        GL.SamplerParameter(s, SamplerParameterName.TextureCompareMode, CInt(TextureCompareMode.None))
-        Return s
-    End Function
-
     Private Shared Function NewTex(fmt As SizedInternalFormat, levels As Integer, w As Integer, h As Integer) As Integer
-        Dim t As Integer
-        t = Gl43.CreateTexture(TextureTarget.Texture2D)
+        Dim t = Gl43.CreateTexture(TextureTarget.Texture2D)
         Gl43.TexStorage2D(t, TextureTarget2d.Texture2D, levels, fmt, w, h)
         Return t
+    End Function
+
+    ''' <summary>The levels of the pyramid of a W x H frame: the engine's n ([0x143436358], CameraZMipCount).</summary>
+    Private Shared Function PyramidLevelsOf(w As Integer, h As Integer) As Integer
+        Dim n = SseSaoConstants.CameraZMipCount(w, h)
+#If DEBUG Then
+        ' ShadowGate --sse-sao-scene [sse-sao-pyramid] / --sse-sao-law [sse-sao-law pyramid]: S3's crop to the levels RawAO reads (0..4).
+        If Fo4GBufferConstants.GateMutantOn("sao-pyramid-5") OrElse Fo4GBufferConstants.GateMutantOn("sao-law-pyramid-5") Then n = Math.Min(5, n)
+#End If
+        Return n
     End Function
 
     Private Sub Ensure(w As Integer, h As Integer)
         If _fbo <> 0 AndAlso w = _w AndAlso h = _h Then Return
         Free()
-        _levels = SseSaoConstants.PyramidLevels(w, h)
+        _levels = PyramidLevelsOf(w, h)
         _pyramid = NewTex(SizedInternalFormat.R32f, _levels, w, h)
         ReDim _views(_levels - 1)
         For i = 0 To _levels - 1
@@ -752,91 +584,75 @@ Friend NotInheritable Class SseSaoTargets
         _ao = NewTex(SizedInternalFormat.Rgba8, 1, w, h)
         _blurH = NewTex(SizedInternalFormat.Rgba8, 1, w, h)
         _kSao = NewTex(SizedInternalFormat.Rgba8, 1, w, h)
-        _fbo = GL.GenFramebuffer()
-        _sFilt0 = NewSampler(TextureMinFilter.NearestMipmapNearest, TextureMagFilter.Nearest, 0.0F)
-        _sFilt1 = NewSampler(TextureMinFilter.LinearMipmapNearest, TextureMagFilter.Linear, 0.0F)
-        _sFilt2 = NewSampler(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear, Single.MaxValue)
+        Dim rt71 = SseImageSpaceLaw.TargetSize(&H71, w, h)
+        _snowSss = NewTex(rt71.Format, 1, rt71.W, rt71.H)
+        _fbo = Gl43.CreateFramebuffer()
         _w = w : _h = h
     End Sub
 
-    Private Sub Target(tex As Integer, level As Integer, w As Integer, h As Integer)
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
-        GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, tex, level)
-        GL.DrawBuffer(DrawBufferMode.ColorAttachment0)
-        GL.Viewport(0, 0, w, h)
+    ''' <summary>cb12 rows 41, 43 and 44 of the passes (the rows the six PS read: 41.w by Minify / MinifyContrast, 43 and 44 by all; row
+    ''' 42 is read by none of them; ISSnowSSS and the composite read 43 and 44), by Skyrim SE's names (asm2glsl.SSE_CB12: scb12_preveye,
+    ''' scb12_43, scb12_44): SseSaoConstants' copy, the dynamic resolution off.</summary>
+    Private Shared Sub Cb12(p As Shader_Base_Class)
+        p.SetVector4("scb12_preveye", SseSaoConstants.Cb12_41)
+        SseDynamicResolutionRows(p)
     End Sub
 
-    Private Shared Sub Cb12(p As Shader_Base_Class, with41 As Boolean, with44 As Boolean)
-        If with41 Then p.SetVector4("uCB12_41", SseSaoConstants.Cb12_41)
-        p.SetVector4("uCB12_43", SseSaoConstants.Cb12_43)
-        If with44 Then p.SetVector4("uCB12_44", SseSaoConstants.Cb12_44)
-    End Sub
-
-    ''' <summary>The five passes of 0x141541F40 over <paramref name="depthTex"/> (the scene depth copy) and <paramref name="normalsTex"/>
+    ''' <summary>The passes of 0x141541F40 over <paramref name="depthTex"/> (the scene depth copy) and <paramref name="normalsTex"/>
     ''' (the SAO normals target), both in D3D rows (the frame's D3D-order stage), W x H; leaves kSAO. The caller rebinds its framebuffer
     ''' and viewport; its clip origin is restored. <paramref name="frustum"/> = NiCamera viewFrustum (left, right, top, bottom) of the
     ''' frame's projection.</summary>
     Public Sub Run(progs As SseSaoPrograms, depthTex As Integer, normalsTex As Integer, w As Integer, h As Integer,
-                   near As Single, far As Single, frustum As Vector4, emptyVao As Integer)
+                   near As Single, far As Single, frustum As Vector4)
         If w <= 0 OrElse h <= 0 Then Return
+        progs.RequestAll()
         Ensure(w, h)
-        GL.ColorMask(True, True, True, True)
         Dim origenDelLlamador = Gl43.Origin
         Gl43.ClipControl(OrigenDeLasPasadas())
         Try
-            ' 1. CameraZ (15997) -> pyramid level 0.
-            Target(_pyramid, 0, w, h)
-            progs.CameraZ.Use()
-            progs.CameraZ.SetVector4("g_ClipInfos", SseSaoConstants.CameraZClipInfos(near, far, SseSaoConstants.DofMaxDepthParticipation))
-            Cb12(progs.CameraZ, False, True)
-            Gl43.BindTextureUnit(0, TextureTarget.Texture2D, depthTex)
-            GL.BindSampler(0, _sFilt0)
-            FullscreenPass.Draw(progs.CameraZ, emptyVao, 1)
+            ' 1. CameraZ (15997) -> pyramid level 0; t0 the depth, ADDR 0 FILT 0.
+            Dim cz = progs.CameraZ
+            cz.Use()
+            cz.SetVector4("g_ClipInfos", SseSaoConstants.CameraZClipInfos(near, far, SseSaoConstants.DofMaxDepthParticipation))
+            Cb12(cz)
+            Pass(cz, _views(0), w, h, {New ChainInput(0, depthTex, 0, 0)})
 
-            ' 2. Minify / MinifyContrast (16006 / 16008) -> level i from level i-1 (one view per level: no feedback loop).
+            ' 2. Minify / MinifyContrast (16006 / 16008) -> level i from level i-1 (one view per level: no feedback loop); t0 FILT 0 up to
+            '    level 4, FILT 1 above (0x1415422AD..309).
             Dim contrastDone = False
             For i = 1 To _levels - 1
                 Dim contrast = SseSaoConstants.MinifyUsesContrast(i, h, contrastDone)
                 If contrast Then contrastDone = True
-                Dim p As Shader_Base_Class = If(contrast, CType(progs.MinifyContrast, Shader_Base_Class), progs.Minify)
-                Target(_pyramid, i, Math.Max(1, w >> i), Math.Max(1, h >> i))
+                Dim p = If(contrast, progs.MinifyContrast, progs.Minify)
                 p.Use()
                 Dim res As Vector4, dynBits As UInteger
                 SseSaoConstants.MinifyConstants(i, w, h, res, dynBits)
                 p.SetVector4("g_RenderTargetResolution", res)
                 p.SetVector4("g_UseDynamicSampling", New Vector4(BitConverter.UInt32BitsToSingle(dynBits), 0.0F, 0.0F, 0.0F))
                 If contrast Then p.SetVector4("g_ContrastParams", New Vector4(SseSaoConstants.ContrastScale(SseSaoConstants.DofCenterWeight), 0.0F, 0.0F, 0.0F))
-                Cb12(p, True, False)
-                Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _views(i - 1))
-                GL.BindSampler(0, If(i <= 4, _sFilt0, _sFilt1))
-                FullscreenPass.Draw(p, emptyVao, 1)
+                Cb12(p)
+                Pass(p, _views(i), Math.Max(1, w >> i), Math.Max(1, h >> i), {New ChainInput(0, _views(i - 1), 0, If(i <= 4, 0, 1))})
             Next
 
             ' 3. RawAO (16012) -> _ao. t0 = the whole pyramid (FILT 2), t1 = the normals (FILT 1).
-            Target(_ao, 0, w, h)
-            progs.RawAO.Use()
+            Dim ao = progs.RawAO
+            ao.Use()
             Dim k = SseSaoConstants.RawAOConstants(frustum.X, frustum.Y, frustum.Z, frustum.W, near, far, w, h)
-            progs.RawAO.SetVector4("g_ProjInfos", k.ProjInfos)
-            progs.RawAO.SetVector4("g_SSAOInfos", k.SsaoInfos)
-            progs.RawAO.SetVector4("g_ScreenInfos", k.ScreenInfos)
-            progs.RawAO.SetVector4("g_SSAOInfos2", k.SsaoInfos2)
-            Cb12(progs.RawAO, False, True)
-            Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _pyramid)
-            GL.BindSampler(0, _sFilt2)
-            Gl43.BindTextureUnit(1, TextureTarget.Texture2D, normalsTex)
-            GL.BindSampler(1, _sFilt1)
-            FullscreenPass.Draw(progs.RawAO, emptyVao, 2)
+            ao.SetVector4("g_ProjInfos", k.ProjInfos)
+            ao.SetVector4("g_SSAOInfos", k.SsaoInfos)
+            ao.SetVector4("g_ScreenInfos", k.ScreenInfos)
+            ao.SetVector4("g_SSAOInfos2", k.SsaoInfos2)
+            Cb12(ao)
+            Pass(ao, _ao, w, h, {New ChainInput(0, _pyramid, 0, 2), New ChainInput(1, normalsTex, 0, 1)})
 
-            ' 4. BlurH (15991) -> _blurH; 5. BlurV (15993) -> kSAO. Slot 0 keeps the RawAO sampler (FILT 2).
-            RunBlurs(progs, _ao, w, h, emptyVao)
+            ' 4. BlurH (15991) -> _blurH; 5. BlurV (15993) -> kSAO.
+            RunBlurs(progs, _ao, w, h)
         Finally
-            GL.BindSampler(0, 0)
-            GL.BindSampler(1, 0)
             Gl43.ClipControl(origenDelLlamador)
         End Try
     End Sub
 
-    ''' <summary>The clip origin of the six passes: UPPER_LEFT (D3D rows); LOWER_LEFT only under the gate's mutant GateNoClipControl
+    ''' <summary>The clip origin of the passes: UPPER_LEFT (D3D rows); LOWER_LEFT only under the gate's mutant GateNoClipControl
     ''' (set explicitly: the frame's stage is already UPPER_LEFT, so leaving the origin alone would not be the mutant).</summary>
     Private Shared Function OrigenDeLasPasadas() As ClipOrigin
 #If DEBUG Then
@@ -845,40 +661,283 @@ Friend NotInheritable Class SseSaoTargets
         Return ClipOrigin.UpperLeft
     End Function
 
-    ''' <summary>BlurH from <paramref name="aoTex"/> into _blurH, BlurV into kSAO; slot 0 with the inherited FILT 2 sampler.</summary>
-    Private Sub RunBlurs(progs As SseSaoPrograms, aoTex As Integer, w As Integer, h As Integer, emptyVao As Integer)
-        GL.BindSampler(0, _sFilt2)
-        Dim blur = SseSaoConstants.BlurScreenInfos(w, h)
-        Target(_blurH, 0, w, h)
-        progs.BlurH.Use()
-        progs.BlurH.SetVector4("g_BlurScreenInfos", blur)
-        Cb12(progs.BlurH, False, True)
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, aoTex)
-        FullscreenPass.Draw(progs.BlurH, emptyVao, 1)
+    ''' <summary>The FILT of BlurH / BlurV's t0: 3 (anisotropic 16), the state the block leaves after the RawAO draw (0x141542738..759).</summary>
+    Private Shared Function BlurFilt() As Integer
+#If DEBUG Then
+        ' ShadowGate --sse-sao-scene steps (1) / (2) (GateBlurFilt2); --sse-sao-law [sse-sao-law sampler]: S3's FILT 2.
+        If GateBlurFilt2 OrElse Fo4GBufferConstants.GateMutantOn("sao-law-blur-filt2") Then Return 2
+#End If
+        Return 3
+    End Function
 
-        Target(_kSao, 0, w, h)
-        progs.BlurV.Use()
-        progs.BlurV.SetVector4("g_BlurScreenInfos", blur)
-        Cb12(progs.BlurV, False, True)
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _blurH)
-        FullscreenPass.Draw(progs.BlurV, emptyVao, 1)
+    ''' <summary>BlurH from <paramref name="aoTex"/> into _blurH, BlurV into kSAO; t0 ADDR 0 with BlurFilt.</summary>
+    Private Sub RunBlurs(progs As SseSaoPrograms, aoTex As Integer, w As Integer, h As Integer)
+        Dim blur = SseSaoConstants.BlurScreenInfos(w, h)
+        Dim bh = progs.BlurH
+        bh.Use()
+        bh.SetVector4("BlurScreenInfos", blur)
+        Cb12(bh)
+        Pass(bh, _blurH, w, h, {New ChainInput(0, aoTex, 0, BlurFilt())})
+
+        Dim bv = progs.BlurV
+        bv.Use()
+        bv.SetVector4("BlurScreenInfos", blur)
+        Cb12(bv)
+        Pass(bv, _kSao, w, h, {New ChainInput(0, _blurH, 0, BlurFilt())})
     End Sub
 
 #If DEBUG Then
     ''' <summary>GATE ONLY (ShadowGate --sse-sao-law): the two blur passes over a given RGBA8 AO texture (w x h, D3D row order).</summary>
-    Friend Sub GateRunBlurs(progs As SseSaoPrograms, aoTex As Integer, w As Integer, h As Integer, emptyVao As Integer)
+    Friend Sub GateRunBlurs(progs As SseSaoPrograms, aoTex As Integer, w As Integer, h As Integer)
+        progs.RequestAll()
         Ensure(w, h)
-        GL.ColorMask(True, True, True, True)
         Dim origenDelLlamador = Gl43.Origin
         Gl43.ClipControl(OrigenDeLasPasadas())
         Try
-            RunBlurs(progs, aoTex, w, h, emptyVao)
+            RunBlurs(progs, aoTex, w, h)
         Finally
-            GL.BindSampler(0, 0)
             Gl43.ClipControl(origenDelLlamador)
         End Try
     End Sub
+
+    ''' <summary>GATE ONLY (ShadowGate --sse-sao-law, its probe over a larger window): the passes' geometry drawn with the program, the
+    ''' framebuffer and the viewport the caller bound; no depth, no blend, no culling, as Pass draws it.</summary>
+    Friend Sub GateDrawGeometry()
+        GL.Disable(EnableCap.DepthTest) : GL.DepthMask(False) : GL.Disable(EnableCap.Blend) : GL.Disable(EnableCap.CullFace)
+        DrawGeometry()
+    End Sub
+
+    ''' <summary>GATE ONLY (ShadowGate --sse-snow-sss): RT 0x71 of the last frame (ISSnowSSS's output, D3D rows).</summary>
+    Friend ReadOnly Property GateSnowSssTexture As Integer
+        Get
+            Return _snowSss
+        End Get
+    End Property
 #End If
+
+    ' ==== S4 F4.4: ISSnowSSS and the composite (the world render 0x141539F10, 0x14153A107..1CA) ====
+
+    ''' <summary>The PS record of ISSnowSSS: the ImageSpaceManager's load 114 (is114_ISSnowSSS: VS 16022, PS 16023), the shader the
+    ''' render 0x141544AB0 draws (0x141565090(shader, 0), F0.1).</summary>
+    Friend Const SnowSssRecord As UInteger = 16023UI
+
+    ''' <summary>The composite's PS record (the block's second call 0x14153A1CA): SseImageSpaceLaw.CompositeVariant(bSAOEnable, a fog
+    ''' object AND bSAOApplyFog); <paramref name="fog"/> = the fog property the engine's 0x1414EC040 returns (the preview's:
+    ''' SseFogLaw.PreviewFog), so 16004 (ISSAOCompositeSAOFog); the variant's record from CompositeRecords.</summary>
+    Friend Shared Function CompositeRecord(fog As SseFogLaw.SseFogProperty?) As UInteger
+        Dim saoOn = SseImageSpaceLaw.SaoEnableExeDefault, fogOn = fog.HasValue AndAlso SseImageSpaceLaw.SaoApplyFogExeDefault
+#If DEBUG Then
+        ' ShadowGate --sse-copy-branches [copy-branches iscopy]: the variant with bSAOEnable and the fog off (ISCopy) forced.
+        If GateForceIsCopy Then saoOn = False : fogOn = False
+#End If
+        Return CompositeRecords((saoOn, fogOn))
+    End Function
+
+    ''' <summary>The inputs of SseImageSpaceLaw.CompositeVariant, all four (bSAOEnable, a fog object AND bSAOApplyFog).</summary>
+    Private Shared ReadOnly CompositeVariantKeys As (SaoEnable As Boolean, Fog As Boolean)() = {(True, True), (True, False), (False, True), (False, False)}
+
+    ''' <summary>The composite's PS record of every variant (SseImageSpaceLaw.CompositeVariant over its whole input): 16004, 16000, 16002, and
+    ''' the ISCopy variant's - ISM id 0x22 (0x1414EE060(ISM, 0x22, 0x71, 1)) through the tail's numbering (SseImageSpaceSource.ProgramOfId).
+    ''' The closed table CompositeRecord reads (S4 F4.2: ParityGate program-catalog-domain reads the post's requests as its elements).</summary>
+    Friend Shared ReadOnly CompositeRecords As IReadOnlyDictionary(Of (SaoEnable As Boolean, Fog As Boolean), UInteger) = CompositeRecordsOf()
+
+    Private Shared Function CompositeRecordsOf() As IReadOnlyDictionary(Of (SaoEnable As Boolean, Fog As Boolean), UInteger)
+        Dim r As New Dictionary(Of (SaoEnable As Boolean, Fog As Boolean), UInteger)
+        For Each k In CompositeVariantKeys
+            Dim v = SseImageSpaceLaw.CompositeVariant(k.SaoEnable, k.Fog)
+            r(k) = If(v.Record <> 0UI, v.Record, SseImageSpaceSource.ProgramOfId(v.IsmCopyId).Value.Ps)
+        Next
+        Return r
+    End Function
+
+    ''' <summary>The PS record of the composite's ISCopy variant (bSAOEnable and the fog off: CompositeRecords).</summary>
+    Friend Shared Function IsCopyRecord() As UInteger
+        Return CompositeRecords((False, False))
+    End Function
+
+    ''' <summary>ISCopySubRegionCS (ISM+0x198), the copy of RT 1 into RT 0x71 when ISSnowSSS does not draw (SseImageSpaceLaw.SnowSssDraws):
+    ''' CS record 15965 (is081_ISCopySubRegionCS).</summary>
+    Friend Const CopySubRegionRecord As UInteger = 15965UI
+
+    ''' <summary>F9: every record the frame after the block can draw, the closed list ProgramCatalog's sse-imagespace family asks for
+    ''' (ProgramCatalog.SsePostImageSpaceRecords, with SseSaoPrograms.Records): ISSnowSSS and ISCopySubRegionCS (SseImageSpaceLaw.SnowSssDraws
+    ''' picks one), then the four composites of CompositeRecords (16004, 16000, 16002 and ISCopy).</summary>
+    Friend Shared ReadOnly SnowCompositeRecords As UInteger() = {SnowSssRecord, CopySubRegionRecord}.Concat(CompositeVariantKeys.Select(Function(k) CompositeRecords(k))).ToArray()
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --sse-copy-branches): the entries the .data values never take, forced - ISCopySubRegionCS instead of
+    ''' ISSnowSSS (GateForceCopyCs) and the composite's ISCopy variant (GateForceIsCopy). The gate sets them and restores them in a Finally.</summary>
+    Friend Shared GateForceCopyCs As Boolean
+    Friend Shared GateForceIsCopy As Boolean
+#End If
+
+    ''' <summary>ISCopySubRegionCS (0x14153A14E..196): 0x141540EF0(obj, 1, 0x71, 0) sets the mode +0x60 = 2 (render targets) with source RT 1
+    ''' +0x30 and destination RT 0x71 +0x34; 0x141540F70(obj, 0, 0, [0x14333561C], [0x143335620], 0, 0) writes srcRect +0x40..+0x4C = (0, 0,
+    ''' W, H) - the frame's size, the same globals the SAO block reads as W x H (0x141542006 / 0x14154200D) - and destOffset +0x50..+0x54 = 0,
+    ''' +0x58 = 0 (0x141540F70..F92); 0x141540DB0 binds the source's SRV at t0 and the destination's UAV at u0 (mode 2, 0x141540E1A..E39),
+    ''' uploads CB0 = the 0x20 bytes from +0x40 (0x141540E3E..E4F, 0x141010570) and dispatches ((W + 7) &gt;&gt; 3, (H + 7) &gt;&gt; 3, 1)
+    ''' (0x141540E60..E81). The CB0 rows hold integers: their bits go up as the floats the uniforms carry (the text reads floatBitsToInt).</summary>
+    Public Sub RunCopySubRegion(engine As SseEnginePrograms, sourceTex As Integer, w As Integer, h As Integer)
+        If w <= 0 OrElse h <= 0 Then Return
+        Ensure(w, h)
+        Dim p = engine.ImageSpaceProgram(CopySubRegionRecord)
+        p.Use()
+        Dim sx = 0
+#If DEBUG Then
+        ' ShadowGate --sse-copy-branches [copy-branches cs]: the source rectangle one texel to the right.
+        If Fo4GBufferConstants.GateMutantOn("sss-copy-cs-src-shift") Then sx = 1
+#End If
+        Dim i2f = Function(i As Integer) BitConverter.Int32BitsToSingle(i)
+        p.SetVector4("srcRect", New Vector4(i2f(sx), i2f(0), i2f(w), i2f(h)))
+        p.SetVector4("destOffset", New Vector4(i2f(0), i2f(0), i2f(0), i2f(0)))
+        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, sourceTex)
+        GL.BindSampler(0, 0)
+        GL.BindImageTexture(0, _snowSss, 0, False, 0, TextureAccess.WriteOnly, SizedInternalFormat.R11fG11fB10f)
+        GL.DispatchCompute((w + 7) >> 3, (h + 7) >> 3, 1)
+        GL.MemoryBarrier(MemoryBarrierFlags.TextureFetchBarrierBit Or MemoryBarrierFlags.ShaderImageAccessBarrierBit)
+        GL.BindImageTexture(0, 0, 0, False, 0, TextureAccess.WriteOnly, SizedInternalFormat.R11fG11fB10f)
+        Gl43.UnbindTextureUnit(0)
+        GL.UseProgram(0)
+    End Sub
+
+    ''' <summary>The mip 0 of CameraZ (RT 0x32, the depth ISSnowSSS reads in its slot 0 [0x143333310], F0.1): the pyramid's level-0 view
+    ''' of the last Run (0 before it).</summary>
+    Friend ReadOnly Property CameraZLevel0Texture As Integer
+        Get
+            Return If(_views Is Nothing, 0, _views(0))
+        End Get
+    End Property
+
+    ''' <summary>RT 0x71 (the composite's t0).</summary>
+    Friend ReadOnly Property SnowSssTexture As Integer
+        Get
+            Return _snowSss
+        End Get
+    End Property
+
+    ''' <summary>ISSnowSSS (0x141544AB0(obj, src, 0x71), F0.1): PS 16023 on the square into RT 0x71 with t0 = the mip 0 of CameraZ, t1 =
+    ''' <paramref name="sourceTex"/> (RT src, the scene), t2 = <paramref name="snowSpecAlpha"/> (RT 0x70), each with the engine's pair
+    ''' (SseImageSpaceLaw.SnowSssInputPairs); g_SSSDarkColor / g_SSSParameters = <paramref name="darkColor"/> / <paramref name="parameters"/>
+    ''' (SseImageSpaceLaw.SnowSssDarkColor / SnowSssParameters); cb12 rows 43 / 44. Under the caller's D3D-order stage: every input in D3D
+    ''' rows. The caller's clip origin is restored.</summary>
+    Public Sub RunSnowSss(engine As SseEnginePrograms, sourceTex As Integer, snowSpecAlpha As Integer, w As Integer, h As Integer,
+                          darkColor As Vector4, parameters As Vector4)
+        If w <= 0 OrElse h <= 0 Then Return
+        Ensure(w, h)
+#If DEBUG Then
+        ' ShadowGate --sse-snow-sss [snow-sss]: RT 0x71 a plain copy of the source instead of 16023 (the snow would not change).
+        If Fo4GBufferConstants.GateMutantOn("sss-skip") Then
+            GL.CopyImageSubData(sourceTex, ImageTarget.Texture2D, 0, 0, 0, 0, _snowSss, ImageTarget.Texture2D, 0, 0, 0, 0, w, h, 1)
+            Return
+        End If
+#End If
+        Dim origenDelLlamador = Gl43.Origin
+        Gl43.ClipControl(OrigenDeLasPasadas())
+        Try
+            Dim p = engine.ImageSpaceProgram(SnowSssRecord)
+            p.Use()
+#If DEBUG Then
+            ' ShadowGate --sse-snow-sss [snow-sss constants] directed mutant (rev-L6-4 of the S5 closing): fSnowSSSDarkColorIntensity x 2
+            If Fo4GBufferConstants.GateMutantOn("snow-sss-dark-intensity") Then darkColor.W *= 2.0F
+#End If
+            p.SetVector4("g_SSSDarkColor", darkColor)
+            p.SetVector4("g_SSSParameters", parameters)
+            Cb12(p)
+            Dim pr = SseImageSpaceLaw.SnowSssInputPairs
+            Dim depthAddr = pr(0).Addr
+#If DEBUG Then
+            ' ShadowGate --sse-snow-sss [snow-sss sampler]: the depth read with ADDR 3 (wrap) instead of the block's ADDR 0.
+            If Fo4GBufferConstants.GateMutantOn("sss-depth-addr3") Then depthAddr = 3
+#End If
+            Pass(p, _snowSss, w, h, {New ChainInput(0, CameraZLevel0Texture, depthAddr, pr(0).Filt),
+                                     New ChainInput(1, sourceTex, pr(1).Addr, pr(1).Filt),
+                                     New ChainInput(2, snowSpecAlpha, pr(2).Addr, pr(2).Filt)}, "sse-snow-sss")
+        Finally
+            Gl43.ClipControl(origenDelLlamador)
+        End Try
+    End Sub
+
+    ''' <summary>The composite's inputs: t1 kSAO (RT 0x2E + bSAODownscaled 0), t2 the depth (DS [0x14333637C]), t3 the normals / SSR mask,
+    ''' t4 RT 0x70, t5 the shadow mask (RT 0x12), t6 the SSR source (RT 0x6E / 0x6D: the NULL SRV, SSR is not drawn); t0 is RT 0x71 of
+    ''' these targets; <see cref="Coverage"/> = the app's coverage (unit 7, the APP section of 16004).</summary>
+    Friend Structure CompositeInputs
+        Public KSao As Integer, Depth As Integer, Normals As Integer, SnowSpecAlpha As Integer, ShadowMask As Integer, SsrSource As Integer
+        Public Coverage As Integer
+    End Structure
+
+    ''' <summary>The composite (the block's second call 0x14153A1CA, s4_re 5): PS <paramref name="rec"/> on the square into
+    ''' <paramref name="target"/> (the scene), t0 = RT 0x71 and the inputs of <paramref name="inp"/> with the engine's pairs
+    ''' (SseImageSpaceLaw.CompositeInputPairs), the coverage of the app at unit 7 (point, the pixel's own texel); its eleven registers
+    ''' <paramref name="k"/> (SseImageSpaceLaw.CompositeConstantsOf) and the cb12 rows it reads (CompositeCb12). Under the caller's D3D-order
+    ''' stage. The caller's clip origin is restored.</summary>
+    Public Sub RunComposite(engine As SseEnginePrograms, rec As UInteger, inp As CompositeInputs, target As Integer, w As Integer, h As Integer,
+                            k As SseImageSpaceLaw.CompositeConstants, fr As Fo4FrameRows)
+        If w <= 0 OrElse h <= 0 Then Return
+        Ensure(w, h)
+        If rec = IsCopyRecord() Then
+            ' The ISCopy variant: RenderEffect 0x1414EE060(ISM, 0x22, src 0x71, dst 1) - the effect's input (RT 0x71) with FILT 0 and ADDR 0
+            ' (the descriptor's init, 11e R1), its output the scene; the PS reads t0 and cb12 43 / 44.
+#If DEBUG Then
+            ' ShadowGate --sse-copy-branches [copy-branches iscopy]: the copy not drawn.
+            If Fo4GBufferConstants.GateMutantOn("comp-iscopy-skip") Then Return
+#End If
+            Dim origen = Gl43.Origin
+            Gl43.ClipControl(OrigenDeLasPasadas())
+            Try
+                Dim c = engine.ImageSpaceProgram(rec)
+                c.Use()
+                Cb12(c)
+                Pass(c, target, w, h, {New ChainInput(0, _snowSss, 0, 0)}, "sse-composite")
+            Finally
+                Gl43.ClipControl(origen)
+            End Try
+            Return
+        End If
+        Dim origenDelLlamador = Gl43.Origin
+        Gl43.ClipControl(OrigenDeLasPasadas())
+        Try
+            Dim p = engine.ImageSpaceProgram(rec)
+            p.Use()
+            p.SetVector4("FogParam", k.FogParam)
+            p.SetVector4("FogNearColor", k.FogNearColor)
+            p.SetVector4("FogFarColor", k.FogFarColor)
+            p.SetVector4("CameraNearFar", k.CameraNearFar)
+            ' cb2[4] LightDirection (k.LightDirection, written by the engine 0x141542D33..DD6) is read by none of the composite's PS: 16004,
+            ' 16000 and 16002 read cb2[0..3] and cb2[5..10] (is104 / is102 / is103 .asm, dcl CB2[11]), so their texts declare no uniform
+            ' for it and nothing is uploaded (ParityGate uniform-census).
+            p.SetVector4("EyePosition", k.EyePosition)
+            p.SetVector4("SparklesParameters1", k.Sparkles1)
+            p.SetVector4("SparklesParameters2", k.Sparkles2)
+            p.SetVector4("SparklesParameters3", k.Sparkles3)
+            p.SetVector4("SparklesParameters4", k.Sparkles4)
+            p.SetVector4("SSRParams", k.SsrParams)
+            Cb12(p)
+            CompositeCb12(p, fr)
+            Dim pr = SseImageSpaceLaw.CompositeInputPairs
+            Dim t0Filt = pr(0).Filt
+#If DEBUG Then
+            ' ShadowGate --sse-composite [sse-composite sampler]: t0 read with FILT 1 instead of the second call's FILT 0.
+            If Fo4GBufferConstants.GateMutantOn("comp-t0-filt1") Then t0Filt = 1
+#End If
+            Dim tex = {_snowSss, inp.KSao, inp.Depth, inp.Normals, inp.SnowSpecAlpha, inp.ShadowMask, inp.SsrSource}
+            Dim entradas As New List(Of ChainInput)
+            For u = 0 To 6
+                entradas.Add(New ChainInput(u, tex(u), pr(u).Addr, If(u = 0, t0Filt, pr(u).Filt)))
+            Next
+            ' APP (decision of the PLAN, S4 F2.3): the composite's coverage, read at the pixel's own texel (point, clamped).
+            entradas.Add(New ChainInput(7, inp.Coverage, 0, 0))
+            Pass(p, target, w, h, entradas.ToArray(), "sse-composite")
+        Finally
+            Gl43.ClipControl(origenDelLlamador)
+        End Try
+    End Sub
+
+    ''' <summary>The cb12 rows 16004 reads besides 43 / 44 (Cb12), Skyrim SE's (asm2glsl.SSE_CB12, the writer 0x14100AE80): rows 32..35
+    ''' scb12_invviewproj (SseLightingConstants.Cb12InvViewProj) and row 40 scb12_eye (Cb12Eye), the frame's rows.</summary>
+    Private Shared Sub CompositeCb12(p As Shader_Base_Class, fr As Fo4FrameRows)
+        p.SetVector4Array("scb12_invviewproj", SseLightingConstants.Cb12InvViewProj(fr))
+        p.SetVector4("scb12_eye", SseLightingConstants.Cb12Eye(fr))
+    End Sub
 
     Public Sub Free()
         If _fbo <> 0 Then GL.DeleteFramebuffer(_fbo) : _fbo = 0
@@ -888,14 +947,15 @@ Friend NotInheritable Class SseSaoTargets
             Next
             _views = Nothing
         End If
-        For Each t In {_pyramid, _ao, _blurH, _kSao}
+        For Each t In {_pyramid, _ao, _blurH, _kSao, _snowSss}
             If t <> 0 Then GL.DeleteTexture(t)
         Next
-        _pyramid = 0 : _ao = 0 : _blurH = 0 : _kSao = 0
-        For Each s In {_sFilt0, _sFilt1, _sFilt2}
-            If s <> 0 Then GL.DeleteSampler(s)
-        Next
-        _sFilt0 = 0 : _sFilt1 = 0 : _sFilt2 = 0
+        _pyramid = 0 : _ao = 0 : _blurH = 0 : _kSao = 0 : _snowSss = 0
+        FreeIsmQuad()
+#If DEBUG Then
+        If _triVao <> 0 Then GL.DeleteVertexArray(_triVao) : _triVao = 0
+        If _triVbo <> 0 Then GL.DeleteBuffer(_triVbo) : _triVbo = 0
+#End If
         _w = 0 : _h = 0 : _levels = 0
     End Sub
 End Class
@@ -904,12 +964,48 @@ End Class
 ''' <para>Normals: SSE RT 0xD kREFRACTION_NORMALS = R8G8B8A8_UNORM (0x14153B73F..759: saturates, 1/255 steps); FO4 logical RT
 ''' 0xE = R11G11B10_FLOAT (0x142233E88..ECC: no alpha - it samples as 1 -, negatives to 0). Cleared to (0.5, 0.5, 0, 0) on the
 ''' first bind of the frame; the pass tests against the frame's depth (the shared depth renderbuffer of the offscreen
-''' targets, or a copy of the window's depth). Scene copy: what ISRefraction samples as t0 while it writes the frame.</para></summary>
+''' targets, or a copy of the window's depth).</para>
+''' <para>S4 F4.6 (user decision D-S4-5b, 15-nov, "Los dos, como el juego"): the direct frame's ISRefraction (post off) is the engine's
+''' record of each game - Skyrim SE's PS 15822 on the ImageSpaceManager's square, Fallout 4's i3658 on its triangle - in the D3D rows the
+''' engine's programs read and write (ApplyImageSpaceEngine); an ImageSpaceChainBase pass, so the samplers are the seat's and the gates
+''' observe it (GatePassDone).</para></summary>
 Friend NotInheritable Class RefractionTargets
-    Private _normalsTex As Integer, _normalsFmt As SizedInternalFormat, _fbo As Integer
+    Inherits ImageSpaceChainBase
+
+    Private _normalsTex As Integer, _normalsFmt As SizedInternalFormat, _normalsFbo As Integer
     Private _depthCopy As New SceneDepthCopy()
-    Private ReadOnly _pass As New SceneColorPass()
     Private _w As Integer, _h As Integer
+    ''' <summary>The direct frame's pass (ApplyImageSpaceEngine), in D3D rows: the frame's colour turned (t0), the normals turned (t1) and
+    ''' the pass's output (the frame's format), allocated for the frame's size and formats.</summary>
+    Private _sceneD3d, _normalsD3d, _outD3d As Integer
+#If DEBUG Then
+    ''' <summary>GATE ONLY (rev-L7-1 of the S5 closing, ShadowGate --sse-post-law's direct case): the direct pass's inputs of the last frame -
+    ''' the frame's colour in D3D rows (t0) and the normals (t1: their D3D-rows copy when the frame runs on D3D rows, else the normals target).</summary>
+    Friend ReadOnly Property GateDirectInputs As (SceneD3d As Integer, NormalsD3d As Integer, Normals As Integer)
+        Get
+            Return (_sceneD3d, _normalsD3d, _normalsTex)
+        End Get
+    End Property
+#End If
+    Private _directW, _directH As Integer, _directFmt, _directNormalsFmt As SizedInternalFormat
+    ''' <summary>The game of the pass being drawn (DrawGeometry: the square of Skyrim SE, the triangle of Fallout 4).</summary>
+    Private _drawSse As Boolean
+
+    ''' <param name="samplers">The control's sampler seat (ImageSpaceChainBase: the direct frame's pass binds its inputs' pairs through it).</param>
+    Friend Sub New(samplers As TextureSamplers)
+        MyBase.New(samplers)
+    End Sub
+
+    Protected Overrides ReadOnly Property SamplerSite As String
+        Get
+            Return "refraction-direct"
+        End Get
+    End Property
+
+    ''' <summary>The ImageSpaceManager's geometry of the game being drawn: Skyrim SE's square (ISM + 0x48), Fallout 4's triangle (ISM + 0x28).</summary>
+    Protected Overrides Sub DrawGeometry()
+        If _drawSse Then DrawIsmQuad() Else DrawIsmTriangle()
+    End Sub
 
     Public ReadOnly Property NormalsTexture As Integer
         Get
@@ -939,16 +1035,16 @@ Friend NotInheritable Class RefractionTargets
             For Each prm In {TextureParameterName.TextureWrapS, TextureParameterName.TextureWrapT}
                 Gl43.TexParameter(_normalsTex, TextureTarget.Texture2D, prm, CInt(TextureWrapMode.ClampToEdge))
             Next
-            _fbo = GL.GenFramebuffer()
+            _normalsFbo = GL.GenFramebuffer()
             _normalsFmt = fmt : _w = w : _h = h
         End If
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _normalsFbo)
         GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, _normalsTex, 0)
         If depthRb <> 0 Then
             GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, depthRb)
         Else
             _depthCopy.CopyFrom(frameFbo, w, h)
-            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _normalsFbo)
             GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, TextureTarget.Texture2D, _depthCopy.Texture, 0)
         End If
         GL.DrawBuffer(DrawBufferMode.ColorAttachment0)
@@ -957,83 +1053,92 @@ Friend NotInheritable Class RefractionTargets
         GL.ClearBuffer(ClearBuffer.Color, 0, New Single() {0.5F, 0.5F, 0.0F, 0.0F})
     End Sub
 
-    ''' <summary>ISRefraction over attachment 0 of <paramref name="targetFbo"/> (0 = the window's back buffer): the scene is
-    ''' copied first (t0, bilinear) and the pass writes the frame (t1 = the normals, nearest).</summary>
-    Public Sub ApplyImageSpace(program As Shader_Base_Class, isSse As Boolean, targetFbo As Integer, sceneFmt As SizedInternalFormat,
-                               w As Integer, h As Integer, emptyVao As Integer)
-        Dim k = RefractionLaw.ImageSpaceConstants(isSse)
-        _pass.Apply(program, targetFbo, sceneFmt, w, h, emptyVao,
-                    Sub(prog)
-                        Gl43.BindTextureUnit(1, TextureTarget.Texture2D, _normalsTex)
-                        prog.SetInt("texRefractNormals", 1)
-                        prog.SetFloat("refractOffsetScale", k.OffsetScale)
-                        prog.SetBool("bRefractSceneAlpha", k.SceneAlpha)
-                        prog.SetVector4("refractTint", k.Tint)
-                    End Sub)
+    ''' <summary>The direct frame's targets in D3D rows for a <paramref name="w"/> x <paramref name="h"/> frame of format
+    ''' <paramref name="sceneFmt"/> with normals of this frame's format (allocated / reallocated on a change; every texel is written by
+    ''' each use: the blits and the pass cover the frame).</summary>
+    Private Sub EnsureDirect(w As Integer, h As Integer, sceneFmt As SizedInternalFormat)
+        If _fbo <> 0 AndAlso w = _directW AndAlso h = _directH AndAlso sceneFmt = _directFmt AndAlso _normalsFmt = _directNormalsFmt Then Return
+        FreeDirect()
+        _fbo = Gl43.CreateFramebuffer()
+        _sceneD3d = Tex(sceneFmt, w, h)
+        _outD3d = Tex(sceneFmt, w, h)
+        _normalsD3d = Tex(_normalsFmt, w, h)
+        _directW = w : _directH = h : _directFmt = sceneFmt : _directNormalsFmt = _normalsFmt
     End Sub
 
-    ''' <summary>Fallout 4's ISRefraction over attachment 0 of <paramref name="targetFbo"/> in a direct frame (ola 4; effect 5, i3658 on
-    ''' the ImageSpaceManager's triangle <paramref name="triangleVao"/>, under UPPER_LEFT - Fo4ImageSpaceChain's convention): the scene is
-    ''' copied first (t0; FILT 1 <paramref name="linearSampler"/>: ImageSpaceEffectRefraction::Render 0x142255B70 passes the scene with
-    ''' +0x1C = 1, RE_REFRACTION_BOTH 4.6), t1 = the normals (+0x1C = 0: POINT <paramref name="pointSampler"/>), Tint =
-    ''' RefractionLaw.ImageSpaceConstants. The caller's clip origin is restored. A frame with the post runs it inside Fo4ImageSpaceChain.</summary>
-    Public Sub ApplyImageSpaceFo4(program As Shader_Base_Class, targetFbo As Integer, sceneFmt As SizedInternalFormat, w As Integer, h As Integer,
-                                  triangleVao As Integer, linearSampler As Integer, pointSampler As Integer)
-        Dim k = RefractionLaw.ImageSpaceConstants(False)
+    ''' <summary>THE DIRECT FRAME'S ISREFRACTION, both games (S4 F4.6, D-S4-5b): the engine's record <paramref name="program"/> (Skyrim SE PS
+    ''' 15822, effect id 1; Fallout 4 i3658, effect 5) over attachment 0 of <paramref name="targetFbo"/> (0 = the window's back buffer), whose
+    ''' colour and the refraction normals are in GL rows (EndD3dRowsStage turned them; a frame into the window is drawn in GL rows). The
+    ''' engine's programs read and write their targets in D3D rows (s4_re 7: ISRefraction adds o.y with v growing downward), so - as the
+    ''' chains of the post (S4 F4.5) - the frame's colour is copied turned to D3D rows (t0) and the normals are copied turned (t1); the pass
+    ''' runs under UPPER_LEFT on the game's geometry (the square of Skyrim SE, ISM + 0x48; the triangle of Fallout 4, ISM + 0x28) into a
+    ''' target of the frame's format; and its output is written turned back to GL rows over the frame (FrameRowMirror: NEAREST blits of the
+    ''' same size and format, nothing converted). The inputs' pairs: t0 FILT 1, t1 FILT 0, ADDR 0 - Skyrim SE the ones of the chain's
+    ''' ISRefraction (t0 RT 1 FILT 1, t1 RT 0xD FILT 0: SseImageSpaceChain), Fallout 4 ImageSpaceEffectRefraction::Render 0x142255B70 (the
+    ''' scene with +0x1C = 1, the normals with +0x1C = 0, RE_REFRACTION_BOTH 4.6). Constants: Tint = RefractionLaw.ImageSpaceConstants of the
+    ''' game (cb2[0], both records); Skyrim SE's cb12 rows 43 / 44 (the dynamic resolution, off). The caller's clip origin is restored.</summary>
+    Public Sub ApplyImageSpaceEngine(program As Shader_Base_Class, isSse As Boolean, targetFbo As Integer, sceneFmt As SizedInternalFormat,
+                                     w As Integer, h As Integer, rows As FrameRowMirror)
+        rows.Ensure(w, h)
+        EnsureDirect(w, h, sceneFmt)
+        ' D-S4-5b: in D3D rows (ShadowGate --sse-refraction-rows mutant refraction-direct-rows-gl: the pass on the GL rows, S3's Fallout 4).
+        Dim turn = TurnRows("refraction-direct-rows-gl")
+        Dim turnBack = turn
+#If DEBUG Then
+        ' ShadowGate --sse-refraction-rows mutant: the D3D-row output written over the frame without the turn back.
+        If Fo4GBufferConstants.GateMutantOn("refraction-direct-write-unturned") Then turnBack = False
+#End If
+        rows.CopyFramebufferColour(targetFbo, _sceneD3d, turn)
+        Dim normals = _normalsTex
+        If turn Then
+            rows.CopyMirrored(_normalsTex, ImageTarget.Texture2D, _normalsD3d, _normalsFmt)
+            normals = _normalsD3d
+        End If
         Dim origen = Gl43.Origin
         Gl43.ClipControl(ClipOrigin.UpperLeft)
         Try
-            _pass.Apply(program, targetFbo, sceneFmt, w, h, triangleVao,
-                        Sub(prog)
-                            GL.BindSampler(0, linearSampler)
-                            Gl43.BindTextureUnit(1, TextureTarget.Texture2D, _normalsTex)
-                            GL.BindSampler(1, pointSampler)
-                            prog.SetVector4("Tint", k.Tint)
-                        End Sub)
+            _drawSse = isSse
+            program.Use()
+            program.SetVector4("Tint", RefractionLaw.ImageSpaceConstants(isSse))
+            If isSse Then SseDynamicResolutionRows(program)
+            Dim t0Filt = 1
+#If DEBUG Then
+            ' ShadowGate --sse-refraction-rows [refraction-rows direct inputs]: the scene read with FILT 0 instead of the effect's FILT 1.
+            If Fo4GBufferConstants.GateMutantOn("refraction-direct-t0-filt0") Then t0Filt = 0
+#End If
+            Pass(program, _outD3d, w, h, {New ChainInput(0, _sceneD3d, 0, t0Filt), New ChainInput(1, normals, 0, 0)})
         Finally
             Gl43.ClipControl(origen)
-            GL.BindSampler(0, 0) : GL.BindSampler(1, 0)
         End Try
+        rows.WriteFramebufferColour(_outD3d, targetFbo, turnBack)
+        ' the state the full-screen passes leave (FullscreenPass.Draw, then depth back on): what the frame draws next finds it as before
+        GL.Enable(EnableCap.CullFace)
+        GL.DepthMask(True)
+        GL.Enable(EnableCap.DepthTest)
     End Sub
 
     Private Sub FreeNormals()
-        If _fbo <> 0 Then GL.DeleteFramebuffer(_fbo) : _fbo = 0
+        If _normalsFbo <> 0 Then GL.DeleteFramebuffer(_normalsFbo) : _normalsFbo = 0
         If _normalsTex <> 0 Then GL.DeleteTexture(_normalsTex) : _normalsTex = 0
         _w = 0 : _h = 0
     End Sub
 
+    Private Sub FreeDirect()
+        For Each t In {_sceneD3d, _normalsD3d, _outD3d}
+            If t <> 0 Then GL.DeleteTexture(t)
+        Next
+        _sceneD3d = 0 : _normalsD3d = 0 : _outD3d = 0
+        If _fbo <> 0 Then GL.DeleteFramebuffer(_fbo) : _fbo = 0
+        _directW = 0 : _directH = 0
+    End Sub
+
+    ''' <summary>Frees the targets and the two geometries (the context must be current; the samplers are the seat's).</summary>
     Public Sub Free()
         FreeNormals()
+        FreeDirect()
         _depthCopy.Free()
-        _pass.Free()
-    End Sub
-End Class
-
-''' <summary>Compute program, pass 1 of the mean luminance.</summary>
-Public Class Luminance_Partials_Shader_Class
-    Inherits Shader_Base_Class
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = ComputeSpecOf(PostProcessShaderSource.Compute_LumPartials)
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-End Class
-
-''' <summary>Compute program, pass 2 of the mean luminance.</summary>
-Public Class Luminance_Resolve_Shader_Class
-    Inherits Shader_Base_Class
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = ComputeSpecOf(PostProcessShaderSource.Compute_LumResolve)
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
+        FreeIsmQuad()
+        FreeIsmTriangle()
     End Sub
 End Class
 
@@ -1089,8 +1194,6 @@ End Class
 ''' <para>Allocated lazily by the first frame (a control that never renders allocates nothing), reallocated
 ''' on resize, freed with the control.</para></summary>
 Friend NotInheritable Class SceneTargets
-    Private Const LumGroup As Integer = 16
-
     Private _w As Integer, _h As Integer
     Private _hdrFbo As Integer, _displayFbo As Integer
     Private _sceneTex As Integer, _coverageTex As Integer, _bgShadowTex As Integer
@@ -1099,7 +1202,6 @@ Friend NotInheritable Class SceneTargets
     ''' <summary>Attachment 4: kSNOW_SPECALPHA (RT 0x70, R8G8_UNORM, 0x14153B87B..8A3 / 0x14153BA78..A89).</summary>
     Private _snowSpecAlphaTex As Integer
     Private _displayRb As Integer, _depthRb As Integer
-    Private _lumPartials As Integer, _lumResult As Integer, _partialCount As Integer
 
     Public ReadOnly Property HdrFramebuffer As Integer
         Get
@@ -1199,15 +1301,6 @@ Friend NotInheritable Class SceneTargets
         ok = ok AndAlso GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer) = FramebufferErrorCode.FramebufferComplete
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0)
 
-        _partialCount = ((w + LumGroup - 1) \ LumGroup) * ((h + LumGroup - 1) \ LumGroup)
-        _lumPartials = GL.GenBuffer()
-        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _lumPartials)
-        GL.BufferData(BufferTarget.ShaderStorageBuffer, _partialCount * 8, IntPtr.Zero, BufferUsageHint.DynamicCopy)
-        _lumResult = GL.GenBuffer()
-        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _lumResult)
-        GL.BufferData(BufferTarget.ShaderStorageBuffer, 4, IntPtr.Zero, BufferUsageHint.DynamicCopy)
-        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, 0)
-
         If Not ok Then
             FreeFrame()
             Return False
@@ -1245,7 +1338,11 @@ Friend NotInheritable Class SceneTargets
         GL.Viewport(0, 0, _w, _h)
         GL.DrawBuffers(5, SceneDrawBuffers)
         GL.ColorMask(4, True, True, True, True)   ' ClearBuffer honours the mask: the last draw of the previous frame may have masked it
-        GL.ClearBuffer(ClearBuffer.Color, 0, New Single() {0.0F, 0.0F, 0.0F, 0.0F})
+        Dim radianciaVacia = 0.0F
+#If DEBUG Then
+        If GateClearRadiance.HasValue Then radianciaVacia = GateClearRadiance.Value
+#End If
+        GL.ClearBuffer(ClearBuffer.Color, 0, New Single() {radianciaVacia, radianciaVacia, radianciaVacia, 0.0F})
         GL.ClearBuffer(ClearBuffer.Color, 1, New Single() {0.0F, 0.0F, 0.0F, 0.0F})
         GL.ClearBuffer(ClearBuffer.Color, 2, New Single() {1.0F, 1.0F, 1.0F, 1.0F})
         GL.ClearBuffer(ClearBuffer.Color, 3, New Single() {0.5F, 0.5F, 0.0F, 0.0F})
@@ -1253,6 +1350,13 @@ Friend NotInheritable Class SceneTargets
         GL.Clear(ClearBufferMask.DepthBufferBit Or ClearBufferMask.StencilBufferBit)
         If aoNormals Then GL.DrawBuffers(5, SceneDrawBuffersAo) Else GL.DrawBuffers(2, SceneDrawBuffers)
     End Sub
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --sse-composite, mutant comp-coverage-ignored): the radiance attachment 0 is cleared to (Nothing =
+    ''' 0, the app's), so the pixels no mesh draws carry one the composite's coverage test must leave untouched. The gate sets it and
+    ''' restores it in a Finally; nothing in the app.</summary>
+    Friend Shared GateClearRadiance As Single?
+#End If
 
     ''' <summary>The ground catcher also writes its display-space factor on the background (attachment 2).</summary>
     Public Sub SetGroundCatcherOutputs(enabled As Boolean)
@@ -1263,77 +1367,6 @@ Friend NotInheritable Class SceneTargets
     Public Sub BindDisplay()
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _displayFbo)
         GL.Viewport(0, 0, _w, _h)
-    End Sub
-
-#If DEBUG Then
-    ''' <summary>DEBUG ONLY (ShadowGate --sse-character-light, mutant sse-t11-frame): the mean luminance the last ReduceLuminance left in the result buffer,
-    ''' read back (the post chain's own measure of the frame). 0 before the first reduction.</summary>
-    Friend Function GateReadMeanLuminance() As Single
-        If _lumResult = 0 Then Return 0.0F
-        Dim v(0) As Single
-        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _lumResult)
-        GL.GetBufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, 4, v)
-        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, 0)
-        Return v(0)
-    End Function
-#End If
-
-    ''' <summary>Mean luminance of the HDR target into the result buffer (GPU only, no readback).</summary>
-    Public Sub ReduceLuminance(partials As Shader_Base_Class, resolve As Shader_Base_Class)
-        partials.Use()
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _sceneTex)
-        Gl43.BindTextureUnit(1, TextureTarget.Texture2D, _coverageTex)
-        partials.SetInt("texScene", 0)
-        partials.SetInt("texCoverage", 1)
-        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 7, _lumPartials)
-        GL.DispatchCompute((_w + LumGroup - 1) \ LumGroup, (_h + LumGroup - 1) \ LumGroup, 1)
-        GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit)
-
-        resolve.Use()
-        resolve.SetInt("partialCount", _partialCount)
-        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 8, _lumResult)
-        GL.DispatchCompute(1, 1, 1)
-        GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit)
-        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 7, 0)
-        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 8, 0)
-        Gl43.UnbindTextureUnit(0)
-        Gl43.UnbindTextureUnit(1)
-        GL.UseProgram(0)
-    End Sub
-
-    ''' <summary>The post pass into the display target: the image-space law over the HDR target, composited
-    ''' over the background. <paramref name="setBackground"/> uploads the background uniforms (the same
-    ''' ones the background quad receives). <paramref name="emptyVao"/> is the attribute-less VAO of the
-    ''' fullscreen triangle: the core profile rejects a draw with no VAO bound (GL_INVALID_OPERATION, and the
-    ''' display target keeps the previous frame).</summary>
-    Public Sub Composite(post As Shader_Base_Class, uploadImageSpace As Action(Of Shader_Base_Class),
-                         setBackground As Action(Of Shader_Base_Class), emptyVao As Integer)
-#If DEBUG Then
-        ' ShadowGate --effect-exposure: another frame's mean luminance in place of this one's (Fo4GBufferConstants.GateAvgLumOverride)
-        If Fo4GBufferConstants.GateAvgLumOverride.HasValue Then
-            GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _lumResult)
-            GL.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, 4, {Fo4GBufferConstants.GateAvgLumOverride.Value})
-            GL.BindBuffer(BufferTarget.ShaderStorageBuffer, 0)
-        End If
-#End If
-        BindDisplay()
-        post.Use()
-
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _sceneTex)
-        Gl43.BindTextureUnit(1, TextureTarget.Texture2D, _coverageTex)
-        Gl43.BindTextureUnit(2, TextureTarget.Texture2D, _bgShadowTex)
-        post.SetInt("texScene", 0)
-        post.SetInt("texCoverage", 1)
-        post.SetInt("texBgShadow", 2)
-        uploadImageSpace(post)
-        setBackground(post)
-        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 8, _lumResult)
-
-        ' The targets are attachments again next frame: FullscreenPass unbinds the three units.
-        FullscreenPass.Draw(post, emptyVao, 3)
-        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 8, 0)
-        GL.DepthMask(True)
-        GL.Enable(EnableCap.DepthTest)
     End Sub
 
     ''' <summary>Copies the display target to the window's framebuffer (same size: 1:1, Nearest).</summary>
@@ -1438,9 +1471,6 @@ Friend NotInheritable Class SceneTargets
         If _snowSpecAlphaTex <> 0 Then GL.DeleteTexture(_snowSpecAlphaTex) : _snowSpecAlphaTex = 0
         If _displayRb <> 0 Then GL.DeleteRenderbuffer(_displayRb) : _displayRb = 0
         If _depthRb <> 0 Then GL.DeleteRenderbuffer(_depthRb) : _depthRb = 0
-        If _lumPartials <> 0 Then GL.DeleteBuffer(_lumPartials) : _lumPartials = 0
-        If _lumResult <> 0 Then GL.DeleteBuffer(_lumResult) : _lumResult = 0
-        _partialCount = 0
         _w = 0 : _h = 0
     End Sub
 

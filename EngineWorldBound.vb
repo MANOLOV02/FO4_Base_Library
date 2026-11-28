@@ -140,25 +140,101 @@ Friend Module EngineWorldBound
             ' ShapeGlobalTransform for an unskinned shape, SkinningHelper.vb:2142; the anchor bone for a synthetic skin).
             If shape.Geometry Is Nothing OrElse geo.GPUBoneMatrices Is Nothing OrElse geo.GPUBoneMatrices.Length = 0 Then Return Nothing
             Dim b = shape.Geometry.Bounds
-            Dim c = Vector3.TransformPosition(New Vector3(b.Center.X, b.Center.Y, b.Center.Z), geo.GPUBoneMatrices(0))
+            Dim m0 = geo.GPUBoneMatrices(0)
+#If DEBUG Then
+            ' ShadowGate --worn-root [wr-bound] directed mutant (rev-L6-4 of the S5 closing): the sphere placed by the file's chain, not the drawn world
+            If Fo4GBufferConstants.GateMutantOn("wr-bound-file-world") Then m0 = SkinningHelper.AMatrix4(SkinningHelper.ShapeGlobalTransform(shape, GameAttachLaw.NifChainOrigin.File))
+#End If
+            Dim c = Vector3.TransformPosition(New Vector3(b.Center.X, b.Center.Y, b.Center.Z), m0)
             ' The radius only when asked (rev-10): r' = s r of 0x140EFCF20 / 0x1416D5EF0 (Place, with the app's world of the shape).
             If Not withRadius Then Return New Sphere(c, 0.0F)
             ' Ola 0c parte 2: the world the shape is drawn with (NodeRestLayer), as palette 0.
-            Return New Sphere(c, Place(NodeRestLayer.DrawnGlobal(TryCast(ns, NiAVObject), nif), New Sphere(Vector3.Zero, b.Radius)).Radius)
+            Return New Sphere(c, Place(NodeRestLayer.DrawnGlobal(TryCast(ns, NiAVObject), nif, geo.ChainOrigin), New Sphere(Vector3.Zero, b.Radius)).Radius)
         End If
         If geo.BoneWorldPose Is Nothing OrElse geo.SkinRootPose Is Nothing Then Return Nothing
+        ' S5 F7g (out\s5f7g\re_skinbound\re_skinbound.md 1.6): a geometry Fallout 4's connect point leaves in the clone (UnderPoint) is
+        ' placed through the point: geometry world = P x the clone's chain (CP3 root identity, CP4 direct child = the point), skin root = the
+        ' clone's root by the same chain (LinkObject 0x1416D7851, no later writer) - 0x1416D54A0 / 0x1416D7D50's composition over those inputs.
+        ' The point is the host's (IRenderableShape.ConnectPointMount, user decision D-S5-20: NPC Manager writes it); a host that gives none
+        ' leaves the preview no sphere to place (decision A22: the frame's notice with its reason, the vertex box). S5 F7h (re_npc_cp.md 2.3):
+        ' P's world is this frame's (SkinnedGeometry.ConnectPointParentPose: the bones' skeleton and cache), as the engine reads it each frame.
+        Dim bajoPunto = GameAttachLaw.Fo4ConnectPointSkinOf(shape) = GameAttachLaw.Fo4ConnectPointSkin.UnderPoint
+#If DEBUG Then
+        ' ParityGate cp-skin-bound [cp-no-point] directed mutant (rev-L3-8 of the S5 closing): an UnderPoint geometry whose host gives no point
+        ' placed by its file chain (the sphere A22 says the preview has not)
+        If bajoPunto AndAlso shape.ConnectPointMount Is Nothing AndAlso Fo4GBufferConstants.GateMutantOn("cp-no-point-sphere") Then bajoPunto = False
+#End If
+        If bajoPunto Then
+            Dim cp = shape.ConnectPointMount
+            Dim pw = geo.ConnectPointParentPose
+#If DEBUG Then
+            ' ParityGate cp-skin-bound [cp-frame] directed mutant: P's world the host gave at the mount, not this frame's (F7g's contract)
+            If cp IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("cp-parent-stored") Then pw = cp.ParentWorld
+#End If
+            If cp Is Nothing OrElse pw Is Nothing Then Return Nothing
+            cp = cp.AtParentWorld(pw)
+            Dim cpSkin = TryCast(nif.GetBlock(ns.SkinInstanceRef), BSSkin_Instance)
+            If cpSkin Is Nothing Then Return Nothing
+            Dim rootNode = TryCast(nif.GetBlock(cpSkin.SkeletonRoot), NiAVObject)
+            If rootNode Is Nothing Then Return Nothing
+            Dim gW = NodeRestLayer.ConnectPointWorld(TryCast(ns, NiAVObject), nif, cp)
+            Dim rW = NodeRestLayer.ConnectPointWorld(rootNode, nif, cp)
+            If gW Is Nothing OrElse rW Is Nothing Then Return Nothing
+            Return SkinnedBound(nif, ns, geo, gW, rW)
+        End If
         ' A skin the biped's mount places (SkinningHelper.MountedSkin, the one decision: Fallout 4's biped, or a null root off it as if worn):
         ' the geometry hangs from the mount's parent (SkinningHelper.MountedShapeWorld, 0x14035EEA3), the skin root is that parent
         ' (SkinRootPose, 0x14035EE98). Otherwise, ola 0c parte 2: drawn (NodeRestLayer) when the shape's own NIF chain is
         ' (SkinnedGeometry.NifOwnDrawn), else the file's.
-        Dim mounted = SkinningHelper.MountedSkin(shape, geo.RestTrace)
+        Dim mounted = SkinningHelper.MountedSkin(shape)
 #If DEBUG Then
         ' ParityGate fo4-attach-law [raiz-montaje] directed mutant: the biped's geometry placed by the file's chain (the law before this one)
         If Fo4GBufferConstants.GateMutantOn("ga-geom-from-file") Then mounted = False
 #End If
-        Dim geomWorld = If(mounted, SkinningHelper.MountedShapeWorld(ns, nif, geo.NifOwnDrawn),
-                           If(geo.NifOwnDrawn, NodeRestLayer.DrawnGlobal(TryCast(ns, NiAVObject), nif), Transform_Class.GetGlobalTransform(ns, nif)))
-        Dim skin = nif.GetBlock(skinRef)
+        ' S5 F7g: a geometry Fallout 4's connect point re-skins (Remounted; its skin root R = SkinningHelper.MountedSkin's mount parent) hangs
+        ' from R with its local the identity (NodeRestLayer.ConnectPointRemountedWorld, 0x1416D5A70 / 0x141870AE4).
+        Dim cpRemounted = GameAttachLaw.Fo4ConnectPointSkinOf(shape) = GameAttachLaw.Fo4ConnectPointSkin.Remounted
+#If DEBUG Then
+        ' ParityGate cp-skin-bound [cp-remount-local] directed mutant: the re-skinned geometry with its file local (the biped's 0x14035EEA3)
+        If cpRemounted AndAlso Fo4GBufferConstants.GateMutantOn("cp-remount-file-local") Then cpRemounted = False
+#End If
+        Dim geomWorld = If(cpRemounted, NodeRestLayer.ConnectPointRemountedWorld(TryCast(ns, NiAVObject), nif),
+                           If(mounted, SkinningHelper.MountedShapeWorld(ns, nif, geo.NifOwnDrawn),
+                              If(geo.NifOwnDrawn, NodeRestLayer.DrawnGlobal(TryCast(ns, NiAVObject), nif, geo.ChainOrigin), Transform_Class.GetGlobalTransform(ns, nif))))
+        Return SkinnedBound(nif, ns, geo, geomWorld, geo.SkinRootPose)
+    End Function
+
+    ''' <summary>THE WORLD BOUND OF AN OVERLAY LAYER (S5 F2 tramo l34; propuesta_raiz.md 2.6 C8, 3 L3 / L4): the layer is a geometry of its
+    ''' own at <paramref name="layerWorld"/> (GameAttachLaw.LayerPlacementOf.World), so BSGeometry::UpdateWorldBound places ITS sphere by
+    ''' THAT world. A layer that shares its base's skin (<paramref name="ownPalette"/> False): the union of the skin's bone spheres relative
+    ''' to its skin root, placed by the layer's world (SkinnedBound; Fallout 4 0x1416D54A0 -&gt; 0x1416D7D50, Skyrim SE 0x140EFC810 -&gt;
+    ''' 0x140F09CB0 / 0x140EFC870..914) - the base's bones and root, its world replaced. A layer without skin: Fallout 4 (E7) the clone's model
+    ''' sphere (COPY_EXACT, 0x1416D4E52..E88) placed by its world (0x1416D5EF0: c' = t + s R c, r' = s r); Skyrim SE (S8) skee's new shape
+    ''' keeps its ctor's sphere (0, 0, 0, 0) (0x140EFC4DD..C50F), placed: its centre the world's translation, its radius 0. Nothing as
+    ''' WorldBound: no geometry / palette / bone data the preview can place.</summary>
+    Friend Function LayerWorldSphere(shape As IRenderableShape, geo As SkinnedGeometry, layerWorld As Transform_Class, ownPalette As Boolean,
+                                     isSse As Boolean) As Sphere?
+        Dim nif = shape?.NifContent
+        Dim ns = shape?.NifShape
+        If nif Is Nothing OrElse ns Is Nothing OrElse layerWorld Is Nothing OrElse shape.Geometry Is Nothing Then Return Nothing
+        If ownPalette Then
+            If isSse Then Return Place(layerWorld, New Sphere(Vector3.Zero, 0.0F))
+            Dim b = shape.Geometry.Bounds
+            Return Place(layerWorld, New Sphere(New Vector3(b.Center.X, b.Center.Y, b.Center.Z), b.Radius))
+        End If
+        Dim skinRef = ns.SkinInstanceRef
+        If skinRef Is Nothing OrElse skinRef.IsEmpty() OrElse geo.BoneWorldPose Is Nothing OrElse geo.SkinRootPose Is Nothing Then Return Nothing
+        Return SkinnedBound(nif, ns, geo, layerWorld, geo.SkinRootPose)
+    End Function
+
+    ''' <summary>The world bound of a skinned geometry at <paramref name="geomWorld"/>: the union, bone by bone in order, of each bone's
+    ''' sphere placed by its world this frame (SkinnedGeometry.BoneWorldPose), then the NiSkinData overall transform (Skyrim SE) and the skin
+    ''' root's inverse (<paramref name="rootWorld"/>: SkinRootPose, or the clone's root of a connect point's UnderPoint geometry), placed by
+    ''' the geometry's world - SSE 0x140F09CB0, FO4 0x1416D7D50. The one composition of WorldBound (the shape) and LayerWorldSphere (its
+    ''' overlay layer). Nothing when the bone-data list does not have the palette's bone count.</summary>
+    Private Function SkinnedBound(nif As Nifcontent_Class_Manolo, ns As INiShape, geo As SkinnedGeometry, geomWorld As Transform_Class,
+                                  rootWorld As Transform_Class) As Sphere?
+        Dim skin = nif.GetBlock(ns.SkinInstanceRef)
         Dim u As Sphere? = Nothing
         Dim local As Transform_Class
         Dim niSkin = TryCast(skin, NiSkinInstance)
@@ -172,20 +248,45 @@ Friend Module EngineWorldBound
             Next
             Dim st = data.SkinTransform
             Dim overall As New Transform_Class With {.Rotation = st.Rotation, .Translation = st.Translation, .Scale = st.Scale}
-            local = overall.ComposeTransforms(geo.SkinRootPose.Inverse())   ' overall x inverse(root): inverse(root) first
+            local = overall.ComposeTransforms(rootWorld.Inverse())   ' overall x inverse(root): inverse(root) first
         Else
-            Dim bsSkin = TryCast(skin, BSSkin_Instance)
-            Dim bd = If(bsSkin Is Nothing, Nothing, nif.GetBlock(bsSkin.Data))
-            If bd?.BoneList Is Nothing OrElse bd.BoneList.Count <> geo.BoneWorldPose.Length Then Return Nothing
-            For i = 0 To bd.BoneList.Count - 1
-                Dim bs = bd.BoneList(i).BoundingSphere
-                Dim p = Place(geo.BoneWorldPose(i), New Sphere(New Vector3(bs.Center.X, bs.Center.Y, bs.Center.Z), bs.Radius))
-                u = If(u.HasValue, UnionFo4(u.Value, p), p)
-            Next
-            local = geo.SkinRootPose.Inverse()
+            u = Fo4BoneUnion(nif, TryCast(skin, BSSkin_Instance), geo)
+            local = rootWorld.Inverse()
         End If
         If Not u.HasValue Then Return Nothing
         Return Place(geomWorld.ComposeTransforms(local), u.Value)
+    End Function
+
+    ''' <summary>The union of a Fallout 4 skin's bone spheres, each placed by its bone's world this frame (0x1416D7D50: BSSkin::Instance's
+    ''' bones [+0x28], count [+0x38], the spheres [[+0x40]+0x10] stride 0x50, 0x1416D7D5A..7E4A; UnionFo4). Nothing without the bone data
+    ''' or when its list does not have the palette's bone count (WorldBound's declared rule, D-L4).</summary>
+    Private Function Fo4BoneUnion(nif As NifFile, bsSkin As BSSkin_Instance, geo As SkinnedGeometry) As Sphere?
+        Dim bd = If(bsSkin Is Nothing, Nothing, nif.GetBlock(bsSkin.Data))
+        If bd?.BoneList Is Nothing OrElse bd.BoneList.Count <> geo.BoneWorldPose.Length Then Return Nothing
+        Dim u As Sphere? = Nothing
+        For i = 0 To bd.BoneList.Count - 1
+            Dim bs = bd.BoneList(i).BoundingSphere
+            Dim p = Place(geo.BoneWorldPose(i), New Sphere(New Vector3(bs.Center.X, bs.Center.Y, bs.Center.Z), bs.Radius))
+            u = If(u.HasValue, UnionFo4(u.Value, p), p)
+        Next
+        Return u
+    End Function
+
+    ''' <summary>S5 F2.2 (c): the radius of the sphere 0x1416D7D50 hands back for <paramref name="shape"/>'s Fallout 4 skin (Fo4BoneUnion,
+    ''' relative to its skin root as WorldBound composes it: SkinnedGeometry.SkinRootPose's inverse) - the value BSGeometry::UpdateWorldBound
+    ''' tests with _isnan / _finite before placing it by the geometry's world (0x1416D5563..557E). Nothing when the shape has no BSSkin::Instance,
+    ''' no pose of its bones yet, or a bone list WorldBound does not take (the same rule).</summary>
+    Friend Function Fo4SkinBoundRadius(shape As IRenderableShape, geo As SkinnedGeometry) As Single?
+        Dim nif = shape?.NifContent
+        Dim ns = shape?.NifShape
+        If nif Is Nothing OrElse ns Is Nothing Then Return Nothing
+        If ns.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return Nothing
+        If geo.BoneWorldPose Is Nothing OrElse geo.SkinRootPose Is Nothing Then Return Nothing
+        Dim bsSkin = TryCast(nif.GetBlock(ns.SkinInstanceRef), BSSkin_Instance)
+        If bsSkin Is Nothing Then Return Nothing
+        Dim u = Fo4BoneUnion(nif, bsSkin, geo)
+        If Not u.HasValue Then Return Nothing
+        Return Place(geo.SkinRootPose.Inverse(), u.Value).Radius
     End Function
 
 End Module

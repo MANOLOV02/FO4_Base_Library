@@ -55,13 +55,13 @@ Friend Module QuaternionLaw
     End Function
 
     ''' <summary>Exp (FO4 0x1416E8490 = SSE 0x140F0A820): theta = sqrt((x x + y y) + z z), (s, c) = SinCos(theta), k = s / theta when
-    ''' |s| &gt;= 0.001, else 1; (c, x k, y k, z k). Nothing when SinCos is not determinable.</summary>
-    Friend Function QExp(v As EngineQuat) As EngineQuat?
+    ''' |s| &gt;= 0.001, else 1; (c, x k, y k, z k). rev-107 of the S5 closing: never Nothing (SinCos is the whole exe function since S5 F7g,
+''' its range reduction included), so it returns the quaternion and its callers have no dead branch.</summary>
+    Friend Function QExp(v As EngineQuat) As EngineQuat
         Dim th = MathF.Sqrt((v.X * v.X + v.Y * v.Y) + v.Z * v.Z)
         Dim sc = SinCos(th)
-        If Not sc.HasValue Then Return Nothing
-        Dim k = If(MathF.Abs(sc.Value.S) >= BitConverter.Int32BitsToSingle(&H3A83126F), sc.Value.S / th, 1.0F)
-        Return New EngineQuat(sc.Value.C, v.X * k, v.Y * k, v.Z * k)
+        Dim k = If(MathF.Abs(sc.S) >= BitConverter.Int32BitsToSingle(&H3A83126F), sc.S / th, 1.0F)
+        Return New EngineQuat(sc.C, v.X * k, v.Y * k, v.Z * k)
     End Function
 
     ''' <summary>Slerp as the exe computes it (FO4 0x1416CD100 = SSE 0x140EF8B30), a corrected lerp with no sign test (the load aligned
@@ -89,30 +89,45 @@ Friend Module QuaternionLaw
         Return Slerp((t + t) * (1.0F - t), Slerp(t, p, q), Slerp(t, a, b))
     End Function
 
-    ''' <summary>The exe's sin / cos (FO4 0x1422BF150 = SSE 0x1415A8050). |x| &lt; 2^-13 (0x39000000) or unordered: (x, 1 - (|x| |x|)
-    ''' 0.5) (0x1422BF17D..195); else sin of the lanes x and |x| + pi/2 (0x3FC90FDB) by the main path 0x1422C0049..0D3 (SinLane) when
-    ''' both are at most 10000 (0x461C4000, `pcmpgtd`); beyond, the path 0x1422C00D4.. is not transcribed: Nothing. The other two lanes
-    ''' of the register are 0 in every caller (movss loads, the sqrt into a cleared register: 0x14176D3D3..3E8, 0x1416E84DA..EE).</summary>
-    Friend Function SinCos(x As Single) As (S As Single, C As Single)?
-        Dim ax = BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(x) And &H7FFFFFFF)
-        If Not (ax >= BitConverter.Int32BitsToSingle(&H39000000)) Then Return (x, 1.0F - (ax * ax) * 0.5F)
-        Dim l1 = ax + BitConverter.Int32BitsToSingle(&H3FC90FDB)
-        If BitConverter.SingleToInt32Bits(ax) > &H461C4000 OrElse BitConverter.SingleToInt32Bits(l1) > &H461C4000 Then Return Nothing
-        Return (SinLane(x), SinLane(l1))
+    ''' <summary>The exe's sin / cos (FO4 0x1422BF150 = SSE 0x1415A8050). S5 F7g (regla 5): ONE seat, Havok.Motor.SenoDelMotor.SinCos - the
+    ''' whole function (|x| &lt; 2^-13 or unordered: (x, 1 - (|x| |x|) 0.5), 0x1422BF17D..195; else the kernel 0x1422BFFF0 over the lanes
+    ''' x and |x| + pi/2 with its three paths: the main one 0x1422C0049..0D3, the double one beyond 10000, the table one beyond 0x4E800000).
+    ''' The other two lanes of the register are 0 in every caller (movss loads, the sqrt into a cleared register: 0x14176D3D3..3E8,
+    ''' 0x1416E84DA..EE), as SenoDelMotor.SinCos passes them.</summary>
+    Friend Function SinCos(x As Single) As (S As Single, C As Single)
+        Dim s, c As Single
+        Havok.Motor.SenoDelMotor.SinCos(x, s, c)
+        Return (s, c)
     End Function
 
-    ''' <summary>One lane of 0x1422C0049..0D3: n = cvtps2dq(v (1/pi) [0x3EA2F983]) (round to nearest even), r = ((v - n 3.140625) -
-    ''' n 9.6750259e-4) - n 1.5099067e-7, r1 = r - n 5.126688e-12, r2 = r r, p = ((((2.608e-6 r2 - 1.98107e-4) r2 + 8.3330749e-3) r2 -
-    ''' 0.16666658) r2 (the constants by bits), sin = p r1 + r1 with its sign flipped when n is odd (pslld 31, pxor).</summary>
-    Private Function SinLane(v As Single) As Single
-        Dim n = CInt(Math.Round(CDbl(v * BitConverter.Int32BitsToSingle(&H3EA2F983)), MidpointRounding.ToEven))
-        Dim nf = CSng(n)
-        Dim r = ((v - BitConverter.Int32BitsToSingle(&H40490000) * nf) - BitConverter.Int32BitsToSingle(&H3A7DA000) * nf) - BitConverter.Int32BitsToSingle(&H34222000) * nf
-        Dim r1 = r - BitConverter.Int32BitsToSingle(&H2CB4611A) * nf
-        Dim r2 = r * r
-        Dim p = (((BitConverter.Int32BitsToSingle(&H362F0519) * r2 + BitConverter.Int32BitsToSingle(&HB94FBAF1)) * r2 +
-                  BitConverter.Int32BitsToSingle(&H3C088773)) * r2 + BitConverter.Int32BitsToSingle(&HBE2AAAA5)) * r2
-        Dim res = p * r1 + r1
-        Return If((n And 1) <> 0, -res, res)
+    ''' <summary>S5 F7f (task 4, out\s5f7f\re_lookat\re_lookat.md 2.6): Fallout 4's own sin / cos 0x1404E8390(rcx = &amp;sin, rdx = &amp;cos,
+    ''' xmm2 = a) - NiLookAtInterpolator's roll; not 0x1422BF150. x1 = a / (2 pi) [0x3E22F983], minus 0.5 when a &lt; 0 or unordered (comiss;
+    ''' jb), else plus 0.5; n = cvttss2si(x1) (truncation; out of int32 or NaN: 0x80000000); r = a - n 2pi [0x40C90FDB]; r &gt; pi/2: r = pi -
+    ''' r, sign -1; r below -pi/2 (or unordered): r = -pi - r, sign -1; the two polynomials in r2 = r r with the constants of
+    ''' re_lookat 1.2 (sin: 0x3638B88E, 0x32CD365B, 0x39500BF1, 0x3C088886, 0x3E2AAAAB; cos: 0x348BDD11, 0x37CFB4C2, 0x3AB609AA,
+    ''' 0x3D2AAAA3), in the exe's order; cos times the sign.</summary>
+    Friend Function Fo4RollSinCos(a As Single) As (S As Single, C As Single)
+        Dim f = Function(b As UInteger) BitConverter.UInt32BitsToSingle(b)
+        Dim x1 As Single = a * f(&H3E22F983UI)
+        If a < 0.0F OrElse Single.IsNaN(a) Then x1 = x1 - 0.5F Else x1 = x1 + 0.5F
+        Dim n As Integer
+        If Single.IsNaN(x1) OrElse x1 >= 2147483648.0F OrElse x1 < -2147483648.0F Then n = Integer.MinValue Else n = CInt(Math.Truncate(x1))
+        Dim r As Single = a - CSng(n) * f(&H40C90FDBUI)
+        Dim sg As Single = 1.0F
+        If r > f(&H3FC90FDBUI) Then
+            r = f(&H40490FDBUI) - r : sg = -1.0F
+        ElseIf Not (r >= f(&HBFC90FDBUI)) Then
+            r = f(&HC0490FDBUI) - r : sg = -1.0F
+        End If
+        Dim r2 As Single = r * r
+        Dim x0 As Single = r2 * f(&H348BDD11UI)
+        Dim s As Single = f(&H3638B88EUI) - r2 * f(&H32CD365BUI)
+        s = s * r2 : s = s - f(&H39500BF1UI) : s = s * r2 : s = s + f(&H3C088886UI) : s = s * r2
+        s = s - f(&H3E2AAAABUI) : s = s * r2 : s = s + 1.0F
+        Dim c As Single = f(&H37CFB4C2UI) - x0
+        c = c * r2 : c = c - f(&H3AB609AAUI) : c = c * r2 : c = c + f(&H3D2AAAA3UI) : c = c * r2
+        c = c - 0.5F : c = c * r2 : c = c + 1.0F
+        Return (s * r, c * sg)
     End Function
+
 End Module

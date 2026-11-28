@@ -41,4 +41,12 @@ Public Interface IRuntimeSkinOverride
     ''' </summary>
     Sub ApplySyntheticAnchorSkin(anchorBone As NiNode, bindTransform As Transform_Class)
 
+    ''' <summary>S5 F2 P2 (L2): the host's whole mount of this shape (GameAttachLaw.MountWhole - where the biped hung its whole model:
+    ''' under its Prn's node, under the actor's frame, or not at all); Nothing until the host mounted it. Read by
+    ''' GameAttachLaw.BipedAttachFateOf (a model not put on) and ChainOriginOf (the anchor of a mounted one).</summary>
+    ReadOnly Property WholeMountResult As GameAttachLaw.WholeMountResult?
+
+    ''' <summary>S5 F2 P2: keeps the host's whole mount (GameAttachLaw.MountWhole, its one writer).</summary>
+    Sub RecordWholeMount(result As GameAttachLaw.WholeMountResult)
+
 End Interface

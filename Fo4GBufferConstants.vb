@@ -215,7 +215,7 @@ Friend Module Fo4GBufferConstants
     ''' ("cov-fo4-colour-prepass-law", "cov-sse-alpha-one-side", "cov-fo4-va-none", "cov-drawn-ignored", "cov-blendform-diffuse",
     ''' "cov-effect-evaluated"), EngineAlphaCut.Keeps ("cut-equal-discards"), EngineCoverage.Transmittance ("cov-transmit-srcalpha") and
     ''' DrawsAfter ("cov-listorder-reversed"); the A/B instrument of the oracles' --occlusion-ab ("cov-head-threshold": HEAD's ref/255);
-    ''' item 2b round 3 (Skyrim SE list order): PreviewModel.SseDecalOrder ("sse-decal-registration", "sse-decal-sublist-ignored"),
+    ''' item 2b round 3 (Skyrim SE list order): PreviewModel.SseDecalOrderOf ("sse-decal-registration", "sse-decal-sublist-ignored"),
     ''' SseRenderPassLaw.ListWalk ("sse-0xd-ascending"), the SSE EngineColourCoverage ("cov-sse-orderkey-missing"); the A/B instrument of
     ''' ShadowGate --order-ab, EngineWorldBound.AlphaSortKey ("alpha-key-old": the key before item 2, with GateAlphaOldViewM43).
     ''' Item 3 oracles (19-oct): ParityGate fo4-texture-creation-law - EngineTextureCreationLaw ("tcl-e050-fourcc-first",
@@ -287,8 +287,8 @@ Friend Module Fo4GBufferConstants
     ''' <summary>DEBUG ONLY (ShadowGate --sun-box-law [subject], [eye]; a FIXTURE, not a mutant, so a mutant of the command line stays on): the frame without the focus shadow, the sun's maps alone.</summary>
     Friend GateFocusOffFixture As Boolean = False
 
-    ''' <summary>DEBUG ONLY (ShadowGate --effect-exposure, ola 3 rev-C1): the mean luminance the post reads (SceneTargets.Composite
-    ''' writes it over the frame's own reduction, the rest of the post unchanged), so a frame can be shown with another frame's
+    ''' <summary>DEBUG ONLY (ShadowGate --effect-exposure, ola 3 rev-C1): the mean luminance the post reads (each game's chain writes
+    ''' it over the 1 x 1 mean its pyramids left, Fo4ImageSpaceChain / SseImageSpaceChain, the rest of the post unchanged), so a frame can be shown with another frame's
     ''' exposure and contrast pivot. Nothing = the frame's own mean.</summary>
     Friend GateAvgLumOverride As Single? = Nothing
 

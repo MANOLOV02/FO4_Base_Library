@@ -116,6 +116,15 @@ Public Interface IRenderableShape
     ''' <see cref="GameAttachLaw"/>). Set by the host that knows the record path; Unknown = no attach law. The getter resolves a
     ''' Fallout 4 *_faceBones.nif to FaceBonesInput whatever was set (GameAttachLaw.Resolve).</summary>
     Property GameAttach As GameAttachKind
+    ''' <summary>S5 F2.1 (A3): how this shape got into the scene (<see cref="ActorAssembly"/>), written by the host that knows it - NPC
+    ''' Manager for an actor's shapes (NpcRenderHost.ApplyRenderToggleVisibility); every other host leaves the default, Loose
+    ''' (Wardrobe Manager, Nif Explorer, the pickers). Read by PreviewModel.AssignRegistrationOrder, which gives it its game's rank.</summary>
+    Property ActorAssembly As ActorAssembly
+    ''' <summary>S5 F7g (user decision D-S5-20 of 23-nov-2026): the connect point Fallout 4 hangs this shape's model from
+    ''' (<see cref="ConnectPointMount"/>: its parent node's world and the point), written by the host that mounts it - NPC Manager for a
+    ''' robot's or a weapon's chunk; Nothing (the default) everywhere else. Read only by EngineWorldBound.WorldBound for a skinned geometry
+    ''' the mount leaves under its point (GameAttachLaw.Fo4ConnectPointSkin.UnderPoint).</summary>
+    Property ConnectPointMount As ConnectPointMount
     ''' <summary>Estado del slot <b>occluder</b> de este actor, que el resolver <c>0x14035E3B0</c> calcula
     ''' una sola vez y NO saca de <see cref="CoveredSlotsMask"/>: arranca en 0
     ''' (<c>0x14035E418 xor bpl,bpl</c>) y se enciende sólo si <c>table[D]+0x28 ≠ table[D]+0x10</c>

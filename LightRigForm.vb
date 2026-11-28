@@ -23,37 +23,13 @@ Partial Public Class LightRigForm
     ''' recalcular normales o cambiar el welding invalida la geometria ya subida a la GPU.</summary>
     Public Event RenderSettingsChanged()
 
-    ' Hereda la politica declarada por el host (Config_App.AllowDrawHiddenSegments) en vez de hardcodear
-    ' True. El inicializador explicito `New LightRigForm With {.AllowHiddenSegments = False}` sigue
-    ' mandando: el setter corre despues del constructor.
-    Private _allowHiddenSegments As Boolean = Config_App.AllowDrawHiddenSegments
-
-    ''' <summary>EL UNICO AJUSTE APP-AWARE DEL DIALOGO. <c>Setting_DrawHiddenSegments</c> es una
-    ''' preferencia de INSPECCION de Wardrobe Manager (dibujar tambien lo que la oclusion por segmento
-    ''' esconde). FO4_NPC_Manager NO puede exponerla: su render DEPENDE de esa oclusion (el swap de
-    ''' Pip-Boy 60/160 y el ocultado de head parts salen de ahi) y por eso la fuerza a False en el
-    ''' arranque, en Program.vb. Si el dialogo compartido la dejara editar, el usuario podria romper el
-    ''' render de NPC desde una casilla. Con False la casilla se VE pero queda DESHABILITADA (con tooltip
-    ''' que explica por que) y el setting no se toca — decision del usuario: ocultarla hacia que el ajuste
-    ''' desapareciera sin explicacion.</summary>
-    Public Property AllowHiddenSegments As Boolean
-        Get
-            Return _allowHiddenSegments
-        End Get
-        Set(value As Boolean)
-            _allowHiddenSegments = value
-            ' LA VISIBILIDAD SE APLICA ACA, EN EL SETTER, y no donde se cargan los demas controles.
-            ' El consumidor escribe `New LightRigForm With {.AllowHiddenSegments = False}`, y en VB el
-            ' inicializador de objeto corre DESPUES del constructor: cuando CargarPestanaRender() leia la
-            ' propiedad todavia valia el default True. Resultado en NPC Manager: la casilla SE VEIA, no
-            ' hacia nada (el guard de escritura si miraba el valor ya asignado) y recien desaparecia a
-            ' mitad de sesion, si el usuario tocaba Apply preset o Reset. Un control mudo y mentiroso
-            ' justo en el unico ajuste app-aware del dialogo.
-            ' DESHABILITADA, NO OCULTA (decision del usuario): en NPC Manager el usuario VE que la
-            ' opcion existe y que esta forzada, en vez de que el ajuste desaparezca sin explicacion.
-            If chkHiddenSegments IsNot Nothing Then chkHiddenSegments.Enabled = value
-        End Set
-    End Property
+    ' S5 F4.6 (D-S5-3, 15-nov-2026; P-S5-f): la casilla "Render hidden segments" esta HABILITADA en las tres apps y es la misma ley en
+    ' todas (prendida: todo, con el aviso de lo que el juego oculta; apagada: como el juego). Lo unico por app es su default
+    ' (Config_App.DefaultDrawHiddenSegments), que el host declara antes de LoadConfig; ya no hay AllowHiddenSegments.
+    ' rev-98 del cierre S5 (P-1: los selectores dibujan todo con aviso): la casilla guarda un valor por clase de vista; el dialogo lee y
+    ' escribe el de la clase de su anfitrion, que llega OBLIGATORIA por el constructor (sin centinela): NPC Manager Composite, Wardrobe
+    ' Manager y Nif Explorer Loose, cada gate la de su escena.
+    Private ReadOnly _vistaSegmentos As HiddenSegmentsView
 
     Private ReadOnly _presets As LightRigPreset() = PreviewLightRig.Presets()
 
@@ -70,7 +46,9 @@ Partial Public Class LightRigForm
     ''' un formulario que se está destruyendo.</summary>
     Private _cerrando As Boolean = False
 
-    Public Sub New()
+    ''' <summary><paramref name="vistaSegmentos"/> = la clase de vista del anfitrion para la casilla "Render hidden segments" (rev-98).</summary>
+    Public Sub New(vistaSegmentos As HiddenSegmentsView)
+        _vistaSegmentos = vistaSegmentos
 
         InitializeComponent()
 
@@ -279,15 +257,11 @@ Partial Public Class LightRigForm
 
         chkGpuSkinning.Checked = Config_App.Current.Setting_GPUSkinning
         chkSingleBone.Checked = Config_App.Current.Setting_SingleBoneSkinning
-        ' Ver AllowHiddenSegments: en NPC Manager la casilla se VE pero esta DESHABILITADA, y el valor
-        ' no se toca. Mostrar-y-deshabilitar en vez de ocultar es decision del usuario: que se sepa que
-        ' el ajuste existe y por que no se puede tocar.
-        chkHiddenSegments.Enabled = AllowHiddenSegments
-        If Not AllowHiddenSegments Then
-            ToolTip1.SetToolTip(chkHiddenSegments,
-                "Forced OFF in NPC Manager: the NPC render relies on per-segment occlusion (Pip-Boy 60/160 swap, head-part hiding).")
-        End If
-        chkHiddenSegments.Checked = Config_App.Current.Setting_DrawHiddenSegments
+        ' S5 F4.6: habilitada en las tres apps (Config_App.HiddenSegmentsCheckboxEnabled, la sede que comparte con el menu), y el valor por
+        ' el resolvedor: lo elegido, o el default de la app.
+        chkHiddenSegments.Enabled = Config_App.HiddenSegmentsCheckboxEnabled()
+        ToolTip1.SetToolTip(chkHiddenSegments, Config_App.DrawHiddenSegmentsTip)
+        chkHiddenSegments.Checked = Config_App.DrawHiddenSegmentsEfectivo(_vistaSegmentos = HiddenSegmentsView.Loose)
         ' La casilla de HELPER SHAPES si va en las DOS apps (decision del usuario): es un toggle de
         ' inspeccion util en las dos, y NO comparte semantica con la oclusion por segmento.
         ' GetValueOrDefault, NUNCA el ternario If(): con un Nullable devuelve HasValue=True.
@@ -447,13 +421,9 @@ Partial Public Class LightRigForm
     ''' <summary>Repone TODA la pestana Rendering a sus defaults. Es el reemplazo del boton que Wardrobe
     ''' Manager tenia en su pantalla de Settings y que se perdio al migrar la pestana; btnReset, el de la
     ''' otra pestana, no toca nada de esto.
-    ''' <para>`Setting_DrawHiddenSegments` se repone SOLO si esta app lo edita. El default declarado en
-    ''' <c>Config_Class.vb</c> es True —es la ayuda de inspeccion de Wardrobe Manager— asi que un reset
-    ''' ciego se lo PRENDERIA a FO4_NPC_Manager, que depende de la oclusion por segmento y no expone la
-    ''' casilla. Ver AllowHiddenSegments.
-    ''' ⛔ El default de la libreria ES True (ver <c>Setting_DrawHiddenSegments</c> en
-    ''' <c>Config_Class.vb</c>): leerlo al reves lleva a concluir que el guard de NPC Manager ya no hace
-    ''' falta.</para>
+    ''' <para>S5 F4.6: la casilla de segmentos ocultos vuelve a "el usuario no eligio" (Nothing) y manda el default de la app
+    ''' (Config_App.DefaultDrawHiddenSegments), igual que la de helper shapes: un literal le impondria a una app el default de otra. rev-98:
+    ''' la de la clase de vista del dialogo (la otra clase no se toca).</para>
     ''' </summary>
     Private Sub BtnResetRender_Click(sender As Object, e As EventArgs) Handles btnResetRender.Click
         If MessageBox.Show("Reset every setting on the Rendering tab to its default?",
@@ -463,7 +433,7 @@ Partial Public Class LightRigForm
         Config_App.Current.Setting_TBN = RecalcTBN.DefaultTBNOptions
         Config_App.Current.Setting_GPUSkinning = True
         Config_App.Current.Setting_SingleBoneSkinning = False
-        If AllowHiddenSegments Then Config_App.Current.Setting_DrawHiddenSegments = True
+        Config_App.SetDrawHiddenSegments(_vistaSegmentos = HiddenSegmentsView.Loose, Nothing)
         ' Vuelve a "el usuario no eligio" ⇒ manda el default de la app. Reponer un literal le
         ' prenderia los helpers a NPC Manager, que es un visor.
         Config_App.Current.Setting_ShowHelperShapes = Nothing
@@ -1037,9 +1007,11 @@ Partial Public Class LightRigForm
         Config_App.Current.Setting_RecalculateNormals = chkRecalcNormals.Checked
         Config_App.Current.Setting_GPUSkinning = chkGpuSkinning.Checked
         Config_App.Current.Setting_SingleBoneSkinning = chkSingleBone.Checked
-        ' SOLO si la app lo permite. En NPC Manager la casilla ni se muestra, y no tocar el valor es lo
-        ' que evita que el dialogo compartido le rompa la oclusion por segmento.
-        If AllowHiddenSegments Then Config_App.Current.Setting_DrawHiddenSegments = chkHiddenSegments.Checked
+        ' S5 F4.6 (P-S5-9: se recuerda lo que el usuario ELIGE): solo si cambio, como la de helper shapes - escribirla siempre convertiria
+        ' "no eligio" en "eligio" con abrir el dialogo por otra opcion, y el default de la app ya no le llegaria.
+        If chkHiddenSegments.Checked <> Config_App.DrawHiddenSegmentsEfectivo(_vistaSegmentos = HiddenSegmentsView.Loose) Then
+            Config_App.SetDrawHiddenSegments(_vistaSegmentos = HiddenSegmentsView.Loose, chkHiddenSegments.Checked)
+        End If
         ' Solo si CAMBIO: escribirla incondicionalmente convertiria "no eligio" en "eligio" con
         ' solo abrir el dialogo por otra opcion y dar OK, y a partir de ahi un cambio del default por
         ' app ya no le llegaria nunca.

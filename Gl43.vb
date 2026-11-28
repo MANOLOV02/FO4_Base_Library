@@ -16,7 +16,7 @@ Imports OpenTK.Graphics.OpenGL4
 ''' <para>THE TWO EXTENSIONS ADMITTED (user decision 13-oct-2026), each by a closed list the ParityGate gate gl43-api checks:
 ''' (1) EXT_texture_compression_s3tc / EXT_texture_sRGB's S3TC formats (BC1 / BC2 / BC3, never core GL): the eight tokens
 ''' 0x83F0..0x83F3 and 0x8C4C..0x8C4F, only in DirectXDDSLoader.vb (the DDS upload); (2) EXT_texture_filter_anisotropic (core
-''' only in 4.6): the two tokens 0x84FE / 0x84FF, only in this module (MaxAnisotropy, TexAnisotropy, SamplerAnisotropy), which
+''' only in 4.6): the two tokens 0x84FE / 0x84FF, only in this module (MaxAnisotropy, TexAnisotropy, SamplerAnisotropy, SamplerAnisotropyOf), which
 ''' the DDS upload, the engine sampler table and the FO4 environment cube sampler call. Nothing else above core 4.3.</para>
 ''' <para>Clip control: one 16-byte uniform buffer per GL context at binding ClipBinding holds the origin's sign; the shaders read
 ''' it through ClipGlsl. The state is per context (GL state is), kept by the context's WGL handle (InitContext / ReleaseContext).
@@ -412,6 +412,14 @@ Friend NotInheritable Class Gl43
         GL.SamplerParameter(sampler, CType(TextureMaxAnisotropyExt, SamplerParameterName), value)
     End Sub
 
+    ''' <summary>The GL_TEXTURE_MAX_ANISOTROPY_EXT sampler object <paramref name="sampler"/> holds (the read of SamplerAnisotropy; a gate's
+    ''' observer, ShadowGate SamplerWatch).</summary>
+    Friend Shared Function SamplerAnisotropyOf(sampler As Integer) As Single
+        Dim v As Single = 0
+        GL.GetSamplerParameter(sampler, CType(TextureMaxAnisotropyExt, SamplerParameterName), v)
+        Return v
+    End Function
+
     ' =================================================================================================================================
     ' Clip control (ARB_clip_control -> ClipGlsl + facing)
     ' =================================================================================================================================
@@ -664,16 +672,25 @@ vec4 gl43ClipToGl(vec4 p) { return p; }
     End Sub
 
     ''' <summary>F9 (r3, GL 4.6 D.3.3): programs linked in another context of the share group (ProgramBuilder's worker) made complete in
-    ''' this one - each bound once, then none (an object changed in another context is guaranteed visible after it is bound here). No draw
-    ''' follows: not UseProgram's clip-buffer check nor its draw log.</summary>
+    ''' this one - each bound once (an object changed in another context is guaranteed visible after it is bound here), then the program
+    ''' that was current before, back: glUseProgram is the caller's state. A program is wrapped on its first ask, and a draw can ask one
+    ''' between its own glUseProgram and its glDraw* - the FO4 shadow emitter (RenderShadowMapFo4) asks the G-buffer record through
+    ''' BindUtilityBaseTexture -> EngineSlotTextureId -> EngineSlotDefault -> Fo4GBufferPass after binding its b07 program (S5 F7i
+    ''' pendiente 32): with "then none" that draw went out with no program and drew nothing, and the shadow map cache kept the map
+    ''' without that caster. No draw follows: not UseProgram's clip-buffer check nor its draw log. Mutant wrap-unbinds-program
+    ''' (Debug): none at the end, as before (CierreEnLoteNpcGate [shadow-map-redraw], ShadowGate --program-builder [wrap-keeps-program]).</summary>
     Friend Shared Sub MakeLinkedProgramsCurrent(ids As IEnumerable(Of Integer))
+        Dim previo = GL.GetInteger(GetPName.CurrentProgram)
         For Each id In ids
             GL.UseProgram(id)
 #If DEBUG Then
             GateLinkedProgramsBound += 1
 #End If
         Next
-        GL.UseProgram(0)
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("wrap-unbinds-program") Then previo = 0
+#End If
+        GL.UseProgram(previo)
     End Sub
 
 #If DEBUG Then

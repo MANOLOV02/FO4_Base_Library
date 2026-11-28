@@ -211,12 +211,41 @@ Public Class Config_App
             CType(Math.Max(0, Math.Min(Havok.Physics.RangoDeModo.Maximo, Setting_HavokPhysicsMode)),
                   Havok.Physics.HavokPhysicsMode)
     End Sub
-    ' WM inspection toggle: when True, EnsureZapIndexBuffer bypasses per-segment occlusion so all geometry
-    ' draws. Default TRUE = "draw everything" (the neutral renderer default; WM wants it ON, and an existing
-    ' WM config without the key deserializes to this default → ON, while a saved True/False is respected).
-    ' FO4_NPC_Manager FORCES this False at startup (Program/MainForm) because its render RELIES on the
-    ' per-segment occlusion (Pip-Boy 60/160 swap, head-part hiding) — see the "= False" there.
-    Public Property Setting_DrawHiddenSegments As Boolean = True
+    ''' <summary>S5 F4.6: la casilla "Render hidden segments" (D-S5-3, usuario 15-nov-2026): una sola ley, los dos juegos, las tres apps -
+    ''' PRENDIDA se dibuja todo, con el aviso de lo que el juego oculta; APAGADA se oculta como el juego (SegmentVisibilityLaw).
+    ''' <para><c>Nothing</c> = el usuario nunca la toco: vale el default de la app (<see cref="DefaultDrawHiddenSegments"/>), y la eleccion,
+    ''' una vez hecha, se RECUERDA (P-S5-9: "Recordar"; la config es por app, config.json junto al exe). Mismo patron que
+    ''' <see cref="Setting_ShowHelperShapes"/>: se resuelve en LECTURA, nunca al cargar.</para>
+    ''' <para>⛔ La lee SOLO <see cref="DrawHiddenSegmentsEfectivo"/> (r3 rev-35: en VB un <c>If x</c> sobre un <c>Boolean?</c> compila y toma
+    ''' <c>Nothing</c> como False). Es Public porque JsonConfigIO serializa con System.Text.Json las propiedades publicas. ParityGate
+    ''' hidden-segments-source lo exige en todas las .vb del repo.</para>
+    ''' <para>rev-98 del cierre S5 (P-1 del 14-nov nombra a los selectores: «se dibujan + aviso»; coordinador 25-nov): la casilla guarda UN
+    ''' valor POR CLASE DE VISTA (<see cref="HiddenSegmentsView"/>). Esta clave es la de la vista COMPUESTA (las piezas de un actor: NPC
+    ''' Manager y sus editores por NpcRenderHost); la de la vista SUELTA es <see cref="Setting_DrawHiddenSegmentsLoose"/>.</para></summary>
+    Public Property Setting_DrawHiddenSegments As Boolean? = Nothing
+
+    ''' <summary>rev-98 del cierre S5: la casilla "Render hidden segments" de la vista SUELTA (una forma que ningun actor se puso:
+    ''' <c>Not GameAttachLaw.IsActorPiece</c>; Wardrobe Manager, Nif Explorer, los selectores de NPC Manager, Item Sorter, SafeScrap). Su
+    ''' inicial es True en toda app (<see cref="LooseViewDefault"/>, P-1: la pieza suelta entera, con aviso). Mismo contrato que la compuesta:
+    ''' <c>Nothing</c> = el usuario nunca la toco; la eleccion se recuerda (P-S5-9); la lee SOLO <see cref="DrawHiddenSegmentsEfectivo"/> y
+    ''' la escribe SOLO <see cref="SetDrawHiddenSegments"/>.</summary>
+    Public Property Setting_DrawHiddenSegmentsLoose As Boolean? = Nothing
+
+    ''' <summary>rev-98 del cierre S5: el inicial de la vista suelta, el mismo en toda app (P-1 del 14-nov: WM, Nif Explorer y selectores
+    ''' dibujan todo con el aviso de lo que el juego oculta; Item Sorter y SafeScrap ya iban por la reserva True). No es un default por app:
+    ''' ningun host lo declara.</summary>
+    Public Const LooseViewDefault As Boolean = True
+
+    ''' <summary>S5 F4.6: el default POR APP de <see cref="Setting_DrawHiddenSegments"/> (la vista COMPUESTA, rev-98), que el HOST que arma
+    ''' actores declara antes de su <see cref="LoadConfig"/> (D-S5-3, P-S5-b): NPC Manager False (como el juego). Wardrobe Manager y Nif
+    ''' Explorer no lo declaran desde rev-98: no tienen vista compuesta (su vista es suelta y lee <see cref="Setting_DrawHiddenSegmentsLoose"/>).
+    ''' Un host que no lo declara vale la reserva True, la conducta de antes de S5 (plan 11b P-S5-b). Nullable, como
+    ''' <see cref="DefaultShowHelperShapes"/>: un host que resuelve la vista compuesta sin haberlo declarado queda delatado en el log, una vez,
+    ''' por <see cref="DrawHiddenSegmentsEfectivo"/> (rev-98 punto 4: la linea queda solo para la clase compuesta).</summary>
+    Public Shared Property DefaultDrawHiddenSegments As Boolean? = Nothing
+
+    ''' <summary>rev-98: la linea del log del default compuesto no declarado ya salio en este proceso (una vez, no en cada cuadro).</summary>
+    Private Shared _avisoCompuestoNoDeclarado As Boolean = False
 
     ''' <summary>Default POR APP de <see cref="Setting_ShowHelperShapes"/>. Lo declara el HOST antes de
     ''' <see cref="LoadConfig"/>: Wardrobe Manager = True (es un editor, muestra todo, como OutfitStudio);
@@ -228,15 +257,20 @@ Public Class Config_App
     ''' repone el botón Reset del diálogo compartido (que es de la LIBRERÍA y no sabe en qué app corre).</para></summary>
     Public Shared Property DefaultShowHelperShapes As Boolean? = Nothing
 
-    ''' <summary>¿Esta app puede EDITAR <see cref="Setting_DrawHiddenSegments"/>? Lo declara el HOST.
-    ''' False en NPC Manager: su render DEPENDE de la oclusion por segmento (swap de Pip-Boy 60/160,
-    ''' ocultado de head parts) y la fuerza a False al arrancar.
-    ''' <para>Lo leen el menu contextual de la camara y —como DEFAULT— <c>LightRigForm.AllowHiddenSegments</c>,
-    ''' para que la politica se declare UNA vez por app en vez de repetirse en cada consumidor. El
-    ''' inicializador explicito del dialogo sigue mandando si alguien lo pone a mano.</para>
-    ''' <para>La casilla NO se oculta: se muestra DESHABILITADA, para que el usuario sepa que el ajuste
-    ''' existe y por que esta forzado.</para></summary>
-    Public Shared Property AllowDrawHiddenSegments As Boolean = True
+    ''' <summary>S5 F4.6: la descripcion de la casilla, una sede para sus dos lugares (el menu contextual del preview y la pestana
+    ''' Rendering del dialogo del rig): el tooltip del diseno (s5_propuesta.md F4.6).</summary>
+    Public Const DrawHiddenSegmentsTip As String = "On: draw everything, with a notice of what the game hides. Off: hide what the game hides."
+
+    ''' <summary>S5 F4.6 (D-S5-3: "habilitada" en las tres apps): la casilla esta habilitada siempre. Una sede para el menu y el dialogo;
+    ''' el mutante "toggle-npc-disabled" (ShadowGate --hidden-segments-toggle) devuelve la conducta de antes de S5: deshabilitada en la app
+    ''' cuyo default es apagada (NPC Manager, el viejo AllowDrawHiddenSegments).</summary>
+    Public Shared Function HiddenSegmentsCheckboxEnabled() As Boolean
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("toggle-npc-disabled") AndAlso DefaultDrawHiddenSegments.HasValue AndAlso
+           Not DefaultDrawHiddenSegments.Value Then Return False
+#End If
+        Return True
+    End Function
 
     ''' <summary>Casilla "Show helper shapes" (ver <see cref="HelperShapeGate"/>).
     ''' <para><c>Nothing</c> = el usuario NUNCA tocó la casilla. NO se resuelve al cargar: se resuelve
@@ -254,8 +288,55 @@ Public Class Config_App
     ''' destildada — un control mudo y mentiroso.
     ''' <para>NO usar el ternario <c>If(...)</c> con un Nullable: devuelve HasValue=True.</para></summary>
     Public Shared Function ShowHelperShapesEfectivo() As Boolean
-        If Current Is Nothing Then Return True
-        Return Current.Setting_ShowHelperShapes.GetValueOrDefault(DefaultShowHelperShapes.GetValueOrDefault(True))
+        If Current Is Nothing Then Return ResolverPorApp(Nothing, DefaultShowHelperShapes)
+        Return ResolverPorApp(Current.Setting_ShowHelperShapes, DefaultShowHelperShapes)
+    End Function
+
+    ''' <summary>S5 F4.6: la UNICA lectura de <see cref="Setting_DrawHiddenSegments"/> y de <see cref="Setting_DrawHiddenSegmentsLoose"/>
+    ''' (r3 rev-35): lo que el usuario eligio para la clase de vista, o si nunca la toco su inicial - la vista suelta
+    ''' <see cref="LooseViewDefault"/>, la compuesta el default de su app (<see cref="DefaultDrawHiddenSegments"/>) o la reserva True. La leen
+    ''' el dibujo (RenderableMesh.EnsureZapIndexBuffer / SegmentLaw, con la clase de cada forma: <paramref name="loose"/> = Not
+    ''' GameAttachLaw.IsActorPiece), el menu y el dialogo (con la clase de su vista). <paramref name="cfg"/> = la config a resolver (Nothing =
+    ''' <see cref="Current"/>; ParityGate hidden-segments-resolver la resuelve sobre configs leidas de archivo sin tocar la de la app).
+    ''' rev-98: no queda la firma sin vista.</summary>
+    Public Shared Function DrawHiddenSegmentsEfectivo(loose As Boolean, Optional cfg As Config_App = Nothing) As Boolean
+        Dim c = If(cfg, Current)
+#If DEBUG Then
+        ' ShadowGate --hidden-segments-toggle [loose-view-default]'s mutant (rev-98): the view class ignored - every view reads the composite
+        ' class, the behaviour before rev-98.
+        If Fo4GBufferConstants.GateMutantOn("loose-view-app-default") Then loose = False
+        ' ParityGate hidden-segments-resolver's mutant: the host's default ignored (the reserve value for every app).
+        If Fo4GBufferConstants.GateMutantOn("resolver-default-ignored") Then
+            If c Is Nothing Then Return True
+            If loose Then Return c.Setting_DrawHiddenSegmentsLoose.GetValueOrDefault(True)
+            Return c.Setting_DrawHiddenSegments.GetValueOrDefault(True)
+        End If
+#End If
+        If loose Then Return ResolverPorApp(If(c Is Nothing, Nothing, c.Setting_DrawHiddenSegmentsLoose), LooseViewDefault)
+        If Not DefaultDrawHiddenSegments.HasValue AndAlso Not _avisoCompuestoNoDeclarado Then
+            _avisoCompuestoNoDeclarado = True
+            AvisarDefaultNoDeclarado(DefaultDrawHiddenSegments, "DefaultDrawHiddenSegments", "dibujar los segmentos ocultos de la vista compuesta, con su aviso")
+        End If
+        Return ResolverPorApp(If(c Is Nothing, Nothing, c.Setting_DrawHiddenSegments), DefaultDrawHiddenSegments)
+    End Function
+
+    ''' <summary>rev-98 del cierre S5: la UNICA escritura de la casilla "Render hidden segments": el valor de la clase de vista
+    ''' <paramref name="loose"/> (True = <see cref="Setting_DrawHiddenSegmentsLoose"/>, False = <see cref="Setting_DrawHiddenSegments"/>) en
+    ''' <see cref="Current"/>. <paramref name="value"/> = la eleccion del usuario (P-S5-9: se recuerda), o Nothing (el Reset del dialogo: vuelve
+    ''' el inicial de su clase). La otra clase no se toca. La llaman el menu del preview, el dialogo (su Reset y su aplicar) y el bake (que sigue
+    ''' al juego, plan 11b P-S5-b); ParityGate hidden-segments-source lo exige.</summary>
+    Public Shared Sub SetDrawHiddenSegments(loose As Boolean, value As Boolean?)
+        If loose Then
+            Current.Setting_DrawHiddenSegmentsLoose = value
+        Else
+            Current.Setting_DrawHiddenSegments = value
+        End If
+    End Sub
+
+    ''' <summary>La regla de los ajustes con default por app (S5 F4.6: una sola forma para los dos, plan 6 F4 fila 4.6): lo guardado, o el
+    ''' default que declaro el host, o la reserva True. NO usar el ternario If(...) con un Nullable: devuelve HasValue=True.</summary>
+    Private Shared Function ResolverPorApp(guardado As Boolean?, porApp As Boolean?) As Boolean
+        Return guardado.GetValueOrDefault(porApp.GetValueOrDefault(True))
     End Function
 
     ''' <summary>Casilla "Show errors" (pestaña Rendering del diálogo de luces, grupo Notices; decisiones del usuario 6-oct,
@@ -629,6 +710,13 @@ Public Class Config_App
         JsonConfigIO.Save(Current, ConfigFilePath, "configuration")
     End Sub
 
+    ''' <summary>El aviso de un host que no declaro el default por app de un ajuste (S5 F4.6: una sola forma para los dos ajustes): una
+    ''' linea en el log, no un error; vale la reserva True (ResolverPorApp).</summary>
+    Private Shared Sub AvisarDefaultNoDeclarado(valor As Boolean?, nombre As String, queHace As String)
+        If valor.HasValue Then Return
+        Logger.LogLazy(Function() $"[CFG] {nombre} no declarado por el host; se asume True ({queHace}).")
+    End Sub
+
     Public Shared Sub LoadConfig()
         Dim cfg = JsonConfigIO.Load(Of Config_App)(ConfigFilePath, "configuration")
         If cfg IsNot Nothing Then
@@ -641,9 +729,9 @@ Public Class Config_App
             ' persistente y round-trippeable, y resolverlo en lectura evita la llave de versión y el
             ' write-on-load. Ver el doc de esa propiedad. Lo único que se hace es DELATAR al host que no
             ' declaró su default, porque el fallback silencioso sería "mostrar" en un visor.
-            If Not DefaultShowHelperShapes.HasValue Then
-                Logger.LogLazy(Function() "[CFG] DefaultShowHelperShapes no declarado por el host; se asume True (mostrar helper shapes).")
-            End If
+            AvisarDefaultNoDeclarado(DefaultShowHelperShapes, "DefaultShowHelperShapes", "mostrar helper shapes")
+            ' (rev-98: el default de la vista compuesta lo delata DrawHiddenSegmentsEfectivo cuando una vista compuesta lo resuelve sin
+            ' declaracion; aca delataria a Wardrobe Manager y Nif Explorer, que no tienen vista compuesta)
             If Current.Settings_RenderGrid.Size = 0 Then
                 Current.Settings_RenderGrid = Default_RenderGrid_Settings()
                 hayQueGrabar = True
@@ -755,3 +843,16 @@ Public Class Config_App
         End Try
     End Function
 End Class
+
+''' <summary>rev-98 del cierre S5 (P-1 del 14-nov; coordinador 25-nov): la clase de vista de la casilla "Render hidden segments", que guarda
+''' un valor por clase (<see cref="Config_App.DrawHiddenSegmentsEfectivo"/> / <see cref="Config_App.SetDrawHiddenSegments"/>). La clase de
+''' una forma sale de su ensamblaje (<c>GameAttachLaw.IsActorPiece</c>, la sede de rev-109); la de un control, de sus formas
+''' (<see cref="PreviewModel.HiddenSegmentsViewOf"/>); la del dialogo del rig, de su anfitrion (constructor de <see cref="LightRigForm"/>).</summary>
+Public Enum HiddenSegmentsView
+    ''' <summary>Una pieza suelta: ninguna forma es pieza de un actor (Wardrobe Manager, Nif Explorer, los selectores, Item Sorter,
+    ''' SafeScrap). Inicial <see cref="Config_App.LooseViewDefault"/> en toda app.</summary>
+    Loose = 0
+    ''' <summary>Las piezas de un actor (NPC Manager y sus editores por NpcRenderHost). Inicial
+    ''' <see cref="Config_App.DefaultDrawHiddenSegments"/> de la app.</summary>
+    Composite = 1
+End Enum

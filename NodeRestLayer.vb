@@ -85,13 +85,368 @@ Friend Module NodeRestLayer
         Return r
     End Function
 
-    ''' <summary>The local transform <paramref name="o"/> is drawn with: its NIF local (Transform_Class of the block) with each component
-    ''' a NiTransformController of its chain writes at rest. <paramref name="driven"/> = some controller of the chain writes a component;
-    ''' <paramref name="hole"/> gets the reason a controller of the chain is not determinable (its components are not written);
-    ''' <paramref name="onPath"/> the block's name when one of its controllers is a path controller at rest (TransformRestLaw.TransformAtRest:
-    ''' nothing written, the file's position stays). Nothing when the block is not a NiNode or a shape.</summary>
-    Friend Function DrawnLocal(o As NiAVObject, nif As Nifcontent_Class_Manolo, ByRef driven As Boolean, ByRef hole As String,
-                               Optional ByRef onPath As String = Nothing) As Transform_Class
+    ''' <summary>S5 F7f (task 4): the objects whose NiLookAtInterpolator is being evaluated on this thread (a Look At's world reads the
+    ''' layer again: a cycle through Look Ats is detected here), and whether one was met.</summary>
+    <ThreadStatic> Private _lookAtEnCurso As HashSet(Of NiAVObject)
+    <ThreadStatic> Private _lookAtCiclo As Boolean
+#If DEBUG Then
+    ''' <summary>rev-L1-4 (DEBUG ONLY, no bound - rule 1): the passes of this thread's last LookAtBelowRest evaluation (each Update over the
+    ''' engine's worlds, step (3)) and the size of its state set (`visto`), read and printed by ParityGate lookat-node-law [ln-below-axis] and
+    ''' its corpus measurement; Release pays nothing.</summary>
+    <ThreadStatic> Friend GateLookAtPasadas As Integer
+    <ThreadStatic> Friend GateLookAtVisto As Integer
+#End If
+
+    ''' <summary>S5 F7f (task 4, user decision D-S5-12; out\s5f7f\re_lookat\re_lookat.md 3): what the NiTransformController
+    ''' <paramref name="tc"/> of <paramref name="o"/> with a NiLookAtInterpolator writes in the steady frame - TransformRestLaw.TransformAtRest
+    ''' over the DRAWN worlds (3.3: the law over the drawn worlds of the parent and of the Look At, stable from the second frame for a Look At on
+    ''' another branch or an ancestor). The parent's: DrawnGlobal of o's parent from <paramref name="origin"/> (Remounted: the mount's parent,
+    ''' SkinningHelper.MountParentWorld; no parent: none); the Look At's: its DrawnGlobal translation; the object's local translation at the
+    ''' update: <paramref name="localT"/> / <paramref name="localS"/>, what its earlier controllers wrote over its base local. The Look At = the
+    ''' object itself: d = 0 (identity). S5 F7g (out\s5f7g\verif_lookat\verif_lookat.md): the Look At's translation without its rotation
+    ''' (LookTargetTranslation: no false cycle between Look Ats that look at each other); a Look At below the object: its |d| does not turn
+    ''' with the object, so below 0.001 the identity path is a value, else LookAtBelowRest (S5 F7h: on its axis, the pass iterated from the
+    ''' first update's state; off it, or a period above 1, a hole); a cycle where an object depends on another's rotation: a
+    ''' hole (the engine's pass iterates to a fixed point or alternates). The game is the NIF's (TracedEngine).</summary>
+    Private Function LookAtRest(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin, tc As NiTransformController,
+                                li As NiLookAtInterpolator, localT As System.Numerics.Vector3, localS As Single, ByRef hole As String,
+                                Optional cp As ConnectPointMount = Nothing) As TransformRestLaw.TransformRest?
+        Dim look = If(li.LookAt Is Nothing OrElse li.LookAt.Index < 0, Nothing, nif.GetBlock(Of NiAVObject)(li.LookAt.Index))
+        Dim mismo = look IsNot Nothing AndAlso look Is o
+        Dim debajo = look IsNot Nothing AndAlso Not mismo AndAlso IsBelow(look, o, nif)
+#If DEBUG Then
+        ' ParityGate lookat-node-law directed mutant: every Look At below the object a hole (F7f-B's law)
+        If debajo AndAlso Fo4GBufferConstants.GateMutantOn("lookat-below-hole") Then
+            hole = "NiLookAtInterpolator: its Look At is below the object it turns: not determinable"
+            Return Nothing
+        End If
+#End If
+        Dim motor = NifSceneVisibility.TracedEngine(nif)
+        If Not motor.HasValue Then
+            hole = "NiLookAtInterpolator in a NIF of no traced game: not determinable"
+            Return Nothing
+        End If
+        If _lookAtEnCurso Is Nothing Then _lookAtEnCurso = New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
+        If Not _lookAtEnCurso.Add(o) Then
+            _lookAtCiclo = True
+            hole = "NiLookAtInterpolator: a cycle through Look Ats where an object depends on another's rotation - the engine's pass reaches a fixed point or alternates (out\s5f7g\verif_lookat 3b), an iteration the law does not bound: not determinable"
+            Return Nothing
+        End If
+        Dim cicloAntes = _lookAtCiclo
+        _lookAtCiclo = False
+        Try
+            ' S5 F7g: in a model a connect point hangs (cp), the parent's and the Look At's worlds are that mount's (LookParentWorld).
+            Dim parW = LookParentWorld(o, nif, origin, cp)
+            Dim lookT As System.Numerics.Vector3? = Nothing
+            If debajo Then
+                ' S5 F7g (out\s5f7g\verif_lookat\verif_lookat.md 2): a Look At below the object. The Update reads its world of the previous
+                ' pass (controllers -&gt; world -&gt; children, FO4 0x1416BF029 -&gt; 0x1416BF046 -&gt; 0x1416BF0AC, SSE 0x140EE2509 -&gt; 0x140EE2526
+                ' -&gt; 0x140EE258C), which turns with the object; |d| does not (d = the object's rotation of c, c the Look At in the object's
+                ' space): |d|^2 not &gt;= 0.001 takes the identity path every frame (FO4 0x14175DED7 / SSE 0x140F8079D) - a value. Else, away from the
+                ' axis no fixed point, on it the direction of the first update iterated (LookAtBelowRest, S5 F7h: its initial state traced).
+                Dim oI As New Transform_Class With {.Translation = localT, .Scale = localS}
+                Dim xW = If(parW Is Nothing, oI, parW.ComposeTransforms(oI)).ComposeTransforms(ChainBelow(look, o, nif, origin, cp))
+                If Not TransformRestLaw.LookAtIdentityPath(TransformRestLaw.LookAtDistance2(xW.Translation - TransformRestLaw.LookAtPosition(parW, localT))) Then
+                    ' S5 F7h (out\s5f7h\re_lookat_init\re_lookat_init.md 2.6 / 3; verif_lookat 2.3): off the identity path.
+                    Return LookAtBelowRest(o, look, nif, origin, tc, li, localT, localS, cp, motor.Value, hole)
+                End If
+                lookT = xW.Translation
+            ElseIf look IsNot Nothing AndAlso Not mismo Then
+                lookT = LookTargetTranslation(look, nif, origin, cp, hole)
+#If DEBUG Then
+                ' ParityGate lookat-node-law directed mutant: the Look At's whole drawn world (F7f-B's law: its rotation evaluated, a false cycle)
+                If Fo4GBufferConstants.GateMutantOn("lookat-false-cycle") Then lookT = If(cp IsNot Nothing, ConnectPointWorld(look, nif, cp), DrawnGlobal(look, nif, origin)).Translation
+#End If
+                If Not lookT.HasValue Then Return Nothing
+            End If
+            If _lookAtCiclo Then
+                hole = "NiLookAtInterpolator: a cycle through Look Ats where an object depends on another's rotation - the engine's pass reaches a fixed point or alternates (out\s5f7g\verif_lookat 3b), an iteration the law does not bound: not determinable"
+                Return Nothing
+            End If
+            Dim inp As New TransformRestLaw.LookAtInputs With {.Nif = nif, .LookT = lookT, .LookIsSelf = mismo, .Parent = parW, .LocalT = localT, .IsSse = motor.Value}
+            Dim enCamino As Boolean
+            Return TransformRestLaw.TransformAtRest(tc, li, Nothing, hole, enCamino, inp)
+        Finally
+            _lookAtEnCurso.Remove(o)
+            _lookAtCiclo = _lookAtCiclo OrElse cicloAntes
+        End Try
+    End Function
+
+    ''' <summary>The drawn world of <paramref name="o"/>'s parent the Look At law reads ([obj+0x28]): a connect point's mount
+    ''' (<paramref name="cp"/>: ConnectPointWorld; the root's parent is the point's parent P); Remounted: the mount's parent
+    ''' (SkinningHelper.MountParentWorld); else DrawnGlobal of the parent from <paramref name="origin"/>; no parent: none.</summary>
+    Private Function LookParentWorld(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                     cp As ConnectPointMount) As Transform_Class
+        Dim par = nif.GetParentNode(o)
+        If cp IsNot Nothing Then Return If(par Is Nothing, cp.ParentWorld, ConnectPointWorld(par, nif, cp))
+        If origin = GameAttachLaw.NifChainOrigin.Remounted Then Return SkinningHelper.MountParentWorld()
+        Return If(par Is Nothing, Nothing, DrawnGlobal(par, nif, origin))
+    End Function
+
+    ''' <summary>S5 F7h (out\s5f7h\re_lookat_init\re_lookat_init.md; out\s5f7g\verif_lookat\verif_lookat.md 2.3): the steady value of the
+    ''' NiLookAtInterpolator of <paramref name="o"/> whose Look At <paramref name="look"/> is BELOW it, off the identity path. Each pass the
+    ''' Update reads X's world of the previous pass (controllers -&gt; world -&gt; children), so the rotation turns X with it:
+    ''' (1) c = X in o's space (the chain's drawn locals). The new axis is +-dir(d) and the angle between c and the axis's row stays: only
+    ''' with c ON the axis of Flags ((Flags &gt;&gt; 1) And 3; bit 0 set: +axis, clear: -axis, the row n of 0x14175E09A..0A0 / its sign) is there a
+    ''' fixed point; c on the axis with the other sign turns 180 degrees each pass (period 2); anywhere else the axis turns each pass and
+    ''' never repeats (verif_lookat 2.2 / 2.3): both holes with the reason. Axis 3: the Update's own hole (one evaluation).
+    ''' (2) On the axis the value is the direction of the FIRST update, iterated: the initial state of [X+0xA0] (re_lookat_init 2.6) is the
+    ''' ctor's world (T = 0, 0x1416C91F0 / 0x140EE10B0) when the first pass that runs controllers is the animation start of Load3D on a root
+    ''' with a NiControllerManager (Fallout 4 0x14051120B: any controller of the root's list, 0x1417308B0 - and not a BSFadeNode root, whose
+    ''' InitFade 0x14217E2EE, with the file's byte 0x142F97304 = 1, runs a world-only pass first; Skyrim SE 0x1402EF344: the root's FIRST
+    ''' controller, 0x1402EF1A8, RTTI 0x14331DD58), else "pre" (a world-only pass with the locals of that moment before it: Fallout 4
+    ''' 0x14051138C / 0x14217E2EE, Skyrim SE 0x1402EF47D; an actor's piece: the attach's world-only pass, Fallout 4 0x14035D98D, Skyrim SE
+    ''' 0x1403C535E): X's world composed of the base locals (no controller written yet). The actor's path is taken by a piece the app mounts
+    ''' on an actor - a connect point's mount, or a chain origin that is not the file's. rev-102: every other block takes the reference's path
+    ''' above, and that includes an actor's piece whose chain origin IS the file's - a head part, a shape of the skeleton's tree: their initial
+    ''' state is NOT TRACED (re_lookat_init traces the reference's start and the attach's world-only pass of a mounted piece only; 0 cases in
+    ''' both corpora, pendientes_cierre_s5 28 (a)).
+    ''' (3) The pass, repeated until a state repeats (exact: the state is the rotation's bits, a finite set; no bound): the Update over the
+    ''' engine's worlds composed top down node by node (Fallout 4 0x140344820, Skyrim SE 0x1403059A0: Havok.Physics.ConjuntoDeTransforms.
+    ''' ComponerNiTransform, the same products - re_lookat_init 3), then o's world with what it wrote and X's under it. Period 1: that value
+    ''' (what the game draws from that frame on); period p &gt; 1: the engine alternates between p values - a hole with that reason.</summary>
+    Private Function LookAtBelowRest(o As NiAVObject, look As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                     tc As NiTransformController, li As NiLookAtInterpolator, localT As System.Numerics.Vector3, localS As Single,
+                                     cp As ConnectPointMount, isSse As Boolean, ByRef hole As String) As TransformRestLaw.TransformRest?
+        Const Motivo As String = "NiLookAtInterpolator: its Look At is below the object it turns"
+        ' the chain from o's child down to X: each block's drawn local and its base local (top-down)
+        Dim drawn As New List(Of Transform_Class), base As New List(Of Transform_Class)
+        Dim cur As NiAVObject = look
+        While cur IsNot Nothing AndAlso cur IsNot o
+            Dim driven = False, ch = False
+            Dim h As String = Nothing, onPath As String = Nothing
+            drawn.Insert(0, If(DrawnLocalOf(cur, nif, origin, driven, h, onPath, ch, cp), New Transform_Class()))
+            Dim bc = False
+            base.Insert(0, If(If(cp IsNot Nothing, ConnectPointBaseLocal(cur, nif, cp, bc), BaseLocal(cur, nif, origin, bc)), New Transform_Class()))
+            cur = nif.GetParentNode(cur)
+        End While
+        Dim motorDe = Function(t As Transform_Class) Havok.Physics.NiTransformDelMotor.DeTransform(t)
+        Dim componer = Function(w As Havok.Physics.NiTransformDelMotor?, l As Transform_Class) As Havok.Physics.NiTransformDelMotor
+                           Return If(w.HasValue, Havok.Physics.ConjuntoDeTransforms.ComponerNiTransform(w.Value, motorDe(l)), motorDe(l))
+                       End Function
+        ' (1) c in o's space, and the axis of Flags
+        Dim c As Havok.Physics.NiTransformDelMotor? = Nothing
+        For Each l In drawn : c = componer(c, l) : Next
+        Dim fl = CInt(li.Flags)
+        Dim eje = (fl >> 1) And 3
+        If eje <> 3 Then
+            Dim ct = c.Value.ATransform().Translation
+            Dim cv = {ct.X, ct.Y, ct.Z}
+            Dim enEje = True
+            For k = 0 To 2
+                If k <> eje AndAlso cv(k) <> 0.0F Then enEje = False
+            Next
+            If Not enEje OrElse cv(eje) = 0.0F OrElse Single.IsNaN(cv(eje)) Then
+                hole = $"{Motivo}, off its axis: the engine turns the axis toward the Look At's previous place each frame and never repeats (verif_lookat 2.3): not determinable"
+                Return Nothing
+            End If
+            If (cv(eje) > 0.0F) <> ((fl And 1) <> 0) Then
+                hole = $"{Motivo}, on its axis with the other sign: the engine turns it 180 degrees each frame, alternating between 2 values (verif_lookat 2.3): not determinable"
+                Return Nothing
+            End If
+        End If
+        ' the parent's engine world (top down from the root; a connect point's P, or the biped's mount parent, above)
+        Dim par = nif.GetParentNode(o)
+        Dim parE As Havok.Physics.NiTransformDelMotor? = Nothing
+        If cp IsNot Nothing Then parE = motorDe(cp.ParentWorld)
+        If cp Is Nothing AndAlso origin = GameAttachLaw.NifChainOrigin.Remounted Then parE = motorDe(SkinningHelper.MountParentWorld())
+        If par IsNot Nothing AndAlso Not (cp Is Nothing AndAlso origin = GameAttachLaw.NifChainOrigin.Remounted) Then
+            Dim arriba As New List(Of NiAVObject)
+            Dim a As NiAVObject = par
+            While a IsNot Nothing
+                arriba.Insert(0, a)
+                a = nif.GetParentNode(a)
+            End While
+            For Each n In arriba
+                Dim driven = False, ch = False
+                Dim h As String = Nothing, onPath As String = Nothing
+                parE = componer(parE, If(DrawnLocalOf(n, nif, origin, driven, h, onPath, ch, cp), New Transform_Class()))
+            Next
+        End If
+        Dim parT = If(parE.HasValue, parE.Value.ATransform(), Nothing)
+        Dim mundoDeX = Function(oLocal As Transform_Class, cadena As List(Of Transform_Class)) As System.Numerics.Vector3
+                           Dim w = componer(parE, oLocal)
+                           For Each l In cadena : w = Havok.Physics.ConjuntoDeTransforms.ComponerNiTransform(w, motorDe(l)) : Next
+                           Return w.ATransform().Translation
+                       End Function
+        ' (2) the initial state - the actor's path for a mounted piece; the reference's path for every other block, a head part or a shape of
+        ' the skeleton's tree included (their initial state NOT TRACED: rev-102, see the summary)
+        Dim caminoDelActor = cp IsNot Nothing OrElse origin <> GameAttachLaw.NifChainOrigin.File
+        Dim ctor = False
+        If Not caminoDelActor Then
+            Dim raiz = TryCast(GameAttachLaw.ModelRoot(nif), NiNode)
+            Dim ctrls = If(raiz Is Nothing OrElse raiz.Controller Is Nothing OrElse raiz.Controller.IsEmpty(), New List(Of NiTimeController)(), nif.CadenaDeControllers(raiz.Controller))
+            If isSse Then
+                ctor = ctrls.Count > 0 AndAlso TypeOf ctrls(0) Is NiControllerManager
+            Else
+                ctor = raiz IsNot Nothing AndAlso Not NifSceneVisibility.IsGeometryListClass(raiz) AndAlso ctrls.Any(Function(x) TypeOf x Is NiControllerManager)
+            End If
+        End If
+#If DEBUG Then
+        ' ParityGate lookat-node-law [ln-below-axis] directed mutant: every first update from the ctor's world
+        If Fo4GBufferConstants.GateMutantOn("lookat-init-ctor") Then ctor = True
+#End If
+        Dim lookT As System.Numerics.Vector3
+        If ctor Then
+            lookT = New System.Numerics.Vector3(0.0F, 0.0F, 0.0F)
+        Else
+            Dim bo = False
+            Dim oBase = If(If(cp IsNot Nothing, ConnectPointBaseLocal(o, nif, cp, bo), BaseLocal(o, nif, origin, bo)), New Transform_Class())
+            lookT = mundoDeX(oBase, base)
+        End If
+        ' (3) the passes until a state repeats
+        Dim visto As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+        Dim estados As New List(Of TransformRestLaw.TransformRest)
+#If DEBUG Then
+        GateLookAtPasadas = 0 : GateLookAtVisto = 0
+#End If
+        Do
+#If DEBUG Then
+            GateLookAtPasadas += 1
+#End If
+            Dim inp As New TransformRestLaw.LookAtInputs With {.Nif = nif, .LookT = lookT, .LookIsSelf = False, .Parent = parT, .LocalT = localT, .IsSse = isSse}
+            Dim enCamino As Boolean
+            Dim h As String = Nothing
+            Dim r = TransformRestLaw.TransformAtRest(tc, li, Nothing, h, enCamino, inp)
+            If Not r.HasValue OrElse Not r.Value.Rotation.HasValue Then hole = h : Return r
+            Dim m = r.Value.Rotation.Value
+            Dim clave = String.Join(",", {m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33}.Select(Function(v) BitConverter.SingleToInt32Bits(v).ToString("X8")))
+            Dim desde As Integer
+            If visto.TryGetValue(clave, desde) Then
+                Dim periodo = estados.Count - desde
+                If periodo = 1 Then Return estados(desde)
+                hole = $"{Motivo}, on its axis: from its first update ({If(ctor, "the ctor's world", "the locals before the controllers")}) the engine alternates between {periodo} values (re_lookat_init 4): not determinable"
+                Return Nothing
+            End If
+            visto(clave) = estados.Count
+#If DEBUG Then
+            GateLookAtVisto = visto.Count
+#End If
+            estados.Add(r.Value)
+            Dim oLocal As New Transform_Class With {.Rotation = m, .Translation = If(r.Value.Translation, localT), .Scale = If(r.Value.Scale, localS)}
+            lookT = mundoDeX(oLocal, drawn)
+        Loop
+    End Function
+
+    ''' <summary>Is <paramref name="x"/> below <paramref name="o"/> (a descendant)?</summary>
+    Private Function IsBelow(x As NiAVObject, o As NiAVObject, nif As Nifcontent_Class_Manolo) As Boolean
+        Dim a = nif.GetParentNode(x)
+        While a IsNot Nothing
+            If a Is o Then Return True
+            a = nif.GetParentNode(a)
+        End While
+        Return False
+    End Function
+
+    ''' <summary>The drawn locals from <paramref name="x"/> up to <paramref name="o"/>'s child, composed as the layer composes a chain
+    ''' (local x the chain below it): x in o's space.</summary>
+    Private Function ChainBelow(x As NiAVObject, o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                cp As ConnectPointMount) As Transform_Class
+        Dim glob As Transform_Class = Nothing
+        Dim cur As NiAVObject = x
+        While cur IsNot Nothing AndAlso cur IsNot o
+            Dim driven = False, baseChanged = False
+            Dim h As String = Nothing, onPath As String = Nothing
+            Dim local = If(DrawnLocalOf(cur, nif, origin, driven, h, onPath, baseChanged, cp), New Transform_Class())
+            glob = If(glob Is Nothing, local, local.ComposeTransforms(glob))
+            cur = nif.GetParentNode(cur)
+        End While
+        Return If(glob, New Transform_Class())
+    End Function
+
+    ''' <summary>S5 F7g (out\s5f7g\verif_lookat\verif_lookat.md 3a): the Look At's world translation the Update reads ([look+0xA0], FO4
+    ''' 0x14175DC57..C69, SSE 0x140F80599..5BD): its parent's world applied to its own drawn translation, t = ((t_local R_parent) s_parent) +
+    ''' t_parent - without its own rotation or scale. So a Look At that has its own NiLookAtInterpolator (two siblings looking at each other)
+    ''' is read without evaluating its rotation (DrawnTranslation): no false cycle. Nothing with the reason in <paramref name="hole"/>.</summary>
+    Private Function LookTargetTranslation(look As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                           cp As ConnectPointMount, ByRef hole As String) As System.Numerics.Vector3?
+        Dim t = DrawnTranslation(look, nif, origin, cp, hole)
+        If Not t.HasValue Then Return Nothing
+        Dim parW = LookParentWorld(look, nif, origin, cp)
+        If parW Is Nothing Then Return t.Value
+        Return parW.ComposeTransforms(New Transform_Class With {.Translation = t.Value}).Translation
+    End Function
+
+    ''' <summary>S5 F7g: the blocks whose translation is being evaluated on this thread (DrawnTranslation; a cycle through Look Ats'
+    ''' translations is detected here).</summary>
+    <ThreadStatic> Private _trasEnCurso As HashSet(Of NiAVObject)
+
+    ''' <summary>S5 F7g: the translation <paramref name="o"/> is drawn with - its base local's, with each NiTransformController of its chain
+    ''' writing its translation at rest (DrawnLocalOf's order) - without evaluating a rotation that does not reach it. A NiLookAtInterpolator
+    ''' writes its translation only when its Update is valid (TransformRestLaw.LookAtAtRest); that validity depends on its own Look At only
+    ''' through the roll child (asked only off the identity path, 0x14175E219 / 0x140F80A4F) or the axis 3 (off the identity path, a
+    ''' hole): without both the Update's translation is the same on any path (read on the identity path), with either its Look At's
+    ''' translation is read (LookTargetTranslation) - a cycle there is a hole.</summary>
+    Private Function DrawnTranslation(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                      cp As ConnectPointMount, ByRef hole As String) As System.Numerics.Vector3?
+        Dim baseChanged = False
+        Dim local = If(cp IsNot Nothing, ConnectPointBaseLocal(o, nif, cp, baseChanged), BaseLocal(o, nif, origin, baseChanged))
+        If local Is Nothing Then Return New System.Numerics.Vector3()
+        Dim t = local.Translation
+        If o.Controller Is Nothing OrElse o.Controller.IsEmpty() Then Return t
+        If _trasEnCurso Is Nothing Then _trasEnCurso = New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
+        If Not _trasEnCurso.Add(o) Then
+            hole = "NiLookAtInterpolator: a cycle through Look Ats' translations (each read through the other's roll or axis 3) - the engine's pass reaches a fixed point or alternates, an iteration the law does not bound: not determinable"
+            Return Nothing
+        End If
+        Try
+            Dim motor = NifSceneVisibility.TracedEngine(nif)
+            For Each c In nif.CadenaDeControllers(o.Controller)
+                Dim tc = TryCast(c, NiTransformController)
+                If tc Is Nothing Then Continue For
+                Dim h As String = Nothing
+                Dim p As Boolean
+                Dim li = TryCast(nif.GetBlock(tc.Interpolator), NiLookAtInterpolator)
+                Dim r As TransformRestLaw.TransformRest?
+                If li Is Nothing Then
+                    r = ControllerRest(nif, tc, h, p)
+                Else
+                    If Not motor.HasValue Then Continue For
+                    Dim look = If(li.LookAt Is Nothing OrElse li.LookAt.Index < 0, Nothing, nif.GetBlock(Of NiAVObject)(li.LookAt.Index))
+                    If look Is Nothing Then Continue For                                 ' no Look At: nothing written (0x14175DBDB..DC0C)
+                    Dim pideLook = (li.Interpolator_Roll IsNot Nothing AndAlso li.Interpolator_Roll.Index >= 0) OrElse ((CInt(li.Flags) >> 1) And 3) = 3
+                    Dim inp As New TransformRestLaw.LookAtInputs With {.Nif = nif, .Parent = LookParentWorld(o, nif, origin, cp), .LocalT = t, .IsSse = motor.Value}
+                    If Not pideLook OrElse look Is o Then
+                        inp.LookIsSelf = True
+                    ElseIf IsBelow(look, o, nif) Then
+                        hole = $"{If(o.Name?.String, "")}: NiLookAtInterpolator: its translation depends on a Look At below it (through its roll or axis 3): not determinable"
+                        Return Nothing
+                    Else
+                        inp.LookT = LookTargetTranslation(look, nif, origin, cp, h)
+                        If Not inp.LookT.HasValue Then hole = h : Return Nothing
+                    End If
+                    Dim enCamino As Boolean
+                    r = TransformRestLaw.TransformAtRest(tc, li, Nothing, h, enCamino, inp)
+                End If
+                If h IsNot Nothing AndAlso Not r.HasValue Then Continue For
+                If r.HasValue AndAlso r.Value.Translation.HasValue Then t = r.Value.Translation.Value
+            Next
+            Return t
+        Finally
+            _trasEnCurso.Remove(o)
+        End Try
+    End Function
+
+    ''' <summary>The local transform <paramref name="o"/> is drawn with: its base local (BaseLocal: the NIF local, or what the biped writes
+    ''' over it for <paramref name="origin"/>) with each component a NiTransformController of its chain writes at rest.
+    ''' <paramref name="driven"/> = some controller of the chain writes a component; <paramref name="hole"/> gets the reason a controller of
+    ''' the chain is not determinable (its components are not written); <paramref name="onPath"/> the block's name when one of its
+    ''' controllers is a path controller at rest (TransformRestLaw.TransformAtRest: nothing written, the file's position stays). Nothing
+    ''' when the block is not a NiNode or a shape. <paramref name="cambio"/> (rev-100, user decision D-S5-22): a component some controller
+    ''' writes differs IN BITS from the file's local of the block (the notice's rule, NoteDriven; <paramref name="driven"/> keeps governing
+    ''' what is drawn).</summary>
+    Friend Function DrawnLocal(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin, ByRef driven As Boolean,
+                               ByRef hole As String, Optional ByRef onPath As String = Nothing, Optional ByRef cambio As Boolean = False) As Transform_Class
+        Dim baseChanged = False
+        Return DrawnLocalOf(o, nif, origin, driven, hole, onPath, baseChanged, cambio:=cambio)
+    End Function
+
+    ''' <summary>S5 F2 P1 (L1, propuesta_raiz.md 3 / 5.1): the local of <paramref name="o"/> before its controllers' rest layer. The NIF
+    ''' local, except where the biped writes it (GameAttachLaw.NifChainOrigin): MountedRoot / MountedFadeRoot, the NIF's root (ModelRoot)
+    ''' takes the identity (Fallout 4 0x14035A3EC..441, Skyrim SE 0x1402199CE..A14); MountedFadeRoot, a direct child of the root takes
+    ''' translation 0 with its rotation and scale (S6e, 0x14021D26B..28F). Its controllers write after, at their update, so they go on top
+    ''' (L1: the rest layer of its own controllers on top). <paramref name="changed"/> = the base differs in bits from the NIF local.</summary>
+    Private Function BaseLocal(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin, ByRef changed As Boolean) As Transform_Class
         Dim local As Transform_Class
         Dim sh = TryCast(o, INiShape)
         If sh IsNot Nothing Then
@@ -101,23 +456,171 @@ Friend Module NodeRestLayer
             If n Is Nothing Then Return Nothing
             local = New Transform_Class(n)
         End If
+        If origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot Then Return local
+        Dim root = GameAttachLaw.ModelRoot(nif)
+        If o Is root Then
+            Dim keepFile = False
+#If DEBUG Then
+            ' ParityGate worn-root-law directed mutants: the root keeps its file local / its controllers write over the file local
+            If Fo4GBufferConstants.GateMutantOn("wr-root-file-local") Then keepFile = True
+            If Fo4GBufferConstants.GateMutantOn("wr-root-ctrl-over-file") AndAlso o.Controller IsNot Nothing AndAlso Not o.Controller.IsEmpty() Then keepFile = True
+#End If
+            If keepFile Then Return local
+            changed = Not IsIdentityBits(local)
+            Return New Transform_Class()
+        End If
+        If origin = GameAttachLaw.NifChainOrigin.MountedFadeRoot AndAlso root IsNot Nothing AndAlso nif.GetParentNode(o) Is root Then
+            Dim t = local.Translation
+            changed = BitConverter.SingleToInt32Bits(t.X) <> 0 OrElse BitConverter.SingleToInt32Bits(t.Y) <> 0 OrElse BitConverter.SingleToInt32Bits(t.Z) <> 0
+            local.Translation = New System.Numerics.Vector3(0.0F, 0.0F, 0.0F)
+        End If
+        Return local
+    End Function
+
+    ''' <summary>The identity in bits (rotation 1 / +0, translation +0, scale 1): the local whose composition gives the file's world unchanged.</summary>
+    Private Function IsIdentityBits(t As Transform_Class) As Boolean
+        Dim b = Function(v As Single, want As Single) BitConverter.SingleToInt32Bits(v) = BitConverter.SingleToInt32Bits(want)
+        Dim r = t.Rotation
+        Return b(r.M11, 1.0F) AndAlso b(r.M12, 0.0F) AndAlso b(r.M13, 0.0F) AndAlso b(r.M21, 0.0F) AndAlso b(r.M22, 1.0F) AndAlso
+               b(r.M23, 0.0F) AndAlso b(r.M31, 0.0F) AndAlso b(r.M32, 0.0F) AndAlso b(r.M33, 1.0F) AndAlso
+               b(t.Translation.X, 0.0F) AndAlso b(t.Translation.Y, 0.0F) AndAlso b(t.Translation.Z, 0.0F) AndAlso b(t.Scale, 1.0F)
+    End Function
+
+    ''' <summary>S5 F7g (out\s5f7g\re_skinbound\re_skinbound.md 1.4): the local of <paramref name="o"/> before its controllers' rest layer in a
+    ''' model Fallout 4's connect point hangs with Skinned = 1 (GameAttachLaw.Fo4ConnectPointSkin.UnderPoint): the model's root (the clone)
+    ''' takes the identity (CP3, 0x14186E442..4C6: [0x143448460..49C], written by the static init 0x140184FD0); every direct child of the
+    ''' root takes the point's transform (CP4, 0x14186E3C0..438: [clone+0x128], count [clone+0x132]); any other block keeps its NIF local.
+    ''' The mount writes before the controllers' update, so they go on top (DrawnLocalOf).</summary>
+    Private Function ConnectPointBaseLocal(o As NiAVObject, nif As Nifcontent_Class_Manolo, cp As ConnectPointMount,
+                                           ByRef changed As Boolean) As Transform_Class
+        Dim fileLocal = BaseLocal(o, nif, GameAttachLaw.NifChainOrigin.File, changed)
+        If fileLocal Is Nothing Then Return Nothing
+        Dim root = GameAttachLaw.ModelRoot(nif)
+        If o Is root Then changed = Not IsIdentityBits(fileLocal) : Return New Transform_Class()
+        If root IsNot Nothing AndAlso nif.GetParentNode(o) Is root Then
+            changed = True
+            Return CopyOf(cp.PointLocal)
+        End If
+        Return fileLocal
+    End Function
+
+    ''' <summary>A new Transform_Class with the bits of <paramref name="t"/> (the layer writes its controllers' components over the copy).</summary>
+    Private Function CopyOf(t As Transform_Class) As Transform_Class
+        Return New Transform_Class With {.Rotation = t.Rotation, .Translation = t.Translation, .Scale = t.Scale}
+    End Function
+
+    ''' <summary>S5 F7g (re_skinbound.md 1.6): THE WORLD of <paramref name="o"/> in a model Fallout 4's connect point hangs with Skinned = 1:
+    ''' the point's parent P (<paramref name="cp"/>.ParentWorld, 0x14186E32A: P-&gt;AttachChild(clone)) x the chain from the root down, each
+    ''' block's local by ConnectPointBaseLocal with its controllers' rest on top - composed as the layer composes every chain
+    ''' (DrawnGlobalOrNothing: local x the chain below it, up to the root). EngineWorldBound.WorldBound's geometry world and skin root of an
+    ''' UnderPoint geometry.</summary>
+    Friend Function ConnectPointWorld(o As NiAVObject, nif As Nifcontent_Class_Manolo, cp As ConnectPointMount) As Transform_Class
+        If o Is Nothing OrElse nif Is Nothing OrElse cp Is Nothing Then Return Nothing
+        Dim glob As Transform_Class = Nothing
+        Dim cur As NiAVObject = o
+        While cur IsNot Nothing
+            Dim driven = False, baseChanged = False
+            Dim hole As String = Nothing, onPath As String = Nothing
+            Dim local = DrawnLocalOf(cur, nif, GameAttachLaw.NifChainOrigin.File, driven, hole, onPath, baseChanged, cp)
+            If local Is Nothing Then Exit While
+            glob = If(glob Is Nothing, local, local.ComposeTransforms(glob))
+            cur = nif.GetParentNode(cur)
+        End While
+        If glob Is Nothing Then Return Nothing
+        Return cp.ParentWorld.ComposeTransforms(glob)
+    End Function
+
+    ''' <summary>S5 F7g (re_skinbound.md 1.4): the world of a geometry Fallout 4's connect point re-skins (GameAttachLaw.Fo4ConnectPointSkin.
+    ''' Remounted): hung from R (0x141870AE4; R = the actor's root, SkinningHelper.MountParentWorld) with its local the identity
+    ''' (0x1416D5A70, 0x1416D5AB9..B09) and its own controllers' rest on top.</summary>
+    Friend Function ConnectPointRemountedWorld(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Transform_Class
+        If o Is Nothing OrElse nif Is Nothing Then Return Nothing
+        Dim driven = False, baseChanged = False
+        Dim hole As String = Nothing, onPath As String = Nothing
+        Dim local = DrawnLocalOf(o, nif, GameAttachLaw.NifChainOrigin.Remounted, driven, hole, onPath, baseChanged, Nothing, New Transform_Class())
+        If local Is Nothing Then Return Nothing
+        Return SkinningHelper.MountParentWorld().ComposeTransforms(local)
+    End Function
+
+    ''' <summary>DrawnLocal with <paramref name="baseChanged"/> = BaseLocal's changed. <paramref name="cp"/> (S5 F7g): the block is in a model a
+    ''' connect point hangs (ConnectPointBaseLocal); <paramref name="baseOverride"/>: the base local the mount writes (a copy is taken).
+    ''' <paramref name="cambio"/> (rev-100): set when a written component differs in bits from the file's local (DifiereDelArchivo).</summary>
+    Private Function DrawnLocalOf(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin, ByRef driven As Boolean,
+                                  ByRef hole As String, ByRef onPath As String, ByRef baseChanged As Boolean,
+                                  Optional cp As ConnectPointMount = Nothing, Optional baseOverride As Transform_Class = Nothing,
+                                  Optional ByRef cambio As Boolean = False) As Transform_Class
+        Dim escritoT = False, escritoR = False, escritoS = False
+        Dim local As Transform_Class
+        If baseOverride IsNot Nothing Then
+            If TryCast(o, INiShape) Is Nothing AndAlso TryCast(o, NiNode) Is Nothing Then Return Nothing
+            local = CopyOf(baseOverride)
+        ElseIf cp IsNot Nothing Then
+            local = ConnectPointBaseLocal(o, nif, cp, baseChanged)
+        Else
+            local = BaseLocal(o, nif, origin, baseChanged)
+        End If
+        If local Is Nothing Then Return Nothing
         If o.Controller Is Nothing OrElse o.Controller.IsEmpty() Then Return local
         For Each c In nif.CadenaDeControllers(o.Controller)
             Dim tc = TryCast(c, NiTransformController)
             If tc Is Nothing Then Continue For
             Dim h As String = Nothing
             Dim p As Boolean
-            Dim r = ControllerRest(nif, tc, h, p)
+            ' S5 F7f (task 4): a NiLookAtInterpolator reads the drawn worlds of the frame (LookAtRest), not only its own inputs: no memo.
+            Dim li = TryCast(nif.GetBlock(tc.Interpolator), NiLookAtInterpolator)
+            Dim r = If(li IsNot Nothing, LookAtRest(o, nif, origin, tc, li, local.Translation, local.Scale, h, cp), ControllerRest(nif, tc, h, p))
             If h IsNot Nothing Then hole = $"{If(o.Name?.String, "")}: {h}"
             If p Then onPath = If(o.Name?.String, "")
             If Not r.HasValue Then Continue For
             Dim v = r.Value
-            If v.Translation.HasValue Then local.Translation = v.Translation.Value : driven = True
-            If v.Rotation.HasValue Then local.Rotation = v.Rotation.Value : driven = True
-            If v.Scale.HasValue Then local.Scale = v.Scale.Value : driven = True
+            If v.Translation.HasValue Then local.Translation = v.Translation.Value : driven = True : escritoT = True
+            If v.Rotation.HasValue Then local.Rotation = v.Rotation.Value : driven = True : escritoR = True
+            If v.Scale.HasValue Then local.Scale = v.Scale.Value : driven = True : escritoS = True
         Next
+        If driven Then cambio = cambio OrElse DifiereDelArchivo(o, local, escritoT, escritoR, escritoS)
+#If DEBUG Then
+        ' ParityGate transform-rest-law [driven-bits] / WmMismaEscenaGate wm_note01's directed mutant (rev-100): the rule before D-S5-22 - every
+        ' written component noted, the same bits as the file's included.
+        If Fo4GBufferConstants.GateMutantOn("driven-identical-noted") Then cambio = cambio OrElse driven
+        ' WmMismaEscenaGate wm_note01 [wm-driven-bits]'s directed mutant (rev-100, D-S5-24): a block drawn off the file's bits not noted
+        If Fo4GBufferConstants.GateMutantOn("driven-differing-unnoted") Then cambio = False
+#End If
         Return local
     End Function
+
+    ''' <summary>rev-100 of the S5 closing (user decision D-S5-22 of 25-nov-2026: "Transform driven by a controller at rest" only when what is
+    ''' drawn differs from the file, in bits): does a component a controller wrote on <paramref name="drawn"/> differ from <paramref name="o"/>'s
+    ''' local in the file (New Transform_Class of the shape / node) - the translation's x / y / z, the 9 of the rotation, the scale, each by
+    ''' BitConverter.SingleToInt32Bits.</summary>
+    Private Function DifiereDelArchivo(o As NiAVObject, drawn As Transform_Class, t As Boolean, r As Boolean, s As Boolean) As Boolean
+        Dim sh = TryCast(o, INiShape)
+        Dim archivo As Transform_Class
+        If sh IsNot Nothing Then
+            archivo = New Transform_Class(sh)
+        Else
+            Dim n = TryCast(o, NiNode)
+            If n Is Nothing Then Return True
+            archivo = New Transform_Class(n)
+        End If
+        Dim bits = Function(a As Single, b As Single) BitConverter.SingleToInt32Bits(a) <> BitConverter.SingleToInt32Bits(b)
+        If t AndAlso (bits(drawn.Translation.X, archivo.Translation.X) OrElse bits(drawn.Translation.Y, archivo.Translation.Y) OrElse
+                      bits(drawn.Translation.Z, archivo.Translation.Z)) Then Return True
+        If r Then
+            Dim a = drawn.Rotation, b = archivo.Rotation
+            If bits(a.M11, b.M11) OrElse bits(a.M12, b.M12) OrElse bits(a.M13, b.M13) OrElse bits(a.M21, b.M21) OrElse bits(a.M22, b.M22) OrElse
+               bits(a.M23, b.M23) OrElse bits(a.M31, b.M31) OrElse bits(a.M32, b.M32) OrElse bits(a.M33, b.M33) Then Return True
+        End If
+        Return s AndAlso bits(drawn.Scale, archivo.Scale)
+    End Function
+
+    ''' <summary>rev-100 (D-S5-22): THE one seat that lists a block in a chain report's Driven - the blocks a controller at rest moves off the
+    ''' file's bits (<paramref name="cambio"/>, DrawnLocal), the notice "Transform driven by a controller at rest" and NoteExcluded's probe
+    ''' (which reads Driven) both read it. Its callers: DrawnGlobalOrNothing (the Remounted branch and the chain walk) and
+    ''' GameAttachLaw.MovedBoneWorlds.</summary>
+    Friend Sub NoteDriven(report As ChainReport, o As NiAVObject, cambio As Boolean)
+        If report Is Nothing OrElse Not cambio Then Return
+        report.Driven.Add(If(o?.Name?.String, ""))
+    End Sub
 
     ''' <summary>What the layer does to the chain of a block (the block and its parents): the names of the blocks some controller
     ''' writes, in chain order from the block up, and the holes. Empty without controllers.</summary>
@@ -128,21 +631,22 @@ Friend Module NodeRestLayer
         Friend ReadOnly Paths As New List(Of String)
         ''' <summary>Blocks the layer would move on a chain the shape draws as the file (SkinningHelper.NifOwnDrawnWorld: a skinned shape
         ''' mounted on the skeleton). Ola 7b ronda 3: noted where the rest law is not traced (NoteMounted, RestLawTrace.Untraced: Skyrim SE,
-        ''' Fallout 4's head parts, loose NIFs) - the notice as before 7b.</summary>
+        ''' Fallout 4's head parts) - the notice as before 7b.</summary>
         Friend ReadOnly Excluded As New List(Of String)
-        ''' <summary>Ola 7b: skin bones of a skinned shape mounted on the skeleton that the skeleton does not resolve and whose OWN controller
-        ''' writes at rest - Fallout 4's biped (NoteMounted, RestLawTrace.Biped): the bones the biped re-parents under the skeleton root with
-        ''' that controller (0x14035F9B3..F9C8). Its NIF ancestors' controllers do not reach it there (AttachParent 0x1416C9080).</summary>
-        Friend ReadOnly Reparented As New List(Of String)
+        ''' <summary>rev-99 of the S5 closing: the same blocks on a LOOSE piece (NoteMounted, RestLawTrace.Loose: drawn as its file by the
+        ''' user's decision D-S5-19), listed apart under the Info notice LooseMountedAtRest, which says nothing of the game.</summary>
+        Friend ReadOnly LooseExcluded As New List(Of String)
     End Class
 
     ''' <summary>What the layer did to one shape, for the frame's notice (RenderableMesh.ReportUndrawn): the driven blocks drawn at rest,
-    ''' the excluded ones, the re-parented ones (Ola 7b), the holes - each the distinct names joined in first-seen order, Nothing when
-    ''' none.</summary>
+    ''' the excluded ones, the holes - each the distinct names joined in first-seen order, Nothing when none. S5 F2 P2 (S6f): the
+    ''' re-parented bones of Ola 7b (F2, "drawn as the file") are gone - the seat draws a moved bone with its own controllers' rest
+    ''' (GameAttachLaw.MovedBoneWorlds), which is what the game writes, so they are Driven.</summary>
     Friend NotInheritable Class ShapeLayer
         Friend Driven As String
         Friend Excluded As String
-        Friend Reparented As String
+        ''' <summary>rev-99: ChainReport.LooseExcluded, joined.</summary>
+        Friend LooseExcluded As String
         Friend Hole As String
         Friend Path As String
     End Class
@@ -151,19 +655,45 @@ Friend Module NodeRestLayer
     Friend Function Summary(rep As ChainReport) As ShapeLayer
         If rep Is Nothing Then Return Nothing
         Dim join = Function(l As List(Of String)) If(l.Count = 0, Nothing, String.Join(", ", l.Distinct(StringComparer.Ordinal)))
-        Dim r As New ShapeLayer With {.Driven = join(rep.Driven), .Excluded = join(rep.Excluded), .Reparented = join(rep.Reparented),
+        Dim r As New ShapeLayer With {.Driven = join(rep.Driven), .Excluded = join(rep.Excluded), .LooseExcluded = join(rep.LooseExcluded),
                                       .Hole = join(rep.Holes), .Path = join(rep.Paths)}
-        If r.Driven Is Nothing AndAlso r.Excluded Is Nothing AndAlso r.Reparented Is Nothing AndAlso r.Hole Is Nothing AndAlso
-           r.Path Is Nothing Then Return Nothing
+        If r.Driven Is Nothing AndAlso r.Excluded Is Nothing AndAlso r.LooseExcluded Is Nothing AndAlso r.Hole Is Nothing AndAlso r.Path Is Nothing Then Return Nothing
         Return r
     End Function
 
-    ''' <summary>The world transform <paramref name="o"/> is drawn with, or Nothing when no controller of its chain (the block and its
-    ''' parents) writes a component - then it is the file's (Transform_Class.GetGlobalTransform). DrawnLocal of the block x the DrawnLocal
-    ''' of each parent, composed as Transform_Class.GetGlobalTransform composes the file's (parent.ComposeTransforms(child), up to the
-    ''' root). <paramref name="report"/> (optional) collects the driven blocks and the holes.</summary>
-    Friend Function DrawnGlobalOrNothing(o As NiAVObject, nif As Nifcontent_Class_Manolo, Optional report As ChainReport = Nothing) As Transform_Class
-        If Not ChainHasController(o, nif) Then Return Nothing
+    ''' <summary>The world transform <paramref name="o"/> is drawn with, or Nothing when it is the file's (Transform_Class.GetGlobalTransform).
+    ''' DrawnLocal of the block x the DrawnLocal of each parent, composed as Transform_Class.GetGlobalTransform composes the file's
+    ''' (parent.ComposeTransforms(child), up to the root), from <paramref name="origin"/> (GameAttachLaw.NifChainOrigin, S5 F2 P1);
+    ''' Remounted: the kept shape alone under the mount's parent, SkinningHelper.MountParentWorld x its DrawnLocal, none of its NIF's
+    ''' nodes (Fallout 4 0x14035EEA3, Skyrim SE 0x14021D851). <paramref name="report"/> (optional) collects the driven blocks and the holes.
+    ''' <para>The contract (propuesta_raiz.md 5.1): Nothing only when the drawn world IS the file's by construction - File, or a mounted
+    ''' root whose NIF local is already the identity in bits (and, with S6e, direct children already at translation 0), with no controller
+    ''' writing on the chain; Remounted always composes. Its readers: NoteExcluded / GateNoteChain read only Driven; NifOwnWorld falls back
+    ''' to the file only on Nothing; TransformRestSweep passes File.</para></summary>
+    Friend Function DrawnGlobalOrNothing(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                         Optional report As ChainReport = Nothing) As Transform_Class
+        If o Is Nothing OrElse nif Is Nothing Then Return Nothing
+        If origin = GameAttachLaw.NifChainOrigin.Remounted Then
+#If DEBUG Then
+            ' ParityGate biped-fate-law [fate-origin] directed mutant: the kept shape with its NIF's root and its controllers (the file's chain)
+            If Fo4GBufferConstants.GateMutantOn("bf-kept-with-root") Then Return DrawnGlobalOrNothing(o, nif, GameAttachLaw.NifChainOrigin.File, report)
+#End If
+            Dim drivenK = False, cambioK = False
+            Dim holeK As String = Nothing
+            Dim onPathK As String = Nothing
+            Dim localK = DrawnLocal(o, nif, origin, drivenK, holeK, onPathK, cambioK)
+            If localK Is Nothing Then Return Nothing
+            NoteDriven(report, o, cambioK)
+            If holeK IsNot Nothing Then report?.Holes.Add(holeK)
+            If onPathK IsNot Nothing Then report?.Paths.Add(onPathK)
+            Return SkinningHelper.MountParentWorld().ComposeTransforms(localK)
+        End If
+        Dim siempreMundo = False
+#If DEBUG Then
+        ' ParityGate worn-root-law [contrato]'s directed mutant (rev-L5a-2): the contract lost - a world always, never Nothing
+        siempreMundo = Fo4GBufferConstants.GateMutantOn("wr-contract-always-world")
+#End If
+        If origin = GameAttachLaw.NifChainOrigin.File AndAlso Not ChainHasController(o, nif) AndAlso Not siempreMundo Then Return Nothing
         Dim glob As Transform_Class = Nothing
         Dim anyDriven = False
         Dim cur As NiAVObject = o
@@ -171,18 +701,18 @@ Friend Module NodeRestLayer
             Dim driven = False
             Dim hole As String = Nothing
             Dim onPath As String = Nothing
-            Dim local = DrawnLocal(cur, nif, driven, hole, onPath)
+            Dim baseChanged = False
+            Dim cambio = False
+            Dim local = DrawnLocalOf(cur, nif, origin, driven, hole, onPath, baseChanged, cambio:=cambio)
             If local Is Nothing Then Exit While
-            If driven Then
-                anyDriven = True
-                report?.Driven.Add(If(cur.Name?.String, ""))
-            End If
+            NoteDriven(report, cur, cambio)
+            anyDriven = anyDriven OrElse driven OrElse baseChanged
             If hole IsNot Nothing Then report?.Holes.Add(hole)
             If onPath IsNot Nothing Then report?.Paths.Add(onPath)
             glob = If(glob Is Nothing, local, local.ComposeTransforms(glob))
             cur = nif.GetParentNode(cur)
         End While
-        Return If(anyDriven, glob, Nothing)
+        Return If(anyDriven OrElse siempreMundo, glob, Nothing)
     End Function
 
     ''' <summary>Does a block of <paramref name="o"/>'s chain (the block and its parents) carry a controller? The cheap test before any
@@ -199,54 +729,55 @@ Friend Module NodeRestLayer
 
     ''' <summary>The blocks the layer would move on <paramref name="o"/>'s chain, added to <paramref name="report"/>.Excluded: a chain the
     ''' shape does not draw with the layer (a skinned shape mounted on the skeleton: its NIF-own bones and skin root drawn as the file,
-    ''' its resolved bones drawn by the skeleton). Ola 7b ronda 3: the note where the rest law is not traced (NoteMounted).</summary>
-    Friend Sub NoteExcluded(o As NiAVObject, nif As Nifcontent_Class_Manolo, report As ChainReport)
+    ''' its resolved bones drawn by the skeleton). Ola 7b ronda 3: the note where the rest law is not traced (NoteMounted). rev-99:
+    ''' <paramref name="loose"/> = a loose piece's (RestLawTrace.Loose): the same blocks into report.LooseExcluded.</summary>
+    Friend Sub NoteExcluded(o As NiAVObject, nif As Nifcontent_Class_Manolo, report As ChainReport, Optional loose As Boolean = False)
         If report Is Nothing OrElse Not ChainHasController(o, nif) Then Return
         Dim probe As New ChainReport()
-        If DrawnGlobalOrNothing(o, nif, probe) IsNot Nothing Then report.Excluded.AddRange(probe.Driven)
-    End Sub
-
-    ''' <summary>Ola 7b: <paramref name="o"/> (a skin bone the skeleton does not resolve, of a shape mounted on the skeleton by Fallout 4's
-    ''' biped) added to <paramref name="report"/>.Reparented when ITS OWN controller chain writes a component at rest (DrawnLocal): the biped
-    ''' re-parents the node under the skeleton root with its local and its controllers (0x14035F9B3..F9C8, AttachParent 0x1416C9080), so only
-    ''' its own controllers move it there; the preview draws it as the file.</summary>
-    Friend Sub NoteReparented(o As NiAVObject, nif As Nifcontent_Class_Manolo, report As ChainReport)
-        If report Is Nothing OrElse o Is Nothing OrElse o.Controller Is Nothing OrElse o.Controller.IsEmpty() Then Return
-        Dim driven = False
-        Dim hole As String = Nothing
-        If DrawnLocal(o, nif, driven, hole) IsNot Nothing AndAlso driven Then report.Reparented.Add(If(o.Name?.String, ""))
+        If DrawnGlobalOrNothing(o, nif, GameAttachLaw.NifChainOrigin.File, probe) IsNot Nothing Then
+            If loose Then report.LooseExcluded.AddRange(probe.Driven) Else report.Excluded.AddRange(probe.Driven)
+        End If
     End Sub
 
     ''' <summary>Ola 7b ronda 3 (r19i-01): THE note of a node of a skinned shape mounted on the skeleton - a skin bone the skeleton resolves,
     ''' one it does not (<paramref name="unresolvedBone"/>), the skin root - by the shape's rest trace (<paramref name="trace"/>,
     ''' GameAttachLaw.RestTraceOf, its one owner): Untraced (Skyrim SE, Fallout 4's head parts, loose NIFs, *_faceBones files) the chain as
-    ''' before 7b (NoteExcluded, the V1 notice); Biped (Fallout 4's biped) only a skin bone the skeleton does not resolve, by its own
-    ''' controller (NoteReparented, F2: re.md 1.2 / 2); ConnectPoint (Fallout 4's connect point) nothing (re.md 9.6).</summary>
+    ''' before 7b (NoteExcluded, the V1 notice); Biped (Fallout 4's biped) nothing - a resolved bone, an ancestor and the skin root reach
+    ''' no skin (0x14035F890 -&gt; 0x1416C6510, 0x14035EE98), and a skin bone the skeleton does not resolve of a shape the attach mounts goes
+    ''' by the S6f seat (GameAttachLaw.MovedBoneWorlds, S5 F2 P2: drawn with its own controllers' rest, the F2 notice of Ola 7b gone; a
+    ''' shape the attach does not mount is not in the game's actor); ConnectPoint (Fallout 4's connect point) nothing (re.md 9.6).
+    ''' <paramref name="unresolvedBone"/>: the node is a skin bone the skeleton does not resolve (the callers' fact, read by no trace since
+    ''' S6f).</summary>
     Friend Sub NoteMounted(o As NiAVObject, nif As Nifcontent_Class_Manolo, report As ChainReport, trace As RestLawTrace, unresolvedBone As Boolean)
+#If DEBUG Then
+        ' ParityGate fo4-attach-law [reposo-hueso-propio]'s directed mutant (rev-103): Fallout 4's biped noted as untraced
+        If Fo4GBufferConstants.GateMutantOn("biped-as-untraced") AndAlso trace = RestLawTrace.Biped Then trace = RestLawTrace.Untraced
+#End If
         Select Case trace
-            Case RestLawTrace.Biped
-                If unresolvedBone Then NoteReparented(o, nif, report)
-            Case RestLawTrace.ConnectPoint
-                ' traced: the connect point notes nothing
+            Case RestLawTrace.Biped, RestLawTrace.ConnectPoint
+                ' traced: the biped and the connect point note nothing
             Case Else
-                NoteExcluded(o, nif, report)
+                ' Untraced: the V1 notice ("the game NOT TRACED"); Loose (rev-99): the same blocks, apart, for the Info notice
+                NoteExcluded(o, nif, report, loose:=trace = RestLawTrace.Loose)
         End Select
     End Sub
 
 #If DEBUG Then
-    ''' <summary>DEBUG ONLY (ParityGate fo4-attach-law / ShadowGate --attach-law, mutant "ga-f1-annotated"): the notice of a chain the
-    ''' layer would move, as Ola 0c parte 2 gave it (NoteExcluded: the whole chain of a bone the skeleton resolves), into Reparented.</summary>
+    ''' <summary>DEBUG ONLY (ShadowGate --attach-law, mutant "ga-f1-annotated"): the notice of a chain the layer would move, as Ola 0c
+    ''' parte 2 gave it (NoteExcluded: the whole chain of a bone the skeleton resolves), for Fallout 4's biped, whose resolved bones note
+    ''' nothing (F1: 0x14035F890 -&gt; 0x1416C6510).</summary>
     Friend Sub GateNoteChain(o As NiAVObject, nif As Nifcontent_Class_Manolo, report As ChainReport)
         If report Is Nothing OrElse Not ChainHasController(o, nif) Then Return
         Dim probe As New ChainReport()
-        If DrawnGlobalOrNothing(o, nif, probe) IsNot Nothing Then report.Reparented.AddRange(probe.Driven)
+        If DrawnGlobalOrNothing(o, nif, GameAttachLaw.NifChainOrigin.File, probe) IsNot Nothing Then report.Excluded.AddRange(probe.Driven)
     End Sub
 #End If
 
     ''' <summary>DrawnGlobalOrNothing, or the file's world when it gives Nothing (the file's bits).</summary>
-    Friend Function DrawnGlobal(o As NiAVObject, nif As Nifcontent_Class_Manolo, Optional report As ChainReport = Nothing) As Transform_Class
+    Friend Function DrawnGlobal(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                Optional report As ChainReport = Nothing) As Transform_Class
         If o Is Nothing OrElse nif Is Nothing Then Return New Transform_Class()
-        Return If(DrawnGlobalOrNothing(o, nif, report), FileGlobal(o, nif))
+        Return If(DrawnGlobalOrNothing(o, nif, origin, report), FileGlobal(o, nif))
     End Function
 
     ''' <summary>The file's world transform of <paramref name="o"/> (Transform_Class.GetGlobalTransform, by the block's kind).</summary>
@@ -258,13 +789,19 @@ Friend Module NodeRestLayer
         Return New Transform_Class()
     End Function
 
-    ''' <summary>The scale <paramref name="o"/> is drawn with (DrawnLocal's), for the world-scale products of NifSceneVisibility.</summary>
-    Friend Function DrawnScale(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Single
+    ''' <summary>The scale <paramref name="o"/> is drawn with (DrawnLocal's from <paramref name="origin"/>: a mounted root's is 1 or its
+    ''' controllers'), for the world-scale products of NifSceneVisibility.</summary>
+    Friend Function DrawnScale(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As Single
         If o Is Nothing Then Return 1.0F
-        If o.Controller Is Nothing OrElse o.Controller.IsEmpty() Then Return o.Scale
+        Dim noCtrl = o.Controller Is Nothing OrElse o.Controller.IsEmpty()
+        If noCtrl AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot Then Return o.Scale
+#If DEBUG Then
+        ' ParityGate worn-root-law [raiz-escala] directed mutant: the mounted root's scale read from the file
+        If Fo4GBufferConstants.GateMutantOn("wr-root-scale-file") AndAlso o Is GameAttachLaw.ModelRoot(nif) Then Return o.Scale
+#End If
         Dim driven = False
         Dim hole As String = Nothing
-        Dim l = DrawnLocal(o, nif, driven, hole)
+        Dim l = DrawnLocal(o, nif, origin, driven, hole)
         Return If(l Is Nothing, o.Scale, l.Scale)
     End Function
 

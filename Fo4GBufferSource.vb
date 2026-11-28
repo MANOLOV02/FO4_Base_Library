@@ -79,10 +79,10 @@ layout(binding = 10) uniform sampler2D t10;   // idem [arg2+0x50]
 layout(binding = 11) uniform sampler2D t11;   // idem [arg2+0x58]
 layout(binding = 12) uniform sampler2D t12;   // ADDITIONAL_ALPHA_MASK [[effectData+0x20]+0x38], only with effectData [prop+0x50]
 layout(binding = 13) uniform sampler2D t13;   // BONE_TINTING Interface/CharacterGen/SelectionTest_d.dds via 0x142203300 (0x142205E1E..0x142205F89);
-                                              //   LOD_LANDSCAPE [mat+0xD0], ADDR 3, FILT 3 (0x142204D0B..0x142204EA6); LANDSCAPE [mat+0x160]
+                                              //   LOD_LANDSCAPE [mat+0xD0], ADDR 3 (0x142204DB7..0x142204DC7), its FILT not written: the slot's last (SetupMaterial 0x142204D0B..0x142204EA6); LANDSCAPE [mat+0x160]
 layout(binding = 14) uniform sampler2D t14;   // BONE_TINTING Effects/Gradients/CGScanGrad.dds via 0x142203300 (0x142205E1E..0x142205F89)
 layout(binding = 15) uniform sampler2D t15;   // ADDITIONAL_ALPHA_MASK DefaultTexture_DissolvePattern (4x4 RGBA8, 0x14182D03D..0x14182D1BA),
-                                              //   ADDR 3, FILT 0; LOD_LANDSCAPE [mat+0xD8] (setter: OPEN); LANDSCAPE [mat+0x168]
+                                              //   ADDR 3, FILT 0; LOD_LANDSCAPE [mat+0xD8], ADDR 3 (0x142204E5D..0x142204E6D), FILT 3 (0x142204E96..0x142204EA6); LANDSCAPE [mat+0x168]
 // The resources only some records read (texture arrays, structured buffers, cb13) are separate blocks the assembly table
 // includes per record (GBUF_ARRAYS, GBUF_STRUCT_T4, GBUF_STRUCT_T6, GBUF_CB13): a driver may report every declared buffer
 // block as active (measured: NVIDIA 595.71), so a record declares only what its asm reads.

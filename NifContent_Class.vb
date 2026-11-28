@@ -97,8 +97,9 @@ Public Class Nifcontent_Class_Manolo
     End Function
 
     ''' <summary>The shader classes the app has no material for and whose shapes the loader leaves out, each with its frame notice
-    ''' (user decisions 20-oct-2026): the water shader in both games, the sky shader in Fallout 4. Skyrim SE's sky is the SSE stage's:
-    ''' it is not classified here, so GetRelatedMaterial still throws for it (HEAD's behaviour).</summary>
+    ''' (user decisions 20-oct-2026): the water shader and the sky shader, in both games. Skyrim SE's sky (BSSkyShaderProperty: group 0x11,
+    ''' list 0xD with append after the billboards, 0x1415536C8, pass IDs 0x5C000062..64; s5\s5_re.md 6) takes the decision of Fallout 4's
+    ''' since Ola SSE S5 F5.2: not drawn, with the notice, and the NIF loads (before, GetRelatedMaterial threw for it).</summary>
     Public Enum UnsupportedShader
         None
         Water
@@ -106,19 +107,19 @@ Public Class Nifcontent_Class_Manolo
     End Enum
 
     ''' <summary>The unsupported shader of <paramref name="shap"/> (UnsupportedShader), None for one the app has a material for.
-    ''' BSWaterShaderProperty is the class both games' NIFs use for water; BSSkyShaderProperty only counts in a Fallout 4 NIF (the
-    ''' header's version).</summary>
+    ''' BSWaterShaderProperty is the class both games' NIFs use for water, BSSkyShaderProperty for the sky (S5 F5.2: in both games).</summary>
     Public Function UnsupportedShaderOf(shap As INiShape) As UnsupportedShader
         Dim shad = GetShader(shap)
 #If DEBUG Then
-        ' Ola 7e tester (ParityGate notice-loader, ShadowGate --notice-classes): the water not classified; the sky not classified; the
-        ' sky classified in any game.
+        ' Ola 7e tester (ParityGate notice-loader, ShadowGate --notice-classes): the water not classified; the sky not classified. S5 F5.2
+        ' (ParityGate notice-loader [shader] / [load-sse], ShadowGate --sse-sky [sse-sky]): the sky classified only in a Fallout 4 NIF, as
+        ' before S5 (a Skyrim SE NIF with the sky throws in GetRelatedMaterial).
         If Fo4GBufferConstants.GateMutantOn("ld-no-water") AndAlso TypeOf shad Is BSWaterShaderProperty Then Return UnsupportedShader.None
         If Fo4GBufferConstants.GateMutantOn("ld-no-sky") AndAlso TypeOf shad Is BSSkyShaderProperty Then Return UnsupportedShader.None
-        If Fo4GBufferConstants.GateMutantOn("ld-sky-any-game") AndAlso TypeOf shad Is BSSkyShaderProperty Then Return UnsupportedShader.Sky
+        If Fo4GBufferConstants.GateMutantOn("sky-fo4-only") AndAlso TypeOf shad Is BSSkyShaderProperty AndAlso Not Header.Version.IsFO4() Then Return UnsupportedShader.None
 #End If
         If TypeOf shad Is BSWaterShaderProperty Then Return UnsupportedShader.Water
-        If TypeOf shad Is BSSkyShaderProperty AndAlso Header.Version.IsFO4() Then Return UnsupportedShader.Sky
+        If TypeOf shad Is BSSkyShaderProperty Then Return UnsupportedShader.Sky
         Return UnsupportedShader.None
     End Function
 
@@ -1167,10 +1168,28 @@ Public Class Nifcontent_Class_Manolo
     ''' shape has no NiSkinInstance or no NiSkinPartition (e.g. FO4 shapes).
     ''' </summary>
     Public Function GetTriangleBodyParts(shape As INiShape) As List(Of Integer)
+        Dim tp = GetTrianglePartitions(shape)
+        If tp.TriParts Is Nothing Then Return Nothing
+        Dim result As New List(Of Integer)(tp.TriParts.Count)
+        For Each partInd In tp.TriParts
+            If partInd >= 0 AndAlso partInd < tp.Partitions.Count Then
+                result.Add(CInt(tp.Partitions(partInd).BodyPart))
+            Else
+                result.Add(-1)
+            End If
+        Next
+        Return result
+    End Function
+
+    ''' <summary>S5 F4: the partition of each triangle of <paramref name="shape"/> (the NiSkinPartition's triangle -&gt; partition list, in
+    ''' GetTriangles' order) and the BSDismemberSkinInstance's partitions it indexes - the one reading GetTriangleBodyParts and the
+    ''' loose piece's PartFlag law (PartFlagOffTriangles) share. (Nothing, Nothing) without a skin partition or without dismember
+    ''' partitions (the reason is GetTriangleBodyParts' note below).</summary>
+    Public Function GetTrianglePartitions(shape As INiShape) As (TriParts As List(Of Integer), Partitions As List(Of BodyPartList))
         Dim skinInst = GetBlock(Of NiSkinInstance)(shape.SkinInstanceRef)
-        If skinInst Is Nothing Then Return Nothing
+        If skinInst Is Nothing Then Return (Nothing, Nothing)
         Dim skinPart = GetBlock(skinInst.SkinPartition)
-        If skinPart Is Nothing Then Return Nothing
+        If skinPart Is Nothing Then Return (Nothing, Nothing)
 
         Dim tris = shape.Triangles.ToList()
 
@@ -1199,16 +1218,43 @@ Public Class Nifcontent_Class_Manolo
         ' ⛔ Esto NO es lo mismo que una partición cuyo body part cae fuera de [30,61] teniendo dismember:
         ' ésa sí se oculta por el camino de worn item, y se conserva (medido: 15 de 958 mallas ARMA de
         ' Skyrim declaran una partición en un slot que su BOD2 no trae).
-        If bsdParts Is Nothing OrElse bsdParts.Count = 0 Then Return Nothing
-        Dim result As New List(Of Integer)(tris.Count)
-        For Each partInd In triPartsField
-            If bsdParts IsNot Nothing AndAlso partInd >= 0 AndAlso partInd < bsdParts.Count Then
-                result.Add(CInt(bsdParts(partInd).BodyPart))
-            Else
-                result.Add(-1)
-            End If
+        If bsdParts Is Nothing OrElse bsdParts.Count = 0 Then Return (Nothing, Nothing)
+        Return (triPartsField, bsdParts)
+    End Function
+
+    ''' <summary>S5 F4.2 (X5 / P8, P-1; s5\s5_re.md 3.1-3.2): Skyrim SE's law for a LOOSE piece - no actor path rewrites the partitions
+    ''' (the worn one 0x14021DAE0 and the head's 0x1403C2940 / 0x140EF6820 do), so each partition keeps the byte the load read: byte 0
+    ''' of its entry at [skin+0x90] = the low byte of the file's PartFlag (load 0x140EF60D7..11C, sizes 1, 1, 2), and the draw of the
+    ''' skin instance draws partition i only when that byte is not 0 (slot 37, 0x140EF69C0..9D9). <c>Hidden(ti)</c> = True: triangle ti
+    ''' belongs to such a partition; <c>Partitions</c> = how many partitions with that byte 0 own a triangle. (Nothing, 0) without
+    ''' dismember partitions (no partition entry, no per-partition draw).</summary>
+    Public Function PartFlagOffTriangles(shape As INiShape) As (Hidden As Boolean(), Partitions As Integer)
+        Dim tp = GetTrianglePartitions(shape)
+        If tp.TriParts Is Nothing OrElse tp.TriParts.Count = 0 Then Return (Nothing, 0)
+        Dim apagada(tp.Partitions.Count - 1) As Boolean
+        For i = 0 To tp.Partitions.Count - 1
+            apagada(i) = (CUShort(tp.Partitions(i).PartFlag) And &HFFUS) = 0US
         Next
-        Return result
+        Dim hidden(tp.TriParts.Count - 1) As Boolean
+        Dim conTriangulos As New HashSet(Of Integer)
+        For ti = 0 To tp.TriParts.Count - 1
+            Dim p = tp.TriParts(ti)
+            If p >= 0 AndAlso p < apagada.Length AndAlso apagada(p) Then hidden(ti) = True : conTriangulos.Add(p)
+        Next
+        Return (hidden, conTriangulos.Count)
+    End Function
+
+    ''' <summary>S5 F4.6 (WornPartitionShown): how many dismember partitions own a triangle the worn law hides (<paramref name="hidden"/>,
+    ''' ComputeHiddenTrianglesDismember's array).</summary>
+    Public Function HiddenPartitionCount(shape As INiShape, hidden As Boolean()) As Integer
+        If hidden Is Nothing Then Return 0
+        Dim tp = GetTrianglePartitions(shape)
+        If tp.TriParts Is Nothing Then Return 0
+        Dim partes As New HashSet(Of Integer)
+        For ti = 0 To Math.Min(hidden.Length, tp.TriParts.Count) - 1
+            If hidden(ti) Then partes.Add(tp.TriParts(ti))
+        Next
+        Return partes.Count
     End Function
 
     ''' <summary>C-PC: the shape is a precombined one - an NiExtraData named "PCD" in its extra data list, the name Fallout4.exe looks

@@ -411,8 +411,10 @@ Public Class FilesDictionary_class
 
     ''' <summary>Identidad de un suelto en disco: fecha de última escritura (UTC, ticks de 100 ns de NTFS) y
     ''' largo. Cualquier escritura —la de WM por <c>EscrituraEnElLugar</c>, que reescribe EN EL LUGAR, o la de
-    ''' un editor externo— mueve la fecha, así que un acierto con el mismo sello es el mismo contenido.</summary>
-    Private Structure SelloSuelto
+    ''' un editor externo— mueve la fecha, así que un acierto con el mismo sello es el mismo contenido.
+    ''' <para>Friend (rev-L2-2 del cierre S5): la MISMA ley de vigencia la usa quien memoriza algo derivado de esos bytes fuera de este
+    ''' caché (<see cref="IdentidadDeLecturaDe"/>, SmpPhysicsXml.HuesosDeFisica), en vez de una regla propia.</para></summary>
+    Friend Structure SelloSuelto
         Public Ticks As Long
         Public Largo As Long
         Public Shared Function Leer(ruta As String) As SelloSuelto?
@@ -939,6 +941,43 @@ Public Class FilesDictionary_class
         Dim encontrado As File_Location = Nothing
         If Dictionary.TryGetValue(NormalizeDictionaryKey(path), encontrado) Then Return encontrado
         Return Nothing
+    End Function
+
+    ''' <summary>rev-L2-2 del cierre S5: la IDENTIDAD de lo que <see cref="GetBytes"/> leeria hoy para un path, para un lector que memoriza
+    ''' algo DERIVADO de esos bytes (SmpPhysicsXml.HuesosDeFisica) y tiene que saber si sigue valiendo. Es la MISMA ley de vigencia que el
+    ''' acierto del cache por path (<see cref="File_Location.GetBytes"/>), no una regla nueva: la entrada ganadora por REFERENCIA (un re-scan,
+    ''' un Register / Unregister o un ganador nuevo la reemplazan: <see cref="MismaEntrada"/> deja la instancia cuando no cambia el contenido)
+    ''' y, de ella, el sello del suelto en disco (<see cref="SelloSuelto"/>: fecha UTC y largo, en la ruta que lee GetBytes) o la generacion de
+    ''' contenido VIGENTE de su archive (la tercera condicion del acierto: el contador vivo de <see cref="File_Location.GenToken"/>).</summary>
+    Friend Structure IdentidadDeLectura
+        Public Entrada As File_Location
+        Public RutaSuelto As String
+        Public Sello As SelloSuelto?
+        Public GenVigente As Integer
+        ''' <summary>La misma lectura: misma entrada y, si es suelta, el mismo sello en la misma ruta (sin archivo no hay sello: nunca igual,
+        ''' como el acierto de GetBytes); si es de archive, la misma generacion vigente. Sin entrada en los dos: igual (GetBytes da vacio).</summary>
+        Public Shared Function Iguales(a As IdentidadDeLectura, b As IdentidadDeLectura) As Boolean
+            If Not ReferenceEquals(a.Entrada, b.Entrada) Then Return False
+            If a.Entrada Is Nothing Then Return True
+            If a.Entrada.IsLosseFile Then
+                Return String.Equals(a.RutaSuelto, b.RutaSuelto, StringComparison.OrdinalIgnoreCase) AndAlso SelloSuelto.Iguales(a.Sello, b.Sello)
+            End If
+            Return a.GenVigente = b.GenVigente
+        End Function
+    End Structure
+
+    ''' <summary>La <see cref="IdentidadDeLectura"/> de <paramref name="path"/> en este momento (ver su doc).</summary>
+    Friend Shared Function IdentidadDeLecturaDe(path As String) As IdentidadDeLectura
+        Dim e = TryGetEntry(path)
+        Dim r As New IdentidadDeLectura With {.Entrada = e}
+        If e Is Nothing Then Return r
+        If e.IsLosseFile Then
+            r.RutaSuelto = IO.Path.Combine(FO4Path, e.FullPath)
+            r.Sello = SelloSuelto.Leer(r.RutaSuelto)
+        Else
+            r.GenVigente = If(e.GenToken IsNot Nothing, Threading.Volatile.Read(e.GenToken.Gen), ContentGenOf(IO.Path.Combine(FO4Path, e.BA2File)))
+        End If
+        Return r
     End Function
 
     Public Shared Function GetBytes(File As String) As Byte()

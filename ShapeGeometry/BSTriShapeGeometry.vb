@@ -1009,10 +1009,178 @@ Public Class BSTriShapeGeometry
         Else
             ' Todo lo demas queda visible. Incluye el RESTO de la banda 130-161 (el motor no la toca: en el
             ' loop principal cae en 0x14035E626, no matchea 100-102 y sale sin llamar a ningun setter) y los
-            ' gore caps 100-102, que en el motor SI los oculta el resolver pero en la app los gobierna el
-            ' toggle "Render gore" por shape (MeatcapClassification), no este filtro.
+            ' tags 100-102. Esos el motor SI los oculta en la puesta: caen en 0x14035E626..0x14035E62C y quedan
+            ' crudo 0 + ocultar (0x14035E63A, 0x14035E64B; s5\fo4_suelta\fo4_suelta_re.md 10.3), y con un hijo
+            ' oculto se oculta tambien su padre (0x1416C3538..0x1416C3595). La app NO los oculta aca: en NPC
+            ' Manager los gobierna la casilla "Render gore" (NpcRenderHost.ApplyRenderToggleVisibility, la
+            ' clasificacion por forma de ShapeMeatcapClassifier: la forma ENTERA, con 100 / 102 / 103 como
+            ' Tentative). Esa diferencia con la ley de la puesta (sub-segmento contra forma entera, y el 103 que
+            ' el resolver no toca) queda para el coordinador (S5 F4, informe_s5f4.md 7). En una pieza suelta el
+            ' motor no oculta ningun tag (fo4_suelta_re 1.3), y ahi esta funcion ni corre (SegmentVisibilityLaw).
             Return False
         End If
+    End Function
+
+    ''' <summary>S5 F4.4 / F4.5 (plan 6 F4; s5\fo4_suelta\fo4_suelta_re.md 1.1-1.3): the triangles of <paramref name="subIndex"/> that
+    ''' NO range of Fallout 4's draw covers with every entry of its segment data visible (state byte 0) - the loose piece's law, and the part
+    ''' of the worn one the triangle tags do not reach. <c>result(ti)</c> = True: data triangle <c>ti</c> is outside.
+    ''' <list type="number">
+    ''' <item>LinkObject (slot 28, 0x1417E6350, the load's end): over EVERY flat entry (segments and sub-segments, [+0x30] = Total;
+    ''' 0x1417E6375..63B7), when Start + 3 NumPrimitives exceeds 3 x the shape's triangles (0x1417E637D lea r11d,[rax+rax*2]),
+    ''' NumPrimitives -= (the excess) / 3 (0x1417E639E..63AD: unsigned, mul 0xAAAAAAAB, shr 1).</item>
+    ''' <item>The ranges (0x1416C3E40): for each segment k of the NumSegments ([+0x2C], 0x1416C3E70..3F09) its flat index - the shared
+    ''' data's ArrayIndices[k] (nif.xml "Segment Starts"; [+0x10]+0x18, 0x1416C3EA2..3EB1) or k without shared data (0x1416C3EB6); the
+    ''' compare with [+0x38] (0x1416C3E90..3E9A) maps k = 0 to 0, a no-op: the six creators write 0 there (fo4_suelta_re 5.4). An entry
+    ''' with state 0 and NumPrimitives != 0 adds (Start, NumPrimitives) (0x1416C3EC2..3EDB -&gt; 0x1416C3FE0); otherwise its children
+    ''' flat index + 1 .. + its fourth dword (NumSubSegments; 0x1416C3EE2..3F00) go through 0x1416C3F60, the same rule, recursive
+    ''' (0x1416C3F73..3FC0). A sub-segment's fourth dword is the file's "Unused" (nif.xml): read as the engine reads it.</item>
+    ''' <item>0x1416C3FE0 merges the ranges that touch (min start, max end in triangles, 0x1416C4020..4134): the covered set is their
+    ''' union. The draw then gives DrawIndexed (Start, 3 NumPrimitives) per range (0x142222EFD..2F2C): data triangle t is covered by a range
+    ''' when Start / 3 &lt;= t &lt; Start / 3 + NumPrimitives. A Start not a multiple of 3 (0 in the corpus, fo4_suelta_re 3) makes the engine
+    ''' draw index triplets that straddle two triangles of the file, which no per-triangle mask holds: it is read as Start / 3 (declared).</item>
+    ''' </list>
+    ''' No segment data (no entry) or no range: every triangle is outside - the draw "sin rangos no dibuja nada" (0x142222EB9..EC1 -&gt;
+    ''' 0x142222FF0). The exception of the whole-shape draw (VATS_Target) is <see cref="Fo4DrawsWholeShape"/>'s, applied by the caller.</summary>
+    Public Shared Function OutsideSegmentTriangles(subIndex As BSSubIndexTriShape) As Boolean()
+        Return UncoveredTriangles(subIndex, Nothing)
+    End Function
+
+    ''' <summary>S5 F7f (task 3, D-S5-9; out\s5f7d\diseno_t3.md): the walk of 0x1416C3E40 / 0x1416C3F60 (OutsideSegmentTriangles' points 1-3)
+    ''' with the state byte of each flat entry: <paramref name="oculta"/>(j) True = entry j's state is not 0 (its hide counter [+0x10],
+    ''' 0x1416C3538), Nothing = every entry 0 (the loose piece's). An entry with state 0 and NumPrimitives != 0 gives its range; otherwise
+    ''' (hidden, or without primitives) its children through 0x1416C3F60 with the same rule (0x1416C3EC2..3F00, 0x1416C3F73..3FC0).</summary>
+    Private Shared Function UncoveredTriangles(subIndex As BSSubIndexTriShape, oculta As Boolean()) As Boolean()
+        If subIndex Is Nothing Then Return Array.Empty(Of Boolean)()
+        Dim tris As Integer = subIndex.TriangleCount
+        If tris <= 0 Then Return Array.Empty(Of Boolean)()
+        ' The flat entries in file order (each segment, then its sub-segments): Start, NumPrimitives, the fourth dword (children).
+        Dim st As New List(Of UInteger), np As New List(Of UInteger), nk As New List(Of UInteger), deSegmento As New List(Of Integer)
+        If subIndex.Segments IsNot Nothing Then
+            For k = 0 To subIndex.Segments.Count - 1
+                Dim s = subIndex.Segments(k)
+                deSegmento.Add(st.Count)
+                st.Add(s.StartIndex) : np.Add(s.NumPrimitives) : nk.Add(s.NumSubSegments)
+                If s.SubSegment IsNot Nothing Then
+                    For Each ss In s.SubSegment
+                        st.Add(ss.StartIndex) : np.Add(ss.NumPrimitives) : nk.Add(ss.Unused)
+                    Next
+                End If
+            Next
+        End If
+        ' LinkObject's clip of every flat entry (unsigned 32-bit arithmetic, as the exe).
+        Dim limite As UInteger = CUInt(3L * tris And &HFFFFFFFFL)
+        For j = 0 To st.Count - 1
+            Dim fin As UInteger = CUInt((CLng(np(j)) * 3L + st(j)) And &HFFFFFFFFL)
+            If fin > limite Then np(j) = CUInt((CLng(np(j)) - (CLng(fin - limite) \ 3L)) And &HFFFFFFFFL)
+        Next
+        Dim result(tris - 1) As Boolean
+        For ti = 0 To tris - 1 : result(ti) = True : Next
+        Dim cubrir = Sub(j As Integer)
+                         Dim t0 As Long = st(j) \ 3UI
+                         Dim t1 As Long = Math.Min(CLng(tris), t0 + np(j))
+                         For t = t0 To t1 - 1 : result(CInt(t)) = False : Next
+                     End Sub
+        Dim visitar As Action(Of Integer) = Nothing
+        visitar = Sub(j As Integer)
+                      If j < 0 OrElse j >= st.Count Then Return
+                      Dim estadoCero = oculta Is Nothing OrElse j >= oculta.Length OrElse Not oculta(j)
+                      If estadoCero AndAlso np(j) <> 0UI Then cubrir(j) : Return
+                      Dim n = CLng(nk(j))
+                      For c As Long = j + 1 To Math.Min(CLng(st.Count) - 1, j + n)
+                          visitar(CInt(c))
+                      Next
+                  End Sub
+        ' The shared data exists in the file only when NumSegments &lt; TotalSegments (BSSubIndexTriShape.Sync); without it the struct has
+        ' no ArrayIndices (the engine's [+0x10] null).
+        Dim indices = subIndex.SegmentData.SegmentStarts
+        Dim conCompartidos = indices IsNot Nothing AndAlso indices.Count > 0
+        For k = 0 To deSegmento.Count - 1
+            ' The shared data's ArrayIndices[k]; without it, k (0x1416C3EB6). An index past the flat array is not a range (the engine
+            ' would read past it; 0 in the corpus).
+            Dim j As Long = If(conCompartidos AndAlso k < indices.Count, CLng(indices(k)), CLng(k))
+            If j < st.Count Then visitar(CInt(j))
+        Next
+        Return result
+    End Function
+
+    ''' <summary>S5 F7f (task 3, user decision D-S5-9 of 22-nov-2026; out\s5f7d\diseno_t3.md 1-2, the law 0x1416C34B0 in
+    ''' impl\scripts\s5f7c\t3_seg.txt): the triangles of <paramref name="subIndex"/> worn the game does not draw because a hidden
+    ''' sub-segment hides its PARENT segment, which then draws only the ranges of its visible sub-segments (0x1416C3E40: a hidden entry
+    ''' walks its children) - the parent's triangles no visible child covers. The state of each flat entry, as the worn resolver 0x14035E3B0
+    ''' leaves it: a sub-segment hidden by its UserSlotID (SegmentoOculto, the decision ComputeHiddenTriangles reads; the resolver hides only
+    ''' tagged entries, the sub-segments: GetTriangleBipedObjects); 0x1416C34B0 adds 1 to the entry's counter (0x1416C3538) and, for a
+    ''' sub-segment (r8d != 0xFF, 0x1416C354C) whose parent's counter is 0 (0x1416C3579..3585), calls itself on the parent with r8d = 0xFF,
+    ''' r9b = 0 (0x1416C3587..3595): the parent hidden, its sub-segments not walked. The result excludes the triangles already hidden by their
+    ''' own tag (ComputeHiddenTriangles) and the ones outside every segment (OutsideSegmentTriangles, listed apart): True = a parent's triangle
+    ''' no visible sub-segment covers. Gore tags 100..102 stay out (SegmentoOculto returns False for them: user decision D-S5-7, "Render gore"
+    ''' governs the whole shape). Nothing in it: an empty array.</summary>
+    Public Shared Function WornParentUncoveredTriangles(subIndex As BSSubIndexTriShape, slotsQueOcultan As UInteger,
+                                                        occluderSlotBit As UInteger, occluderConDispositivo As Boolean) As Boolean()
+        If subIndex Is Nothing OrElse subIndex.TriangleCount <= 0 OrElse subIndex.Segments Is Nothing Then Return Array.Empty(Of Boolean)()
+        Dim snap = GetSegmentation(subIndex)
+        If snap.IsEmpty Then Return Array.Empty(Of Boolean)()
+        ' The flat entries in file order (as UncoveredTriangles builds them): each segment, then its sub-segments.
+        Dim oculta As New List(Of Boolean)
+        Dim alguna = False
+        For k = 0 To subIndex.Segments.Count - 1
+            Dim s = subIndex.Segments(k)
+            Dim padre = oculta.Count
+            oculta.Add(False)
+            If s.SubSegment Is Nothing Then Continue For
+            Dim subs = If(k < snap.Info.Segs.Count, snap.Info.Segs(k).Subs, Nothing)
+            For i = 0 To s.SubSegment.Count - 1
+                Dim slot = If(subs IsNot Nothing AndAlso i < subs.Count, CInt(subs(i).UserSlotID), -1)
+                Dim h = slot >= 0 AndAlso SegmentoOculto(slot, slotsQueOcultan, occluderSlotBit, occluderConDispositivo)
+                oculta.Add(h)
+                If h Then
+                    alguna = True
+#If DEBUG Then
+                    ' ShadowGate --fo4-outside-segments / ParityGate hidden-segments-source directed mutant: the parent not hidden (the law
+                    ' before task 3).
+                    If Fo4GBufferConstants.GateMutantOn("parent-segment-drawn") Then Continue For
+#End If
+                    oculta(padre) = True                                     ' 0x1416C3579..3595
+                End If
+            Next
+        Next
+        If Not alguna Then Return Array.Empty(Of Boolean)()
+        Dim sinCubrir = UncoveredTriangles(subIndex, oculta.ToArray())
+        Dim fuera = OutsideSegmentTriangles(subIndex)
+        Dim porTag = ComputeHiddenTriangles(subIndex, slotsQueOcultan, occluderSlotBit, occluderConDispositivo)
+        Dim r(sinCubrir.Length - 1) As Boolean
+        Dim n = 0
+        For ti = 0 To r.Length - 1
+            r(ti) = sinCubrir(ti) AndAlso Not (ti < fuera.Length AndAlso fuera(ti)) AndAlso Not (ti < porTag.Length AndAlso porTag(ti))
+            If r(ti) Then n += 1
+        Next
+        Return If(n = 0, Array.Empty(Of Boolean)(), r)
+    End Function
+
+    ''' <summary>S5 F4.4 / F4.5: Fallout 4 draws the WHOLE shape, ignoring its ranges (0x142222F30: 3 x [geo+0x160] indices), when the
+    ''' shader property's flags qword [prop+0x30] has bit 52 = F4SPF2 bit 20 VATS_Target (0x142222E78..E8D) and the global state
+    ''' [0x143E5DEE8] is outside 0x21..0x24 (0x142222E8F..E9B). That state is written only by the leaf 0x142182650 (0x142182659, full scan
+    ''' of .text with and without .pdata: impl\out\s5f4\re\vats_global_scan.txt); its callers set 0x21..0x24 only around the highlight
+    ''' passes (VATS / workshop: 0x14037A3FA 0x21, 0x14037A7EC 0x22, 0x14037A32A 0x23, the accumulator's 0x24 at 0x140379914; the
+    ''' renderer's 0x1421D627B / 0x1421D630C / 0x1421D633B) and 0 after them (0x14037A078, 0x14037A6AA, 0x14037AEF5, 0x1421F2FAD,
+    ''' 0x1421F8E1C; impl\out\s5f4\re\vats_setter.txt): the preview's frame is the normal one, outside the highlight. The other two whole
+    ''' draws are not the preview's: [0x1438DF4B8] is 0 (fo4_suelta_re 1.4) and the pass group 0x15 is written by slot 44 only WITH bit 52
+    ''' (0x14217BAAB / 0x14217BC13). The bit is the file's: the BGSM applier 0x14216AF90 never sets bit 52 (fo4_suelta_re 7.1).</summary>
+    Public Shared Function Fo4DrawsWholeShape(shader As INiShader) As Boolean
+        Return shader IsNot Nothing AndAlso
+               (shader.ShaderFlags_F4SPF2 And NiflySharp.Enums.Fallout4ShaderPropertyFlags2.VATS_Target) <> 0
+    End Function
+
+    ''' <summary>S5 F4.6 (WornSegmentShown): how many segment entries (sub-segments, or a segment without them: the partition ids of
+    ''' GetSegmentation) own a triangle the worn resolver hides (<paramref name="hidden"/>, ComputeHiddenTriangles' array).</summary>
+    Public Shared Function HiddenSegmentEntries(subIndex As BSSubIndexTriShape, hidden As Boolean()) As Integer
+        If subIndex Is Nothing OrElse hidden Is Nothing OrElse hidden.Length = 0 Then Return 0
+        Dim snap = GetSegmentation(subIndex)
+        If snap.IsEmpty Then Return 0
+        Dim partes As New HashSet(Of Integer)
+        For ti = 0 To Math.Min(hidden.Length, snap.TriParts.Count) - 1
+            If hidden(ti) Then partes.Add(snap.TriParts(ti))
+        Next
+        Return partes.Count
     End Function
 
     ''' <summary>Reconstruye la segmentacion de un BSSubIndexTriShape desde la info semantica + los partID por

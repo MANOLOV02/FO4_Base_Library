@@ -7,8 +7,10 @@ Imports OpenTK.Graphics.OpenGL4
 ''' (MirrorRows), or into another texture (CopyMirrored). The engine frame of both games is drawn in D3D row order (glClipControl
 ''' UPPER_LEFT: Fallout 4 since the zfight-overlay fix, 8-oct-2026, and ola 1; Skyrim SE since the SSE wave's S0-C); the one owner of
 ''' that stage is PreviewControl (BeginD3dRowsStage .. EndD3dRowsStage), which turns the frame's targets here at its end - the single
-''' mirror before everything that reads them in GL rows (ISRefraction, the post, the display overlays, the capture). Fallout 4's
-''' tonemap t3 (RT 0x1E, Fo4DeferredTargets.CopyGlossGlRows) is turned with CopyMirrored.
+''' mirror before everything that reads them in GL rows (the post's entry, the display overlays, the capture). The chains of the post
+''' (S4 F4.5) run in D3D rows: they turn the refraction normals back with CopyMirrored. The direct frame's ISRefraction (S4 F4.6,
+''' RefractionTargets.ApplyImageSpaceEngine) runs in D3D rows too: it takes the frame's colour turned (CopyFramebufferColour) and the
+''' normals turned (CopyMirrored), and writes its result turned back to GL rows (WriteFramebufferColour).
 ''' <para>One scratch image per format it turns - R11F_G11F_B10F, RGBA8 and DEPTH24_STENCIL8, the formats of the frame's targets
 ''' (SceneTargets) and of the refraction normals (RefractionTargets: RGBA8 Skyrim SE, R11F_G11F_B10F Fallout 4) - and its read / draw
 ''' framebuffers, allocated by Ensure for the frame's size.</para></summary>
@@ -74,22 +76,59 @@ Friend NotInheritable Class FrameRowMirror
         Gl43.ReadBuffer(_fboSrc, If(isDs, ReadBufferMode.None, ReadBufferMode.ColorAttachment0))
         Gl43.DrawBuffer(_fboDst, If(isDs, DrawBufferMode.None, DrawBufferMode.ColorAttachment0))
         Try
-            ' Never copy back from a blit that did not happen: an incomplete pair would leave the scratch's old rows, and
-            ' CopyImageSubData would write them over the frame silently. The blit honours the scissor (GL 4.6 18.3.1) and this
-            ' runs from a Finally after whatever state an aborted stage left: off.
-            Dim src = Gl43.CheckFramebufferStatus(_fboSrc, FramebufferTarget.ReadFramebuffer)
-            Dim dst = Gl43.CheckFramebufferStatus(_fboDst, FramebufferTarget.DrawFramebuffer)
-            If src <> FramebufferStatus.FramebufferComplete OrElse dst <> FramebufferStatus.FramebufferComplete Then
-                Throw New InvalidOperationException($"MirrorRows: incomplete framebuffer (source {src}, scratch {dst}) for {format}")
-            End If
-            GL.Disable(EnableCap.ScissorTest)
             Dim mask = If(isDs, ClearBufferMask.DepthBufferBit Or ClearBufferMask.StencilBufferBit, ClearBufferMask.ColorBufferBit)
-            Gl43.BlitFramebuffer(_fboSrc, _fboDst, 0, 0, _w, _h, 0, _h, _w, 0, mask, BlitFramebufferFilter.Nearest)
+            Blit(_fboSrc, _fboDst, mask, True, format.ToString())
             If copyBack Then GL.CopyImageSubData(destination, ImageTarget.Texture2D, 0, 0, 0, 0, image, target, 0, 0, 0, 0, _w, _h, 1)
         Finally
             attach(_fboSrc, 0, target)
             attach(_fboDst, 0, ImageTarget.Texture2D)
         End Try
+    End Sub
+
+    ''' <summary>The colour of <paramref name="fbo"/> (its colour attachment 0; 0 = the window's back buffer, the frame's target when the
+    ''' offscreen targets could not be allocated) into the texture <paramref name="destination"/> (the frame's size and format), mirrored in
+    ''' y with <paramref name="mirrored"/> (GL rows to D3D rows) or row for row - one NEAREST blit, nothing converted.</summary>
+    Public Sub CopyFramebufferColour(fbo As Integer, destination As Integer, mirrored As Boolean)
+        Gl43.FramebufferTexture(_fboDst, FramebufferAttachment.ColorAttachment0, destination, 0)
+        Gl43.DrawBuffer(_fboDst, DrawBufferMode.ColorAttachment0)
+        Gl43.ReadBuffer(fbo, If(fbo = 0, ReadBufferMode.Back, ReadBufferMode.ColorAttachment0))
+        Try
+            Blit(fbo, _fboDst, ClearBufferMask.ColorBufferBit, mirrored, "the frame's colour")
+        Finally
+            Gl43.FramebufferTexture(_fboDst, FramebufferAttachment.ColorAttachment0, 0, 0)
+        End Try
+    End Sub
+
+    ''' <summary>The texture <paramref name="source"/> (the frame's size and format) into the colour of <paramref name="fbo"/> (its colour
+    ''' attachment 0; 0 = the window's back buffer), mirrored in y with <paramref name="mirrored"/> (D3D rows back to GL rows) or row for
+    ''' row - one NEAREST blit, nothing converted.</summary>
+    Public Sub WriteFramebufferColour(source As Integer, fbo As Integer, mirrored As Boolean)
+        Gl43.FramebufferTexture(_fboSrc, FramebufferAttachment.ColorAttachment0, source, 0)
+        Gl43.ReadBuffer(_fboSrc, ReadBufferMode.ColorAttachment0)
+        Gl43.DrawBuffer(fbo, If(fbo = 0, DrawBufferMode.Back, DrawBufferMode.ColorAttachment0))
+        Try
+            Blit(_fboSrc, fbo, ClearBufferMask.ColorBufferBit, mirrored, "the frame's colour")
+        Finally
+            Gl43.FramebufferTexture(_fboSrc, FramebufferAttachment.ColorAttachment0, 0, 0)
+        End Try
+    End Sub
+
+    ''' <summary>The blit of the frame's size from <paramref name="readFbo"/> to <paramref name="drawFbo"/> (NEAREST), mirrored in y or row
+    ''' for row. Never from or into an incomplete pair: it would leave the destination's old rows (and MirrorRows' CopyImageSubData would
+    ''' write them over the frame silently). The blit honours the scissor (GL 4.6 18.3.1) and the callers run from a Finally after whatever
+    ''' state an aborted stage left: off.</summary>
+    Private Sub Blit(readFbo As Integer, drawFbo As Integer, mask As ClearBufferMask, mirrored As Boolean, what As String)
+        Dim src = Gl43.CheckFramebufferStatus(readFbo, FramebufferTarget.ReadFramebuffer)
+        Dim dst = Gl43.CheckFramebufferStatus(drawFbo, FramebufferTarget.DrawFramebuffer)
+        If src <> FramebufferStatus.FramebufferComplete OrElse dst <> FramebufferStatus.FramebufferComplete Then
+            Throw New InvalidOperationException($"FrameRowMirror: incomplete framebuffer (source {src}, destination {dst}) for {what}")
+        End If
+        GL.Disable(EnableCap.ScissorTest)
+        If mirrored Then
+            Gl43.BlitFramebuffer(readFbo, drawFbo, 0, 0, _w, _h, 0, _h, _w, 0, mask, BlitFramebufferFilter.Nearest)
+        Else
+            Gl43.BlitFramebuffer(readFbo, drawFbo, 0, 0, _w, _h, 0, 0, _w, _h, mask, BlitFramebufferFilter.Nearest)
+        End If
     End Sub
 
     Public Sub Free()

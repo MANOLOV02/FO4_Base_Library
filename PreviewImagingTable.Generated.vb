@@ -1085,233 +1085,233 @@ Friend Module PreviewImagingTableData
 
     ' SSE: one instance per IMGS. The default row's IMGS is the literal of PostProcess.vb.
     Private ReadOnly SseImgs As SseImageSpace() = {
-        New SseImageSpace(1F, 1F, 1F, 1F, 1F, New Vector3(1F, 1F, 1F), 0F), ' 0 Skyrim.esm 000167 DefaultImageSpace
-        New SseImageSpace(0.35F, 0.98F, 1.5F, 1.15F, 1.5F, New Vector3(0.9529412F, 0.8392157F, 0.36078432F), 0.42F), ' 1 Skyrim.esm 0C8208 ISSkyrimClearDAWN
-        New SseImageSpace(0.8F, 1F, 1.5F, 1.135F, 1.4F, New Vector3(0.89411765F, 0.8392157F, 0.77254903F), 0.42F), ' 2 Skyrim.esm 012F88 ISSkyrimClearDAY
-        New SseImageSpace(0.5F, 0.9F, 1.5F, 1.2F, 1.5F, New Vector3(0.8862745F, 0.52156866F, 0.42745098F), 0.45F), ' 3 Skyrim.esm 0C8209 ISSkyrimClearDUSK
-        New SseImageSpace(0.45F, 0.925F, 1.4F, 1.25F, 1.5F, New Vector3(0.5137255F, 0.5294118F, 0.5176471F), 0.8F), ' 4 Skyrim.esm 0C820A ISSkyrimClearNIGHT
-        New SseImageSpace(0.55F, 0.9F, 2F, 1.2F, 1.5F, New Vector3(0.74509805F, 0.7529412F, 0.8235294F), 0.545F), ' 5 Skyrim.esm 012F84 ISSkyrimCloudyDAWN
-        New SseImageSpace(0.7F, 1.05F, 1.6F, 1.15F, 1.5F, New Vector3(0.88235295F, 0.80784315F, 0.7176471F), 0.5625F), ' 6 Skyrim.esm 012F87 ISSkyrimCloudyDAY
-        New SseImageSpace(0.7F, 0.9F, 1.7F, 1.2F, 1.5F, New Vector3(0.49803922F, 0.5803922F, 0.4509804F), 0.5F), ' 7 Skyrim.esm 012F85 ISSkyrimCloudyDUSK
-        New SseImageSpace(0.65F, 0.935F, 1.6F, 1.1F, 1.6F, New Vector3(0.6392157F, 0.6862745F, 0.7137255F), 0.785F), ' 8 Skyrim.esm 012F86 ISSkyrimCloudyNIGHT
-        New SseImageSpace(1F, 1F, 1.3F, 1.1F, 1.1F, New Vector3(0F, 0.7607843F, 0.8235294F), 0.2F), ' 9 Skyrim.esm 048C15 BlackreachImagespace
-        New SseImageSpace(0.55F, 0.9F, 1.9F, 1.275F, 1.55F, New Vector3(0.80784315F, 0.74509805F, 0.68235296F), 0.815F), ' 10 Skyrim.esm 0C8213 ISSkyrimOvercastSnowDAWN
-        New SseImageSpace(0.5F, 0.95F, 2.1F, 1.425F, 1.55F, New Vector3(0.7529412F, 0.7882353F, 0.81960785F), 0.815F), ' 11 Skyrim.esm 04D805 ISSkyrimOvercastSnowDAY
-        New SseImageSpace(0.52F, 0.9F, 2.1F, 1.35F, 1.5F, New Vector3(0.6117647F, 0.6745098F, 0.7137255F), 0.815F), ' 12 Skyrim.esm 0C8214 ISSkyrimOvercastSnowDUSK
-        New SseImageSpace(0.5F, 0.9F, 2F, 1.2F, 1.5F, New Vector3(0.59607846F, 0.65882355F, 0.72156864F), 0.8F), ' 13 Skyrim.esm 0C8215 ISSkyrimOvercastSnowNIGHT
-        New SseImageSpace(1F, 1F, 1F, 1F, 1F, New Vector3(1F, 1F, 1F), 0F), ' 14 Skyrim.esm 0A2687 DefaultImageSpaceDungeon
-        New SseImageSpace(0.5F, 0.875F, 1.8F, 1.3F, 1.5F, New Vector3(0.7607843F, 0.69411767F, 0.6392157F), 0.8F), ' 15 Skyrim.esm 061CF0 ISSovngardeFog
-        New SseImageSpace(0.615F, 0.95F, 1.8F, 0.975F, 1.5F, New Vector3(0.8117647F, 0.76862746F, 0.6862745F), 0.8F), ' 16 Skyrim.esm 0A6857 ISWorldMapWeatherDAWN
-        New SseImageSpace(0.61F, 1F, 1.425F, 0.95F, 1.45F, New Vector3(0.7019608F, 0.6666667F, 0.60784316F), 0.65F), ' 17 Skyrim.esm 0681F6 ISWorldMapWeatherDAY
-        New SseImageSpace(0.615F, 0.95F, 1.7F, 0.975F, 1.5F, New Vector3(0.7764706F, 0.73333335F, 0.65882355F), 0.8F), ' 18 Skyrim.esm 0A6856 ISWorldMapWeatherDUSK
-        New SseImageSpace(0.625F, 0.725F, 1.2F, 1F, 1.65F, New Vector3(0.654902F, 0.7294118F, 0.7607843F), 0.825F), ' 19 Skyrim.esm 0A6855 ISWorldMapWeatherNIGHT
-        New SseImageSpace(0.6F, 0.9F, 1.7F, 1.1F, 1.4F, New Vector3(0.63529414F, 0.7176471F, 0.7254902F), 0.775F), ' 20 Skyrim.esm 0C820B ISSkyrimFogDAWN
-        New SseImageSpace(0.55F, 0.875F, 1.65F, 1.2F, 1.4F, New Vector3(0.65882355F, 0.75686276F, 0.7294118F), 0.725F), ' 21 Skyrim.esm 0C820C ISSkyrimFogDAY
-        New SseImageSpace(0.6F, 0.875F, 1.6F, 1.1F, 1.5F, New Vector3(0.5764706F, 0.61960787F, 0.7019608F), 0.775F), ' 22 Skyrim.esm 0C820D ISSkyrimFogDUSK
-        New SseImageSpace(0.5F, 0.925F, 1.45F, 1.1F, 1.4F, New Vector3(0.59607846F, 0.6862745F, 0.7137255F), 0.75F), ' 23 Skyrim.esm 0C820E ISSkyrimFogNIGHT
-        New SseImageSpace(0.6F, 0.875F, 2F, 1.35F, 1.6F, New Vector3(0.7490196F, 0.7411765F, 0.74509805F), 0.75F), ' 24 Skyrim.esm 0C820F ISSkyrimOvercastRainDAWN
-        New SseImageSpace(0.67F, 0.92F, 2F, 1.3F, 1.45F, New Vector3(0.7019608F, 0.7058824F, 0.6627451F), 0.765F), ' 25 Skyrim.esm 0C8210 ISSkyrimOvercastRainDAY
-        New SseImageSpace(0.5F, 0.85F, 1.8F, 1.25F, 1.55F, New Vector3(0.7176471F, 0.78039217F, 0.8235294F), 0.675F), ' 26 Skyrim.esm 0C8211 ISSkyrimOvercastRainDUSK
-        New SseImageSpace(0.45F, 0.875F, 1.8F, 1.165F, 1.65F, New Vector3(0.627451F, 0.6784314F, 0.7294118F), 0.775F), ' 27 Skyrim.esm 0C8212 ISSkyrimOvercastRainNIGHT
-        New SseImageSpace(0.55F, 0.875F, 1.9F, 1.25F, 1.6F, New Vector3(0.7137255F, 0.7607843F, 0.8039216F), 0.725F), ' 28 Skyrim.esm 0C8216 ISSkyrimStormRainDAWN
-        New SseImageSpace(0.55F, 0.875F, 1.8F, 1.225F, 1.55F, New Vector3(0.78039217F, 0.8F, 0.7176471F), 0.75F), ' 29 Skyrim.esm 0C8217 ISSkyrimStormRainDAY
-        New SseImageSpace(0.5F, 0.875F, 1.9F, 1.3F, 1.55F, New Vector3(0.827451F, 0.9019608F, 0.8352941F), 0.75F), ' 30 Skyrim.esm 0C8218 ISSkyrimStormRainDUSK
-        New SseImageSpace(0.5F, 0.9F, 1.9F, 1.225F, 1.75F, New Vector3(0.6862745F, 0.74509805F, 0.77254903F), 0.8F), ' 31 Skyrim.esm 0C8219 ISSkyrimStormRainNIGHT
-        New SseImageSpace(0.55F, 0.875F, 1.9F, 1.2F, 1.8F, New Vector3(0.7058824F, 0.7254902F, 0.72156864F), 0.815F), ' 32 Skyrim.esm 0C821A ISSkyrimStormSnowDAWN
-        New SseImageSpace(0.5F, 0.875F, 2.1F, 1.225F, 1.65F, New Vector3(0.81960785F, 0.85882354F, 0.88235295F), 0.8F), ' 33 Skyrim.esm 0C821B ISSkyrimStormSnowDAY
-        New SseImageSpace(0.55F, 0.9F, 1.9F, 1.3F, 1.75F, New Vector3(0.49411765F, 0.54901963F, 0.5647059F), 0.815F), ' 34 Skyrim.esm 0C821C ISSkyrimStormSnowDUSK
-        New SseImageSpace(0.45F, 0.95F, 2F, 1.45F, 1.6F, New Vector3(0.7137255F, 0.78431374F, 0.8509804F), 0.815F), ' 35 Skyrim.esm 0C821D ISSkyrimStormSnowNIGHT
-        New SseImageSpace(0.55F, 0.85F, 2.2F, 1.275F, 1.7F, New Vector3(0.8235294F, 0.5764706F, 0.45882353F), 0.75F), ' 36 Skyrim.esm 0D299B ISSkyrimOvercastWarDAWN
-        New SseImageSpace(0.325F, 0.95F, 2.3F, 1.1F, 1.8F, New Vector3(0.8509804F, 0.73333335F, 0.68235296F), 0.75F), ' 37 Skyrim.esm 0D299A ISSkyrimOvercastWarDAY
-        New SseImageSpace(0.45F, 0.9F, 2.3F, 1.25F, 1.65F, New Vector3(0.74509805F, 0.6117647F, 0.5372549F), 0.75F), ' 38 Skyrim.esm 0D2999 ISSkyrimOvercastWarDUSK
-        New SseImageSpace(0.475F, 0.825F, 2.1F, 1.27F, 1.55F, New Vector3(0.64705884F, 0.6862745F, 0.69411767F), 0.8F), ' 39 Skyrim.esm 0D2998 ISSkyrimOvercastWarNIGHT
-        New SseImageSpace(0.7F, 0.85F, 1.6F, 1.1F, 1.4F, New Vector3(0.9411765F, 0.60784316F, 0.30980393F), 0.4F), ' 40 Skyrim.esm 0D932A HelgenAttackDAWN
-        New SseImageSpace(0.3F, 1F, 1.6F, 1.2F, 1.4F, New Vector3(1F, 0.7019608F, 0.2509804F), 0.3F), ' 41 Skyrim.esm 0D932B HelgenAttackDAY
-        New SseImageSpace(0.3F, 0.9F, 1.6F, 1.2F, 1.5F, New Vector3(0.95686275F, 0.85490197F, 0.53333336F), 0.4F), ' 42 Skyrim.esm 0D932C HelgenAttackDUSK
-        New SseImageSpace(0.4F, 0.7F, 1.4F, 1.2F, 1.35F, New Vector3(0.3764706F, 0.56078434F, 0.62352943F), 0.275F), ' 43 Skyrim.esm 0D932D HelgenAttackNIGHT
-        New SseImageSpace(0.575F, 0.875F, 1.7F, 1.15F, 1.4F, New Vector3(0.69411767F, 0.48235294F, 0.32156864F), 0.725F), ' 44 Skyrim.esm 1019A0 ISSkyrimMQ206
-        New SseImageSpace(0.5F, 0.9F, 1.9F, 1.15F, 1.5F, New Vector3(0.9254902F, 0.7764706F, 0.6666667F), 0.55F), ' 45 Skyrim.esm 104AB0 ISSkuldafnCloudyDAWN
-        New SseImageSpace(0.7F, 0.95F, 1.9F, 1.225F, 1.42F, New Vector3(0.70980394F, 0.7921569F, 0.7764706F), 0.7F), ' 46 Skyrim.esm 104AB2 ISSkuldafnCloudyDAY
-        New SseImageSpace(0.625F, 0.875F, 2F, 1.28F, 1.55F, New Vector3(0.7058824F, 0.6666667F, 0.6F), 0.725F), ' 47 Skyrim.esm 104AAF ISSkuldafnCloudyDUSK
-        New SseImageSpace(0.55F, 0.925F, 1.6F, 1.25F, 1.6F, New Vector3(0.43137255F, 0.50980395F, 0.54509807F), 0.8F), ' 48 Skyrim.esm 104AB1 ISSkuldafnCloudyNIGHT
-        New SseImageSpace(0.55F, 0.875F, 1F, 1.2F, 1.55F, New Vector3(0.78431374F, 0.50980395F, 0.38039216F), 0.6F), ' 49 Skyrim.esm 105939 ISBoatedMansGrottoFog
-        New SseImageSpace(0.65F, 0.85F, 2F, 1.25F, 1.35F, New Vector3(0.8627451F, 0.69411767F, 0.47058824F), 0.75F), ' 50 Skyrim.esm 10593A ISSolitudeBluePalaceFogARENA
-        New SseImageSpace(0.6F, 0.825F, 2F, 1.25F, 1.35F, New Vector3(0.6117647F, 0.627451F, 0.40392157F), 0.75F), ' 51 Skyrim.esm 10593B ISSolitudeBluePalaceFogFEAR
-        New SseImageSpace(1F, 0.6F, 1.5F, 1.3F, 1.4F, New Vector3(0.60784316F, 0.27058825F, 0.1254902F), 0.775F), ' 52 Skyrim.esm 10593C ISSolitudeBluePalaceFogNMARE
-        New SseImageSpace(0.65F, 0.9F, 2F, 1.25F, 1.35F, New Vector3(0.74509805F, 0.7529412F, 0.79607844F), 0.775F), ' 53 Skyrim.esm 10593D ISSolitudeBluePalaceFogDAY
-        New SseImageSpace(0.55F, 0.95F, 1.8F, 1.35F, 1.5F, New Vector3(0.54509807F, 0.5882353F, 0.61960787F), 0.8F), ' 54 Skyrim.esm 105F3E ISSkyrimDA02
-        New SseImageSpace(0.6F, 0.9F, 1.7F, 1.1F, 1.4F, New Vector3(0.63529414F, 0.7176471F, 0.7254902F), 0.775F), ' 55 Update.esm 001BCE ISKarthspireFogDAWN
-        New SseImageSpace(0.55F, 0.875F, 1.65F, 1.2F, 1.4F, New Vector3(0.65882355F, 0.75686276F, 0.7294118F), 0.725F), ' 56 Update.esm 001BCF ISKarthspireFogDAY
-        New SseImageSpace(0.6F, 0.875F, 1.6F, 1.1F, 1.5F, New Vector3(0.5764706F, 0.61960787F, 0.7019608F), 0.775F), ' 57 Update.esm 001BD0 ISKarthspireFogDUSK
-        New SseImageSpace(0.5F, 0.925F, 1.45F, 1.1F, 1.4F, New Vector3(0.59607846F, 0.6862745F, 0.7137255F), 0.75F), ' 58 Update.esm 001BD1 ISKarthspireFogNIGHT
-        New SseImageSpace(0.4F, 0.975F, 2.3F, 1.2F, 1.5F, New Vector3(0.7372549F, 0.74509805F, 0.54509807F), 0.725F), ' 59 Skyrim.esm 10A1BF ISSkyrimClearDAWN_MA
-        New SseImageSpace(0.7F, 1F, 2F, 1.225F, 1.4F, New Vector3(0.7921569F, 0.7490196F, 0.7647059F), 0.715F), ' 60 Skyrim.esm 10A1C2 ISSkyrimClearDAY_MA
-        New SseImageSpace(0.575F, 0.95F, 2.1F, 1.25F, 1.5F, New Vector3(0.9607843F, 0.7490196F, 0.5529412F), 0.625F), ' 61 Skyrim.esm 10A1C1 ISSkyrimClearDUSK_MA
-        New SseImageSpace(0.2F, 0.875F, 1.7F, 1.375F, 1.5F, New Vector3(0.3882353F, 0.42745098F, 0.47843137F), 0.8F), ' 62 Skyrim.esm 10A1C0 ISSkyrimClearNIGHT_MA
-        New SseImageSpace(0.475F, 0.9F, 2.2F, 1.35F, 1.55F, New Vector3(0.7764706F, 0.7764706F, 0.8901961F), 0.725F), ' 63 Skyrim.esm 10A1C3 ISSkyrimOvercastRainDAWN_MA
-        New SseImageSpace(0.575F, 0.875F, 2F, 1.325F, 1.45F, New Vector3(0.68235296F, 0.6392157F, 0.5372549F), 0.75F), ' 64 Skyrim.esm 10A1C6 ISSkyrimOvercastRainDAY_MA
-        New SseImageSpace(0.5F, 0.9F, 2.2F, 1.3F, 1.55F, New Vector3(0.7764706F, 0.7294118F, 0.74509805F), 0.75F), ' 65 Skyrim.esm 10A1C5 ISSkyrimOvercastRainDUSK_MA
-        New SseImageSpace(0.35F, 0.95F, 2F, 1.3F, 1.55F, New Vector3(0.6666667F, 0.67058825F, 0.76862746F), 0.8F), ' 66 Skyrim.esm 10A1C4 ISSkyrimOvercastRainNIGHT_MA
-        New SseImageSpace(0.625F, 0.875F, 2.3F, 1.2F, 1.4F, New Vector3(0.54901963F, 0.62352943F, 0.64705884F), 0.8F), ' 67 Skyrim.esm 10A1C7 ISSkyrimFogDAWN_MA
-        New SseImageSpace(0.6F, 0.9F, 2.2F, 1.2F, 1.4F, New Vector3(0.72156864F, 0.78039217F, 0.74509805F), 0.775F), ' 68 Skyrim.esm 10A1CA ISSkyrimFogDAY_MA
-        New SseImageSpace(0.625F, 0.9F, 2.3F, 1.1F, 1.45F, New Vector3(0.54901963F, 0.6313726F, 0.7019608F), 0.775F), ' 69 Skyrim.esm 10A1C9 ISSkyrimFogDUSK_MA
-        New SseImageSpace(0.6F, 0.875F, 2.3F, 1.2F, 1.3F, New Vector3(0.6156863F, 0.6901961F, 0.7254902F), 0.8F), ' 70 Skyrim.esm 10A1C8 ISSkyrimFogNIGHT_MA
-        New SseImageSpace(0.52F, 0.975F, 2.1F, 1.25F, 1.55F, New Vector3(0.79607844F, 0.76862746F, 0.654902F), 0.765F), ' 71 Skyrim.esm 10A1CB ISSkyrimCloudyDAWN_MA
-        New SseImageSpace(0.5F, 0.975F, 2.4F, 1.27F, 1.5F, New Vector3(0.827451F, 0.80784315F, 0.7607843F), 0.75F), ' 72 Skyrim.esm 10A1CE ISSkyrimCloudyDAY_MA
-        New SseImageSpace(0.55F, 0.9F, 2.5F, 1.22F, 1.55F, New Vector3(0.5921569F, 0.654902F, 0.6666667F), 0.735F), ' 73 Skyrim.esm 10A1CD ISSkyrimCloudyDUSK_MA
-        New SseImageSpace(0.55F, 0.9F, 2.1F, 1.12F, 1.55F, New Vector3(0.7058824F, 0.7294118F, 0.70980394F), 0.8F), ' 74 Skyrim.esm 10A1CC ISSkyrimCloudyNIGHT_MA
-        New SseImageSpace(0.4F, 0.98F, 2F, 1.1F, 1.4F, New Vector3(0.92156863F, 0.6862745F, 0.49411765F), 0.7F), ' 75 Skyrim.esm 10A1CF ISSkyrimClearDAWN_CO
-        New SseImageSpace(0.7F, 1F, 2.2F, 1.225F, 1.4F, New Vector3(0.8235294F, 0.8F, 0.7607843F), 0.75F), ' 76 Skyrim.esm 10A1D2 ISSkyrimClearDAY_CO
-        New SseImageSpace(0.615F, 0.9F, 1.9F, 1.22F, 1.5F, New Vector3(0.9019608F, 0.5764706F, 0.43137255F), 0.75F), ' 77 Skyrim.esm 10A1D1 ISSkyrimClearDUSK_CO
-        New SseImageSpace(0.2F, 0.875F, 1.7F, 1.3F, 1.5F, New Vector3(0.39215687F, 0.4509804F, 0.47058824F), 0.775F), ' 78 Skyrim.esm 10A1D0 ISSkyrimClearNIGHT_CO
-        New SseImageSpace(0.62F, 0.9F, 2F, 1.125F, 1.4F, New Vector3(0.74509805F, 0.75686276F, 0.75686276F), 0.8F), ' 79 Skyrim.esm 10A1D3 ISSkyrimFogDAWN_CO
-        New SseImageSpace(0.575F, 0.9F, 2F, 1.2F, 1.4F, New Vector3(0.6666667F, 0.75686276F, 0.7607843F), 0.75F), ' 80 Skyrim.esm 10A1D6 ISSkyrimFogDAY_CO
-        New SseImageSpace(0.625F, 0.85F, 2.1F, 1.2F, 1.5F, New Vector3(0.5294118F, 0.6117647F, 0.64705884F), 0.8F), ' 81 Skyrim.esm 10A1D5 ISSkyrimFogDUSK_CO
-        New SseImageSpace(0.55F, 0.875F, 2F, 1.25F, 1.45F, New Vector3(0.52156866F, 0.5921569F, 0.61960787F), 0.8F), ' 82 Skyrim.esm 10A1D4 ISSkyrimFogNIGHT_CO
-        New SseImageSpace(0.57F, 1F, 2.1F, 1.25F, 1.45F, New Vector3(0.79607844F, 0.7058824F, 0.6392157F), 0.75F), ' 83 Skyrim.esm 10A1D7 ISSkyrimCloudyDAWN_CO
-        New SseImageSpace(0.7F, 1.025F, 2.4F, 1.1375F, 1.45F, New Vector3(0.84313726F, 0.78431374F, 0.7529412F), 0.76F), ' 84 Skyrim.esm 10A1DA ISSkyrimCloudyDAY_CO
-        New SseImageSpace(0.65F, 0.9F, 2.2F, 1.225F, 1.45F, New Vector3(0.53333336F, 0.58431375F, 0.63529414F), 0.725F), ' 85 Skyrim.esm 10A1D9 ISSkyrimCloudyDUSK_CO
-        New SseImageSpace(0.62F, 0.9F, 2F, 1.1F, 1.55F, New Vector3(0.64705884F, 0.6862745F, 0.68235296F), 0.8F), ' 86 Skyrim.esm 10A1D8 ISSkyrimCloudyNIGHT_CO
-        New SseImageSpace(0.4F, 0.98F, 1.8F, 1.1F, 1.4F, New Vector3(0.6784314F, 0.77254903F, 1F), 0.45F), ' 87 Skyrim.esm 10A1DB ISSkyrimClearDAWN_RE
-        New SseImageSpace(0.6F, 1F, 2F, 1.15F, 1.4F, New Vector3(0.8784314F, 0.76862746F, 0.74509805F), 0.675F), ' 88 Skyrim.esm 10A1DE ISSkyrimClearDAY_RE
-        New SseImageSpace(0.5F, 0.875F, 1.8F, 1.25F, 1.5F, New Vector3(0.7607843F, 0.45882353F, 0.3137255F), 0.575F), ' 89 Skyrim.esm 10A1DD ISSkyrimClearDUSK_RE
-        New SseImageSpace(0.5F, 0.9F, 1.8F, 1.225F, 1.5F, New Vector3(0.43529412F, 0.4862745F, 0.49019608F), 0.8F), ' 90 Skyrim.esm 10A1DC ISSkyrimClearNIGHT_RE
-        New SseImageSpace(0.45F, 0.875F, 2.4F, 1.25F, 1.45F, New Vector3(0.8039216F, 0.78039217F, 0.8117647F), 0.775F), ' 91 Skyrim.esm 10A1DF ISSkyrimOvercastRainDAWN_RE
-        New SseImageSpace(0.5F, 0.825F, 2F, 1.3F, 1.5F, New Vector3(0.59607846F, 0.59607846F, 0.5882353F), 0.775F), ' 92 Skyrim.esm 10A1E2 ISSkyrimOvercastRainDAY_RE
-        New SseImageSpace(0.4F, 0.925F, 2.2F, 1.3F, 1.55F, New Vector3(0.6745098F, 0.7176471F, 0.6509804F), 0.775F), ' 93 Skyrim.esm 10A1E1 ISSkyrimOvercastRainDUSK_RE
-        New SseImageSpace(0.4F, 0.875F, 2F, 1.215F, 1.55F, New Vector3(0.65882355F, 0.69411767F, 0.75686276F), 0.8F), ' 94 Skyrim.esm 10A1E0 ISSkyrimOvercastRainNIGHT_RE
-        New SseImageSpace(0.55F, 0.875F, 2F, 1.1F, 1.4F, New Vector3(0.7019608F, 0.7019608F, 0.65882355F), 0.775F), ' 95 Skyrim.esm 10A1E3 ISSkyrimFogDAWN_RE
-        New SseImageSpace(0.55F, 0.875F, 2.2F, 1.1F, 1.4F, New Vector3(0.7137255F, 0.74509805F, 0.7019608F), 0.8F), ' 96 Skyrim.esm 10A1E6 ISSkyrimFogDAY_RE
-        New SseImageSpace(0.55F, 0.875F, 2F, 1.1F, 1.5F, New Vector3(0.5882353F, 0.627451F, 0.69411767F), 0.775F), ' 97 Skyrim.esm 10A1E5 ISSkyrimFogDUSK_RE
-        New SseImageSpace(0.55F, 0.9F, 1.9F, 1.15F, 1.35F, New Vector3(0.6F, 0.69411767F, 0.7411765F), 0.8F), ' 98 Skyrim.esm 10A1E4 ISSkyrimFogNIGHT_RE
-        New SseImageSpace(0.5F, 0.9F, 2.3F, 1.2F, 1.45F, New Vector3(0.8235294F, 0.69411767F, 0.7137255F), 0.7F), ' 99 Skyrim.esm 10A1E7 ISSkyrimCloudyDAWN_RE
-        New SseImageSpace(0.7F, 1F, 2.2F, 1.2F, 1.4F, New Vector3(0.9137255F, 0.8156863F, 0.7647059F), 0.66F), ' 100 Skyrim.esm 10A1EA ISSkyrimCloudyDAY_RE
-        New SseImageSpace(0.55F, 0.9F, 1.8F, 1.25F, 1.45F, New Vector3(0.5686275F, 0.5529412F, 0.39215687F), 0.65F), ' 101 Skyrim.esm 10A1E9 ISSkyrimCloudyDUSK_RE
-        New SseImageSpace(0.65F, 0.875F, 1.8F, 1.1F, 1.525F, New Vector3(0.5882353F, 0.61960787F, 0.6F), 0.8F), ' 102 Skyrim.esm 10A1E8 ISSkyrimCloudyNIGHT_RE
-        New SseImageSpace(0.32F, 1F, 1.5F, 1.2F, 1.5F, New Vector3(0.6431373F, 0.6392157F, 0.3882353F), 0.415F), ' 103 Skyrim.esm 10A1EB ISSkyrimClearDAWN_FF
-        New SseImageSpace(0.5F, 1.025F, 1.9F, 1.2F, 1.4F, New Vector3(0.8627451F, 0.8039216F, 0.7294118F), 0.5575F), ' 104 Skyrim.esm 10A1EE ISSkyrimClearDAY_FF
-        New SseImageSpace(0.475F, 0.9F, 1.7F, 1.175F, 1.5F, New Vector3(0.8039216F, 0.72156864F, 0.44705883F), 0.45F), ' 105 Skyrim.esm 10A1ED ISSkyrimClearDUSK_FF
-        New SseImageSpace(0.45F, 0.9F, 1.5F, 1.35F, 1.5F, New Vector3(0.3372549F, 0.40392157F, 0.44705883F), 0.785F), ' 106 Skyrim.esm 10A1EC ISSkyrimClearNIGHT_FF
-        New SseImageSpace(0.475F, 0.9F, 2F, 1.32F, 1.7F, New Vector3(0.73333335F, 0.6862745F, 0.4745098F), 0.75F), ' 107 Skyrim.esm 10A1EF ISSkyrimStormRainDAWN_FF
-        New SseImageSpace(0.525F, 0.875F, 2F, 1.25F, 1.65F, New Vector3(0.7607843F, 0.7607843F, 0.7607843F), 0.775F), ' 108 Skyrim.esm 10A1F2 ISSkyrimStormRainDAY_FF
-        New SseImageSpace(0.45F, 0.9F, 2.2F, 1.3F, 1.6F, New Vector3(0.69411767F, 0.827451F, 0.827451F), 0.75F), ' 109 Skyrim.esm 10A1F1 ISSkyrimStormRainDUSK_FF
-        New SseImageSpace(0.45F, 0.9F, 2F, 1.25F, 1.8F, New Vector3(0.63529414F, 0.7294118F, 0.8F), 0.8F), ' 110 Skyrim.esm 10A1F0 ISSkyrimStormRainNIGHT_FF
-        New SseImageSpace(0.465F, 0.9F, 2F, 1.25F, 1.6F, New Vector3(0.8352941F, 0.8039216F, 0.6666667F), 0.725F), ' 111 Skyrim.esm 10A1F3 ISSkyrimOvercastRainDAWN_FF
-        New SseImageSpace(0.525F, 0.875F, 2.4F, 1.3F, 1.45F, New Vector3(0.7490196F, 0.73333335F, 0.7529412F), 0.725F), ' 112 Skyrim.esm 10A1F6 ISSkyrimOvercastRainDAY_FF
-        New SseImageSpace(0.445F, 0.885F, 2.1F, 1.25F, 1.55F, New Vector3(0.9019608F, 0.78039217F, 0.6666667F), 0.725F), ' 113 Skyrim.esm 10A1F5 ISSkyrimOvercastRainDUSK_FF
-        New SseImageSpace(0.5F, 0.9F, 2F, 1.2F, 1.65F, New Vector3(0.5686275F, 0.6666667F, 0.76862746F), 0.8F), ' 114 Skyrim.esm 10A1F4 ISSkyrimOvercastRainNIGHT_FF
-        New SseImageSpace(0.55F, 0.9F, 2.3F, 1.1F, 1.5F, New Vector3(0.7137255F, 0.7294118F, 0.7058824F), 0.8F), ' 115 Skyrim.esm 10A1F7 ISSkyrimFogDAWN_FF
-        New SseImageSpace(0.525F, 0.9F, 2F, 1.2F, 1.4F, New Vector3(0.5764706F, 0.6745098F, 0.7176471F), 0.8F), ' 116 Skyrim.esm 10A1FA ISSkyrimFogDAY_FF
-        New SseImageSpace(0.55F, 0.875F, 1.8F, 1.1F, 1.4F, New Vector3(0.7176471F, 0.5764706F, 0.35686275F), 0.75F), ' 117 Skyrim.esm 10A1F9 ISSkyrimFogDUSK_FF
-        New SseImageSpace(0.5F, 0.9F, 1.8F, 1.15F, 1.5F, New Vector3(0.58431375F, 0.6509804F, 0.7058824F), 0.8F), ' 118 Skyrim.esm 10A1F8 ISSkyrimFogNIGHT_FF
-        New SseImageSpace(0.5F, 0.925F, 1.8F, 1.2F, 1.5F, New Vector3(0.9411765F, 0.5882353F, 0.39215687F), 0.625F), ' 119 Skyrim.esm 10A1FB ISSkyrimCloudyDAWN_FF
-        New SseImageSpace(0.5F, 1F, 1.9F, 1.2F, 1.6F, New Vector3(0.8745098F, 0.8117647F, 0.78431374F), 0.625F), ' 120 Skyrim.esm 10A1FE ISSkyrimCloudyDAY_FF
-        New SseImageSpace(0.6F, 0.9F, 1.7F, 1.2F, 1.5F, New Vector3(0.4509804F, 0.49019608F, 0.4117647F), 0.575F), ' 121 Skyrim.esm 10A1FD ISSkyrimCloudyDUSK_FF
-        New SseImageSpace(0.55F, 0.9F, 1.9F, 1.1F, 1.6F, New Vector3(0.5882353F, 0.68235296F, 0.7058824F), 0.775F), ' 122 Skyrim.esm 10A1FC ISSkyrimCloudyNIGHT_FF
-        New SseImageSpace(0.4F, 0.975F, 1.85F, 1.15F, 1.525F, New Vector3(0.7647059F, 0.76862746F, 0.62352943F), 0.625F), ' 123 Skyrim.esm 10A1FF ISSkyrimClearDAWN_TU
-        New SseImageSpace(0.615F, 0.975F, 2F, 1.18F, 1.5F, New Vector3(0.8352941F, 0.7529412F, 0.6901961F), 0.625F), ' 124 Skyrim.esm 10A202 ISSkyrimClearDAY_TU
-        New SseImageSpace(0.5F, 0.9F, 1.8F, 1.2F, 1.55F, New Vector3(0.7529412F, 0.7254902F, 0.59607846F), 0.5F), ' 125 Skyrim.esm 10A201 ISSkyrimClearDUSK_TU
-        New SseImageSpace(0.5F, 0.875F, 1.8F, 1.3F, 1.5F, New Vector3(0.41960785F, 0.47843137F, 0.47843137F), 0.7875F), ' 126 Skyrim.esm 10A200 ISSkyrimClearNIGHT_TU
-        New SseImageSpace(0.45F, 0.9F, 2F, 1.3F, 1.6F, New Vector3(0.78039217F, 0.8235294F, 0.7490196F), 0.75F), ' 127 Skyrim.esm 10A203 ISSkyrimStormRainDAWN_TU
-        New SseImageSpace(0.525F, 0.875F, 2F, 1.275F, 1.55F, New Vector3(0.7372549F, 0.7490196F, 0.65882355F), 0.775F), ' 128 Skyrim.esm 10A206 ISSkyrimStormRainDAY_TU
-        New SseImageSpace(0.45F, 0.875F, 2F, 1.325F, 1.55F, New Vector3(0.72156864F, 0.7607843F, 0.7137255F), 0.775F), ' 129 Skyrim.esm 10A205 ISSkyrimStormRainDUSK_TU
-        New SseImageSpace(0.4F, 0.9F, 2F, 1.35F, 1.6F, New Vector3(0.6313726F, 0.69411767F, 0.7411765F), 0.775F), ' 130 Skyrim.esm 10A204 ISSkyrimStormRainNIGHT_TU
-        New SseImageSpace(0.55F, 0.9F, 2F, 1.35F, 1.45F, New Vector3(0.67058825F, 0.74509805F, 0.74509805F), 0.75F), ' 131 Skyrim.esm 10A207 ISSkyrimOvercastRainDAWN_TU
-        New SseImageSpace(0.675F, 0.875F, 2F, 1.3F, 1.5F, New Vector3(0.62352943F, 0.654902F, 0.6745098F), 0.775F), ' 132 Skyrim.esm 10A20A ISSkyrimOvercastRainDAY_TU
-        New SseImageSpace(0.475F, 0.875F, 2F, 1.225F, 1.6F, New Vector3(0.7764706F, 0.7529412F, 0.6156863F), 0.775F), ' 133 Skyrim.esm 10A209 ISSkyrimOvercastRainDUSK_TU
-        New SseImageSpace(0.45F, 0.875F, 2F, 1.2F, 1.55F, New Vector3(0.62352943F, 0.7137255F, 0.76862746F), 0.8F), ' 134 Skyrim.esm 10A208 ISSkyrimOvercastRainNIGHT_TU
-        New SseImageSpace(0.485F, 0.9F, 2.3F, 1.24F, 1.5F, New Vector3(0.84313726F, 0.78431374F, 0.6745098F), 0.775F), ' 135 Skyrim.esm 10A20B ISSkyrimCloudyDAWN_TU
-        New SseImageSpace(0.625F, 1F, 1.7F, 1.25F, 1.5F, New Vector3(0.8784314F, 0.84705883F, 0.8039216F), 0.55F), ' 136 Skyrim.esm 10A20E ISSkyrimCloudyDAY_TU
-        New SseImageSpace(0.5F, 0.885F, 2F, 1.275F, 1.525F, New Vector3(0.63529414F, 0.654902F, 0.61960787F), 0.75F), ' 137 Skyrim.esm 10A20D ISSkyrimCloudyDUSK_TU
-        New SseImageSpace(0.55F, 0.9F, 1.8F, 1.2F, 1.6F, New Vector3(0.6039216F, 0.6392157F, 0.64705884F), 0.785F), ' 138 Skyrim.esm 10A20C ISSkyrimCloudyNIGHT_TU
-        New SseImageSpace(0.55F, 0.98F, 2F, 1.3F, 1.45F, New Vector3(0.73333335F, 0.7372549F, 0.74509805F), 0.75F), ' 139 Skyrim.esm 10A20F ISSkyrimClearDAWN_SN
+        New SseImageSpace(1F, 1F, 1F, 1F, 1F, New Vector3(1F, 1F, 1F), 0F, 35F, 7F, 0F, 0F, 7F), ' 0 Skyrim.esm 000167 DefaultImageSpace
+        New SseImageSpace(0.35F, 0.98F, 1.5F, 1.15F, 1.5F, New Vector3(0.9529412F, 0.8392157F, 0.36078432F), 0.42F, 35F, 7F, 0.6F, 4F, 8F), ' 1 Skyrim.esm 0C8208 ISSkyrimClearDAWN
+        New SseImageSpace(0.8F, 1F, 1.5F, 1.135F, 1.4F, New Vector3(0.89411765F, 0.8392157F, 0.77254903F), 0.42F, 45F, 7F, 0.8F, 4F, 5F), ' 2 Skyrim.esm 012F88 ISSkyrimClearDAY
+        New SseImageSpace(0.5F, 0.9F, 1.5F, 1.2F, 1.5F, New Vector3(0.8862745F, 0.52156866F, 0.42745098F), 0.45F, 35F, 7F, 0.65F, 3F, 8F), ' 3 Skyrim.esm 0C8209 ISSkyrimClearDUSK
+        New SseImageSpace(0.45F, 0.925F, 1.4F, 1.25F, 1.5F, New Vector3(0.5137255F, 0.5294118F, 0.5176471F), 0.8F, 45F, 7F, 0.6F, 4F, 8F), ' 4 Skyrim.esm 0C820A ISSkyrimClearNIGHT
+        New SseImageSpace(0.55F, 0.9F, 2F, 1.2F, 1.5F, New Vector3(0.74509805F, 0.7529412F, 0.8235294F), 0.545F, 35F, 7F, 0.6F, 3F, 8F), ' 5 Skyrim.esm 012F84 ISSkyrimCloudyDAWN
+        New SseImageSpace(0.7F, 1.05F, 1.6F, 1.15F, 1.5F, New Vector3(0.88235295F, 0.80784315F, 0.7176471F), 0.5625F, 40F, 7F, 0.8F, 3F, 5F), ' 6 Skyrim.esm 012F87 ISSkyrimCloudyDAY
+        New SseImageSpace(0.7F, 0.9F, 1.7F, 1.2F, 1.5F, New Vector3(0.49803922F, 0.5803922F, 0.4509804F), 0.5F, 35F, 7F, 0.7F, 3.5F, 8F), ' 7 Skyrim.esm 012F85 ISSkyrimCloudyDUSK
+        New SseImageSpace(0.65F, 0.935F, 1.6F, 1.1F, 1.6F, New Vector3(0.6392157F, 0.6862745F, 0.7137255F), 0.785F, 45F, 7F, 0.6F, 4F, 8F), ' 8 Skyrim.esm 012F86 ISSkyrimCloudyNIGHT
+        New SseImageSpace(1F, 1F, 1.3F, 1.1F, 1.1F, New Vector3(0F, 0.7607843F, 0.8235294F), 0.2F, 35F, 7F, 0.4F, 2F, 7F), ' 9 Skyrim.esm 048C15 BlackreachImagespace
+        New SseImageSpace(0.55F, 0.9F, 1.9F, 1.275F, 1.55F, New Vector3(0.80784315F, 0.74509805F, 0.68235296F), 0.815F, 25F, 7F, 0.5F, 3F, 4F), ' 10 Skyrim.esm 0C8213 ISSkyrimOvercastSnowDAWN
+        New SseImageSpace(0.5F, 0.95F, 2.1F, 1.425F, 1.55F, New Vector3(0.7529412F, 0.7882353F, 0.81960785F), 0.815F, 25F, 7F, 0.5F, 5F, 4F), ' 11 Skyrim.esm 04D805 ISSkyrimOvercastSnowDAY
+        New SseImageSpace(0.52F, 0.9F, 2.1F, 1.35F, 1.5F, New Vector3(0.6117647F, 0.6745098F, 0.7137255F), 0.815F, 25F, 7F, 0.45F, 4.2F, 4F), ' 12 Skyrim.esm 0C8214 ISSkyrimOvercastSnowDUSK
+        New SseImageSpace(0.5F, 0.9F, 2F, 1.2F, 1.5F, New Vector3(0.59607846F, 0.65882355F, 0.72156864F), 0.8F, 25F, 7F, 0.4F, 3F, 4F), ' 13 Skyrim.esm 0C8215 ISSkyrimOvercastSnowNIGHT
+        New SseImageSpace(1F, 1F, 1F, 1F, 1F, New Vector3(1F, 1F, 1F), 0F, 35F, 7F, 0.7F, 3F, 7F), ' 14 Skyrim.esm 0A2687 DefaultImageSpaceDungeon
+        New SseImageSpace(0.5F, 0.875F, 1.8F, 1.3F, 1.5F, New Vector3(0.7607843F, 0.69411767F, 0.6392157F), 0.8F, 40F, 7F, 0.6F, 4F, 5F), ' 15 Skyrim.esm 061CF0 ISSovngardeFog
+        New SseImageSpace(0.615F, 0.95F, 1.8F, 0.975F, 1.5F, New Vector3(0.8117647F, 0.76862746F, 0.6862745F), 0.8F, 40F, 7F, 0.32F, 2.75F, 5F), ' 16 Skyrim.esm 0A6857 ISWorldMapWeatherDAWN
+        New SseImageSpace(0.61F, 1F, 1.425F, 0.95F, 1.45F, New Vector3(0.7019608F, 0.6666667F, 0.60784316F), 0.65F, 40F, 7F, 0.55F, 7F, 5F), ' 17 Skyrim.esm 0681F6 ISWorldMapWeatherDAY
+        New SseImageSpace(0.615F, 0.95F, 1.7F, 0.975F, 1.5F, New Vector3(0.7764706F, 0.73333335F, 0.65882355F), 0.8F, 40F, 7F, 0.335F, 2.75F, 5F), ' 18 Skyrim.esm 0A6856 ISWorldMapWeatherDUSK
+        New SseImageSpace(0.625F, 0.725F, 1.2F, 1F, 1.65F, New Vector3(0.654902F, 0.7294118F, 0.7607843F), 0.825F, 30F, 7F, 0.285F, 4F, 30F), ' 19 Skyrim.esm 0A6855 ISWorldMapWeatherNIGHT
+        New SseImageSpace(0.6F, 0.9F, 1.7F, 1.1F, 1.4F, New Vector3(0.63529414F, 0.7176471F, 0.7254902F), 0.775F, 35F, 7F, 0.45F, 3F, 5F), ' 20 Skyrim.esm 0C820B ISSkyrimFogDAWN
+        New SseImageSpace(0.55F, 0.875F, 1.65F, 1.2F, 1.4F, New Vector3(0.65882355F, 0.75686276F, 0.7294118F), 0.725F, 35F, 7F, 0.45F, 2.275F, 5F), ' 21 Skyrim.esm 0C820C ISSkyrimFogDAY
+        New SseImageSpace(0.6F, 0.875F, 1.6F, 1.1F, 1.5F, New Vector3(0.5764706F, 0.61960787F, 0.7019608F), 0.775F, 35F, 7F, 0.45F, 2.5F, 5F), ' 22 Skyrim.esm 0C820D ISSkyrimFogDUSK
+        New SseImageSpace(0.5F, 0.925F, 1.45F, 1.1F, 1.4F, New Vector3(0.59607846F, 0.6862745F, 0.7137255F), 0.75F, 45F, 7F, 0.4F, 2.2F, 8F), ' 23 Skyrim.esm 0C820E ISSkyrimFogNIGHT
+        New SseImageSpace(0.6F, 0.875F, 2F, 1.35F, 1.6F, New Vector3(0.7490196F, 0.7411765F, 0.74509805F), 0.75F, 35F, 7F, 0.435F, 2.5F, 5F), ' 24 Skyrim.esm 0C820F ISSkyrimOvercastRainDAWN
+        New SseImageSpace(0.67F, 0.92F, 2F, 1.3F, 1.45F, New Vector3(0.7019608F, 0.7058824F, 0.6627451F), 0.765F, 35F, 7F, 0.6F, 4F, 5F), ' 25 Skyrim.esm 0C8210 ISSkyrimOvercastRainDAY
+        New SseImageSpace(0.5F, 0.85F, 1.8F, 1.25F, 1.55F, New Vector3(0.7176471F, 0.78039217F, 0.8235294F), 0.675F, 35F, 7F, 0.45F, 3F, 5F), ' 26 Skyrim.esm 0C8211 ISSkyrimOvercastRainDUSK
+        New SseImageSpace(0.45F, 0.875F, 1.8F, 1.165F, 1.65F, New Vector3(0.627451F, 0.6784314F, 0.7294118F), 0.775F, 45F, 7F, 0.4F, 4.2F, 5F), ' 27 Skyrim.esm 0C8212 ISSkyrimOvercastRainNIGHT
+        New SseImageSpace(0.55F, 0.875F, 1.9F, 1.25F, 1.6F, New Vector3(0.7137255F, 0.7607843F, 0.8039216F), 0.725F, 30F, 7F, 0.55F, 3F, 5F), ' 28 Skyrim.esm 0C8216 ISSkyrimStormRainDAWN
+        New SseImageSpace(0.55F, 0.875F, 1.8F, 1.225F, 1.55F, New Vector3(0.78039217F, 0.8F, 0.7176471F), 0.75F, 30F, 7F, 0.5F, 2.5F, 5F), ' 29 Skyrim.esm 0C8217 ISSkyrimStormRainDAY
+        New SseImageSpace(0.5F, 0.875F, 1.9F, 1.3F, 1.55F, New Vector3(0.827451F, 0.9019608F, 0.8352941F), 0.75F, 30F, 7F, 0.5F, 3F, 5F), ' 30 Skyrim.esm 0C8218 ISSkyrimStormRainDUSK
+        New SseImageSpace(0.5F, 0.9F, 1.9F, 1.225F, 1.75F, New Vector3(0.6862745F, 0.74509805F, 0.77254903F), 0.8F, 45F, 7F, 0.4F, 3.2F, 5F), ' 31 Skyrim.esm 0C8219 ISSkyrimStormRainNIGHT
+        New SseImageSpace(0.55F, 0.875F, 1.9F, 1.2F, 1.8F, New Vector3(0.7058824F, 0.7254902F, 0.72156864F), 0.815F, 25F, 7F, 0.5F, 2.25F, 4F), ' 32 Skyrim.esm 0C821A ISSkyrimStormSnowDAWN
+        New SseImageSpace(0.5F, 0.875F, 2.1F, 1.225F, 1.65F, New Vector3(0.81960785F, 0.85882354F, 0.88235295F), 0.8F, 25F, 7F, 0.5F, 2F, 4F), ' 33 Skyrim.esm 0C821B ISSkyrimStormSnowDAY
+        New SseImageSpace(0.55F, 0.9F, 1.9F, 1.3F, 1.75F, New Vector3(0.49411765F, 0.54901963F, 0.5647059F), 0.815F, 25F, 7F, 0.45F, 2.5F, 4F), ' 34 Skyrim.esm 0C821C ISSkyrimStormSnowDUSK
+        New SseImageSpace(0.45F, 0.95F, 2F, 1.45F, 1.6F, New Vector3(0.7137255F, 0.78431374F, 0.8509804F), 0.815F, 25F, 7F, 0.3F, 2F, 4F), ' 35 Skyrim.esm 0C821D ISSkyrimStormSnowNIGHT
+        New SseImageSpace(0.55F, 0.85F, 2.2F, 1.275F, 1.7F, New Vector3(0.8235294F, 0.5764706F, 0.45882353F), 0.75F, 35F, 7F, 0.5F, 3F, 5F), ' 36 Skyrim.esm 0D299B ISSkyrimOvercastWarDAWN
+        New SseImageSpace(0.325F, 0.95F, 2.3F, 1.1F, 1.8F, New Vector3(0.8509804F, 0.73333335F, 0.68235296F), 0.75F, 40F, 7F, 0.5F, 4.2F, 5F), ' 37 Skyrim.esm 0D299A ISSkyrimOvercastWarDAY
+        New SseImageSpace(0.45F, 0.9F, 2.3F, 1.25F, 1.65F, New Vector3(0.74509805F, 0.6117647F, 0.5372549F), 0.75F, 35F, 7F, 0.45F, 3F, 5F), ' 38 Skyrim.esm 0D2999 ISSkyrimOvercastWarDUSK
+        New SseImageSpace(0.475F, 0.825F, 2.1F, 1.27F, 1.55F, New Vector3(0.64705884F, 0.6862745F, 0.69411767F), 0.8F, 45F, 7F, 0.45F, 3F, 5F), ' 39 Skyrim.esm 0D2998 ISSkyrimOvercastWarNIGHT
+        New SseImageSpace(0.7F, 0.85F, 1.6F, 1.1F, 1.4F, New Vector3(0.9411765F, 0.60784316F, 0.30980393F), 0.4F, 35F, 7F, 0.65F, 3F, 5F), ' 40 Skyrim.esm 0D932A HelgenAttackDAWN
+        New SseImageSpace(0.3F, 1F, 1.6F, 1.2F, 1.4F, New Vector3(1F, 0.7019608F, 0.2509804F), 0.3F, 40F, 7F, 0.7F, 4.2F, 5F), ' 41 Skyrim.esm 0D932B HelgenAttackDAY
+        New SseImageSpace(0.3F, 0.9F, 1.6F, 1.2F, 1.5F, New Vector3(0.95686275F, 0.85490197F, 0.53333336F), 0.4F, 35F, 7F, 0.5F, 3F, 5F), ' 42 Skyrim.esm 0D932C HelgenAttackDUSK
+        New SseImageSpace(0.4F, 0.7F, 1.4F, 1.2F, 1.35F, New Vector3(0.3764706F, 0.56078434F, 0.62352943F), 0.275F, 35F, 7F, 0.4F, 3F, 5F), ' 43 Skyrim.esm 0D932D HelgenAttackNIGHT
+        New SseImageSpace(0.575F, 0.875F, 1.7F, 1.15F, 1.4F, New Vector3(0.69411767F, 0.48235294F, 0.32156864F), 0.725F, 40F, 7F, 0.5F, 4F, 5F), ' 44 Skyrim.esm 1019A0 ISSkyrimMQ206
+        New SseImageSpace(0.5F, 0.9F, 1.9F, 1.15F, 1.5F, New Vector3(0.9254902F, 0.7764706F, 0.6666667F), 0.55F, 40F, 7F, 0.5F, 3.2F, 5F), ' 45 Skyrim.esm 104AB0 ISSkuldafnCloudyDAWN
+        New SseImageSpace(0.7F, 0.95F, 1.9F, 1.225F, 1.42F, New Vector3(0.70980394F, 0.7921569F, 0.7764706F), 0.7F, 45F, 7F, 0.8F, 5F, 5F), ' 46 Skyrim.esm 104AB2 ISSkuldafnCloudyDAY
+        New SseImageSpace(0.625F, 0.875F, 2F, 1.28F, 1.55F, New Vector3(0.7058824F, 0.6666667F, 0.6F), 0.725F, 40F, 7F, 0.65F, 2.75F, 5F), ' 47 Skyrim.esm 104AAF ISSkuldafnCloudyDUSK
+        New SseImageSpace(0.55F, 0.925F, 1.6F, 1.25F, 1.6F, New Vector3(0.43137255F, 0.50980395F, 0.54509807F), 0.8F, 45F, 7F, 0.5F, 4F, 5F), ' 48 Skyrim.esm 104AB1 ISSkuldafnCloudyNIGHT
+        New SseImageSpace(0.55F, 0.875F, 1F, 1.2F, 1.55F, New Vector3(0.78431374F, 0.50980395F, 0.38039216F), 0.6F, 45F, 7F, 0.35F, 3.75F, 5F), ' 49 Skyrim.esm 105939 ISBoatedMansGrottoFog
+        New SseImageSpace(0.65F, 0.85F, 2F, 1.25F, 1.35F, New Vector3(0.8627451F, 0.69411767F, 0.47058824F), 0.75F, 45F, 7F, 0.4F, 3F, 5F), ' 50 Skyrim.esm 10593A ISSolitudeBluePalaceFogARENA
+        New SseImageSpace(0.6F, 0.825F, 2F, 1.25F, 1.35F, New Vector3(0.6117647F, 0.627451F, 0.40392157F), 0.75F, 45F, 7F, 0.4F, 4F, 5F), ' 51 Skyrim.esm 10593B ISSolitudeBluePalaceFogFEAR
+        New SseImageSpace(1F, 0.6F, 1.5F, 1.3F, 1.4F, New Vector3(0.60784316F, 0.27058825F, 0.1254902F), 0.775F, 45F, 7F, 4F, 4F, 5F), ' 52 Skyrim.esm 10593C ISSolitudeBluePalaceFogNMARE
+        New SseImageSpace(0.65F, 0.9F, 2F, 1.25F, 1.35F, New Vector3(0.74509805F, 0.7529412F, 0.79607844F), 0.775F, 45F, 7F, 0.4F, 2.5F, 5F), ' 53 Skyrim.esm 10593D ISSolitudeBluePalaceFogDAY
+        New SseImageSpace(0.55F, 0.95F, 1.8F, 1.35F, 1.5F, New Vector3(0.54509807F, 0.5882353F, 0.61960787F), 0.8F, 45F, 7F, 0.6F, 4F, 5F), ' 54 Skyrim.esm 105F3E ISSkyrimDA02
+        New SseImageSpace(0.6F, 0.9F, 1.7F, 1.1F, 1.4F, New Vector3(0.63529414F, 0.7176471F, 0.7254902F), 0.775F, 35F, 7F, 0.45F, 3F, 5F), ' 55 Update.esm 001BCE ISKarthspireFogDAWN
+        New SseImageSpace(0.55F, 0.875F, 1.65F, 1.2F, 1.4F, New Vector3(0.65882355F, 0.75686276F, 0.7294118F), 0.725F, 35F, 7F, 0.45F, 2.275F, 5F), ' 56 Update.esm 001BCF ISKarthspireFogDAY
+        New SseImageSpace(0.6F, 0.875F, 1.6F, 1.1F, 1.5F, New Vector3(0.5764706F, 0.61960787F, 0.7019608F), 0.775F, 35F, 7F, 0.45F, 2.5F, 5F), ' 57 Update.esm 001BD0 ISKarthspireFogDUSK
+        New SseImageSpace(0.5F, 0.925F, 1.45F, 1.1F, 1.4F, New Vector3(0.59607846F, 0.6862745F, 0.7137255F), 0.75F, 45F, 7F, 0.4F, 2.2F, 8F), ' 58 Update.esm 001BD1 ISKarthspireFogNIGHT
+        New SseImageSpace(0.4F, 0.975F, 2.3F, 1.2F, 1.5F, New Vector3(0.7372549F, 0.74509805F, 0.54509807F), 0.725F, 35F, 7F, 0.55F, 4.75F, 5F), ' 59 Skyrim.esm 10A1BF ISSkyrimClearDAWN_MA
+        New SseImageSpace(0.7F, 1F, 2F, 1.225F, 1.4F, New Vector3(0.7921569F, 0.7490196F, 0.7647059F), 0.715F, 45F, 7F, 0.8F, 4F, 5F), ' 60 Skyrim.esm 10A1C2 ISSkyrimClearDAY_MA
+        New SseImageSpace(0.575F, 0.95F, 2.1F, 1.25F, 1.5F, New Vector3(0.9607843F, 0.7490196F, 0.5529412F), 0.625F, 35F, 7F, 0.65F, 3.5F, 5F), ' 61 Skyrim.esm 10A1C1 ISSkyrimClearDUSK_MA
+        New SseImageSpace(0.2F, 0.875F, 1.7F, 1.375F, 1.5F, New Vector3(0.3882353F, 0.42745098F, 0.47843137F), 0.8F, 45F, 7F, 0.55F, 4F, 5F), ' 62 Skyrim.esm 10A1C0 ISSkyrimClearNIGHT_MA
+        New SseImageSpace(0.475F, 0.9F, 2.2F, 1.35F, 1.55F, New Vector3(0.7764706F, 0.7764706F, 0.8901961F), 0.725F, 35F, 7F, 0.475F, 2.5F, 5F), ' 63 Skyrim.esm 10A1C3 ISSkyrimOvercastRainDAWN_MA
+        New SseImageSpace(0.575F, 0.875F, 2F, 1.325F, 1.45F, New Vector3(0.68235296F, 0.6392157F, 0.5372549F), 0.75F, 35F, 7F, 0.6F, 3F, 5F), ' 64 Skyrim.esm 10A1C6 ISSkyrimOvercastRainDAY_MA
+        New SseImageSpace(0.5F, 0.9F, 2.2F, 1.3F, 1.55F, New Vector3(0.7764706F, 0.7294118F, 0.74509805F), 0.75F, 35F, 7F, 0.45F, 3F, 5F), ' 65 Skyrim.esm 10A1C5 ISSkyrimOvercastRainDUSK_MA
+        New SseImageSpace(0.35F, 0.95F, 2F, 1.3F, 1.55F, New Vector3(0.6666667F, 0.67058825F, 0.76862746F), 0.8F, 35F, 7F, 0.45F, 3F, 5F), ' 66 Skyrim.esm 10A1C4 ISSkyrimOvercastRainNIGHT_MA
+        New SseImageSpace(0.625F, 0.875F, 2.3F, 1.2F, 1.4F, New Vector3(0.54901963F, 0.62352943F, 0.64705884F), 0.8F, 35F, 7F, 0.475F, 3F, 5F), ' 67 Skyrim.esm 10A1C7 ISSkyrimFogDAWN_MA
+        New SseImageSpace(0.6F, 0.9F, 2.2F, 1.2F, 1.4F, New Vector3(0.72156864F, 0.78039217F, 0.74509805F), 0.775F, 35F, 7F, 0.45F, 2.25F, 5F), ' 68 Skyrim.esm 10A1CA ISSkyrimFogDAY_MA
+        New SseImageSpace(0.625F, 0.9F, 2.3F, 1.1F, 1.45F, New Vector3(0.54901963F, 0.6313726F, 0.7019608F), 0.775F, 35F, 7F, 0.45F, 2.5F, 5F), ' 69 Skyrim.esm 10A1C9 ISSkyrimFogDUSK_MA
+        New SseImageSpace(0.6F, 0.875F, 2.3F, 1.2F, 1.3F, New Vector3(0.6156863F, 0.6901961F, 0.7254902F), 0.8F, 45F, 7F, 0.4F, 2.2F, 5F), ' 70 Skyrim.esm 10A1C8 ISSkyrimFogNIGHT_MA
+        New SseImageSpace(0.52F, 0.975F, 2.1F, 1.25F, 1.55F, New Vector3(0.79607844F, 0.76862746F, 0.654902F), 0.765F, 35F, 7F, 0.5F, 3.75F, 5F), ' 71 Skyrim.esm 10A1CB ISSkyrimCloudyDAWN_MA
+        New SseImageSpace(0.5F, 0.975F, 2.4F, 1.27F, 1.5F, New Vector3(0.827451F, 0.80784315F, 0.7607843F), 0.75F, 40F, 7F, 0.7F, 3F, 5F), ' 72 Skyrim.esm 10A1CE ISSkyrimCloudyDAY_MA
+        New SseImageSpace(0.55F, 0.9F, 2.5F, 1.22F, 1.55F, New Vector3(0.5921569F, 0.654902F, 0.6666667F), 0.735F, 35F, 7F, 0.6F, 3.5F, 5F), ' 73 Skyrim.esm 10A1CD ISSkyrimCloudyDUSK_MA
+        New SseImageSpace(0.55F, 0.9F, 2.1F, 1.12F, 1.55F, New Vector3(0.7058824F, 0.7294118F, 0.70980394F), 0.8F, 45F, 7F, 0.5F, 3F, 5F), ' 74 Skyrim.esm 10A1CC ISSkyrimCloudyNIGHT_MA
+        New SseImageSpace(0.4F, 0.98F, 2F, 1.1F, 1.4F, New Vector3(0.92156863F, 0.6862745F, 0.49411765F), 0.7F, 35F, 7F, 0.55F, 4F, 5F), ' 75 Skyrim.esm 10A1CF ISSkyrimClearDAWN_CO
+        New SseImageSpace(0.7F, 1F, 2.2F, 1.225F, 1.4F, New Vector3(0.8235294F, 0.8F, 0.7607843F), 0.75F, 40F, 7F, 0.8F, 4F, 5F), ' 76 Skyrim.esm 10A1D2 ISSkyrimClearDAY_CO
+        New SseImageSpace(0.615F, 0.9F, 1.9F, 1.22F, 1.5F, New Vector3(0.9019608F, 0.5764706F, 0.43137255F), 0.75F, 35F, 7F, 0.65F, 3.5F, 5F), ' 77 Skyrim.esm 10A1D1 ISSkyrimClearDUSK_CO
+        New SseImageSpace(0.2F, 0.875F, 1.7F, 1.3F, 1.5F, New Vector3(0.39215687F, 0.4509804F, 0.47058824F), 0.775F, 45F, 7F, 0.55F, 3F, 5F), ' 78 Skyrim.esm 10A1D0 ISSkyrimClearNIGHT_CO
+        New SseImageSpace(0.62F, 0.9F, 2F, 1.125F, 1.4F, New Vector3(0.74509805F, 0.75686276F, 0.75686276F), 0.8F, 35F, 7F, 0.475F, 3F, 5F), ' 79 Skyrim.esm 10A1D3 ISSkyrimFogDAWN_CO
+        New SseImageSpace(0.575F, 0.9F, 2F, 1.2F, 1.4F, New Vector3(0.6666667F, 0.75686276F, 0.7607843F), 0.75F, 35F, 7F, 0.45F, 2.35F, 5F), ' 80 Skyrim.esm 10A1D6 ISSkyrimFogDAY_CO
+        New SseImageSpace(0.625F, 0.85F, 2.1F, 1.2F, 1.5F, New Vector3(0.5294118F, 0.6117647F, 0.64705884F), 0.8F, 35F, 7F, 0.45F, 2.2F, 5F), ' 81 Skyrim.esm 10A1D5 ISSkyrimFogDUSK_CO
+        New SseImageSpace(0.55F, 0.875F, 2F, 1.25F, 1.45F, New Vector3(0.52156866F, 0.5921569F, 0.61960787F), 0.8F, 45F, 7F, 0.4F, 3.2F, 5F), ' 82 Skyrim.esm 10A1D4 ISSkyrimFogNIGHT_CO
+        New SseImageSpace(0.57F, 1F, 2.1F, 1.25F, 1.45F, New Vector3(0.79607844F, 0.7058824F, 0.6392157F), 0.75F, 35F, 7F, 0.55F, 4F, 5F), ' 83 Skyrim.esm 10A1D7 ISSkyrimCloudyDAWN_CO
+        New SseImageSpace(0.7F, 1.025F, 2.4F, 1.1375F, 1.45F, New Vector3(0.84313726F, 0.78431374F, 0.7529412F), 0.76F, 40F, 7F, 0.7F, 4F, 5F), ' 84 Skyrim.esm 10A1DA ISSkyrimCloudyDAY_CO
+        New SseImageSpace(0.65F, 0.9F, 2.2F, 1.225F, 1.45F, New Vector3(0.53333336F, 0.58431375F, 0.63529414F), 0.725F, 35F, 7F, 0.6F, 4F, 5F), ' 85 Skyrim.esm 10A1D9 ISSkyrimCloudyDUSK_CO
+        New SseImageSpace(0.62F, 0.9F, 2F, 1.1F, 1.55F, New Vector3(0.64705884F, 0.6862745F, 0.68235296F), 0.8F, 45F, 7F, 0.65F, 4F, 5F), ' 86 Skyrim.esm 10A1D8 ISSkyrimCloudyNIGHT_CO
+        New SseImageSpace(0.4F, 0.98F, 1.8F, 1.1F, 1.4F, New Vector3(0.6784314F, 0.77254903F, 1F), 0.45F, 35F, 7F, 0.55F, 4F, 5F), ' 87 Skyrim.esm 10A1DB ISSkyrimClearDAWN_RE
+        New SseImageSpace(0.6F, 1F, 2F, 1.15F, 1.4F, New Vector3(0.8784314F, 0.76862746F, 0.74509805F), 0.675F, 45F, 7F, 0.8F, 4F, 5F), ' 88 Skyrim.esm 10A1DE ISSkyrimClearDAY_RE
+        New SseImageSpace(0.5F, 0.875F, 1.8F, 1.25F, 1.5F, New Vector3(0.7607843F, 0.45882353F, 0.3137255F), 0.575F, 35F, 7F, 0.65F, 3.5F, 5F), ' 89 Skyrim.esm 10A1DD ISSkyrimClearDUSK_RE
+        New SseImageSpace(0.5F, 0.9F, 1.8F, 1.225F, 1.5F, New Vector3(0.43529412F, 0.4862745F, 0.49019608F), 0.8F, 45F, 7F, 0.55F, 3.2F, 5F), ' 90 Skyrim.esm 10A1DC ISSkyrimClearNIGHT_RE
+        New SseImageSpace(0.45F, 0.875F, 2.4F, 1.25F, 1.45F, New Vector3(0.8039216F, 0.78039217F, 0.8117647F), 0.775F, 35F, 7F, 0.475F, 2.5F, 5F), ' 91 Skyrim.esm 10A1DF ISSkyrimOvercastRainDAWN_RE
+        New SseImageSpace(0.5F, 0.825F, 2F, 1.3F, 1.5F, New Vector3(0.59607846F, 0.59607846F, 0.5882353F), 0.775F, 35F, 7F, 0.6F, 4F, 5F), ' 92 Skyrim.esm 10A1E2 ISSkyrimOvercastRainDAY_RE
+        New SseImageSpace(0.4F, 0.925F, 2.2F, 1.3F, 1.55F, New Vector3(0.6745098F, 0.7176471F, 0.6509804F), 0.775F, 35F, 7F, 0.45F, 3F, 5F), ' 93 Skyrim.esm 10A1E1 ISSkyrimOvercastRainDUSK_RE
+        New SseImageSpace(0.4F, 0.875F, 2F, 1.215F, 1.55F, New Vector3(0.65882355F, 0.69411767F, 0.75686276F), 0.8F, 35F, 7F, 0.45F, 4.25F, 5F), ' 94 Skyrim.esm 10A1E0 ISSkyrimOvercastRainNIGHT_RE
+        New SseImageSpace(0.55F, 0.875F, 2F, 1.1F, 1.4F, New Vector3(0.7019608F, 0.7019608F, 0.65882355F), 0.775F, 35F, 7F, 0.5F, 3F, 5F), ' 95 Skyrim.esm 10A1E3 ISSkyrimFogDAWN_RE
+        New SseImageSpace(0.55F, 0.875F, 2.2F, 1.1F, 1.4F, New Vector3(0.7137255F, 0.74509805F, 0.7019608F), 0.8F, 35F, 7F, 0.45F, 2.25F, 5F), ' 96 Skyrim.esm 10A1E6 ISSkyrimFogDAY_RE
+        New SseImageSpace(0.55F, 0.875F, 2F, 1.1F, 1.5F, New Vector3(0.5882353F, 0.627451F, 0.69411767F), 0.775F, 35F, 7F, 0.45F, 2.5F, 5F), ' 97 Skyrim.esm 10A1E5 ISSkyrimFogDUSK_RE
+        New SseImageSpace(0.55F, 0.9F, 1.9F, 1.15F, 1.35F, New Vector3(0.6F, 0.69411767F, 0.7411765F), 0.8F, 45F, 7F, 0.4F, 2.2F, 5F), ' 98 Skyrim.esm 10A1E4 ISSkyrimFogNIGHT_RE
+        New SseImageSpace(0.5F, 0.9F, 2.3F, 1.2F, 1.45F, New Vector3(0.8235294F, 0.69411767F, 0.7137255F), 0.7F, 35F, 7F, 0.65F, 3F, 5F), ' 99 Skyrim.esm 10A1E7 ISSkyrimCloudyDAWN_RE
+        New SseImageSpace(0.7F, 1F, 2.2F, 1.2F, 1.4F, New Vector3(0.9137255F, 0.8156863F, 0.7647059F), 0.66F, 40F, 7F, 0.715F, 3.2F, 5F), ' 100 Skyrim.esm 10A1EA ISSkyrimCloudyDAY_RE
+        New SseImageSpace(0.55F, 0.9F, 1.8F, 1.25F, 1.45F, New Vector3(0.5686275F, 0.5529412F, 0.39215687F), 0.65F, 35F, 7F, 0.75F, 3.2F, 5F), ' 101 Skyrim.esm 10A1E9 ISSkyrimCloudyDUSK_RE
+        New SseImageSpace(0.65F, 0.875F, 1.8F, 1.1F, 1.525F, New Vector3(0.5882353F, 0.61960787F, 0.6F), 0.8F, 45F, 7F, 0.575F, 4F, 5F), ' 102 Skyrim.esm 10A1E8 ISSkyrimCloudyNIGHT_RE
+        New SseImageSpace(0.32F, 1F, 1.5F, 1.2F, 1.5F, New Vector3(0.6431373F, 0.6392157F, 0.3882353F), 0.415F, 35F, 7F, 0.65F, 5F, 8F), ' 103 Skyrim.esm 10A1EB ISSkyrimClearDAWN_FF
+        New SseImageSpace(0.5F, 1.025F, 1.9F, 1.2F, 1.4F, New Vector3(0.8627451F, 0.8039216F, 0.7294118F), 0.5575F, 45F, 7F, 0.8F, 3.5F, 5F), ' 104 Skyrim.esm 10A1EE ISSkyrimClearDAY_FF
+        New SseImageSpace(0.475F, 0.9F, 1.7F, 1.175F, 1.5F, New Vector3(0.8039216F, 0.72156864F, 0.44705883F), 0.45F, 35F, 7F, 0.65F, 3.5F, 8F), ' 105 Skyrim.esm 10A1ED ISSkyrimClearDUSK_FF
+        New SseImageSpace(0.45F, 0.9F, 1.5F, 1.35F, 1.5F, New Vector3(0.3372549F, 0.40392157F, 0.44705883F), 0.785F, 45F, 7F, 0.5F, 4F, 8F), ' 106 Skyrim.esm 10A1EC ISSkyrimClearNIGHT_FF
+        New SseImageSpace(0.475F, 0.9F, 2F, 1.32F, 1.7F, New Vector3(0.73333335F, 0.6862745F, 0.4745098F), 0.75F, 35F, 7F, 0.575F, 3F, 4F), ' 107 Skyrim.esm 10A1EF ISSkyrimStormRainDAWN_FF
+        New SseImageSpace(0.525F, 0.875F, 2F, 1.25F, 1.65F, New Vector3(0.7607843F, 0.7607843F, 0.7607843F), 0.775F, 30F, 7F, 0.5F, 2.5F, 4F), ' 108 Skyrim.esm 10A1F2 ISSkyrimStormRainDAY_FF
+        New SseImageSpace(0.45F, 0.9F, 2.2F, 1.3F, 1.6F, New Vector3(0.69411767F, 0.827451F, 0.827451F), 0.75F, 30F, 7F, 0.5F, 3F, 6F), ' 109 Skyrim.esm 10A1F1 ISSkyrimStormRainDUSK_FF
+        New SseImageSpace(0.45F, 0.9F, 2F, 1.25F, 1.8F, New Vector3(0.63529414F, 0.7294118F, 0.8F), 0.8F, 45F, 7F, 0.5F, 3.25F, 3F), ' 110 Skyrim.esm 10A1F0 ISSkyrimStormRainNIGHT_FF
+        New SseImageSpace(0.465F, 0.9F, 2F, 1.25F, 1.6F, New Vector3(0.8352941F, 0.8039216F, 0.6666667F), 0.725F, 40F, 7F, 0.5F, 2.5F, 8F), ' 111 Skyrim.esm 10A1F3 ISSkyrimOvercastRainDAWN_FF
+        New SseImageSpace(0.525F, 0.875F, 2.4F, 1.3F, 1.45F, New Vector3(0.7490196F, 0.73333335F, 0.7529412F), 0.725F, 35F, 7F, 0.6F, 3F, 5F), ' 112 Skyrim.esm 10A1F6 ISSkyrimOvercastRainDAY_FF
+        New SseImageSpace(0.445F, 0.885F, 2.1F, 1.25F, 1.55F, New Vector3(0.9019608F, 0.78039217F, 0.6666667F), 0.725F, 35F, 7F, 0.45F, 3F, 5F), ' 113 Skyrim.esm 10A1F5 ISSkyrimOvercastRainDUSK_FF
+        New SseImageSpace(0.5F, 0.9F, 2F, 1.2F, 1.65F, New Vector3(0.5686275F, 0.6666667F, 0.76862746F), 0.8F, 45F, 7F, 0.4F, 3F, 5F), ' 114 Skyrim.esm 10A1F4 ISSkyrimOvercastRainNIGHT_FF
+        New SseImageSpace(0.55F, 0.9F, 2.3F, 1.1F, 1.5F, New Vector3(0.7137255F, 0.7294118F, 0.7058824F), 0.8F, 35F, 7F, 0.475F, 3F, 5F), ' 115 Skyrim.esm 10A1F7 ISSkyrimFogDAWN_FF
+        New SseImageSpace(0.525F, 0.9F, 2F, 1.2F, 1.4F, New Vector3(0.5764706F, 0.6745098F, 0.7176471F), 0.8F, 35F, 7F, 0.45F, 2.25F, 5F), ' 116 Skyrim.esm 10A1FA ISSkyrimFogDAY_FF
+        New SseImageSpace(0.55F, 0.875F, 1.8F, 1.1F, 1.4F, New Vector3(0.7176471F, 0.5764706F, 0.35686275F), 0.75F, 35F, 7F, 0.45F, 2.5F, 5F), ' 117 Skyrim.esm 10A1F9 ISSkyrimFogDUSK_FF
+        New SseImageSpace(0.5F, 0.9F, 1.8F, 1.15F, 1.5F, New Vector3(0.58431375F, 0.6509804F, 0.7058824F), 0.8F, 45F, 7F, 0.4F, 2.5F, 8F), ' 118 Skyrim.esm 10A1F8 ISSkyrimFogNIGHT_FF
+        New SseImageSpace(0.5F, 0.925F, 1.8F, 1.2F, 1.5F, New Vector3(0.9411765F, 0.5882353F, 0.39215687F), 0.625F, 35F, 7F, 0.65F, 2.5F, 8F), ' 119 Skyrim.esm 10A1FB ISSkyrimCloudyDAWN_FF
+        New SseImageSpace(0.5F, 1F, 1.9F, 1.2F, 1.6F, New Vector3(0.8745098F, 0.8117647F, 0.78431374F), 0.625F, 40F, 7F, 0.8F, 3F, 5F), ' 120 Skyrim.esm 10A1FE ISSkyrimCloudyDAY_FF
+        New SseImageSpace(0.6F, 0.9F, 1.7F, 1.2F, 1.5F, New Vector3(0.4509804F, 0.49019608F, 0.4117647F), 0.575F, 35F, 7F, 0.75F, 3.25F, 8F), ' 121 Skyrim.esm 10A1FD ISSkyrimCloudyDUSK_FF
+        New SseImageSpace(0.55F, 0.9F, 1.9F, 1.1F, 1.6F, New Vector3(0.5882353F, 0.68235296F, 0.7058824F), 0.775F, 45F, 7F, 0.6F, 3.5F, 8F), ' 122 Skyrim.esm 10A1FC ISSkyrimCloudyNIGHT_FF
+        New SseImageSpace(0.4F, 0.975F, 1.85F, 1.15F, 1.525F, New Vector3(0.7647059F, 0.76862746F, 0.62352943F), 0.625F, 35F, 7F, 0.6F, 4.5F, 5F), ' 123 Skyrim.esm 10A1FF ISSkyrimClearDAWN_TU
+        New SseImageSpace(0.615F, 0.975F, 2F, 1.18F, 1.5F, New Vector3(0.8352941F, 0.7529412F, 0.6901961F), 0.625F, 45F, 7F, 0.75F, 3.25F, 5F), ' 124 Skyrim.esm 10A202 ISSkyrimClearDAY_TU
+        New SseImageSpace(0.5F, 0.9F, 1.8F, 1.2F, 1.55F, New Vector3(0.7529412F, 0.7254902F, 0.59607846F), 0.5F, 35F, 7F, 0.6F, 3F, 5F), ' 125 Skyrim.esm 10A201 ISSkyrimClearDUSK_TU
+        New SseImageSpace(0.5F, 0.875F, 1.8F, 1.3F, 1.5F, New Vector3(0.41960785F, 0.47843137F, 0.47843137F), 0.7875F, 45F, 7F, 0.55F, 4F, 5F), ' 126 Skyrim.esm 10A200 ISSkyrimClearNIGHT_TU
+        New SseImageSpace(0.45F, 0.9F, 2F, 1.3F, 1.6F, New Vector3(0.78039217F, 0.8235294F, 0.7490196F), 0.75F, 35F, 7F, 0.525F, 3F, 4F), ' 127 Skyrim.esm 10A203 ISSkyrimStormRainDAWN_TU
+        New SseImageSpace(0.525F, 0.875F, 2F, 1.275F, 1.55F, New Vector3(0.7372549F, 0.7490196F, 0.65882355F), 0.775F, 35F, 7F, 0.5F, 2.75F, 4F), ' 128 Skyrim.esm 10A206 ISSkyrimStormRainDAY_TU
+        New SseImageSpace(0.45F, 0.875F, 2F, 1.325F, 1.55F, New Vector3(0.72156864F, 0.7607843F, 0.7137255F), 0.775F, 35F, 7F, 0.5F, 4F, 4F), ' 129 Skyrim.esm 10A205 ISSkyrimStormRainDUSK_TU
+        New SseImageSpace(0.4F, 0.9F, 2F, 1.35F, 1.6F, New Vector3(0.6313726F, 0.69411767F, 0.7411765F), 0.775F, 45F, 7F, 0.5F, 3F, 3F), ' 130 Skyrim.esm 10A204 ISSkyrimStormRainNIGHT_TU
+        New SseImageSpace(0.55F, 0.9F, 2F, 1.35F, 1.45F, New Vector3(0.67058825F, 0.74509805F, 0.74509805F), 0.75F, 35F, 7F, 0.475F, 2.5F, 5F), ' 131 Skyrim.esm 10A207 ISSkyrimOvercastRainDAWN_TU
+        New SseImageSpace(0.675F, 0.875F, 2F, 1.3F, 1.5F, New Vector3(0.62352943F, 0.654902F, 0.6745098F), 0.775F, 35F, 7F, 0.6F, 3.5F, 5F), ' 132 Skyrim.esm 10A20A ISSkyrimOvercastRainDAY_TU
+        New SseImageSpace(0.475F, 0.875F, 2F, 1.225F, 1.6F, New Vector3(0.7764706F, 0.7529412F, 0.6156863F), 0.775F, 35F, 7F, 0.45F, 3.5F, 5F), ' 133 Skyrim.esm 10A209 ISSkyrimOvercastRainDUSK_TU
+        New SseImageSpace(0.45F, 0.875F, 2F, 1.2F, 1.55F, New Vector3(0.62352943F, 0.7137255F, 0.76862746F), 0.8F, 45F, 7F, 0.4F, 4.5F, 5F), ' 134 Skyrim.esm 10A208 ISSkyrimOvercastRainNIGHT_TU
+        New SseImageSpace(0.485F, 0.9F, 2.3F, 1.24F, 1.5F, New Vector3(0.84313726F, 0.78431374F, 0.6745098F), 0.775F, 35F, 7F, 0.575F, 3F, 5F), ' 135 Skyrim.esm 10A20B ISSkyrimCloudyDAWN_TU
+        New SseImageSpace(0.625F, 1F, 1.7F, 1.25F, 1.5F, New Vector3(0.8784314F, 0.84705883F, 0.8039216F), 0.55F, 40F, 7F, 0.8F, 3.5F, 5F), ' 136 Skyrim.esm 10A20E ISSkyrimCloudyDAY_TU
+        New SseImageSpace(0.5F, 0.885F, 2F, 1.275F, 1.525F, New Vector3(0.63529414F, 0.654902F, 0.61960787F), 0.75F, 35F, 7F, 0.65F, 4F, 5F), ' 137 Skyrim.esm 10A20D ISSkyrimCloudyDUSK_TU
+        New SseImageSpace(0.55F, 0.9F, 1.8F, 1.2F, 1.6F, New Vector3(0.6039216F, 0.6392157F, 0.64705884F), 0.785F, 45F, 7F, 0.55F, 4F, 5F), ' 138 Skyrim.esm 10A20C ISSkyrimCloudyNIGHT_TU
+        New SseImageSpace(0.55F, 0.98F, 2F, 1.3F, 1.45F, New Vector3(0.73333335F, 0.7372549F, 0.74509805F), 0.75F, 35F, 7F, 0.65F, 5.75F, 5F), ' 139 Skyrim.esm 10A20F ISSkyrimClearDAWN_SN
         SseImageSpace.SkyrimClearSnDay, ' 140 Skyrim.esm 10A212 ISSkyrimClearDAY_SN
-        New SseImageSpace(0.625F, 0.9F, 2F, 1.3F, 1.45F, New Vector3(0.6745098F, 0.5686275F, 0.5803922F), 0.7F), ' 141 Skyrim.esm 10A211 ISSkyrimClearDUSK_SN
-        New SseImageSpace(0.55F, 0.85F, 1.6F, 1.32F, 1.5F, New Vector3(0.44705883F, 0.46666667F, 0.5294118F), 0.8F), ' 142 Skyrim.esm 10A210 ISSkyrimClearNIGHT_SN
-        New SseImageSpace(0.65F, 0.9F, 2F, 1.25F, 1.45F, New Vector3(0.7607843F, 0.6745098F, 0.6509804F), 0.8F), ' 143 Skyrim.esm 10A213 ISSkyrimCloudyDAWN_SN
-        New SseImageSpace(0.675F, 1.05F, 2F, 1.2F, 1.35F, New Vector3(0.7882353F, 0.8039216F, 0.8039216F), 0.725F), ' 144 Skyrim.esm 10A216 ISSkyrimCloudyDAY_SN
-        New SseImageSpace(0.7F, 0.875F, 2F, 1.25F, 1.45F, New Vector3(0.654902F, 0.53333336F, 0.39215687F), 0.8F), ' 145 Skyrim.esm 10A215 ISSkyrimCloudyDUSK_SN
-        New SseImageSpace(0.675F, 0.9F, 1.9F, 1.1F, 1.55F, New Vector3(0.68235296F, 0.7294118F, 0.73333335F), 0.8F), ' 146 Skyrim.esm 10A214 ISSkyrimCloudyNIGHT_SN
-        New SseImageSpace(0.425F, 0.95F, 2F, 1.15F, 1.5F, New Vector3(0.8156863F, 0.64705884F, 0.4745098F), 0.675F), ' 147 Skyrim.esm 10A795 ISSkyrimClearDAWN_VT
-        New SseImageSpace(0.7F, 0.95F, 2F, 1.2F, 1.4F, New Vector3(0.8117647F, 0.6862745F, 0.6392157F), 0.65F), ' 148 Skyrim.esm 10A798 ISSkyrimClearDAY_VT
-        New SseImageSpace(0.625F, 0.925F, 2F, 1.225F, 1.55F, New Vector3(0.9254902F, 0.7176471F, 0.4509804F), 0.6F), ' 149 Skyrim.esm 10A797 ISSkyrimClearDUSK_VT
-        New SseImageSpace(0.3F, 0.9F, 1.8F, 1.45F, 1.5F, New Vector3(0.48235294F, 0.5176471F, 0.50980395F), 0.775F), ' 150 Skyrim.esm 10A796 ISSkyrimClearNIGHT_VT
-        New SseImageSpace(0.465F, 0.975F, 2F, 1.3F, 1.5F, New Vector3(0.7254902F, 0.7411765F, 0.6901961F), 0.75F), ' 151 Skyrim.esm 10A799 ISSkyrimOvercastRainDAWN_VT
-        New SseImageSpace(0.52F, 0.95F, 2F, 1.35F, 1.5F, New Vector3(0.627451F, 0.67058825F, 0.6784314F), 0.775F), ' 152 Skyrim.esm 10A79C ISSkyrimOvercastRainDAY_VT
-        New SseImageSpace(0.4F, 0.975F, 2.2F, 1.3F, 1.55F, New Vector3(0.7411765F, 0.7372549F, 0.6901961F), 0.775F), ' 153 Skyrim.esm 10A79B ISSkyrimOvercastRainDUSK_VT
-        New SseImageSpace(0.4F, 0.975F, 2F, 1.2F, 1.55F, New Vector3(0.6431373F, 0.69411767F, 0.7490196F), 0.8F), ' 154 Skyrim.esm 10A79A ISSkyrimOvercastRainNIGHT_VT
-        New SseImageSpace(0.55F, 0.9F, 2F, 1.15F, 1.4F, New Vector3(0.5764706F, 0.6117647F, 0.6431373F), 0.765F), ' 155 Skyrim.esm 10A79D ISSkyrimFogDAWN_VT
-        New SseImageSpace(0.5F, 0.95F, 1.9F, 1.2F, 1.5F, New Vector3(0.70980394F, 0.7372549F, 0.7254902F), 0.75F), ' 156 Skyrim.esm 10A7A0 ISSkyrimFogDAY_VT
-        New SseImageSpace(0.575F, 0.875F, 1.8F, 1.12F, 1.425F, New Vector3(0.4509804F, 0.49803922F, 0.58431375F), 0.75F), ' 157 Skyrim.esm 10A79F ISSkyrimFogDUSK_VT
-        New SseImageSpace(0.55F, 0.95F, 1.65F, 1.2F, 1.35F, New Vector3(0.5176471F, 0.5647059F, 0.61960787F), 0.775F), ' 158 Skyrim.esm 10A79E ISSkyrimFogNIGHT_VT
-        New SseImageSpace(0.525F, 0.975F, 2F, 1.2F, 1.55F, New Vector3(0.8627451F, 0.7019608F, 0.5686275F), 0.6F), ' 159 Skyrim.esm 10A7A1 ISSkyrimCloudyDAWN_VT
-        New SseImageSpace(0.725F, 1.05F, 2F, 1.25F, 1.45F, New Vector3(0.89411765F, 0.83137256F, 0.7764706F), 0.7F), ' 160 Skyrim.esm 10A7A4 ISSkyrimCloudyDAY_VT
-        New SseImageSpace(0.6F, 0.95F, 1.85F, 1.22F, 1.5F, New Vector3(0.7176471F, 0.60784316F, 0.47058824F), 0.675F), ' 161 Skyrim.esm 10A7A3 ISSkyrimCloudyDUSK_VT
-        New SseImageSpace(0.6F, 0.975F, 1.8F, 1.15F, 1.5F, New Vector3(0.7058824F, 0.7254902F, 0.76862746F), 0.775F), ' 162 Skyrim.esm 10A7A2 ISSkyrimCloudyNIGHT_VT
-        New SseImageSpace(0.6F, 0.935F, 2.7F, 1.1F, 1.35F, New Vector3(0.6901961F, 0.60784316F, 0.7058824F), 0.7125F), ' 163 Skyrim.esm 10D9EB ISSovngardeClear
-        New SseImageSpace(0.15F, 0.15F, 0.9F, 1.5F, 1.1F, New Vector3(0F, 0F, 0F), 0F), ' 164 Skyrim.esm 000161 DefaultImageSpaceExterior
-        New SseImageSpace(0.5F, 0.975F, 2F, 1.25F, 1.55F, New Vector3(0.8627451F, 0.6156863F, 0.5882353F), 0.575F), ' 165 Skyrim.esm 10E1B5 ISSkyrimCloudyDAWN_VT_A
-        New SseImageSpace(0.6F, 0.975F, 1.8F, 1.2F, 1.5F, New Vector3(0.7607843F, 0.61960787F, 0.5019608F), 0.7F), ' 166 Skyrim.esm 10E1B4 ISSkyrimCloudyDUSK_VT_A
-        New SseImageSpace(0.6F, 0.975F, 1.9F, 1.15F, 1.5F, New Vector3(0.7411765F, 0.7137255F, 0.77254903F), 0.775F), ' 167 Skyrim.esm 10E1B3 ISSkyrimCloudyNIGHT_VT_A
-        New SseImageSpace(0.425F, 0.975F, 2F, 1.15F, 1.5F, New Vector3(0.6862745F, 0.7137255F, 0.7137255F), 0.65F), ' 168 Skyrim.esm 10E1B8 ISSkyrimClearDAWN_VT_A
-        New SseImageSpace(0.6F, 0.925F, 2F, 1.2F, 1.55F, New Vector3(0.8627451F, 0.6509804F, 0.49411765F), 0.65F), ' 169 Skyrim.esm 10E1B7 ISSkyrimClearDUSK_VT_A
-        New SseImageSpace(0.3F, 0.975F, 1.8F, 1.45F, 1.5F, New Vector3(0.5058824F, 0.50980395F, 0.5568628F), 0.785F), ' 170 Skyrim.esm 10E1B6 ISSkyrimClearNIGHT_VT_A
-        New SseImageSpace(0.52F, 0.975F, 2.2F, 1.25F, 1.55F, New Vector3(0.7764706F, 0.6745098F, 0.6745098F), 0.765F), ' 171 Skyrim.esm 10E1BB ISSkyrimCloudyDAWN_MA_A
-        New SseImageSpace(0.55F, 0.9F, 2.5F, 1.22F, 1.55F, New Vector3(0.7607843F, 0.6627451F, 0.50980395F), 0.685F), ' 172 Skyrim.esm 10E1BA ISSkyrimCloudyDUSK_MA_A
-        New SseImageSpace(0.55F, 0.975F, 2.2F, 1.1F, 1.55F, New Vector3(0.75686276F, 0.79607844F, 0.8156863F), 0.8F), ' 173 Skyrim.esm 10E1B9 ISSkyrimCloudyNIGHT_MA_A
-        New SseImageSpace(0.4F, 0.975F, 2.3F, 1.2F, 1.5F, New Vector3(0.64705884F, 0.6862745F, 0.80784315F), 0.725F), ' 174 Skyrim.esm 10E1BE ISSkyrimClearDAWN_MA_A
-        New SseImageSpace(0.575F, 0.95F, 2F, 1.25F, 1.5F, New Vector3(0.8784314F, 0.61960787F, 0.54509807F), 0.7F), ' 175 Skyrim.esm 10E1BD ISSkyrimClearDUSK_MA_A
-        New SseImageSpace(0.2F, 0.975F, 1.7F, 1.35F, 1.55F, New Vector3(0.39215687F, 0.44313726F, 0.5529412F), 0.8F), ' 176 Skyrim.esm 10E1BC ISSkyrimClearNIGHT_MA_A
-        New SseImageSpace(0.57F, 1F, 2.1F, 1.27F, 1.45F, New Vector3(0.75686276F, 0.6901961F, 0.70980394F), 0.75F), ' 177 Skyrim.esm 10E1C1 ISSkyrimCloudyDAWN_CO_A
-        New SseImageSpace(0.65F, 0.9F, 2.2F, 1.225F, 1.5F, New Vector3(0.7019608F, 0.59607846F, 0.45882353F), 0.7F), ' 178 Skyrim.esm 10E1C0 ISSkyrimCloudyDUSK_CO_A
-        New SseImageSpace(0.62F, 0.975F, 2.2F, 1.1F, 1.55F, New Vector3(0.6784314F, 0.7254902F, 0.7058824F), 0.8F), ' 179 Skyrim.esm 10E1BF ISSkyrimCloudyNIGHT_CO_A
-        New SseImageSpace(0.4F, 0.98F, 2F, 1.15F, 1.4F, New Vector3(0.6862745F, 0.6431373F, 0.7372549F), 0.7F), ' 180 Skyrim.esm 10E1C4 ISSkyrimClearDAWN_CO_A
-        New SseImageSpace(0.615F, 0.9F, 1.9F, 1.22F, 1.5F, New Vector3(0.68235296F, 0.5686275F, 0.60784316F), 0.75F), ' 181 Skyrim.esm 10E1C3 ISSkyrimClearDUSK_CO_A
-        New SseImageSpace(0.2F, 0.975F, 1.7F, 1.375F, 1.5F, New Vector3(0.36862746F, 0.48235294F, 0.5647059F), 0.785F), ' 182 Skyrim.esm 10E1C2 ISSkyrimClearNIGHT_CO_A
-        New SseImageSpace(0.5F, 0.9F, 2F, 1.15F, 1.45F, New Vector3(0.92941177F, 0.7607843F, 0.54901963F), 0.7F), ' 183 Skyrim.esm 10E1C7 ISSkyrimCloudyDAWN_RE_A
-        New SseImageSpace(0.55F, 0.9F, 1.8F, 1.25F, 1.45F, New Vector3(0.6745098F, 0.5529412F, 0.43529412F), 0.675F), ' 184 Skyrim.esm 10E1C6 ISSkyrimCloudyDUSK_RE_A
-        New SseImageSpace(0.65F, 0.975F, 1.8F, 1.1F, 1.525F, New Vector3(0.47843137F, 0.5254902F, 0.59607846F), 0.8F), ' 185 Skyrim.esm 10E1C5 ISSkyrimCloudyNIGHT_RE_A
-        New SseImageSpace(0.4F, 0.98F, 1.9F, 1.1F, 1.4F, New Vector3(1F, 0.79607844F, 0.6745098F), 0.625F), ' 186 Skyrim.esm 10E1C9 ISSkyrimClearDAWN_RE_A
-        New SseImageSpace(0.5F, 0.875F, 2F, 1.25F, 1.5F, New Vector3(0.80784315F, 0.6509804F, 0.35686275F), 0.625F), ' 187 Skyrim.esm 10E1C8 ISSkyrimClearDUSK_RE_A
-        New SseImageSpace(0.55F, 0.9625F, 1.8F, 1.27F, 1.5F, New Vector3(0.4745098F, 0.46666667F, 0.5254902F), 0.8F), ' 188 Skyrim.esm 10E1CA ISSkyrimClearNIGHT_RE_A
-        New SseImageSpace(0.5F, 0.9F, 1.8F, 1.2F, 1.6F, New Vector3(0.87058824F, 0.5529412F, 0.41960785F), 0.7F), ' 189 Skyrim.esm 10E1CD ISSkyrimCloudyDAWN_FF_A
-        New SseImageSpace(0.625F, 0.9F, 1.7F, 1.2F, 1.5F, New Vector3(0.7411765F, 0.6F, 0.50980395F), 0.665F), ' 190 Skyrim.esm 10E1CC ISSkyrimCloudyDUSK_FF_A
-        New SseImageSpace(0.55F, 0.975F, 1.8F, 1.15F, 1.5F, New Vector3(0.50980395F, 0.5921569F, 0.8039216F), 0.75F), ' 191 Skyrim.esm 10E1CB ISSkyrimCloudyNIGHT_FF_A
-        New SseImageSpace(0.32F, 1F, 1.5F, 1.2F, 1.5F, New Vector3(0.84705883F, 0.53333336F, 0.11372549F), 0.425F), ' 192 Skyrim.esm 10E1D0 ISSkyrimClearDAWN_FF_A
-        New SseImageSpace(0.5F, 0.925F, 1.7F, 1.2F, 1.55F, New Vector3(0.8509804F, 0.5254902F, 0.44313726F), 0.425F), ' 193 Skyrim.esm 10E1CF ISSkyrimClearDUSK_FF_A
-        New SseImageSpace(0.45F, 0.975F, 1.5F, 1.4F, 1.5F, New Vector3(0.3764706F, 0.39215687F, 0.42352942F), 0.785F), ' 194 Skyrim.esm 10E1CE ISSkyrimClearNIGHT_FF_A
-        New SseImageSpace(0.485F, 0.9F, 2.3F, 1.24F, 1.5F, New Vector3(0.9411765F, 0.7372549F, 0.60784316F), 0.775F), ' 195 Skyrim.esm 10E1D2 ISSkyrimCloudyDAWN_TU_A
-        New SseImageSpace(0.5F, 0.885F, 2F, 1.275F, 1.525F, New Vector3(0.5803922F, 0.64705884F, 0.72156864F), 0.725F), ' 196 Skyrim.esm 10E1D1 ISSkyrimCloudyDUSK_TU_A
-        New SseImageSpace(0.45F, 0.975F, 1.8F, 1.2F, 1.6F, New Vector3(0.5882353F, 0.6509804F, 0.6627451F), 0.775F), ' 197 Skyrim.esm 10E1D3 ISSkyrimCloudyNIGHT_TU_A
-        New SseImageSpace(0.4F, 0.975F, 1.6F, 1.15F, 1.525F, New Vector3(0.8352941F, 0.68235296F, 0.5921569F), 0.475F), ' 198 Skyrim.esm 10E1D5 ISSkyrimClearDAWN_TU_A
-        New SseImageSpace(0.5F, 0.9F, 2F, 1.2F, 1.55F, New Vector3(0.75686276F, 0.7176471F, 0.7490196F), 0.625F), ' 199 Skyrim.esm 10E1D4 ISSkyrimClearDUSK_TU_A
-        New SseImageSpace(0.45F, 0.975F, 1.8F, 1.3F, 1.515F, New Vector3(0.4627451F, 0.50980395F, 0.5372549F), 0.8F), ' 200 Skyrim.esm 10E1D6 ISSkyrimClearNIGHT_TU_A
-        New SseImageSpace(0.65F, 0.9F, 2F, 1.225F, 1.45F, New Vector3(0.8352941F, 0.7490196F, 0.7490196F), 0.8F), ' 201 Skyrim.esm 10E1D7 ISSkyrimCloudyDAWN_SN_A
-        New SseImageSpace(0.7F, 0.9F, 2F, 1.25F, 1.45F, New Vector3(0.6431373F, 0.5137255F, 0.49411765F), 0.8F), ' 202 Skyrim.esm 10E1D8 ISSkyrimCloudyDUSK_SN_A
-        New SseImageSpace(0.725F, 0.975F, 1.9F, 1.1F, 1.55F, New Vector3(0.72156864F, 0.6784314F, 0.5882353F), 0.8F), ' 203 Skyrim.esm 10E1D9 ISSkyrimCloudyNIGHT_SN_A
-        New SseImageSpace(0.55F, 0.98F, 2F, 1.25F, 1.45F, New Vector3(0.8509804F, 0.7529412F, 0.6745098F), 0.775F), ' 204 Skyrim.esm 10E1DB ISSkyrimClearDAWN_SN_A
-        New SseImageSpace(0.625F, 0.9F, 2F, 1.3F, 1.45F, New Vector3(0.69411767F, 0.50980395F, 0.41960785F), 0.765F), ' 205 Skyrim.esm 10E1DA ISSkyrimClearDUSK_SN_A
-        New SseImageSpace(0.525F, 0.975F, 1.6F, 1.3F, 1.5F, New Vector3(0.4745098F, 0.5058824F, 0.5921569F), 0.8F), ' 206 Skyrim.esm 10E1DC ISSkyrimClearNIGHT_SN_A
-        New SseImageSpace(0.55F, 0.9F, 2F, 1.2F, 1.55F, New Vector3(0.8666667F, 0.7019608F, 0.654902F), 0.565F), ' 207 Skyrim.esm 10E1DE ISSkyrimCloudyDAWN_A
-        New SseImageSpace(0.7F, 0.9F, 1.9F, 1.2F, 1.5F, New Vector3(0.50980395F, 0.5372549F, 0.5764706F), 0.55F), ' 208 Skyrim.esm 10E1DD ISSkyrimCloudyDUSK_A
-        New SseImageSpace(0.5F, 0.95F, 1.6F, 1.15F, 1.5F, New Vector3(0.627451F, 0.64705884F, 0.7137255F), 0.8F), ' 209 Skyrim.esm 10E1DF ISSkyrimCloudyNIGHT_A
-        New SseImageSpace(0.35F, 0.98F, 1.5F, 1.15F, 1.5F, New Vector3(0.9254902F, 0.6F, 0.4745098F), 0.45F), ' 210 Skyrim.esm 10E1E1 ISSkyrimClearDAWN_A
-        New SseImageSpace(0.5F, 0.9F, 1.5F, 1.2F, 1.5F, New Vector3(0.8862745F, 0.78039217F, 0.44705883F), 0.45F), ' 211 Skyrim.esm 10E1E0 ISSkyrimClearDUSK_A
-        New SseImageSpace(0.45F, 1F, 1.4F, 1.25F, 1.5F, New Vector3(0.654902F, 0.5529412F, 0.37254903F), 0.8F), ' 212 Skyrim.esm 10E1E2 ISSkyrimClearNIGHT_A
-        New SseImageSpace(0.465F, 0.975F, 2.25F, 1.3F, 1.5F, New Vector3(0.7921569F, 0.8117647F, 0.91764706F), 0.725F), ' 213 Skyrim.esm 10FE7C ISRiftenOvercastFogDAWN
-        New SseImageSpace(0.52F, 0.95F, 2.1F, 1.35F, 1.45F, New Vector3(0.64705884F, 0.7058824F, 0.8117647F), 0.775F), ' 214 Skyrim.esm 10FE7D ISRiftenOvercastFogDAY
-        New SseImageSpace(0.375F, 0.975F, 2.2F, 1.3F, 1.5F, New Vector3(0.7254902F, 0.7921569F, 0.7764706F), 0.7F), ' 215 Skyrim.esm 10FE7A ISRiftenOvercastFogDUSK
-        New SseImageSpace(0.4F, 0.95F, 2F, 1.2F, 1.55F, New Vector3(0.6156863F, 0.6745098F, 0.7764706F), 0.8F), ' 216 Skyrim.esm 10FE7B ISRiftenOvercastFogNIGHT
-        New SseImageSpace(0.615F, 0.925F, 2.8F, 1.1F, 1.375F, New Vector3(0.6431373F, 0.6117647F, 0.78039217F), 0.75F), ' 217 Skyrim.esm 10FEF7 ISSovngardeDark
-        New SseImageSpace(1.2F, 0.9F, 2.5F, 1.3F, 1.3F, New Vector3(0.3529412F, 0.41568628F, 0.5137255F), 0.75F), ' 218 Dawnguard.esm 007AD7 ISDLC01SoulCairn
-        New SseImageSpace(0.615F, 2F, 0.9F, 0.9F, 1.4F, New Vector3(0.8039216F, 0.6784314F, 0.5882353F), 0F), ' 219 Dawnguard.esm 006AED DLC1EclipseIS
-        New SseImageSpace(0.615F, 2F, 0.8F, 0.7F, 1.4F, New Vector3(0.8039216F, 0.6784314F, 0.5882353F), 0.2F), ' 220 Dawnguard.esm 008941 DLC1EclipseISNight
-        New SseImageSpace(0.55F, 0.895F, 2F, 1.35F, 1.25F, New Vector3(0.6862745F, 0.6862745F, 0.64705884F), 0.7F), ' 221 Dragonborn.esm 018680 DLC02VolcanicAsh01DAWN
-        New SseImageSpace(0.55F, 0.875F, 2F, 1.35F, 1.2F, New Vector3(0.6862745F, 0.6862745F, 0.64705884F), 0.7F), ' 222 Dragonborn.esm 01867F DLC02VolcanicAsh01DAY
-        New SseImageSpace(0.55F, 0.8F, 1.5F, 1.2F, 1.225F, New Vector3(0.5921569F, 0.5921569F, 0.5411765F), 0.775F), ' 223 Dragonborn.esm 018ED3 DLC02VolcanicAsh01NIGHT
-        New SseImageSpace(0.615F, 0.925F, 1.1F, 1.1F, 1.375F, New Vector3(1F, 1F, 1F), 0.005F), ' 224 Dragonborn.esm 01C48C DLC2ISApocrypha
-        New SseImageSpace(0.615F, 0.925F, 1.1F, 1.1F, 1.375F, New Vector3(1F, 1F, 1F), 0.005F), ' 225 Dragonborn.esm 034CFA DLC2ISApocryphaWorld
-        New SseImageSpace(0.55F, 0.7F, 1.5F, 1.2F, 1.25F, New Vector3(0.5921569F, 0.5921569F, 0.5411765F), 0.775F) ' 226 Dragonborn.esm 0374BB DLC02VolcanicAsh01NIGHT_A
+        New SseImageSpace(0.625F, 0.9F, 2F, 1.3F, 1.45F, New Vector3(0.6745098F, 0.5686275F, 0.5803922F), 0.7F, 35F, 7F, 0.7F, 3.5F, 5F), ' 141 Skyrim.esm 10A211 ISSkyrimClearDUSK_SN
+        New SseImageSpace(0.55F, 0.85F, 1.6F, 1.32F, 1.5F, New Vector3(0.44705883F, 0.46666667F, 0.5294118F), 0.8F, 45F, 7F, 0.6F, 4F, 5F), ' 142 Skyrim.esm 10A210 ISSkyrimClearNIGHT_SN
+        New SseImageSpace(0.65F, 0.9F, 2F, 1.25F, 1.45F, New Vector3(0.7607843F, 0.6745098F, 0.6509804F), 0.8F, 35F, 7F, 0.6F, 3F, 5F), ' 143 Skyrim.esm 10A213 ISSkyrimCloudyDAWN_SN
+        New SseImageSpace(0.675F, 1.05F, 2F, 1.2F, 1.35F, New Vector3(0.7882353F, 0.8039216F, 0.8039216F), 0.725F, 40F, 7F, 0.8F, 3F, 5F), ' 144 Skyrim.esm 10A216 ISSkyrimCloudyDAY_SN
+        New SseImageSpace(0.7F, 0.875F, 2F, 1.25F, 1.45F, New Vector3(0.654902F, 0.53333336F, 0.39215687F), 0.8F, 35F, 7F, 0.7F, 3.5F, 5F), ' 145 Skyrim.esm 10A215 ISSkyrimCloudyDUSK_SN
+        New SseImageSpace(0.675F, 0.9F, 1.9F, 1.1F, 1.55F, New Vector3(0.68235296F, 0.7294118F, 0.73333335F), 0.8F, 45F, 7F, 0.65F, 4F, 5F), ' 146 Skyrim.esm 10A214 ISSkyrimCloudyNIGHT_SN
+        New SseImageSpace(0.425F, 0.95F, 2F, 1.15F, 1.5F, New Vector3(0.8156863F, 0.64705884F, 0.4745098F), 0.675F, 35F, 7F, 0.55F, 3F, 5F), ' 147 Skyrim.esm 10A795 ISSkyrimClearDAWN_VT
+        New SseImageSpace(0.7F, 0.95F, 2F, 1.2F, 1.4F, New Vector3(0.8117647F, 0.6862745F, 0.6392157F), 0.65F, 45F, 7F, 0.75F, 3.25F, 5F), ' 148 Skyrim.esm 10A798 ISSkyrimClearDAY_VT
+        New SseImageSpace(0.625F, 0.925F, 2F, 1.225F, 1.55F, New Vector3(0.9254902F, 0.7176471F, 0.4509804F), 0.6F, 35F, 7F, 0.65F, 3.5F, 5F), ' 149 Skyrim.esm 10A797 ISSkyrimClearDUSK_VT
+        New SseImageSpace(0.3F, 0.9F, 1.8F, 1.45F, 1.5F, New Vector3(0.48235294F, 0.5176471F, 0.50980395F), 0.775F, 45F, 7F, 0.55F, 4F, 5F), ' 150 Skyrim.esm 10A796 ISSkyrimClearNIGHT_VT
+        New SseImageSpace(0.465F, 0.975F, 2F, 1.3F, 1.5F, New Vector3(0.7254902F, 0.7411765F, 0.6901961F), 0.75F, 35F, 7F, 0.475F, 2.5F, 5F), ' 151 Skyrim.esm 10A799 ISSkyrimOvercastRainDAWN_VT
+        New SseImageSpace(0.52F, 0.95F, 2F, 1.35F, 1.5F, New Vector3(0.627451F, 0.67058825F, 0.6784314F), 0.775F, 35F, 7F, 0.6F, 3.25F, 5F), ' 152 Skyrim.esm 10A79C ISSkyrimOvercastRainDAY_VT
+        New SseImageSpace(0.4F, 0.975F, 2.2F, 1.3F, 1.55F, New Vector3(0.7411765F, 0.7372549F, 0.6901961F), 0.775F, 35F, 7F, 0.45F, 3F, 5F), ' 153 Skyrim.esm 10A79B ISSkyrimOvercastRainDUSK_VT
+        New SseImageSpace(0.4F, 0.975F, 2F, 1.2F, 1.55F, New Vector3(0.6431373F, 0.69411767F, 0.7490196F), 0.8F, 35F, 7F, 0.45F, 3.2F, 5F), ' 154 Skyrim.esm 10A79A ISSkyrimOvercastRainNIGHT_VT
+        New SseImageSpace(0.55F, 0.9F, 2F, 1.15F, 1.4F, New Vector3(0.5764706F, 0.6117647F, 0.6431373F), 0.765F, 35F, 7F, 0.5F, 3F, 5F), ' 155 Skyrim.esm 10A79D ISSkyrimFogDAWN_VT
+        New SseImageSpace(0.5F, 0.95F, 1.9F, 1.2F, 1.5F, New Vector3(0.70980394F, 0.7372549F, 0.7254902F), 0.75F, 35F, 7F, 0.45F, 2.5F, 5F), ' 156 Skyrim.esm 10A7A0 ISSkyrimFogDAY_VT
+        New SseImageSpace(0.575F, 0.875F, 1.8F, 1.12F, 1.425F, New Vector3(0.4509804F, 0.49803922F, 0.58431375F), 0.75F, 35F, 7F, 0.45F, 2.25F, 5F), ' 157 Skyrim.esm 10A79F ISSkyrimFogDUSK_VT
+        New SseImageSpace(0.55F, 0.95F, 1.65F, 1.2F, 1.35F, New Vector3(0.5176471F, 0.5647059F, 0.61960787F), 0.775F, 45F, 7F, 0.4F, 2.2F, 5F), ' 158 Skyrim.esm 10A79E ISSkyrimFogNIGHT_VT
+        New SseImageSpace(0.525F, 0.975F, 2F, 1.2F, 1.55F, New Vector3(0.8627451F, 0.7019608F, 0.5686275F), 0.6F, 35F, 7F, 0.65F, 3F, 5F), ' 159 Skyrim.esm 10A7A1 ISSkyrimCloudyDAWN_VT
+        New SseImageSpace(0.725F, 1.05F, 2F, 1.25F, 1.45F, New Vector3(0.89411765F, 0.83137256F, 0.7764706F), 0.7F, 40F, 7F, 0.7F, 3F, 5F), ' 160 Skyrim.esm 10A7A4 ISSkyrimCloudyDAY_VT
+        New SseImageSpace(0.6F, 0.95F, 1.85F, 1.22F, 1.5F, New Vector3(0.7176471F, 0.60784316F, 0.47058824F), 0.675F, 35F, 7F, 0.65F, 3F, 5F), ' 161 Skyrim.esm 10A7A3 ISSkyrimCloudyDUSK_VT
+        New SseImageSpace(0.6F, 0.975F, 1.8F, 1.15F, 1.5F, New Vector3(0.7058824F, 0.7254902F, 0.76862746F), 0.775F, 45F, 7F, 0.55F, 3.5F, 5F), ' 162 Skyrim.esm 10A7A2 ISSkyrimCloudyNIGHT_VT
+        New SseImageSpace(0.6F, 0.935F, 2.7F, 1.1F, 1.35F, New Vector3(0.6901961F, 0.60784316F, 0.7058824F), 0.7125F, 45F, 7F, 0.5F, 4F, 5F), ' 163 Skyrim.esm 10D9EB ISSovngardeClear
+        New SseImageSpace(0.15F, 0.15F, 0.9F, 1.5F, 1.1F, New Vector3(0F, 0F, 0F), 0F, 3F, 7F, 0.6F, 0.5F, 3.5F), ' 164 Skyrim.esm 000161 DefaultImageSpaceExterior
+        New SseImageSpace(0.5F, 0.975F, 2F, 1.25F, 1.55F, New Vector3(0.8627451F, 0.6156863F, 0.5882353F), 0.575F, 35F, 7F, 0.575F, 3F, 5F), ' 165 Skyrim.esm 10E1B5 ISSkyrimCloudyDAWN_VT_A
+        New SseImageSpace(0.6F, 0.975F, 1.8F, 1.2F, 1.5F, New Vector3(0.7607843F, 0.61960787F, 0.5019608F), 0.7F, 35F, 7F, 0.7F, 3F, 5F), ' 166 Skyrim.esm 10E1B4 ISSkyrimCloudyDUSK_VT_A
+        New SseImageSpace(0.6F, 0.975F, 1.9F, 1.15F, 1.5F, New Vector3(0.7411765F, 0.7137255F, 0.77254903F), 0.775F, 45F, 7F, 0.55F, 3.2F, 5F), ' 167 Skyrim.esm 10E1B3 ISSkyrimCloudyNIGHT_VT_A
+        New SseImageSpace(0.425F, 0.975F, 2F, 1.15F, 1.5F, New Vector3(0.6862745F, 0.7137255F, 0.7137255F), 0.65F, 35F, 7F, 0.55F, 3F, 5F), ' 168 Skyrim.esm 10E1B8 ISSkyrimClearDAWN_VT_A
+        New SseImageSpace(0.6F, 0.925F, 2F, 1.2F, 1.55F, New Vector3(0.8627451F, 0.6509804F, 0.49411765F), 0.65F, 35F, 7F, 0.6F, 3.5F, 5F), ' 169 Skyrim.esm 10E1B7 ISSkyrimClearDUSK_VT_A
+        New SseImageSpace(0.3F, 0.975F, 1.8F, 1.45F, 1.5F, New Vector3(0.5058824F, 0.50980395F, 0.5568628F), 0.785F, 45F, 7F, 0.65F, 4F, 5F), ' 170 Skyrim.esm 10E1B6 ISSkyrimClearNIGHT_VT_A
+        New SseImageSpace(0.52F, 0.975F, 2.2F, 1.25F, 1.55F, New Vector3(0.7764706F, 0.6745098F, 0.6745098F), 0.765F, 35F, 7F, 0.5F, 3.75F, 5F), ' 171 Skyrim.esm 10E1BB ISSkyrimCloudyDAWN_MA_A
+        New SseImageSpace(0.55F, 0.9F, 2.5F, 1.22F, 1.55F, New Vector3(0.7607843F, 0.6627451F, 0.50980395F), 0.685F, 35F, 7F, 0.6F, 3.5F, 5F), ' 172 Skyrim.esm 10E1BA ISSkyrimCloudyDUSK_MA_A
+        New SseImageSpace(0.55F, 0.975F, 2.2F, 1.1F, 1.55F, New Vector3(0.75686276F, 0.79607844F, 0.8156863F), 0.8F, 45F, 7F, 0.5F, 3F, 5F), ' 173 Skyrim.esm 10E1B9 ISSkyrimCloudyNIGHT_MA_A
+        New SseImageSpace(0.4F, 0.975F, 2.3F, 1.2F, 1.5F, New Vector3(0.64705884F, 0.6862745F, 0.80784315F), 0.725F, 35F, 7F, 0.55F, 4.75F, 5F), ' 174 Skyrim.esm 10E1BE ISSkyrimClearDAWN_MA_A
+        New SseImageSpace(0.575F, 0.95F, 2F, 1.25F, 1.5F, New Vector3(0.8784314F, 0.61960787F, 0.54509807F), 0.7F, 35F, 7F, 0.65F, 3.5F, 5F), ' 175 Skyrim.esm 10E1BD ISSkyrimClearDUSK_MA_A
+        New SseImageSpace(0.2F, 0.975F, 1.7F, 1.35F, 1.55F, New Vector3(0.39215687F, 0.44313726F, 0.5529412F), 0.8F, 45F, 7F, 0.55F, 4F, 5F), ' 176 Skyrim.esm 10E1BC ISSkyrimClearNIGHT_MA_A
+        New SseImageSpace(0.57F, 1F, 2.1F, 1.27F, 1.45F, New Vector3(0.75686276F, 0.6901961F, 0.70980394F), 0.75F, 35F, 7F, 0.55F, 4F, 5F), ' 177 Skyrim.esm 10E1C1 ISSkyrimCloudyDAWN_CO_A
+        New SseImageSpace(0.65F, 0.9F, 2.2F, 1.225F, 1.5F, New Vector3(0.7019608F, 0.59607846F, 0.45882353F), 0.7F, 35F, 7F, 0.6F, 4F, 5F), ' 178 Skyrim.esm 10E1C0 ISSkyrimCloudyDUSK_CO_A
+        New SseImageSpace(0.62F, 0.975F, 2.2F, 1.1F, 1.55F, New Vector3(0.6784314F, 0.7254902F, 0.7058824F), 0.8F, 45F, 7F, 0.65F, 4F, 5F), ' 179 Skyrim.esm 10E1BF ISSkyrimCloudyNIGHT_CO_A
+        New SseImageSpace(0.4F, 0.98F, 2F, 1.15F, 1.4F, New Vector3(0.6862745F, 0.6431373F, 0.7372549F), 0.7F, 35F, 7F, 0.55F, 4F, 5F), ' 180 Skyrim.esm 10E1C4 ISSkyrimClearDAWN_CO_A
+        New SseImageSpace(0.615F, 0.9F, 1.9F, 1.22F, 1.5F, New Vector3(0.68235296F, 0.5686275F, 0.60784316F), 0.75F, 35F, 7F, 0.65F, 3.5F, 5F), ' 181 Skyrim.esm 10E1C3 ISSkyrimClearDUSK_CO_A
+        New SseImageSpace(0.2F, 0.975F, 1.7F, 1.375F, 1.5F, New Vector3(0.36862746F, 0.48235294F, 0.5647059F), 0.785F, 45F, 7F, 0.55F, 3F, 5F), ' 182 Skyrim.esm 10E1C2 ISSkyrimClearNIGHT_CO_A
+        New SseImageSpace(0.5F, 0.9F, 2F, 1.15F, 1.45F, New Vector3(0.92941177F, 0.7607843F, 0.54901963F), 0.7F, 35F, 7F, 0.65F, 3F, 5F), ' 183 Skyrim.esm 10E1C7 ISSkyrimCloudyDAWN_RE_A
+        New SseImageSpace(0.55F, 0.9F, 1.8F, 1.25F, 1.45F, New Vector3(0.6745098F, 0.5529412F, 0.43529412F), 0.675F, 35F, 7F, 0.75F, 3.2F, 5F), ' 184 Skyrim.esm 10E1C6 ISSkyrimCloudyDUSK_RE_A
+        New SseImageSpace(0.65F, 0.975F, 1.8F, 1.1F, 1.525F, New Vector3(0.47843137F, 0.5254902F, 0.59607846F), 0.8F, 45F, 7F, 0.585F, 4F, 5F), ' 185 Skyrim.esm 10E1C5 ISSkyrimCloudyNIGHT_RE_A
+        New SseImageSpace(0.4F, 0.98F, 1.9F, 1.1F, 1.4F, New Vector3(1F, 0.79607844F, 0.6745098F), 0.625F, 35F, 7F, 0.55F, 4F, 5F), ' 186 Skyrim.esm 10E1C9 ISSkyrimClearDAWN_RE_A
+        New SseImageSpace(0.5F, 0.875F, 2F, 1.25F, 1.5F, New Vector3(0.80784315F, 0.6509804F, 0.35686275F), 0.625F, 35F, 7F, 0.65F, 3.5F, 5F), ' 187 Skyrim.esm 10E1C8 ISSkyrimClearDUSK_RE_A
+        New SseImageSpace(0.55F, 0.9625F, 1.8F, 1.27F, 1.5F, New Vector3(0.4745098F, 0.46666667F, 0.5254902F), 0.8F, 45F, 7F, 0.55F, 3.2F, 5F), ' 188 Skyrim.esm 10E1CA ISSkyrimClearNIGHT_RE_A
+        New SseImageSpace(0.5F, 0.9F, 1.8F, 1.2F, 1.6F, New Vector3(0.87058824F, 0.5529412F, 0.41960785F), 0.7F, 35F, 7F, 0.65F, 2.5F, 8F), ' 189 Skyrim.esm 10E1CD ISSkyrimCloudyDAWN_FF_A
+        New SseImageSpace(0.625F, 0.9F, 1.7F, 1.2F, 1.5F, New Vector3(0.7411765F, 0.6F, 0.50980395F), 0.665F, 35F, 7F, 0.75F, 3.25F, 8F), ' 190 Skyrim.esm 10E1CC ISSkyrimCloudyDUSK_FF_A
+        New SseImageSpace(0.55F, 0.975F, 1.8F, 1.15F, 1.5F, New Vector3(0.50980395F, 0.5921569F, 0.8039216F), 0.75F, 45F, 7F, 0.6F, 4F, 5F), ' 191 Skyrim.esm 10E1CB ISSkyrimCloudyNIGHT_FF_A
+        New SseImageSpace(0.32F, 1F, 1.5F, 1.2F, 1.5F, New Vector3(0.84705883F, 0.53333336F, 0.11372549F), 0.425F, 37F, 7F, 0.65F, 4F, 8F), ' 192 Skyrim.esm 10E1D0 ISSkyrimClearDAWN_FF_A
+        New SseImageSpace(0.5F, 0.925F, 1.7F, 1.2F, 1.55F, New Vector3(0.8509804F, 0.5254902F, 0.44313726F), 0.425F, 35F, 7F, 0.65F, 3.5F, 8F), ' 193 Skyrim.esm 10E1CF ISSkyrimClearDUSK_FF_A
+        New SseImageSpace(0.45F, 0.975F, 1.5F, 1.4F, 1.5F, New Vector3(0.3764706F, 0.39215687F, 0.42352942F), 0.785F, 45F, 7F, 0.5F, 4F, 5F), ' 194 Skyrim.esm 10E1CE ISSkyrimClearNIGHT_FF_A
+        New SseImageSpace(0.485F, 0.9F, 2.3F, 1.24F, 1.5F, New Vector3(0.9411765F, 0.7372549F, 0.60784316F), 0.775F, 35F, 7F, 0.575F, 3F, 5F), ' 195 Skyrim.esm 10E1D2 ISSkyrimCloudyDAWN_TU_A
+        New SseImageSpace(0.5F, 0.885F, 2F, 1.275F, 1.525F, New Vector3(0.5803922F, 0.64705884F, 0.72156864F), 0.725F, 35F, 7F, 0.625F, 4F, 5F), ' 196 Skyrim.esm 10E1D1 ISSkyrimCloudyDUSK_TU_A
+        New SseImageSpace(0.45F, 0.975F, 1.8F, 1.2F, 1.6F, New Vector3(0.5882353F, 0.6509804F, 0.6627451F), 0.775F, 45F, 7F, 0.65F, 4F, 5F), ' 197 Skyrim.esm 10E1D3 ISSkyrimCloudyNIGHT_TU_A
+        New SseImageSpace(0.4F, 0.975F, 1.6F, 1.15F, 1.525F, New Vector3(0.8352941F, 0.68235296F, 0.5921569F), 0.475F, 37F, 7F, 0.6F, 4.5F, 5F), ' 198 Skyrim.esm 10E1D5 ISSkyrimClearDAWN_TU_A
+        New SseImageSpace(0.5F, 0.9F, 2F, 1.2F, 1.55F, New Vector3(0.75686276F, 0.7176471F, 0.7490196F), 0.625F, 35F, 7F, 0.6F, 3F, 5F), ' 199 Skyrim.esm 10E1D4 ISSkyrimClearDUSK_TU_A
+        New SseImageSpace(0.45F, 0.975F, 1.8F, 1.3F, 1.515F, New Vector3(0.4627451F, 0.50980395F, 0.5372549F), 0.8F, 45F, 7F, 0.65F, 4F, 5F), ' 200 Skyrim.esm 10E1D6 ISSkyrimClearNIGHT_TU_A
+        New SseImageSpace(0.65F, 0.9F, 2F, 1.225F, 1.45F, New Vector3(0.8352941F, 0.7490196F, 0.7490196F), 0.8F, 35F, 7F, 0.6F, 3F, 5F), ' 201 Skyrim.esm 10E1D7 ISSkyrimCloudyDAWN_SN_A
+        New SseImageSpace(0.7F, 0.9F, 2F, 1.25F, 1.45F, New Vector3(0.6431373F, 0.5137255F, 0.49411765F), 0.8F, 35F, 7F, 0.7F, 3.5F, 5F), ' 202 Skyrim.esm 10E1D8 ISSkyrimCloudyDUSK_SN_A
+        New SseImageSpace(0.725F, 0.975F, 1.9F, 1.1F, 1.55F, New Vector3(0.72156864F, 0.6784314F, 0.5882353F), 0.8F, 45F, 7F, 0.65F, 4F, 5F), ' 203 Skyrim.esm 10E1D9 ISSkyrimCloudyNIGHT_SN_A
+        New SseImageSpace(0.55F, 0.98F, 2F, 1.25F, 1.45F, New Vector3(0.8509804F, 0.7529412F, 0.6745098F), 0.775F, 35F, 7F, 0.65F, 5.5F, 5F), ' 204 Skyrim.esm 10E1DB ISSkyrimClearDAWN_SN_A
+        New SseImageSpace(0.625F, 0.9F, 2F, 1.3F, 1.45F, New Vector3(0.69411767F, 0.50980395F, 0.41960785F), 0.765F, 35F, 7F, 0.65F, 3.5F, 5F), ' 205 Skyrim.esm 10E1DA ISSkyrimClearDUSK_SN_A
+        New SseImageSpace(0.525F, 0.975F, 1.6F, 1.3F, 1.5F, New Vector3(0.4745098F, 0.5058824F, 0.5921569F), 0.8F, 45F, 7F, 0.6F, 4F, 5F), ' 206 Skyrim.esm 10E1DC ISSkyrimClearNIGHT_SN_A
+        New SseImageSpace(0.55F, 0.9F, 2F, 1.2F, 1.55F, New Vector3(0.8666667F, 0.7019608F, 0.654902F), 0.565F, 35F, 7F, 0.6F, 3F, 8F), ' 207 Skyrim.esm 10E1DE ISSkyrimCloudyDAWN_A
+        New SseImageSpace(0.7F, 0.9F, 1.9F, 1.2F, 1.5F, New Vector3(0.50980395F, 0.5372549F, 0.5764706F), 0.55F, 35F, 7F, 0.7F, 3.5F, 8F), ' 208 Skyrim.esm 10E1DD ISSkyrimCloudyDUSK_A
+        New SseImageSpace(0.5F, 0.95F, 1.6F, 1.15F, 1.5F, New Vector3(0.627451F, 0.64705884F, 0.7137255F), 0.8F, 45F, 7F, 0.6F, 4F, 8F), ' 209 Skyrim.esm 10E1DF ISSkyrimCloudyNIGHT_A
+        New SseImageSpace(0.35F, 0.98F, 1.5F, 1.15F, 1.5F, New Vector3(0.9254902F, 0.6F, 0.4745098F), 0.45F, 35F, 7F, 0.6F, 4F, 8F), ' 210 Skyrim.esm 10E1E1 ISSkyrimClearDAWN_A
+        New SseImageSpace(0.5F, 0.9F, 1.5F, 1.2F, 1.5F, New Vector3(0.8862745F, 0.78039217F, 0.44705883F), 0.45F, 35F, 7F, 0.65F, 3F, 8F), ' 211 Skyrim.esm 10E1E0 ISSkyrimClearDUSK_A
+        New SseImageSpace(0.45F, 1F, 1.4F, 1.25F, 1.5F, New Vector3(0.654902F, 0.5529412F, 0.37254903F), 0.8F, 45F, 7F, 0.6F, 4F, 8F), ' 212 Skyrim.esm 10E1E2 ISSkyrimClearNIGHT_A
+        New SseImageSpace(0.465F, 0.975F, 2.25F, 1.3F, 1.5F, New Vector3(0.7921569F, 0.8117647F, 0.91764706F), 0.725F, 40F, 7F, 0.45F, 2.5F, 5F), ' 213 Skyrim.esm 10FE7C ISRiftenOvercastFogDAWN
+        New SseImageSpace(0.52F, 0.95F, 2.1F, 1.35F, 1.45F, New Vector3(0.64705884F, 0.7058824F, 0.8117647F), 0.775F, 45F, 7F, 0.5F, 3.25F, 4F), ' 214 Skyrim.esm 10FE7D ISRiftenOvercastFogDAY
+        New SseImageSpace(0.375F, 0.975F, 2.2F, 1.3F, 1.5F, New Vector3(0.7254902F, 0.7921569F, 0.7764706F), 0.7F, 40F, 7F, 0.45F, 3F, 6F), ' 215 Skyrim.esm 10FE7A ISRiftenOvercastFogDUSK
+        New SseImageSpace(0.4F, 0.95F, 2F, 1.2F, 1.55F, New Vector3(0.6156863F, 0.6745098F, 0.7764706F), 0.8F, 35F, 7F, 0.4F, 3.2F, 4F), ' 216 Skyrim.esm 10FE7B ISRiftenOvercastFogNIGHT
+        New SseImageSpace(0.615F, 0.925F, 2.8F, 1.1F, 1.375F, New Vector3(0.6431373F, 0.6117647F, 0.78039217F), 0.75F, 45F, 7F, 0.5F, 4.5F, 2.5F), ' 217 Skyrim.esm 10FEF7 ISSovngardeDark
+        New SseImageSpace(1.2F, 0.9F, 2.5F, 1.3F, 1.3F, New Vector3(0.3529412F, 0.41568628F, 0.5137255F), 0.75F, 45F, 1.75F, 0.4F, 2.6F, 20F), ' 218 Dawnguard.esm 007AD7 ISDLC01SoulCairn
+        New SseImageSpace(0.615F, 2F, 0.9F, 0.9F, 1.4F, New Vector3(0.8039216F, 0.6784314F, 0.5882353F), 0F, 45F, 7F, 0.6F, 4.5F, 2.5F), ' 219 Dawnguard.esm 006AED DLC1EclipseIS
+        New SseImageSpace(0.615F, 2F, 0.8F, 0.7F, 1.4F, New Vector3(0.8039216F, 0.6784314F, 0.5882353F), 0.2F, 45F, 7F, 0.6F, 4.5F, 2.5F), ' 220 Dawnguard.esm 008941 DLC1EclipseISNight
+        New SseImageSpace(0.55F, 0.895F, 2F, 1.35F, 1.25F, New Vector3(0.6862745F, 0.6862745F, 0.64705884F), 0.7F, 40F, 7F, 0.5F, 3F, 5F), ' 221 Dragonborn.esm 018680 DLC02VolcanicAsh01DAWN
+        New SseImageSpace(0.55F, 0.875F, 2F, 1.35F, 1.2F, New Vector3(0.6862745F, 0.6862745F, 0.64705884F), 0.7F, 40F, 7F, 0.5F, 2.275F, 5F), ' 222 Dragonborn.esm 01867F DLC02VolcanicAsh01DAY
+        New SseImageSpace(0.55F, 0.8F, 1.5F, 1.2F, 1.225F, New Vector3(0.5921569F, 0.5921569F, 0.5411765F), 0.775F, 40F, 7F, 0.4F, 2.2F, 5F), ' 223 Dragonborn.esm 018ED3 DLC02VolcanicAsh01NIGHT
+        New SseImageSpace(0.615F, 0.925F, 1.1F, 1.1F, 1.375F, New Vector3(1F, 1F, 1F), 0.005F, 45F, 7F, 0.55F, 4.5F, 2.5F), ' 224 Dragonborn.esm 01C48C DLC2ISApocrypha
+        New SseImageSpace(0.615F, 0.925F, 1.1F, 1.1F, 1.375F, New Vector3(1F, 1F, 1F), 0.005F, 45F, 7F, 0.55F, 4.5F, 2.5F), ' 225 Dragonborn.esm 034CFA DLC2ISApocryphaWorld
+        New SseImageSpace(0.55F, 0.7F, 1.5F, 1.2F, 1.25F, New Vector3(0.5921569F, 0.5921569F, 0.5411765F), 0.775F, 40F, 5F, 0.6F, 1.5F, 5F) ' 226 Dragonborn.esm 0374BB DLC02VolcanicAsh01NIGHT_A
     }
 
     Friend Function SseRows() As PreviewImagingRow()
