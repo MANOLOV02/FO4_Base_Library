@@ -75,7 +75,7 @@ uniform bool bShowWeight;
 out float maskFactor;
 out vec3 weightColor;
 flat out int ZappedVert;
-" & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & "
+" & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & AppShadowGlsl.Fo4ShadowNormalFootGlsl & "
 void main()
 {
     engine_main();
@@ -83,6 +83,7 @@ void main()
     ZappedVert = (bApplyZap && appVertexMask < 0.0) ? 1 : 0;
     maskFactor = !bShowMask ? 1.0 : appMaskFactor(appVertexMask, bApplyZap);
     weightColor = bShowWeight ? colorRamp(appVertexWeight) : vec3(1.0);
+    appWriteShadowNormal();
 }
 "
     Friend Const AppSurfaceVertexFoot As String = "// APP FOOT of the engine effect VS (ola 3): the transcribed main is engine_main. An FO4 overlay layer draws at the clip position of
@@ -103,7 +104,7 @@ out vec3 weightColor;
 flat out int ZappedVert;
 uniform mat4 appInvViewProj;
 out vec3 appRel;
-" & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & "
+" & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & AppShadowGlsl.Fo4ShadowNormalFootGlsl & "
 void main()
 {
     engine_main();
@@ -111,6 +112,7 @@ void main()
     ZappedVert = (bApplyZap && appVertexMask < 0.0) ? 1 : 0;
     maskFactor = !bShowMask ? 1.0 : appMaskFactor(appVertexMask, bApplyZap);
     weightColor = bShowWeight ? colorRamp(appVertexWeight) : vec3(1.0);
+    appWriteShadowNormal();
     vec4 c = gl_Position;
     vec4 r = appInvViewProj * vec4(c.x, c.y * gl43ClipOrigin.x, 0.5 * (c.z + c.w), c.w);
     appRel = r.xyz / r.w;
@@ -135,8 +137,11 @@ uniform int uCoverageMode;
 uniform int uDecalBaseMode;
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 coverageOut;
-void main()
+// shadows v3 F1 (E-F0-6): the facet gradient of an effect that keeps its depth in the G-buffer (an effect decal of group 2 writes it, Fo4RenderPassLaw.DepthWrite), into
+// Fo4DeferredTargets' gradient target; no other target of the frame has that draw buffer.
+" & AppShadowGlsl.FacetGradientGlsl & "void main()
 {
+    appWriteFacetGradient();
     efxSvPosition = gl_FragCoord.xy;
     vec4 o0;
     bool kill;
@@ -1666,15 +1671,16 @@ void main()
     ''' skinning stream, EngineVertexPacker.PackCpuRoute): Gl43.ClipGlsl (gl_Position = gl43ClipToGl(o0)), the D3D semantics, the
     ''' literals, AppSkinLaw where rule D2 put it, the resources, the class block and the app foot (<paramref name="surface"/>: the
     ''' foot of the translucent decals' base surface, AppSurfaceVertexFoot). <paramref name="positionCapture"/>: Gl43.ClipGlslCapture
-    ''' instead (gl_Position = the D3D clip position o0, for a transform-feedback capture: ShadowGate's effect gates).</summary>
+    ''' instead (gl_Position = the D3D clip position o0, for a transform-feedback capture: ShadowGate's effect gates). AppSkinLaw.Glsl is in every VS text once
+    ''' (shadows v3 adenda 11 rev-f37: the foot's shadow normal skins with it, AppShadowGlsl.Fo4ShadowNormalFootGlsl; rule D2's VS read it too).</summary>
     Friend Function VertexOf(vs As UInteger, cpuRoute As Boolean, Optional surface As Boolean = False, Optional positionCapture As Boolean = False) As String
         Dim v = VertexStages(vs)
         Dim foot = If(surface, AppSurfaceVertexFoot, AppVertexFoot)
         Dim clip = If(positionCapture, Gl43.ClipGlslCapture, Gl43.ClipGlsl)
         If EffectiveCpuLayout(vs, cpuRoute) <> Fo4CpuRouteLayout.None Then
-            Return Fo4GBufferSource.Header430 & clip & D3d11SemanticsSource.Glsl & Literals & If(v.CpuSkinLaw, AppSkinLaw.Glsl, "") & v.CpuResources & v.CpuFn & foot
+            Return Fo4GBufferSource.Header430 & clip & D3d11SemanticsSource.Glsl & Literals & AppSkinLaw.Glsl & v.CpuResources & v.CpuFn & foot
         End If
-        Return Fo4GBufferSource.Header430 & clip & D3d11SemanticsSource.Glsl & Literals & If(v.SkinLaw, AppSkinLaw.Glsl, "") & v.Resources & v.Fn & foot
+        Return Fo4GBufferSource.Header430 & clip & D3d11SemanticsSource.Glsl & Literals & AppSkinLaw.Glsl & v.Resources & v.Fn & foot
     End Function
 
     ''' <summary>The fragment text of PS <paramref name="ps"/>: the D3D semantics, the literals, the PS globals the app entry sets, the

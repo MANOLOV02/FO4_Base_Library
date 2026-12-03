@@ -1072,7 +1072,7 @@ Partial Class LightRigForm
         ' lblShadowBias
         '
         ' THE ROW OF 'Softness' AND 'Darkness', ONE PITCH (30) BELOW: label at x=11 (y = the slider's + 6), slider at x=87, 320 wide
-        ' (87..407, nothing to its right), the same look. Its tooltip depends on the game: LightRigForm.PonerAyudasDeSombraPorJuego.
+        ' (87..407, nothing to its right), the same look. Its range and tooltip: LightRigForm.PonerAyudasDeSombra (shadows v3 §6.6).
         ' THE GROUP KEEPS ITS 174 (user decision 26-oct-2026): 'Ground shadow' went up to the first row (its three boxes justified by
         ' LightRigForm.AlinearFilaDeSombras, x = 11..407), and the rows below it moved up 4 - combo 52, sliders 80 / 110 / 140 at the
         ' pitch of 30, the last ending at 168 (the groups' bottom margin: Key Light 7, here 6).

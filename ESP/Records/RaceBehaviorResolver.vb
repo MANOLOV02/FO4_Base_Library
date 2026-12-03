@@ -298,10 +298,10 @@ Public Class ResolvedRaceBehavior
         End Get
     End Property
 
-    ''' <summary>Skeleton del gender resuelto.</summary>
+    ''' <summary>Skeleton del gender resuelto: la elección única por sexo (RaceSkeleton.Key, shadows v3 D8) sobre los dos ANAM guardados.</summary>
     Public ReadOnly Property Skeleton As String
         Get
-            Return If(IsFemale, If(FemaleSkeleton <> "", FemaleSkeleton, MaleSkeleton), If(MaleSkeleton <> "", MaleSkeleton, FemaleSkeleton))
+            Return RaceSkeleton.Key(MaleSkeleton, FemaleSkeleton, IsFemale)
         End Get
     End Property
 

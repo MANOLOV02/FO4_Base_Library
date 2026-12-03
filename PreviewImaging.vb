@@ -10,7 +10,7 @@ Imports FO4_Base_Library.Canon
 ''' plugins) + the moment name as the WTHR declares it (xEdit: Sunrise, Day, Sunset, Night; FO4 also Early/Late
 ''' Sunrise/Sunset). Same in every load order.</para>
 ''' <para>⛔ STRUCTURE: a field added later arrives False/0/Nothing from an existing config.json. Adding a field
-''' = RENAME the config key (see Setting_ShadowMaps16_*).</para></summary>
+''' = RENAME the config key (see Setting_ShadowMapsV3_*).</para></summary>
 Public Structure PreviewImagingSettings
     Public Property WeatherPlugin As String
     Public Property WeatherObjectId As UInteger

@@ -106,6 +106,11 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>ShadowGate</_Parameter1>
     </AssemblyAttribute>
+    <!-- Tools/CierreEnLoteNpcGate (shadows v3 F6): links ShadowGate's cost grid core (ShadowCostGrid.vb: GpuStageClock, the frame's shadow layers), the
+         same Friend members ShadowGate reads, for v3 §8.2's NPC scene. NADA se vuelve Public por esto. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>CierreEnLoteNpcGate</_Parameter1>
+    </AssemblyAttribute>
     <!-- Tools/TexCodecPerfProbe: arnes del codec de texturas. Mide (depende de la maquina: nucleos y
          ancho SIMD) y ademas es el GATE DE BYTES del encode/decode. Necesita llegar a
          EmpaquetarPixeles / CanalesDelFormatoDecodificado / EsBgra8, que son `Friend`.

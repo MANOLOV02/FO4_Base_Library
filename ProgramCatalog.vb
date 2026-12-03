@@ -110,7 +110,6 @@ Friend Module ProgramCatalog
             Yield New Entry("app-sets", $"composite technique 0x{t:X8}", Function() Fo4DeferredPrograms.CompositeSpec(tc), True)
         Next
         Yield New Entry("app-sets", "DirectResolve", AddressOf Fo4DeferredPrograms.DirectResolveSpec, True)
-        Yield New Entry("app-sets", "LightSum", AddressOf Fo4DeferredPrograms.LightSumSpec, True)
         Yield New Entry("app-sets", "DecalBase", AddressOf Fo4DeferredPrograms.DecalBaseSpec, True)
         Yield New Entry("app-sets", "PrepassRigid", AddressOf Fo4DeferredPrograms.PrepassRigidSpec, True)
         Yield New Entry("app-sets", "PrepassAlpha", AddressOf Fo4DeferredPrograms.PrepassAlphaSpec, True)
@@ -144,6 +143,8 @@ Friend Module ProgramCatalog
                 ' Asked: a VS its key selects (fixed point, 0x14158E990..EA00) whose technique takes the null PS (0x141566735..778); the others only the census builds.
                 Dim pedido = SseUtilityTechnique.VertexShaderKey(vs) = vs AndAlso SseUtilityTechnique.PixelShaderNull(vs)
                 Yield New Entry("sse-utility", $"SSE utility (VS 0x{vs:X8}{Ruta(c)}, null PS)", Function() SseEnginePrograms.UtilitySpec(vs, 0UI, True, c), pedido)
+                ' shadows v3 F1 (E-F0-6): the z-prepass's program of the same keys (SseEnginePrograms.PrepassProgram: the facet gradient besides the depth).
+                Yield New Entry("sse-utility", $"SSE z-prepass (VS 0x{vs:X8}{Ruta(c)}, null PS)", Function() SseEnginePrograms.PrepassSpec(vs, 0UI, True, c), pedido)
             Next
         Next
         For Each tu In SseUtilitySource.LawTuples
@@ -155,6 +156,12 @@ Friend Module ProgramCatalog
                 ' PS key 0x2000: what the key function answers exactly when the technique takes the null PS (0x14158EA10..; PixelShaderNull), which looks no PS up: a record production never binds.
                 Dim pedido = k.Ps <> &H2000UI AndAlso (Not esMascara OrElse (k.Ps And &H1E0000UI) = (1UI << 19))
                 Yield New Entry("sse-utility", $"SSE utility (VS 0x{k.Vs:X8}{Ruta(c)}, PS 0x{k.Ps:X8})", Function() SseEnginePrograms.UtilitySpec(k.Vs, k.Ps, False, c), pedido)
+                ' shadows v3 F1 (E-F0-6): the z-prepass's program of the same tuple (SseEnginePrograms.PrepassProgram); a mask PS has no prepass variant (its
+                ' records are no z-prepass technique: SseUtilitySource.PrepassFragmentOf).
+                Dim ps As GlslPixelStage = Nothing
+                If SseUtilitySource.PixelShaders.TryGetValue(k.Ps, ps) AndAlso ps.Fn <> "" AndAlso ps.Entry <> SseUtilitySource.AppMainMask Then
+                    Yield New Entry("sse-utility", $"SSE z-prepass (VS 0x{k.Vs:X8}{Ruta(c)}, PS 0x{k.Ps:X8})", Function() SseEnginePrograms.PrepassSpec(k.Vs, k.Ps, False, c), pedido)
+                End If
             Next
         Next
     End Function
@@ -619,8 +626,7 @@ Friend Module ProgramCatalog
         Dim hex = Convert.ToHexString(digest)
         If installed.Contains(hex) OrElse _registered.ContainsKey(hex) Then Return
         ' GATE (subject mutant harness-text-counted): the harness's declared texts counted too.
-        If Not Fo4GBufferConstants.GateMutantOn("harness-text-counted") AndAlso
-           hashes.Any(Function(h) Gl43.GateHarnessTexts.ContainsKey(Convert.ToHexString(h))) Then Return
+        If Not Fo4GBufferConstants.GateMutantOn("harness-text-counted") AndAlso Gl43.GateAnyHarnessText(hashes) Then Return
         Interlocked.Increment(GateOutsideManifest)
         Dim line = $"{If(name, "(no slot)")}: digest {hex} built at {String.Join(" < ", New Diagnostics.StackTrace(1, False).GetFrames().Select(Function(f) f.GetMethod()?.Name).Where(Function(x) x IsNot Nothing).Take(14))}"
         GateOutsideManifestLog.Enqueue(line)

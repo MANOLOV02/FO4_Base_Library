@@ -25,10 +25,6 @@ Friend Module SseUtilityTechnique
     ''' <summary>[0x1420D6811], .data 1: the VS key's focus-shadow rewrite is on (0x14158E996).</summary>
     Friend Const FocusShadowKeyOn As Boolean = True
 
-    ''' <summary>The mask technique of a frame with focus shadows (0x14153B0C0 = [0x1420D6810] (.data 1) and the focus-shadow count [0x1433D3E90] != 0): the preview's subject
-    ''' has one per casting rig light (user decision 8-nov-2026, PreviewModel.FocusShadowsActive).</summary>
-    Friend Const PreviewFocusShadows As Boolean = True
-
     ''' <summary>The accumulator mode a lighting shape's slot 0x2B is called in ([acc+0x150]; the four modes 0x14151B2E8..2EF lets through).</summary>
     Friend Enum SseUtilityMode
         ''' <summary>0xC: the z-prepass (RENDER_DEPTH, bit 13, 0x14151B674).</summary>
@@ -76,11 +72,6 @@ Friend Module SseUtilityTechnique
     Friend Function Slot2BTechnique(s As SseRenderPassLaw.SseShapeInputs, mode As SseUtilityMode, castShadows As Boolean, acc12E As Boolean) As UInteger
         Dim t = Decl(s)
         If s.AlphaPropertyPresent AndAlso s.Test Then t = t Or &H80UI
-#If DEBUG Then
-        ' ShadowGate --sse-shadow-law [emitter-alpha]: the shadow map's alpha test also from SLSF2 No_Transparency_Multisampling (bit 54), the subgroup's
-        ' rule (c11 rev-07) instead of the exe's NiAlphaProperty test alone (0x14151B641..65A).
-        If mode <> SseUtilityMode.Depth AndAlso s.NoTransparencyMultisampling AndAlso Fo4GBufferConstants.GateMutantOn("sse-shadow-alpha-ntms") Then t = t Or &H80UI
-#End If
         Dim lod = s.LodObjects OrElse s.HdLodObjects
         If mode = SseUtilityMode.ShadowMapDirectional AndAlso Not castShadows AndAlso acc12E Then
             Dim n = t Or &HC000UI
@@ -130,16 +121,6 @@ Friend Module SseUtilityTechnique
         Return pass - &H2BUI
     End Function
 
-    ''' <summary>The technique of the screen-space shadow mask pass of the directional light (0x141539C51..C69: ((focus + 0x20) &lt;&lt; 8)
-    ''' OR &amp;H200002, + 0x2B; focus = 0x14153B0C0): RENDER_SHADOWMASK | RENDER_DEPTH-bit 13 | TEXTURE, bit 8 with focus shadows.</summary>
-    Friend Function MaskTechnique(focus As Boolean) As UInteger
-#If DEBUG Then
-        ' ShadowGate --sun-box-law [subject] (Skyrim SE; probador S3 r3 R3-5 / M7): the focus's technique whatever the frame.
-        If Fo4GBufferConstants.GateMutantOn("sse-mask-focus-always") Then focus = True
-#End If
-        Return ((If(focus, 1UI, 0UI) + &H20UI) << 8) Or &H200002UI
-    End Function
-
     ''' <summary>The VS key 0x14158E990..EA00: v = t AND &amp;HF7E5FF9F; with [0x1420D6811] (FocusShadowKeyOn), mask bits 21..24 and bit 13:
     ''' v = (v AND &amp;H1E00000) OR &amp;H2002 (0x14158E996..9BA); unless v AND &amp;H14000 = &amp;H14000 (0x14158E9CA..9D0): when (v AND &amp;H20004000) =
     ''' &amp;H4000 or (v AND &amp;H1E02000) = &amp;H2000, without bit 7 (test cl, cl / js) and v AND &amp;H14000 &lt;&gt; &amp;H10000, v AND &amp;HDFFFE1E4
@@ -177,10 +158,6 @@ Friend Module SseUtilityTechnique
     ''' 3: 19, 4: 20, else none (0x14158EA59..AB2; the filter [0x1420D6840] = ShadowFilterType in the draw; a gate passes another).</summary>
     Friend Function PixelShaderKey(technique As UInteger, Optional filter As Integer = ShadowFilterType) As UInteger
         If PixelShaderNull(technique) Then Return &H2000UI
-#If DEBUG Then
-        ' ParityGate sse-utl-law [mask-record]: the mask with the filter 2 (rec 11379, the first round's PCF 3x3) instead of the .data's 3.
-        If Fo4GBufferConstants.GateMutantOn("sse-mask-filter-2") Then filter = 2
-#End If
         Dim r = technique And &HFFFFFB83UI
         If (r And &H1E00000UI) <> 0UI AndAlso (r And &H2000UI) <> 0UI Then
             r = (r And &H1E00100UI) Or &H2002UI

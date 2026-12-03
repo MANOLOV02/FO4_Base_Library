@@ -570,27 +570,169 @@ Public Class Config_App
     ' sombra que el usuario hubiera tocado. AL AGREGAR UN CAMPO ACÁ: renombrar, o repetís este defecto.
     ' El clamp de PreviewShadowSettings.Sanitized() NO se va: eso defiende el camino de dibujo de un
     ' config editado a mano, que es otro problema.
-    Public Property Setting_ShadowMaps16_FO4 As PreviewShadowSettings = PreviewShadowSettings.Defaults()
-    Public Property Setting_ShadowMaps16_SSE As PreviewShadowSettings = PreviewShadowSettings.Defaults()
+    '
+    ' ⛔ SHADOWS V3 (v3 §4.5, user decision 26-nov-2026 (2)): RENAMED AGAIN, `...16_...` -> `...V3_...` (the file's convention for a change of meaning):
+    ' Depth16 now CHANGES what is drawn - the render reads it, D16 / D32F (AppShadowLaw.FloatDepth; D24 before adenda 11 rev-f39) - where before the render drew 16 bits whatever the field
+    ' said. A config.json saved before can hold Depth16 = False (chosen before 14-oct, or the CLR's default when the field was missing) that the user always
+    ' saw as 16 bits; read as it is it would turn into 32 bits in silence (twice the maps' VRAM). So the OLD key is read ONCE (MigrateShadowMapsV3): with the
+    ' new key missing and the old one there, the old one's MapSize and Enabled as they are and Depth16 = True (what the user saw), a [CFG] line and one save;
+    ' the old key is never written again. A NEW key with Depth16 = False IS 24 bits: a choice made with the live box.
+    ' The old key is read from the file's raw JSON (JsonConfigIO.TryOpenRaw, "para las migraciones que necesitan claves que el tipo actual ya no tiene"):
+    ' the type no longer has it, and the raw text says exactly which of the two keys the file holds.
+    Public Property Setting_ShadowMapsV3_FO4 As PreviewShadowSettings = PreviewShadowSettings.Defaults()
+    Public Property Setting_ShadowMapsV3_SSE As PreviewShadowSettings = PreviewShadowSettings.Defaults()
+
+    ''' <summary>THE MIGRATION OF THE SHADOWS' KEY (shadows v3 §4.5) over a Config_App just deserialized from the JSON whose root is <paramref name="raw"/>
+    ''' (<see cref="LoadConfig"/> runs it right after the load with JsonConfigIO.TryOpenRaw of the same file; ParityGate shadow-settings-migration over its
+    ''' fixtures): per game, when the file has the old key Setting_ShadowMaps16_* and not the v3 one, the old settings once with Depth16 = True and their
+    ''' MapSize and Enabled as they are (PreviewShadowSettings.FromShadowMaps16). The type has no old key, so the next save never writes it. The [CFG]
+    ''' lines it returns: one per game migrated - any line means the caller saves the config once.</summary>
+    Public Shared Function MigrateShadowMapsV3(cfg As Config_App, raw As JsonElement) As List(Of String)
+        Dim lineas As New List(Of String)
+        If raw.ValueKind <> JsonValueKind.Object Then Return lineas
+        Dim inv = Globalization.CultureInfo.InvariantCulture
+        For Each esSse In {False, True}
+            Dim sufijo = If(esSse, "SSE", "FO4")
+            Dim vieja As JsonElement
+            If Not raw.TryGetProperty("Setting_ShadowMaps16_" & sufijo, vieja) Then Continue For
+            Dim nueva As JsonElement
+            If raw.TryGetProperty("Setting_ShadowMapsV3_" & sufijo, nueva) Then Continue For
+            Dim juego = If(esSse, "Skyrim SE", "Fallout 4")
+            Dim o = JsonSerializer.Deserialize(Of PreviewShadowSettings)(vieja.GetRawText())
+            Dim m = PreviewShadowSettings.FromShadowMaps16(o)
+            If esSse Then cfg.Setting_ShadowMapsV3_SSE = m Else cfg.Setting_ShadowMapsV3_FO4 = m
+            lineas.Add($"[CFG] {juego} shadows: the key before shadows v3 (Setting_ShadowMaps16_{sufijo}: Enabled {o.Enabled}, MapSize {o.MapSize.ToString(inv)}, " &
+                       $"Depth16 {o.Depth16}) read once as Setting_ShadowMapsV3_{sufijo} (Enabled {m.Enabled}, MapSize {m.MapSize.ToString(inv)}, Depth16 {m.Depth16}: " &
+                       "the 16 bits the render drew); the config is saved.")
+        Next
+        Return lineas
+    End Function
+
+    ''' <summary>THE SHADOWS AND THE RIG OF SHADOWS V3 AS THE LOAD READS THEM, one rule for the app's load (<see cref="LoadConfig"/>, which logs the lines and saves
+    ''' once) and the read-only readers of a user's config (ShadowGate / CierreEnLoteNpcGate --userconfig, in memory): the shadows' key (§4.5,
+    ''' <see cref="MigrateShadowMapsV3From"/>), the map size in range, the Bias key (§6.6, <see cref="MigrateShadowBiasV3From"/>), then each rig's Softness in the
+    ''' range of its saved map size (§5.3) and its Bias in range - in that order: the Softness floor depends on the map size. Returns the [CFG] lines (any line:
+    ''' something changed).</summary>
+    Public Shared Function MigrateShadowsAndRig(cfg As Config_App, path As String) As List(Of String)
+        Dim lineas As New List(Of String)
+        ' The shadows' key of v3 (§4.5): the old key read once with Depth16 = True (MigrateShadowMapsV3, the pure rule), logged and saved once. FIRST: the
+        ' Softness floor below depends on the saved map size.
+        For Each l In MigrateShadowMapsV3From(cfg, path)
+            lineas.Add(l)
+        Next
+        ' The shadow map's side above PreviewShadowSettings.MaxMapSize (8192 left the options: user decision 6-nov-2026) is brought to
+        ' it, logged and saved once (PreviewShadowSettings.WithMapSizeInRange, the pure rule).
+        For Each esSse In {False, True}
+            Dim guardadas = If(esSse, cfg.Setting_ShadowMapsV3_SSE, cfg.Setting_ShadowMapsV3_FO4)
+            Dim enRango = PreviewShadowSettings.WithMapSizeInRange(guardadas)
+            If enRango.MapSize <> guardadas.MapSize Then
+                Dim juego = If(esSse, "Skyrim SE", "Fallout 4"), antes = guardadas.MapSize, despues = enRango.MapSize
+                lineas.Add($"[CFG] {juego} shadows: map size {antes} -> {despues}, brought into its range (PreviewShadowSettings.WithMapSizeInRange); the config is saved.")
+                If esSse Then cfg.Setting_ShadowMapsV3_SSE = enRango Else cfg.Setting_ShadowMapsV3_FO4 = enRango
+            End If
+        Next
+        ' The Bias key of v3 (§6.6: ShadowBiasDeviation -> ShadowBiasSeparation, a change of meaning): the old key translated once (MigrateShadowBiasV3,
+        ' the pure rule), logged and saved once.
+        For Each l In MigrateShadowBiasV3From(cfg, path)
+            lineas.Add(l)
+        Next
+        ' Un cambio de SIGNIFICADO del rig y de las sombras del preview se resuelve por RENOMBRE de la clave (ver el bloque de `Setting_LightRig_*`;
+        ' arriba, la traduccion una vez de la clave vieja del Bias). Lo que tiene rama aca es un cambio de RANGO con el mismo significado, que no tira
+        ' el rig del usuario: la blandura de la sombra, cuyo minimo depende del tamaño del mapa (shadows v3 §5.3, decisiones del usuario 26-nov (6) y
+        ' (7)): un valor guardado por debajo del minimo de SU tamaño guardado se lleva al minimo. La regla es PURA y vive en
+        ' PreviewLightRig.WithShadowSoftnessInRange; aca se aplica a los dos rigs, se registra en el log y se graba UNA vez. Lo mismo para el
+        ' rango del Bias (PreviewLightRig.WithShadowBiasInRange).
+        For Each esSse In {False, True}
+            Dim guardado = If(esSse, cfg.Setting_LightRig_SSE, cfg.Setting_LightRig_FO4)
+            Dim juego = If(esSse, "Skyrim SE", "Fallout 4")
+            Dim lado = If(esSse, cfg.Setting_ShadowMapsV3_SSE, cfg.Setting_ShadowMapsV3_FO4).Sanitized().MapSize
+            Dim enRango = PreviewLightRig.WithShadowSoftnessInRange(guardado, lado)
+            If enRango.ShadowSoftnessTexels <> guardado.ShadowSoftnessTexels Then
+                Dim antes = guardado.ShadowSoftnessTexels, despues = enRango.ShadowSoftnessTexels
+                lineas.Add($"[CFG] {juego} light rig: Softness {antes.ToString(Globalization.CultureInfo.InvariantCulture)} -> {despues.ToString(Globalization.CultureInfo.InvariantCulture)}, brought into the range of its {lado} map (PreviewLightRig.WithShadowSoftnessInRange); the config is saved.")
+            End If
+            Dim conBias = PreviewLightRig.WithShadowBiasInRange(enRango)
+            If conBias.ShadowBiasSeparation <> enRango.ShadowBiasSeparation Then
+                Dim antes = enRango.ShadowBiasSeparation, despues = conBias.ShadowBiasSeparation
+                lineas.Add($"[CFG] {juego} light rig: Shadow Bias {antes.ToString(Globalization.CultureInfo.InvariantCulture)} -> {despues.ToString(Globalization.CultureInfo.InvariantCulture)}, brought into its range (PreviewLightRig.WithShadowBiasInRange); the config is saved.")
+            End If
+            If Not conBias.Equals(guardado) Then
+                If esSse Then cfg.Setting_LightRig_SSE = conBias Else cfg.Setting_LightRig_FO4 = conBias
+            End If
+        Next
+        Return lineas
+    End Function
+
+    ''' <summary>THE TRANSLATION OF THE BIAS KEY (shadows v3 §6.6 "Guardado", rev-t20) over a Config_App just deserialized from the JSON whose root is
+    ''' <paramref name="raw"/>: per game, when the rig key Setting_LightRig_* holds the old ShadowBiasDeviation and not the v3 ShadowBiasSeparation, the old
+    ''' deviation d once through PreviewLightRig.ShadowBiasSeparationOfDeviation (d = 0 -&gt; 0, d &gt; 0 -&gt; min(d m_juego / beta_max, 1), d &lt; 0 -&gt; 0) into the rig the
+    ''' deserializer left (it ignores the old key: the property was renamed, so the next save never writes it). The [CFG] lines it returns: one per game
+    ''' translated (game, the old value, the new one, the rule) - any line means the caller saves the config once. ParityGate shadow-bias-range runs it over its
+    ''' fixtures.</summary>
+    Public Shared Function MigrateShadowBiasV3(cfg As Config_App, raw As JsonElement) As List(Of String)
+        Dim lineas As New List(Of String)
+        If raw.ValueKind <> JsonValueKind.Object Then Return lineas
+#If DEBUG Then
+        ' the mutant of ParityGate shadow-bias-range (v3 §11.9 bias-legacy-silent): the old deviation left to the deserializer, untranslated
+        If Fo4GBufferConstants.GateMutantOn("bias-legacy-silent") Then Return lineas
+#End If
+        Dim inv = Globalization.CultureInfo.InvariantCulture
+        For Each esSse In {False, True}
+            Dim clave = "Setting_LightRig_" & If(esSse, "SSE", "FO4")
+            Dim rig As JsonElement, vieja As JsonElement, nueva As JsonElement
+            If Not raw.TryGetProperty(clave, rig) OrElse rig.ValueKind <> JsonValueKind.Object Then Continue For
+            If Not rig.TryGetProperty("ShadowBiasDeviation", vieja) OrElse vieja.ValueKind <> JsonValueKind.Number Then Continue For
+            If rig.TryGetProperty("ShadowBiasSeparation", nueva) Then Continue For
+            Dim d = vieja.GetSingle()
+            Dim v = PreviewLightRig.ShadowBiasSeparationOfDeviation(d, esSse)
+            Dim r = If(esSse, cfg.Setting_LightRig_SSE, cfg.Setting_LightRig_FO4)
+            r.ShadowBiasSeparation = v
+            If esSse Then cfg.Setting_LightRig_SSE = r Else cfg.Setting_LightRig_FO4 = r
+            Dim regla = If(d > 0.0F, $"d > 0: beta = d x {AppShadowLaw.GameBiasMargin(esSse).ToString(inv)} u (the game's bias margin), v = min(beta / {AppShadowLaw.BiasSeparationMax.ToString(inv)}, 1)",
+                           If(d = 0.0F, "d = 0: attached", "d < 0: attached"))
+            lineas.Add($"[CFG] {If(esSse, "Skyrim SE", "Fallout 4")} light rig: the Bias key before shadows v3 (ShadowBiasDeviation {d.ToString("R", inv)}) read once as ShadowBiasSeparation " &
+                       $"{v.ToString("R", inv)} ({regla}); the config is saved.")
+        Next
+        Return lineas
+    End Function
+
+    ''' <summary><see cref="MigrateShadowBiasV3"/> over the raw JSON of the file <paramref name="path"/> (JsonConfigIO.TryOpenRaw), as
+    ''' <see cref="MigrateShadowMapsV3From"/>.</summary>
+    Public Shared Function MigrateShadowBiasV3From(cfg As Config_App, path As String) As List(Of String)
+        Using crudo = JsonConfigIO.TryOpenRaw(path)
+            If crudo Is Nothing Then Return New List(Of String)
+            Return MigrateShadowBiasV3(cfg, crudo.RootElement)
+        End Using
+    End Function
+
+    ''' <summary><see cref="MigrateShadowMapsV3"/> over the raw JSON of the file <paramref name="path"/> <paramref name="cfg"/> was read from
+    ''' (JsonConfigIO.TryOpenRaw): LoadConfig's, and the read-only readers of a user's config (ShadowGate / CierreEnLoteNpcGate --userconfig), which keep it
+    ''' in memory. No lines when the file cannot be opened as JSON.</summary>
+    Public Shared Function MigrateShadowMapsV3From(cfg As Config_App, path As String) As List(Of String)
+        Using crudo = JsonConfigIO.TryOpenRaw(path)
+            If crudo Is Nothing Then Return New List(Of String)
+            Return MigrateShadowMapsV3(cfg, crudo.RootElement)
+        End Using
+    End Function
 
     ''' <summary>Los ajustes de sombra del juego activo. Value-type: devuelve una COPIA (para escribir,
     ''' <see cref="SetActiveShadows"/>).</summary>
     Public Function ActiveShadows() As PreviewShadowSettings
-        Return If(Game = Game_Enum.Skyrim, Setting_ShadowMaps16_SSE, Setting_ShadowMaps16_FO4)
+        Return If(Game = Game_Enum.Skyrim, Setting_ShadowMapsV3_SSE, Setting_ShadowMapsV3_FO4)
     End Function
 
     ''' <summary>Escribe los ajustes de sombra en el slot del juego activo.</summary>
     Public Sub SetActiveShadows(s As PreviewShadowSettings)
         If Game = Game_Enum.Skyrim Then
-            Setting_ShadowMaps16_SSE = s
+            Setting_ShadowMapsV3_SSE = s
         Else
-            Setting_ShadowMaps16_FO4 = s
+            Setting_ShadowMapsV3_FO4 = s
         End If
     End Sub
 
     ' === Imagen del preview, POR JUEGO (misma convención que el rig y las sombras): clima+hora, post y luz de
     ' efectos. Clave nueva: un config.json que no la trae se queda con Defaults() completo. ⛔ Es una Structure:
-    ' al agregarle un campo, RENOMBRAR la clave (ver Setting_ShadowMaps16_*).
+    ' al agregarle un campo, RENOMBRAR la clave (ver Setting_ShadowMapsV3_*).
     ' JSON keys renamed (2): the struct changed a field (EffectLightFromRig -> EffectLightVsKey), and an old key would
     ' read the new Single as 0. The property names stay (other tools set them by name).
     <System.Text.Json.Serialization.JsonPropertyName("Setting_PreviewImaging2_FO4")>
@@ -736,43 +878,10 @@ Public Class Config_App
                 Current.Settings_RenderGrid = Default_RenderGrid_Settings()
                 hayQueGrabar = True
             End If
-            ' Un cambio de SIGNIFICADO del rig y de las sombras del preview no tiene rama aca: se invalida por RENOMBRE de la
-            ' clave (ver el bloque de `Setting_LightRig_*`). Lo que si tiene rama es un cambio de RANGO con el mismo significado,
-            ' que no tira el rig del usuario: la blandura de la sombra (decision del usuario 21-oct-2026, «ya no se puede poner
-            ' valor menor que dos y si estaba guardado lo lleva a 2»). La regla es PURA y vive en
-            ' PreviewLightRig.WithShadowSoftnessInRange; aca se aplica a los dos rigs, se registra en el log y se graba UNA vez.
-            ' Lo mismo para el RANGO del Shadow Bias (decision del usuario 26-oct-2026; PreviewLightRig.WithShadowBiasInRange). Un rig
-            ' guardado sin la clave no necesita rama: se guarda el DESVIO respecto del juego (ShadowBiasDeviation), y el 0 que deja el
-            ' deserializador ES el sesgo del juego (revision sb-03).
-            For Each esSse In {False, True}
-                Dim guardado = If(esSse, Current.Setting_LightRig_SSE, Current.Setting_LightRig_FO4)
-                Dim juego = If(esSse, "Skyrim SE", "Fallout 4")
-                Dim enRango = PreviewLightRig.WithShadowSoftnessInRange(guardado, esSse)
-                If enRango.ShadowSoftnessTexels <> guardado.ShadowSoftnessTexels Then
-                    Dim antes = guardado.ShadowSoftnessTexels, despues = enRango.ShadowSoftnessTexels
-                    Logger.LogLazy(Function() $"[CFG] {juego} light rig: Softness {antes.ToString(Globalization.CultureInfo.InvariantCulture)} -> {despues.ToString(Globalization.CultureInfo.InvariantCulture)}, brought into its game's range (PreviewLightRig.WithShadowSoftnessInRange); the config is saved.")
-                End If
-                Dim conBias = PreviewLightRig.WithShadowBiasInRange(enRango)
-                If conBias.ShadowBiasDeviation <> enRango.ShadowBiasDeviation Then
-                    Dim antes = enRango.ShadowBiasMultiplier(), despues = conBias.ShadowBiasMultiplier()
-                    Logger.LogLazy(Function() $"[CFG] {juego} light rig: Shadow Bias {antes.ToString(Globalization.CultureInfo.InvariantCulture)} -> {despues.ToString(Globalization.CultureInfo.InvariantCulture)}, brought into its range (PreviewLightRig.WithShadowBiasInRange); the config is saved.")
-                End If
-                If Not conBias.Equals(guardado) Then
-                    If esSse Then Current.Setting_LightRig_SSE = conBias Else Current.Setting_LightRig_FO4 = conBias
-                    hayQueGrabar = True
-                End If
-            Next
-            ' The shadow map's side above PreviewShadowSettings.MaxMapSize (8192 left the options: user decision 6-nov-2026) is brought to
-            ' it, logged and saved once (PreviewShadowSettings.WithMapSizeInRange, the pure rule).
-            For Each esSse In {False, True}
-                Dim guardadas = If(esSse, Current.Setting_ShadowMaps16_SSE, Current.Setting_ShadowMaps16_FO4)
-                Dim enRango = PreviewShadowSettings.WithMapSizeInRange(guardadas)
-                If enRango.MapSize <> guardadas.MapSize Then
-                    Dim juego = If(esSse, "Skyrim SE", "Fallout 4"), antes = guardadas.MapSize, despues = enRango.MapSize
-                    Logger.LogLazy(Function() $"[CFG] {juego} shadows: map size {antes} -> {despues}, brought into its range (PreviewShadowSettings.WithMapSizeInRange); the config is saved.")
-                    If esSse Then Current.Setting_ShadowMaps16_SSE = enRango Else Current.Setting_ShadowMaps16_FO4 = enRango
-                    hayQueGrabar = True
-                End If
+            ' The shadows and the rig of v3 as one rule (MigrateShadowsAndRig: the keys renamed, the ranges), logged and saved once.
+            For Each l In MigrateShadowsAndRig(Current, ConfigFilePath)
+                Logger.LogLazy(Function() l)
+                hayQueGrabar = True
             Next
             ' MIGRACION POR VERSION DE OPCIONES. Una opcion NUEVA no esta en el config.json de un
             ' usuario existente, y TBNOptions es una Structure: el deserializador la deja en False/0, o sea

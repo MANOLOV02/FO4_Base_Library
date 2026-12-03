@@ -74,9 +74,9 @@ Public Structure PreviewLight
     ''' dibujan las sombras" (calidad, suavidad, oscuridad, bias, receptor de suelo) es global a todas y
     ''' vive del otro lado. Mezclarlas obligaria a versionar dos esquemas por el mismo cambio.</para>
     ''' <para>Cuantas castean lo decide CADA preset (ver <see cref="Presets"/>): la mayoria solo la key,
-    ''' Studio las cuatro. Cada luz casteante extra cuesta las dos divisiones de la caja del sol (EngineSunBox, en los dos juegos)
-    ''' —2 capas D16 de 8 MiB a 2048 = 16 MiB, y 8 MiB mas si esta el receptor de suelo, que reserva una capa por luz— mas un lookup
-    ''' de PCF por fragmento.</para></summary>
+    ''' Studio las cuatro. Cada luz casteante extra cuesta una capa de M x M en el formato del selector (shadows v3 §4.3, §4.5:
+    ''' AppShadowLaw.ShadowReservedBytes; D16 a 2048 = 8 MiB, D32F 16 MiB), otra igual si esta el receptor de suelo, y su canal del pase de
+    ''' visibilidad.</para></summary>
     Public Property CastsShadow As Boolean
 
     ''' <summary>True si esta luz puede oscurecer algo: castea Y aporta luz.
@@ -173,10 +173,9 @@ Public Structure PreviewLightRig
     ' "Overcast" con sombra apenas insinuada son dos escenarios distintos, y hasta ahora los cinco presets
     ' compartian una unica configuracion global.
     '
-    ' Y POR ESO MISMO **NO** SE MUDARON LAS OTRAS CINCO. `MapSize`, `Depth16`, los dos bias y `Enabled`
-    ' se quedan en PreviewShadowSettings porque son presupuesto de MAQUINA, no estetica. (Los dos bias siguen
-    ' siendo las constantes de alla; lo que viaja con el rig es el MULTIPLICADOR de todo el sesgo de la
-    ' sombra, ShadowBiasDeviation (el desvio respecto del juego), por decision del usuario del 26-oct-2026: se guarda como Darkness y Softness.) Si viajaran en el
+    ' Y POR ESO MISMO **NO** SE MUDARON LAS OTRAS. `MapSize`, `Depth16` y `Enabled`
+    ' se quedan en PreviewShadowSettings porque son presupuesto de MAQUINA, no estetica. (Lo que viaja con el rig es la
+    ' SEPARACION de la sombra, ShadowBiasSeparation (shadows v3 §6.6), por decision del usuario del 26-oct-2026: se guarda como Darkness y Softness.) Si viajaran en el
     ' preset, aplicar "Portrait" le reescribiria la calidad y la VRAM a alguien que puso 1024 porque su
     ' placa no da — un preset de ILUMINACION no tiene por que tocar el presupuesto de video, y el sintoma
     ' (se traba el preview despues de aplicar un preset) no apunta al preset.
@@ -189,32 +188,27 @@ Public Structure PreviewLightRig
     ''' (<see cref="WithShadowSoftnessInRange"/>): lo garantiza quien lo escribe, no quien lo lee.</summary>
     Public Property ShadowSoftnessTexels As Single
 
-    ''' <summary>The lowest Softness a game's preview draws (user decision 21-oct-2026). Fallout 4: the default rig's value (2.0 texels,
-    ''' Fo4DeferredLightLaw.DefaultRigSoftness), the one that maps to the game's own filter (16 Poisson taps within +-3 texels,
-    ''' rev-E08): the preview's shadow is only ever softer than the game's, never harder - on its engine receiver and on the ground
-    ''' catcher, which take the same knob. Skyrim SE: 0 - there the knob drives the preview's PCF receiver, an app receiver with no
-    ''' game filter to match.</summary>
-    Public Shared Function ShadowSoftnessFloor(isSse As Boolean) As Single
-        Return If(isSse, 0.0F, Fo4DeferredLightLaw.DefaultRigSoftness)
+    ''' <summary>THE FLOOR OF THE SOFTNESS KNOB FOR THE MAP SIDE <paramref name="mapSize"/> (shadows v3 §5.3; user decision 30-nov on rev-f51, veredicto F0 r2
+    ''' adenda 15 (A)): on every size the finest edge the map can draw (r_t,ef = 1 on the standard body; low values step), never above the default 2 - AppShadowLaw.SoftnessFloor,
+    ''' the one owner, in Single as the knob and the rig hold it. Both games: the visibility pass is the same.</summary>
+    Public Shared Function ShadowSoftnessFloor(mapSize As Integer) As Single
+        Return CSng(AppShadowLaw.SoftnessFloor(mapSize))
     End Function
 
-    ''' <summary>THE RIG WITH ITS SOFTNESS IN ITS GAME'S RANGE, [ShadowSoftnessFloor, PreviewShadowSettings.MaxPcfRadius]: Fallout 4
-    ''' [2, 4], Skyrim SE [0, 4] (no floor). User decision 21-oct-2026, verbatim: "ya no se puede poner valor menor que dos y si
-    ''' estaba guardado lo lleva a 2. No parche". The range is kept where a value ENTERS the rig, never where it is read: the knob
-    ''' cannot leave it (LightRigForm: Minimum / Maximum from this range), every preset is in it (2.0), and a rig saved outside it
-    ''' (before the floor existed, or edited by hand) is brought into it ONCE, at the config's load (Config_App.LoadConfig, which
-    ''' logs it and saves the file) - so the stored value IS the value every receiver draws (PreviewModel.RenderShadowPass,
-    ''' Fo4DeferredLightLaw.RigShadowRadiusScale) and the preset combo matches it as it is. Pure: a gate tests it without the user's
-    ''' config.</summary>
-    Public Shared Function WithShadowSoftnessInRange(rig As PreviewLightRig, isSse As Boolean) As PreviewLightRig
+    ''' <summary>THE RIG WITH ITS SOFTNESS IN THE RANGE OF ITS MAP SIZE, [ShadowSoftnessFloor(mapSize), PreviewShadowSettings.MaxPcfRadius] (shadows v3 §5.3: the floor by
+    ''' quality, the maximum 4). The range is kept where a value ENTERS the rig, never where it is read: the knob cannot leave it (LightRigForm: Minimum / Maximum
+    ''' from this range, raised with its help line when the quality goes down), every preset is in it (2.0, at or above every floor), and a rig saved below the
+    ''' floor of its saved size is brought into it ONCE, at the config's load (Config_App.LoadConfig, which logs it and saves the file). Pure: a gate tests it
+    ''' without the user's config.</summary>
+    Public Shared Function WithShadowSoftnessInRange(rig As PreviewLightRig, mapSize As Integer) As PreviewLightRig
 #If DEBUG Then
-        ' Ola 7f tester round 2 (ParityGate softness-floor, ShadowGate --ola7f e5 / e9): the rule without the floor (a saved 0.5 stays).
+        ' Ola 7f tester round 2 (ShadowGate --ola7f e9): the rule without the floor (a saved 0.5 stays).
         If Fo4GBufferConstants.GateMutantOn("softness-no-floor") Then
             rig.ShadowSoftnessTexels = Math.Clamp(rig.ShadowSoftnessTexels, 0.0F, CSng(PreviewShadowSettings.MaxPcfRadius))
             Return rig
         End If
 #End If
-        rig.ShadowSoftnessTexels = Math.Clamp(rig.ShadowSoftnessTexels, ShadowSoftnessFloor(isSse), CSng(PreviewShadowSettings.MaxPcfRadius))
+        rig.ShadowSoftnessTexels = Math.Clamp(rig.ShadowSoftnessTexels, ShadowSoftnessFloor(mapSize), CSng(PreviewShadowSettings.MaxPcfRadius))
         Return rig
     End Function
 
@@ -223,48 +217,33 @@ Public Structure PreviewLightRig
     ''' existe porque en un previewer hace falta leer la textura del lado oscuro.</summary>
     Public Property ShadowDarkness As Single
 
-    ''' <summary>THE SHADOW BIAS, STORED AS ITS DEVIATION FROM THE GAME'S (user decision 26-oct-2026; revision sb-03): the rig keeps
-    ''' d = b - 1, where b is the one multiplier of every depth bias of the preview's shadow the dialog shows as "Bias"
-    ''' (<see cref="ShadowBiasMultiplier"/> = 1 + d). So the type's 0 IS the game - a rig built without it, a preset, a config saved
-    ''' before the knob all draw the game's bias - and no value of the knob is a sentinel. Saved with the rig like Darkness and
-    ''' Softness. What b multiplies - Fallout 4: the shadow-map pass's raster bias, SetupTechnique's index 8 (DepthBias 12 codes and
-    ''' SlopeScaledDepthBias 6.0, Fo4UtilityTechnique.ShadowMapBias) on both maps the pass draws (the light's and the ground
-    ''' catcher's), the sun receiver's 0.275 units (rec3227 L1086 / rec3232 L1101: its uniform AppShadowBiasGrowth IS d) and the ground
-    ''' catcher's depth bias; Skyrim SE: the app receiver's normal offset and depth bias (PreviewShadowSettings.NormalBiasTexels /
-    ''' DepthBiasTexels) and the ground catcher's - its map is drawn without a raster bias. d = 0 is the game's bias bit for bit (1 + 0
-    ''' and x 1.0 are exact); d = -1 draws no bias at all. Always in [-1, 1] (b in [0, <see cref="MaxShadowBias"/>],
-    ''' <see cref="WithShadowBiasInRange"/>): the writer keeps it, the readers take it as it is (PreviewModel.RenderShadowPass reads it
-    ''' once per frame).</summary>
-    Public Property ShadowBiasDeviation As Single
+    ''' <summary>THE SHADOW BIAS AS A SEPARATION (shadows v3 §6.6, user decision 26-nov rev-t05 "Todo el recorrido útil"): v in [0, 1], the separation of the shadow
+    ''' from what casts it, beta = v beta_max game units along the light (AppShadowLaw.BiasSeparation; beta_max = AppShadowLaw.BiasSeparationMax, the separation
+    ''' Skyrim SE's own sun shadow gives a character), subtracted ON TOP of the exact margin of the visibility pass (AppShadowGlsl.VisibilityFilterGlsl, uBias):
+    ''' 0 = attached and clean, every value clean. Saved with the rig like Darkness and Softness. The key was renamed (ShadowBiasDeviation, the old multiplier's
+    ''' deviation, meant another thing): a config with the old key is translated ONCE at the load (Config_App.MigrateShadowBiasV3,
+    ''' <see cref="ShadowBiasSeparationOfDeviation"/>). Always in [0, <see cref="MaxShadowBias"/>] (<see cref="WithShadowBiasInRange"/>).</summary>
+    Public Property ShadowBiasSeparation As Single
 
-    ''' <summary>The multiplier b the dialog shows and the receivers multiply by: 1 + <see cref="ShadowBiasDeviation"/> (the one
-    ''' conversion deviation -&gt; multiplier; <see cref="ShadowBiasDeviationOf"/> is the other way).</summary>
-    Public Function ShadowBiasMultiplier() As Single
-        Return EngineShadowBias + ShadowBiasDeviation
+    ''' <summary>The top of the Bias knob: 1 = beta_max (v3 §6.6 "MaxShadowBias pasa a 1").</summary>
+    Public Const MaxShadowBias As Single = 1.0F
+
+    ''' <summary>THE TRANSLATION OF THE OLD KEY (v3 §6.6 "Guardado", rev-t20): a rig saved with the deviation d of the old multiplier (1 + d) x the game's bias -
+    ''' d = 0 (every preset, every untouched rig) -&gt; 0 (attached: the change approved on 25-nov (2) and 26-nov); d &gt; 0 -&gt; the separation added today on top of
+    ''' the game's bias, beta = d m_juego (AppShadowLaw.GameBiasMargin of the rig's game), v = min(beta / beta_max, 1); d &lt; 0 -&gt; 0. Pure.</summary>
+    Public Shared Function ShadowBiasSeparationOfDeviation(deviation As Single, isSse As Boolean) As Single
+        If Not (deviation > 0.0F) Then Return 0.0F
+        Return CSng(Math.Min(CDbl(deviation) * AppShadowLaw.GameBiasMargin(isSse) / AppShadowLaw.BiasSeparationMax, 1.0))
     End Function
 
-    ''' <summary>The deviation a multiplier <paramref name="multiplier"/> is stored as: multiplier - 1 (the one conversion multiplier -&gt;
-    ''' deviation: the dialog's knob, the gates).</summary>
-    Public Shared Function ShadowBiasDeviationOf(multiplier As Single) As Single
-        Return multiplier - EngineShadowBias
-    End Function
-
-    ''' <summary>The multiplier that is the game's own bias (deviation 0).</summary>
-    Public Const EngineShadowBias As Single = 1.0F
-
-    ''' <summary>The top of the multiplier's range [0, 2] (user decision 26-oct-2026); the deviation's is [-1, 1].</summary>
-    Public Const MaxShadowBias As Single = 2.0F
-
-    ''' <summary>THE RIG WITH ITS SHADOW BIAS IN RANGE - the multiplier in [0, <see cref="MaxShadowBias"/>], the deviation in [-1, 1] -,
-    ''' the way Softness keeps its range (<see cref="WithShadowSoftnessInRange"/>): where a value ENTERS the rig - the knob (its Minimum /
-    ''' Maximum), the presets (deviation 0), the config's load (Config_App.LoadConfig, which logs a change and saves the file once; a
-    ''' config without the key needs nothing: the type's 0 is the game). Pure: a gate tests it without the user's config.</summary>
+    ''' <summary>THE RIG WITH ITS SHADOW BIAS IN RANGE, [0, <see cref="MaxShadowBias"/>], the way Softness keeps its range: where a value ENTERS the rig - the knob (its
+    ''' Minimum / Maximum), the presets (0), the config's load (Config_App.LoadConfig, which logs a change and saves the file once). Pure.</summary>
     Public Shared Function WithShadowBiasInRange(rig As PreviewLightRig) As PreviewLightRig
 #If DEBUG Then
-        ' ParityGate shadow-bias, ShadowGate --shadow-bias: the rule without the range (a deviation saved out of it stays).
+        ' ParityGate shadow-bias-range: the rule without the range (a value saved out of it stays).
         If Fo4GBufferConstants.GateMutantOn("shadow-bias-no-range") Then Return rig
 #End If
-        rig.ShadowBiasDeviation = Math.Clamp(rig.ShadowBiasDeviation, ShadowBiasDeviationOf(0.0F), ShadowBiasDeviationOf(MaxShadowBias))
+        rig.ShadowBiasSeparation = Math.Clamp(rig.ShadowBiasSeparation, 0.0F, MaxShadowBias)
         Return rig
     End Function
 
@@ -342,7 +321,7 @@ Public Structure PreviewLightRig
                ColorCoincide(a.AmbientGroundColor, b.AmbientGroundColor) AndAlso
                CasiIgual(a.ShadowSoftnessTexels, b.ShadowSoftnessTexels) AndAlso
                CasiIgual(a.ShadowDarkness, b.ShadowDarkness) AndAlso
-               CasiIgual(a.ShadowBiasDeviation, b.ShadowBiasDeviation) AndAlso
+               CasiIgual(a.ShadowBiasSeparation, b.ShadowBiasSeparation) AndAlso
                a.ShadowOnGround = b.ShadowOnGround
     End Function
 
@@ -371,10 +350,9 @@ Public Structure PreviewLightRig
         ' construccion: lo que ocluye tapa exactamente su propia sombra. MEDIDO con Tools/ShadowGate sobre
         ' cabeza+pelo+cuerpo vanilla: con una key asi, prender las sombras mueve 6797 px (1,05 % de la
         ' pantalla) con un delta maximo de canal de 23 sobre 255. Lo impide el gate `studio-rig`.
-        ' ⛔ TODA KEY POR ENCIMA DE ShadowMapMath.ElevacionMinimaGrados (11,54). Bajo el horizonte
-        ' ExpandForGroundShadow rechaza el encuadre, el receptor de suelo queda PERMANENTEMENTE
-        ' deshabilitado en ese preset y la UI se lo tiene que decir al usuario en un cartel. Un preset que
-        ' apaga una feature no es una eleccion de escenario. Ley 5 de `studio-rig`.
+        ' ⛔ ALGUNA LUZ QUE CASTEA POR ENCIMA DEL HORIZONTE (AppShadowLaw.GroundLit, shadows v3 §4.6). En el horizonte o por debajo no
+        ' hay sombra sobre el piso, el receptor de suelo queda PERMANENTEMENTE deshabilitado en ese preset y la UI se lo tiene que decir al
+        ' usuario. Un preset que apaga una feature no es una eleccion de escenario. Ley 5 de `studio-rig`.
         ' LOS ANGULOS SON REDONDOS Y ESO ES DELIBERADO: multiplos de 5 grados y 0,05 de fuerza, autorados a
         ' mano (decision del usuario 29-oct-2026: 5, no 15; Portrait esta en 35 / 35 y es de diseño). La regla es sobre
         ' TODOS los angulos de las cuatro luces, y el gate `studio-rig` la verifica exacta. Angulos derivados de una
@@ -399,7 +377,7 @@ Public Structure PreviewLightRig
                     .AmbientGroundColor = RigColor.White,
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
-                    .ShadowBiasDeviation = 0.0F,
+                    .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = False}),
             New LightRigPreset("Sunny day", "Day",
                 "Sunny day: Hard high sun from the upper right blue sky as fill and a warm bounce off the ground.",
@@ -414,7 +392,7 @@ Public Structure PreviewLightRig
                     .AmbientGroundColor = New RigColor(1.0F, 0.9F, 0.76F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
-                    .ShadowBiasDeviation = 0.0F,
+                    .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = True}),
             New LightRigPreset("Full moon", "Night",
                 "Full moon: Dark night with a full moon over the sky.",
@@ -429,7 +407,7 @@ Public Structure PreviewLightRig
                     .AmbientGroundColor = New RigColor(0.0F, 0.0F, 0.0F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
-                    .ShadowBiasDeviation = 0.0F,
+                    .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = True}),
             New LightRigPreset("Portrait", "Day",
                 "Portrait: Key from the left, high enough to shape the cheekbone, fill opposite offset, off-axis hair kicker and a dark ground so the body falls into shadow.",
@@ -444,7 +422,7 @@ Public Structure PreviewLightRig
                     .AmbientGroundColor = New RigColor(0.7F, 0.66F, 0.62F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
-                    .ShadowBiasDeviation = 0.0F,
+                    .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = False}),
             New LightRigPreset("Sunset", "Sunset",
                 "Sunset: Almost dark with a warm glow from the setting sun.",
@@ -459,7 +437,7 @@ Public Structure PreviewLightRig
                     .AmbientGroundColor = New RigColor(0.0F, 0.0F, 0.0F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
-                    .ShadowBiasDeviation = 0.0F,
+                    .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = True})}
     End Function
 

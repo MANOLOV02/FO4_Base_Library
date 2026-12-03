@@ -122,6 +122,17 @@ End Class
 
 Public Class Floor_Shader_Class
     Inherits Shader_Base_Class
+    ''' <summary>THE DECLARED FLOOR'S EDGE (the floor's own law, its fade into the background before the finite square reads as a plate): 1 inside, falling
+    ''' to 0 between 0.58 and 0.98 of the half side by the Chebyshev distance to the floor's centre (the world's origin, FloorRenderer). One text: the floor
+    ''' (Fragment_Floor) and the ground receiver (AppShadowGlsl.Fragment_GroundShadow, shadows v3 §4.6: what falls outside the declared floor has no ground
+    ''' to show on) read it.</summary>
+    Friend Const FloorEdgeFadeGlsl As String = "
+float floorEdgeFade(in vec2 xy, in float halfSize)
+{
+    float edgeCoord = max(abs(xy.x), abs(xy.y)) / max(halfSize, 0.001);
+    return 1.0 - smoothstep(0.58, 0.98, edgeCoord);
+}
+"
     Friend Const Vertex_Floor As String =
 "#version 430
 " & Gl43.ClipGlsl & "layout(location = 0) in vec3 vertexPosition;
@@ -166,7 +177,7 @@ uniform float uSceneToLinear;
 
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 CoverageOut;
-" & BackgroundFadeSource.Fade_Helper & LegacyDisplaySource.Tonemap_Glsl & "
+" & BackgroundFadeSource.Fade_Helper & LegacyDisplaySource.Tonemap_Glsl & FloorEdgeFadeGlsl & "
 
 vec3 lightAt(in vec3 nrm, in vec3 viewDir, in float detail)
 {
@@ -228,8 +239,7 @@ void main()
     // Grazing fade hides the projected horizon before the finite quad can read as a flat plate.
     // The floor stays opaque: it is mixed to the known clear color instead of using alpha blending.
     float grazingFade = smoothstep(0.012, 0.28, abs(viewDir.z));
-    float edgeCoord = max(abs(worldPos.x), abs(worldPos.y)) / max(floorHalfSize, 0.001);
-    float edgeFade = 1.0 - smoothstep(0.58, 0.98, edgeCoord);
+    float edgeFade = floorEdgeFade(worldPos.xy, floorHalfSize);
     float floorFade = surfaceLod * grazingFade * edgeFade;
     if (bHdrTarget)
     {
@@ -297,15 +307,12 @@ layout(location = 7) in float vertexMask;
 layout(location = 9) in vec4 boneIndicesF;   // bone palette indices as float (cast to int in shader)
 layout(location = 10) in vec4 boneWeightsIn; // normalized bone weights
 
-layout(std430, binding = 0) buffer BoneMatrices {
-    mat4 bones[];
-};
-uniform bool bGPUSkinning;
-uniform int uBoneCount;
+// The bone palette (SSBO 0), bGPUSkinning, uBoneCount and Fallout 4's blend: AppSkinLaw.Fo4GpuBlendGlsl, included below.
 // SYNC: CPU/GPU skinning. The blend here has FIVE twin sites; changing weights,
 // fallback or matrix composition in one of them WITHOUT the others is a silent bug
 // (it compiles, throws nothing, and only the other path renders wrong):
-//   1. The GPU blend: TWO texts, one per game's law - this VS (Fallout 4: the engine's order and weights) and
+//   1. The GPU blend: TWO texts, one per game's law - AppSkinLaw.Fo4GpuBlendGlsl (Fallout 4: the engine's order and weights; ONE text for this VS
+//      and the shadow normal of Fallout 4's engine feet, AppShadowGlsl.ShadowNormalVertexGlsl) and
 //      Vertex_SSE (Skyrim SE: the engine's raw sum of the four weights and its eye term, D4); the normal law they apply after it, AppSkinLaw.Glsl, is ONE text
 //      included by both and by the transcribed engine VS (G-buffer).
 //   2. SkinningHelper.BlendBoneMatrices        (CPU blend, double precision)
@@ -347,7 +354,7 @@ out vec4 vColor;
 out vec2 vUV;
 out vec3 vFo4PrepassTexcoord;   // the z-prepass VS's TEXCOORD0.xyz (rec3929), for the prepass's cut in the fragment stage
 
-" & AppEditViewsSource.MaskFactor & AppSkinLaw.Glsl & "
+" & AppEditViewsSource.MaskFactor & AppSkinLaw.Glsl & AppSkinLaw.Fo4GpuBlendGlsl & "
 void main(void)
 {
 	// Initialization
@@ -392,14 +399,9 @@ void main(void)
 	    ivec4 bIdx = ivec4(boneIndicesF);
 	    vec4 bWgt = boneWeightsIn;
 
-	    mat4 skinMatrix = mat4(0.0);
 	    // Accumulate weighted bone matrices in the engine VS order (rec2304 L54-61: slot 1, 0, 2, 3; in Fallout 4's view the
-	    // weights are the engine's, Fo4EngineSkin.EngineWeights - D21). A zero weight or a bone outside the palette adds nothing
-	    // (the engine reads 0 past the bound rows, D3D11.3 7.5; the CPU blends skip them too).
-	    if (bWgt.y != 0.0 && bIdx.y >= 0 && bIdx.y < uBoneCount) skinMatrix = bones[bIdx.y] * bWgt.y + skinMatrix;
-	    if (bWgt.x != 0.0 && bIdx.x >= 0 && bIdx.x < uBoneCount) skinMatrix = bones[bIdx.x] * bWgt.x + skinMatrix;
-	    if (bWgt.z != 0.0 && bIdx.z >= 0 && bIdx.z < uBoneCount) skinMatrix = bones[bIdx.z] * bWgt.z + skinMatrix;
-	    if (bWgt.w != 0.0 && bIdx.w >= 0 && bIdx.w < uBoneCount) skinMatrix = bones[bIdx.w] * bWgt.w + skinMatrix;
+	    // weights are the engine's, Fo4EngineSkin.EngineWeights - D21): AppSkinLaw.Fo4GpuBlendGlsl, the one text.
+	    mat4 skinMatrix = fo4AppSkinMatrix(bIdx, bWgt);
 
 	    // Zero-weight fallback: first bone (matches CPU BlendBoneMatrices), then identity if no bones
 	    float totalWeight = bWgt.x + bWgt.y + bWgt.z + bWgt.w;
@@ -408,8 +410,7 @@ void main(void)
 	    skinnedPos = vec3(skinMatrix * vec4(vertexPosition, 1.0));
 
 	    // Correct normal matrix: transpose of inverse of upper-left 3x3
-	    vec3 sr0 = vec3(skinMatrix[0][0], skinMatrix[1][0], skinMatrix[2][0]), sr1 = vec3(skinMatrix[0][1], skinMatrix[1][1], skinMatrix[2][1]), sr2 = vec3(skinMatrix[0][2], skinMatrix[1][2], skinMatrix[2][2]);
-	    mat3 skinNormalMat = appSkinNormalMatrix(sr0, sr1, sr2);   // AppSkinLaw (D2 / revisor-22): the one law text
+	    mat3 skinNormalMat = appBlendNormalMatrix(skinMatrix);   // AppSkinLaw (D2 / revisor-22): the one law text
 	    skinnedNormal = appSkinRotate(skinNormalMat, vertexNormal);
 	    // TANGENT AND BITANGENT GO WITH THE RAW MATRIX, not with the normal matrix. They are directions
 	    // ALONG the surface: they move the way the geometry moves. The inverse-transpose is the law of the
@@ -697,7 +698,7 @@ Public Class Shader_Class_SSE
     Inherits Shader_Base_Class
     ''' <summary>THE APP PROGRAM OF SKYRIM SE'S FRAME (Ola SSE S1 F4): the effects (until S2), the debug and edit views (until S7) and the translucent
     ''' decals' base; what it draws and why is written inside Fragment_SSE, at its top. The lighting shapes, their maps and their mask are the
-    ''' engine's transcribed programs (DrawSseEnginePrepass, RenderShadowMapSse, DrawSseShadowMask, DrawSseEngineLit).
+    ''' engine's transcribed programs (DrawSseEnginePrepass, RenderShadowMapSse, DrawSseEngineLit); the mask is the app's visibility pass since shadows v3 F1.
     ''' <para>El GLSL va en ASCII PURO y SIN COMILLAS DOBLES (vive en un <c>Const String</c> de VB: una
     ''' comilla cierra el literal). El gate <c>glsl-ascii</c> lo cubre.</para></summary>
     Friend Const Vertex_SSE As String = "
@@ -1660,101 +1661,6 @@ vec3 legacyLitDisplay(in vec3 x, in float toLinear)
 "
 End Module
 
-''' <summary>THE SHADOW LOOKUP OF THE GROUND (the shadow catcher, GroundShadowShaderSource.Fragment_Ground): its uniforms and its lookup. Its
-''' only reader since Ola SSE S1 F4 - Skyrim SE's lighting shapes take the engine's mask (DrawSseShadowMask, DrawSseEngineLit) and
-''' Fallout 4's are its transcribed lights; the app's Skyrim SE emitter (Fragment_ShadowDepth) and lit receiver left with F4.</summary>
-Friend Module GroundShadowLookupSource
-
-    ''' <summary>The shadow uniforms of the ground's lookup (the uniforms above, the function below: Fragment_Ground declares
-    ''' them before its own inputs).</summary>
-    Friend Const SharedUniformsGlsl As String = "// =============================== SHADOWS ===============================
-// ONE orthographic shadow map PER CASTING LIGHT, packed as layers of a single depth texture array.
-// The measurements that put this term exactly where it is (and nowhere else) live in ShadowMap.vb; the
-// short version is that in BOTH engines the shadow multiplies the DIRECTIONAL light-s diffuse AND
-// specular and NEVER the ambient:
-//   FO4 forward rec1498 -> L142/L154 (whole per-light accumulator), L193 (specular), and L281 adds
-//   the ambient AFTERWARDS.  SSE DEFSHADOW -> mul r2.yzw, r4.xxxx, cb2[1].xxyz and the ambient
-//   (dp4 cb2[11..13].vec4(N,1)) is likewise added after.
-// That is why the factor is applied by scaling EACH light-s own diffuse before directionalLight()
-// instead of touching the accumulators: every term inside (Oren-Nayar, thin rim, transmission,
-// subsurface) plus the specular get it, and the base surface's ambient (SseBaseSurfaceSource) does not.
-//
-// !!!! COMPOSITION HAPPENS IN THE LIGHT ACCUMULATOR, NOT IN A SHADOW BUFFER. Do NOT combine the N
-// occlusions into one scalar and multiply the whole accumulator by it: that darkens light arriving
-// from directions that are NOT blocked, and it throws away the colour. With the per-light law, the
-// shadow of a warm key on ground still lit by a cool fill comes out BLUISH, which is what happens.
-//
-// The engine has ONE directional, so N > 1 is a previewer tool, not a fidelity claim. isKeyLight
-// (transmission + subsurface rolloff) stays the KEY only: casting and being-the-sun are different.
-#define MAX_SHADOW_LIGHTS 4
-uniform sampler2DArrayShadow texShadowMap;
-uniform mat4 matShadowViewProj[MAX_SHADOW_LIGHTS];  // world -> light clip space, PER LAYER
-uniform bool bShadows;            // false = the whole feature is inert (factor is never computed)
-uniform float uShadowIntensity;   // 1 = the light goes fully dark in shadow (what the engine does)
-uniform float uShadowNormalBias;  // WORLD units, SCALAR: see below
-uniform float uShadowDepthBias[MAX_SHADOW_LIGHTS];  // normalized-depth units, PER LAYER
-uniform int  uShadowPcfRadius;    // kernel is (2r+1)^2 taps; 0 = single tap, like the FO4 forward
-uniform vec2 uShadowTexelUV;      // PCF tap STEP in UV: (softness / radius) / ALLOCATED size, SCALAR
-uniform float uShadowUvScale[MAX_SHADOW_LIGHTS];  // logical / allocated, PER LAYER. 1.0 = full layer.
-// WHY uShadowUvScale EXISTS. The wide GROUND maps size themselves from the projected footprint, which
-// is altitude / tan(elevation) -- and orbiting moves every light-s elevation on every frame of the
-// drag. With an adaptive texture size that meant Release + TexImage3D + CheckFramebufferStatus several
-// times per gesture, i.e. two driver sync points inside the draw path. So the texture is ALLOCATED at
-// a fixed size (a function of the config, never of where the user came from) and each layer is DRAWN
-// into a smaller viewport anchored at the corner; this scales the lookup back. The area outside the
-// viewport is not garbage: the pass clears the whole layer (glClear ignores the viewport) to depth
-// 1.0 = nothing occludes, which is exactly what the white border returns.
-// 1.0 is the character map-s value and multiplying by it is exact, so this is a no-op there.
-// WHY THE BIAS AND THE UV SCALE ARE PER-LAYER BUT THE TEXEL STEP AND THE NORMAL BIAS ARE NOT. ShadowMapMath.Fit takes its extent from the
-// BOUNDING SPHERE, which is rotation invariant, so Radius, TexelWorld and DepthRange come out
-// IDENTICAL for every light over the same AABB -- only the ViewProj differs. That is what lets the
-// layers share resolution, filtering and normal bias. The wide GROUND maps are the exception: their
-// extent is the shadow FOOTPRINT, which depends on each light-s elevation, so their DepthRange (and
-// hence the depth bias) is per layer."
-
-    ''' <summary>El lookup. Toma la posicion de mundo EXPLICITA (no un varying): el suelo la construye en el propio VS del quad.</summary>
-    Friend Const SharedLookupGlsl As String = "// 1 = fully lit, 0 = fully shadowed. Only ever called when bShadows is true and the light has a layer.
-float shadowFactorAt(in vec3 worldPos, in vec3 worldNrm, in int layer)
-{
-	// NORMAL OFFSET is the primary anti-acne: displacing the sample point along the surface normal by
-	// about one texel kills the self-shadowing of surfaces at a grazing angle to the light WITHOUT the
-	// peter-panning a large constant depth bias causes. It arrives in world units already multiplied by
-	// the texel's world size, so changing the map resolution does not require re-tuning the knob.
-	vec4 lc = matShadowViewProj[layer] * vec4(worldPos + worldNrm * uShadowNormalBias, 1.0);
-	vec3 p = lc.xyz / lc.w;
-	p.xy = p.xy * 0.5 + 0.5;   // NDC xy -> [0,1]; z is already the [0,1] depth (EngineCameraLaw.Orthographic, ZERO_TO_ONE)
-
-	// Past the far plane of the map there is nothing that could occlude. The XY case is NOT handled
-	// here on purpose: it is handled by the texture border (CLAMP_TO_BORDER with a white border), so a
-	// PCF kernel straddling the edge still reads 'lit' without a per-tap branch.
-	if (p.z > 1.0)
-		return 1.0;
-
-	float refDepth = p.z - uShadowDepthBias[layer];
-
-	// Hardware PCF: the sampler is in COMPARE_REF_TO_TEXTURE, so every texture() call already returns
-	// the bilinear average of four depth comparisons. The loop widens that to (2r+1)^2 taps. The tap
-	// count is computed, not accumulated: it is known from the radius.
-	// The layer may have been drawn into a smaller viewport than the texture it lives in: bring the
-	// [0,1] of the logical map into the [0,scale] it actually occupies. See uShadowUvScale.
-	vec2 base = p.xy * uShadowUvScale[layer];
-
-	float sum = 0.0;
-	for (int y = -uShadowPcfRadius; y <= uShadowPcfRadius; ++y)
-	{
-		for (int x = -uShadowPcfRadius; x <= uShadowPcfRadius; ++x)
-		{
-			sum += texture(texShadowMap, vec4(base + vec2(float(x), float(y)) * uShadowTexelUV, float(layer), refDepth));
-		}
-	}
-	float side = float(2 * uShadowPcfRadius + 1);
-
-	// uShadowIntensity < 1 lifts the shadow. NOT engine-faithful (the engine's factor is a hard 0/1);
-	// it exists because a previewer has to let you read the texture on the dark side.
-	return 1.0 - uShadowIntensity * (1.0 - sum / (side * side));
-}"
-End Module
-
 ''' <summary>Receptor de sombra del SUELO ("shadow catcher"): un quad en el plano del piso que NO pinta
 ''' superficie, solo OSCURECE lo que ya haya detras segun la sombra que le llega.
 '''
@@ -1773,133 +1679,35 @@ Friend Module GroundShadowShaderSource
 
 uniform mat4 matViewProj;      // camera view * projection (same convention as the rest of the render)
 uniform vec3 uGroundCenter;    // world-space centre of the catcher
+uniform vec3 uGroundCenterRel; // the same centre relative to the frame's eye, in double and rounded once (E-F0-4)
 uniform vec2 uGroundHalf;      // world-space half-extents, per axis
 
 out vec3 gWorldPos;
+out vec3 gRel;
 out vec2 gLocal;
 
 void main(void)
 {
 	gLocal = aCorner;
 	gWorldPos = uGroundCenter + vec3(aCorner * uGroundHalf, 0.0);
+	gRel = uGroundCenterRel + vec3(aCorner * uGroundHalf, 0.0);
 	gl_Position = gl43ClipToGl(matViewProj * vec4(gWorldPos, 1.0));
-}
-"
-
-    ''' <summary>The ground catcher's fragment. ReadOnly, not Const: it carries GROUND_FADE_START from
-    ''' <see cref="ShadowMapMath.GroundFadeStart"/> (<see cref="GroundFadeStartGlsl"/>), the one owner of that number.</summary>
-    Friend ReadOnly Fragment_Ground As String = "
-#version 430
-
-" & GroundShadowLookupSource.SharedUniformsGlsl & "
-
-in vec3 gWorldPos;
-in vec2 gLocal;
-
-// What actually reaches a +Z plane, per channel, in LINEAR radiance -- derived from the live rig on
-// the CPU, never a hand-picked constant (see PreviewModel.SubirAporteDelSuelo). uGroundTotal is everything
-// (ambient sky + every light), uGroundContrib[i] is what the light on LAYER i puts on that plane.
-// Occluding layer i subtracts its contribution and nothing else. Without this the first version
-// multiplied by 1 - a and came out PURE BLACK at Intensity 1, which no real shadow is.
-uniform vec3 uGroundTotal;
-uniform vec3 uGroundContrib[MAX_SHADOW_LIGHTS];
-uniform int  uGroundCount;   // how many wide layers exist; 0 = nothing to draw
-// The game's display encode of a linear ratio: FO4 1/2.2 (GammaCorrectLUT i3648), SSE 1 (raw pipeline).
-uniform float uDisplayExponent;
-// true: HDR target of the FO4 post (PostProcess.vb). The LINEAR ratio multiplies the linear radiance
-// (attachment 0), the coverage is left as it is (attachment 1, times 1) and the DISPLAY-space factor
-// multiplies the background-shadow target (attachment 2), which the post applies to the UI background.
-// false: display target, the display-space factor multiplies the framebuffer (see below).
-uniform bool bHdrTarget;
-
-layout(location = 0) out vec4 fragColor;
-layout(location = 1) out vec4 coverageOut;
-layout(location = 2) out vec4 backgroundShadowOut;
-
-" & GroundShadowLookupSource.SharedLookupGlsl & "
-
-void main(void)
-{
-	if (!bShadows)
-		discard;
-
-	// Fade so the catcher has no hard edge. PER AXIS (Chebyshev), not radial: the footprint is a
-	// rectangle, and a circular fade over a rectangle cuts the corners of what it must cover. With
-	// uGroundHalf = footprint * GROUND_MARGIN, the whole footprint sits inside |gLocal| <= 1/MARGIN,
-	// so the fade band only ever covers ground that has no shadow on it.
-	// GROUND_FADE_START = ShadowMapMath.GroundFadeStart (1 / GroundQuadMargin), emitted from that constant -- gate `ground-catcher`.
-	#define GROUND_FADE_START " & GroundFadeStartGlsl() & "
-	float edge = 1.0 - smoothstep(GROUND_FADE_START, 1.0, max(abs(gLocal.x), abs(gLocal.y)));
-	if (edge <= 0.0)
-		discard;
-
-	// The plane-s normal is world +Z, so the normal-offset of the lookup pushes the sample straight up.
-	// EVERY casting light gets its own lookup and subtracts its own contribution: that is the same
-	// per-light composition law the lit passes use, evaluated for one fixed normal.
-	vec3 lost = vec3(0.0);
-	for (int i = 0; i < uGroundCount; ++i)
-	{
-		// A LAYER WITH NO CONTRIBUTION IS SKIPPED, NOT MULTIPLIED BY ZERO -- AND THIS BRANCH IS THE ONLY
-		// GUARD THERE IS. A reserved layer whose light is below the catcher-s minimum elevation this frame
-		// still exists and still gets sampled by this loop; its matShadowViewProj is the zero matrix -- it
-		// comes from the `_groundFits(capa) = Nothing` INSIDE the per-layer draw loop of
-		// PreviewModel.RenderShadowPass, which is the only place that leaves a zeroed layer while
-		// uGroundCount is still > 0. (Not from OlvidarEncuadresDeSuelo: that one always ends with
-		// uGroundCount = 0, so this loop does not even run.) The lookup divides by w = 0 and returns NaN. And
-		// 0.0 * NaN is NaN, not 0: without this continue, ONE such layer turns the whole quad black.
-		// There used to be a CPU-side glClear of those layers as well; it was removed because it guarded
-		// nothing -- the coordinates come out NaN whatever depth the layer holds, and the cleared set was
-		// exactly the skipped set. Do not re-add it: fix the skip instead.
-		// The branch is uniform per draw, so it also saves that layer-s PCF kernel.
-		if (dot(uGroundContrib[i], vec3(1.0)) <= 0.0)
-			continue;
-		lost += uGroundContrib[i] * (1.0 - shadowFactorAt(gWorldPos, vec3(0.0, 0.0, 1.0), i));
-	}
-
-	vec3 lin = clamp((uGroundTotal - lost) / max(uGroundTotal, vec3(1e-4)), 0.0, 1.0);
-	// A CHANNEL WITH NO LIGHT AT ALL CANNOT BE SHADOWED: it stays at 1 = no darkening. Without this the
-	// max() above turns a fully dark rig (total = 0) into (0 - 0) / 1e-4 = 0, i.e. a BLACK ground -- the
-	// exact case the previous SafeRatio() handled by returning 1. step(edge, x) is 1 when x >= edge.
-	lin = mix(vec3(1.0), lin, step(vec3(1e-4), uGroundTotal));
-
-	// ENCODED TO DISPLAY BEFORE LEAVING. The ratio above is RADIANCE, but this quad multiplies against
-	// the framebuffer, which holds values that are already encoded: both lit fragments end in
-	// pow(color, 1/2.2) and nobody turns GL_FRAMEBUFFER_SRGB on. Multiplying a linear ratio into an
-	// encoded destination made the GROUND shadow darker than the BODY shadow in the same frame (Studio:
-	// ratio 0.815, correct on-screen factor 0.911; over a background of 128 it came out 104 instead of
-	// 117). Exact, not approximate, for the case that actually happens: the quad depth-tests, so where
-	// the character is in front it does not draw, and its destination is the clear colour or the floor
-	// grid -- neither went through the tonemap.
-	vec3 fac = pow(lin, vec3(uDisplayExponent));
-	if (all(greaterThan(fac, vec3(0.998))))
-		discard;
-
-	// Multiplicative blend: the caller sets ZERO / SRC_COLOR, so this value MULTIPLIES the framebuffer.
-	// edge = 0 leaves white = the background untouched.
-	if (bHdrTarget)
-	{
-		fragColor = vec4(mix(vec3(1.0), lin, edge), 1.0);
-		coverageOut = vec4(1.0);
-		backgroundShadowOut = vec4(mix(vec3(1.0), fac, edge), 1.0);
-		return;
-	}
-	fragColor = vec4(mix(vec3(1.0), fac, edge), 1.0);
 }
 "
 
     ''' <summary>ShadowMapMath.GroundFadeStart as a GLSL literal: its G9 decimal (9 significant digits round-trip a binary32, IEEE
     ''' 754-2019 5.12.2; the GLSL conversion is correctly rounded, GLSL 4.60 4.1.4), so the shader's float IS the constant's. ASCII.
-    ''' A function, not a field: module fields initialise in textual order and Fragment_Ground reads it above.</summary>
+    ''' A function, not a field: module fields initialise in textual order and the ground receiver (AppShadowGlsl.Fragment_GroundShadow) reads it.</summary>
     Friend Function GroundFadeStartGlsl() As String
         Return ShadowMapMath.GroundFadeStart.ToString("G9", Globalization.CultureInfo.InvariantCulture)
     End Function
 End Module
 
-''' <summary>Programa del receptor de suelo.</summary>
+''' <summary>Programa del receptor de suelo (shadows v3 §4.6: AppShadowGlsl.Fragment_GroundShadow over a D16 map).</summary>
 Public Class Ground_Shadow_Shader_Class
     Inherits Shader_Base_Class
     ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(GroundShadowShaderSource.Vertex_Ground, GroundShadowShaderSource.Fragment_Ground)
+    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(GroundShadowShaderSource.Vertex_Ground, AppShadowGlsl.Fragment_GroundShadow)
     Sub New()
         MyBase.New(Spec)
     End Sub
@@ -1938,7 +1746,49 @@ Public Enum ShaderDebugView
     TbnError = 4
     ''' <summary>La textura de normales CRUDA, tal cual se muestrea.</summary>
     NormalMap = 5
+    ''' <summary>shadows v3 §10.6: the key light's channel of the frame's shadow visibility target, as grey (a FRAME view: ShaderDebugViewLaw.IsFrameView).</summary>
+    ShadowKey = 6
+    ''' <summary>shadows v3 §10.6: the left fill light's channel, as grey (a frame view).</summary>
+    ShadowFillLeft = 7
+    ''' <summary>shadows v3 §10.6: the right fill light's channel, as grey (a frame view).</summary>
+    ShadowFillRight = 8
+    ''' <summary>shadows v3 §10.6: the back light's channel, as grey (a frame view).</summary>
+    ShadowBack = 9
+    ''' <summary>shadows v3 §10.6 (user decision 29-nov ~11:35): the four lights at once - key red, left fill green, right fill blue, and the back light as a
+    ''' grey diagonal hatch on top where it is in shadow (the hatch's strength 1 - V_back), so no colour is confused (a frame view).</summary>
+    ShadowAll = 10
 End Enum
+
+''' <summary>THE TWO KINDS OF DEBUG VIEW (shadows v3 §10.6), one owner: a SHADER view (Normals .. NormalMap) changes each shape's program and takes the frame out
+''' of the game's (the edit views' frame: no prepass, no engine lit frame, its DebugMode block); a FRAME view (ShadowKey .. ShadowAll) leaves the game's frame
+''' whole - visibility pass included - and only replaces the presented image with a channel of the shadow visibility target at the end (PreviewControl's
+''' ShadowVisibilityView pass). Everything that decides the frame from the debug view reads <see cref="ShaderView"/>.</summary>
+Public Module ShaderDebugViewLaw
+    ''' <summary>Is <paramref name="v"/> a frame view (ShadowKey .. ShadowAll)?</summary>
+    Public Function IsFrameView(v As ShaderDebugView) As Boolean
+#If DEBUG Then
+        ' the mutant of ShadowGate --shadow-debug-view (v3 §11.9 debugview-shader-view): the frame views taken as shader views
+        If Fo4GBufferConstants.GateMutantOn("debugview-shader-view") Then Return False
+#End If
+        Return v >= ShaderDebugView.ShadowKey AndAlso v <= ShaderDebugView.ShadowAll
+    End Function
+
+    ''' <summary>THE SHADER VIEW THE FRAME DRAWS WITH: the process's debug view (Shader_Base_Class.DebugView), None for a frame view. The one reader of the frame's
+    ''' predicates (FrameSseEngineLit, FrameUsesFo4Deferred, FramePrepassRuns' inputs, FramePostOn, the D3D rows of the views) and of the programs' DebugMode.</summary>
+    Public ReadOnly Property ShaderView As ShaderDebugView
+        Get
+            Dim v = Shader_Base_Class.DebugView
+            Return If(IsFrameView(v), ShaderDebugView.None, v)
+        End Get
+    End Property
+
+    ''' <summary>The frame view's channel of the visibility target: 0..3 for key, left fill, right fill, back (ShadowMapMath.LuzDelRig's order), 4 = the four at once
+    ''' (ShadowAll); -1 when <paramref name="v"/> is no frame view.</summary>
+    Public Function FrameViewChannel(v As ShaderDebugView) As Integer
+        If Not IsFrameView(v) Then Return -1
+        Return CInt(v) - CInt(ShaderDebugView.ShadowKey)
+    End Function
+End Module
 
 Public MustInherit Class Shader_Base_Class
     Implements IDisposable
@@ -2234,7 +2084,7 @@ Public MustInherit Class Shader_Base_Class
     ''' justo lo que este archivo evita en todos lados. GLSL garantiza locations consecutivas para los
     ''' elementos de un array de uniforms, asi que una sola llamada con count=N es correcta.</para>
     ''' <para>El caller pasa un array REUTILIZADO de floats; no se aloca nada aca.</para>
-    ''' <para>⛔ EL NOMBRE LLEGA YA CON EL <c>[0]</c>. Recibir <c>"matShadowViewProj"</c> y hacer
+    ''' <para>⛔ EL NOMBRE LLEGA YA CON EL <c>[0]</c>. Recibir <c>"uGroundContrib"</c> y hacer
     ''' <c>name &amp; "[0]"</c> adentro aloca una String POR LLAMADA en el camino de dibujo, que es
     ''' exactamente lo que este metodo existe para evitar. Con el literal completo desde el caller, la
     ''' String es una constante internada.</para></summary>
@@ -2259,6 +2109,15 @@ Public MustInherit Class Shader_Base_Class
         Dim loc As Integer = GetUniformLocationCached(nombreElemento0)
         If loc <> -1 Then
             GL.Uniform1(loc, count, valores)
+        End If
+    End Sub
+
+    ''' <summary>Idem para ivec4 (el array viene aplanado, 4 enteros por elemento).</summary>
+    Public Sub SetIVector4Array(nombreElemento0 As String, valores As Integer(), count As Integer)
+        If count <= 0 Then Exit Sub
+        Dim loc As Integer = GetUniformLocationCached(nombreElemento0)
+        If loc <> -1 Then
+            GL.Uniform4(loc, count, valores)
         End If
     End Sub
 

@@ -1,4 +1,4 @@
-Option Strict On
+﻿Option Strict On
 Option Explicit On
 
 ''' <summary>A transcribed program of Skyrim SE's frame (g6 Lighting, g7 Utility): SseEnginePrograms builds it from its spec.</summary>
@@ -27,6 +27,8 @@ Friend NotInheritable Class SseEnginePrograms
         Friend ReadOnly Errors As New Dictionary(Of (UInteger, UInteger, Boolean), String)
     End Class
     Private ReadOnly _utility As New RecordPrograms, _lighting As New RecordPrograms, _effect As New RecordPrograms, _effectSurface As New RecordPrograms
+    ''' <summary>shadows v3 F1 (E-F0-6): the z-prepass's g7 programs, which write the facet gradient besides the engine's depth (PrepassProgram).</summary>
+    Private ReadOnly _prepass As New RecordPrograms
     ''' <summary>S4 F4.2: the image-space programs (SseImageSpaceSource), keyed (VS, PS, False) for a VS / PS pair and (0, CS, False) for a CS.</summary>
     Private ReadOnly _imageSpace As New RecordPrograms
 
@@ -42,6 +44,14 @@ Friend NotInheritable Class SseEnginePrograms
     ''' <paramref name="nullPs"/> (SseUtilityTechnique.PixelShaderNull: BeginTechnique binds no PS, 0x141579204).</summary>
     Friend Shared Function UtilitySpec(vs As UInteger, ps As UInteger, nullPs As Boolean, cpuRoute As Boolean) As ProgramSpec
         Return Shader_Base_Class.SpecOf(SseUtilitySource.VertexOf(vs, cpuRoute), If(nullPs, SseUtilitySource.NullFragment(), SseUtilitySource.FragmentOf(ps)))
+    End Function
+
+    ''' <summary>shadows v3 F1 (E-F0-6): the z-prepass's g7 program - UtilitySpec's VS and PS with the prepass variant of the PS's entry, or the app's prepass
+    ''' fragment where the technique's PS is null (SseUtilitySource.PrepassFragmentOf / PrepassNullFragment): the engine's depth unchanged and the facet
+    ''' gradient of the triangle (AppShadowGlsl.FacetGradientGlsl), which the visibility pass reads with the depth CopySceneDepth copies; its VS is UtilitySpec's
+    ''' with the z-prepass's foot (SseUtilitySource.PrepassVertexOf: the smooth normal n_s of the vertex for that target, adenda 11 rev-f37).</summary>
+    Friend Shared Function PrepassSpec(vs As UInteger, ps As UInteger, nullPs As Boolean, cpuRoute As Boolean) As ProgramSpec
+        Return Shader_Base_Class.SpecOf(SseUtilitySource.PrepassVertexOf(vs, cpuRoute), If(nullPs, SseUtilitySource.PrepassNullFragment(), SseUtilitySource.PrepassFragmentOf(ps)))
     End Function
 
     ''' <summary>A g6 program: VS <paramref name="vs"/> on its route with PS <paramref name="ps"/>.</summary>
@@ -194,6 +204,18 @@ Friend NotInheritable Class SseEnginePrograms
         Return Record(_utility, "ut", (vs, If(nullPs, 0UI, ps), cpu), Function() UtilitySpec(vs, ps, nullPs, cpu), errorText, state)
     End Function
 
+    ''' <summary>shadows v3 F1 (E-F0-6): THE Z-PREPASS'S g7 program of utility technique <paramref name="t"/> (mode 0xC, RenderableMesh.DrawSseEnginePrepass): the
+    ''' records UtilityProgram looks up (the same VS key, PS key and null PS, the same answers), built with PrepassSpec.</summary>
+    Friend Function PrepassProgram(t As UInteger, cpuRoute As Boolean, ByRef errorText As String, ByRef state As ProgramState) As Sse_Engine_Shader_Class
+        errorText = SseUtilityTechnique.MissingEnginePrograms(t)
+        If errorText IsNot Nothing Then state = ProgramState.Failed : Return Nothing
+        Dim vs = SseUtilityTechnique.VertexShaderKey(t)
+        Dim ps = SseUtilityTechnique.PixelShaderKey(t)
+        Dim nullPs = SseUtilityTechnique.PixelShaderNull(t)
+        Dim cpu = SseUtilitySource.EffectiveCpuLayout(vs, cpuRoute) <> Fo4CpuRouteLayout.None
+        Return Record(_prepass, "pre", (vs, If(nullPs, 0UI, ps), cpu), Function() PrepassSpec(vs, ps, nullPs, cpu), errorText, state)
+    End Function
+
     ''' <summary>The g6 program of lighting technique <paramref name="t"/> (SetupTechnique 0x141547D20, keys 0x1415896A0 / 0x1415896D0), on the
     ''' draw's vertex route. The same answers as UtilityProgram (0x141547DA4: no record, the pass is not drawn).</summary>
     Friend Function LightingProgram(t As UInteger, cpuRoute As Boolean, ByRef errorText As String, ByRef state As ProgramState) As Sse_Engine_Shader_Class
@@ -230,6 +252,7 @@ Friend NotInheritable Class SseEnginePrograms
     ''' <summary>The remembered build failures forgotten (a gesture's retry, PreviewControl.ForgetProgramFailures).</summary>
     Friend Sub ForgetFailures()
         _utility.Errors.Clear()
+        _prepass.Errors.Clear()
         _lighting.Errors.Clear()
         _effect.Errors.Clear()
         _effectSurface.Errors.Clear()
@@ -241,6 +264,7 @@ Friend NotInheritable Class SseEnginePrograms
         For Each p In _built : p.Dispose() : Next
         _built.Clear()
         _utility.Programs.Clear() : _utility.Errors.Clear()
+        _prepass.Programs.Clear() : _prepass.Errors.Clear()
         _lighting.Programs.Clear() : _lighting.Errors.Clear()
         _effect.Programs.Clear() : _effect.Errors.Clear()
         _effectSurface.Programs.Clear() : _effectSurface.Errors.Clear()

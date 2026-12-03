@@ -32,7 +32,7 @@ Friend NotInheritable Class TextureSamplers
     ''' <summary>How many GL samplers the two caches hold now.</summary>
     Friend ReadOnly Property Objetos As Integer
         Get
-            Return _cache.Count + _cacheCmp.Count
+            Return _cache.Count + _cacheCmp.Count + If(_appShadowGather <> 0, 1, 0)
         End Get
     End Property
 
@@ -131,6 +131,34 @@ Friend NotInheritable Class TextureSamplers
         Return s
     End Function
 
+    ''' <summary>APP, THE VISIBILITY PASS'S READ OF THE SHADOW MAPS (shadows v3 §3.3, row "app-shadow-gather"): CLAMP_TO_BORDER with border 1.0 on S and T (a
+    ''' column outside the map reads the clear value: nothing occludes there), NEAREST (textureGather returns the four texels of the footprint unfiltered, GL 4.6
+    ''' 8.14.1 / 8.14.2), no comparison (the pass compares each texel against its own reference, v3 §5.2). No engine row: the app's own read. Cached like the rows.</summary>
+    Public Function GetAppShadowGather() As Integer
+        If _cerrada Then Return PedidoCerrada("GetAppShadowGather")
+        If _appShadowGather <> 0 Then Return _appShadowGather
+        Dim s = Crear()
+        GL.SamplerParameter(s, SamplerParameterName.TextureWrapS, CInt(TextureWrapMode.ClampToBorder))
+        GL.SamplerParameter(s, SamplerParameterName.TextureWrapT, CInt(TextureWrapMode.ClampToBorder))
+        GL.SamplerParameter(s, SamplerParameterName.TextureWrapR, CInt(TextureWrapMode.ClampToEdge))
+        GL.SamplerParameter(s, SamplerParameterName.TextureBorderColor, New Single() {1.0F, 1.0F, 1.0F, 1.0F})
+        GL.SamplerParameter(s, SamplerParameterName.TextureMinFilter, CInt(TextureMinFilter.Nearest))
+        GL.SamplerParameter(s, SamplerParameterName.TextureMagFilter, CInt(TextureMagFilter.Nearest))
+        GL.SamplerParameter(s, SamplerParameterName.TextureCompareMode, CInt(TextureCompareMode.None))
+        _appShadowGather = s
+        Return s
+    End Function
+    Private _appShadowGather As Integer
+
+    ''' <summary>Binds <see cref="GetAppShadowGather"/> to <paramref name="unit"/> (the same rule as BindTo).</summary>
+    Friend Sub BindAppShadowGatherTo(site As String, unit As Integer)
+        Dim s = GetAppShadowGather()
+        GL.BindSampler(unit, s)
+#If DEBUG Then
+        GateBound?.Invoke(site, unit, s)
+#End If
+    End Sub
+
     Private Function Crear() As Integer
         Dim s = GL.GenSampler()
 #If DEBUG Then
@@ -218,7 +246,7 @@ Friend NotInheritable Class TextureSamplers
         If Fo4GBufferConstants.GateMutantOn("samplers-release-no-close") Then cerrar = False
 #End If
         If cerrar Then _cerrada = True
-        If _cache.Count = 0 AndAlso _cacheCmp.Count = 0 Then
+        If _cache.Count = 0 AndAlso _cacheCmp.Count = 0 AndAlso _appShadowGather = 0 Then
 #If DEBUG Then
             ' ParityGate texture-samplers-lifecycle: an empty seat that asks for a context.
             If Fo4GBufferConstants.GateMutantOn("samplers-release-empty-asks-context") Then GatePidioContexto = True : ensureCurrent()
@@ -234,7 +262,7 @@ Friend NotInheritable Class TextureSamplers
         If Fo4GBufferConstants.GateMutantOn("samplers-release-no-delete") Then borrar = False
 #End If
         If borrar Then
-            For Each s In _cache.Values.Concat(_cacheCmp.Values)
+            For Each s In _cache.Values.Concat(_cacheCmp.Values).Concat(If(_appShadowGather <> 0, {_appShadowGather}, Array.Empty(Of Integer)()))
                 GL.DeleteSampler(s)
 #If DEBUG Then
                 GateGlCalls += 1
@@ -243,6 +271,7 @@ Friend NotInheritable Class TextureSamplers
         End If
         _cache.Clear()
         _cacheCmp.Clear()
+        _appShadowGather = 0
     End Sub
 
     ''' <summary>Dispose = Release with the context the caller has current.</summary>

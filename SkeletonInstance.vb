@@ -342,6 +342,21 @@ Public Class SkeletonInstance
         Return LoadFromBytes(loc.GetBytes)
     End Function
 
+    ''' <summary>THE SKELETON OF THE APP'S PIECE VIEWS (Wardrobe Manager's skeleton row when the configuration names none: the one BodySlide installs),
+    ''' relative to the game's Data: Fallout 4 Tools\Bodyslide\res\skeleton_fo4.nif, Skyrim SE CalienteTools\Bodyslide\res\skeleton_female_sse.nif. The one
+    ''' owner of that law: WM's Config_Form.EsqueletoPorDefecto (<see cref="PieceViewSkeletonPath"/>) and the shadows harness's loose piece of no race
+    ''' (ShadowGate HarnessBoot.ClaveDeEsqueletoDeEscena, shadows v3 §13.2).</summary>
+    Public Shared Function PieceViewSkeletonDataRelative(game As Config_App.Game_Enum) As String
+        Dim pathS As String = If(game = Config_App.Game_Enum.Fallout4, "Tools", "CalienteTools")
+        Dim skel As String = If(game = Config_App.Game_Enum.Fallout4, "res\skeleton_fo4.nif", "res\skeleton_female_sse.nif")
+        Return pathS & "\Bodyslide\" & skel
+    End Function
+
+    ''' <summary><see cref="PieceViewSkeletonDataRelative"/> as a path under the Data folder next to the game's exe <paramref name="exeDelJuego"/>.</summary>
+    Public Shared Function PieceViewSkeletonPath(exeDelJuego As String, game As Config_App.Game_Enum) As String
+        Return IO.Path.Combine(IO.Path.GetDirectoryName(exeDelJuego), "Data\" & PieceViewSkeletonDataRelative(game))
+    End Function
+
     ''' <summary>Loads a skeleton from raw bytes.</summary>
     Public Function LoadFromBytes(data As Byte()) As Boolean
         If data Is Nothing OrElse data.Length = 0 Then Return False

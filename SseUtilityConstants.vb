@@ -1,10 +1,11 @@
 Imports OpenTK.Mathematics
 
 ''' <summary>THE CONSTANTS OF THE SKYRIM SE UTILITY PROGRAMS (g7), BY NAME: what BSUtilityShader's SetupTechnique 0x141566710 (cb0),
-''' SetupMaterial 0x141567010 (cb1) and SetupGeometry 0x1415673F0 / the mask's 0x141568300 (cb2) write for each name the transcribed
-''' GLSL declares (Tools\ShaderTranscription\sse-utility), for the passes S1 draws: the screen-space shadow mask of the sun (technique
-''' SseUtilityTechnique.MaskTechnique + the filter bit, record 11381 with uShadowFilterType 3; s1_re 4.2) and the depth / shadow-map passes. SkyrimSE.exe
-''' 1.7.104.0; the same rules as SseLightingConstants (Single arithmetic in the exe's order, one owner per value, explicit inputs; a
+''' SetupMaterial 0x141567010 (cb1) and SetupGeometry 0x1415673F0 (cb2) write for each name the transcribed GLSL declares
+''' (Tools\ShaderTranscription\sse-utility), for the passes the app draws with them: the depth / shadow-map passes. The screen-space shadow mask of the
+''' sun (the mask techniques, t AND &amp;H1E00000) is not drawn since shadows v3 (the app's visibility pass replaces it, v3 §3.2): its names' laws left with
+''' shadows v3 F5 (<see cref="SeatKindNoFrameReader"/>); of the mask stays only <see cref="MaskAlphaTestRef"/>, the game's sun margin that beta_max is
+''' derived from (AppShadowLaw.BiasSeparationMax). SkyrimSE.exe 1.7.104.0; the same rules as SseLightingConstants (Single arithmetic in the exe's order, one owner per value, explicit inputs; a
 ''' name the technique does not reach is Nothing; every name has its seat in <see cref="Seats"/>). The names both classes declare
 ''' (VPOSOffset, cb11, the cb12 rows, TexcoordOffset) have their one owner in SseLightingConstants.</summary>
 Friend Module SseUtilityConstants
@@ -57,8 +58,9 @@ Friend Module SseUtilityConstants
     ''' <summary>AlphaTestRef of the mask pass (cb2, SG 0x1415688B0..954; s1_re 4.2): s = directional ? fShadowDirectionalBiasScale :
     ''' 1.0 [0x141B5BE28] (0x1415688AD..906; the light is directional when its virtual +0x28 and +0x38 both answer false,
     ''' 0x1415683E4..3FD: <see cref="SseShadowLightClass"/>); .y = ((light+0x540 * 0.00025) * s) * [0x1434869B0] (0x141568906..946), .z = ((light+0x540 * 8.333e-5) *
-    ''' [0x1420D8FFC]) * [0x1434869B0] (0x141568920..954): the sun's 0.0045 and 0.005, in the map's normalized depth (the PS subtracts them from M2 . P). Then the app's Shadow Bias knob multiplies both (PreviewLightRig
-    ''' .ShadowBiasMultiplier, as it multiplies the SSE receiver's bias today; the game's own bias at multiplier 1). .x / .w are not written
+    ''' [0x1420D8FFC]) * [0x1434869B0] (0x141568920..954): the sun's 0.0045 and 0.005, in the map's normalized depth (the PS subtracts them from M2 . P). <paramref name="shadowBiasMultiplier"/> multiplies
+    ''' both (1 = the game's own bias: the value F0 took beta_max from, shadows v3 §6.6; the app's shadow reads no mask since shadows v3, its Bias is
+    ''' AppShadowLaw.BiasSeparation). .x / .w are not written
     ''' by the mask pass (the record 11381 reads .y / .z; its alpha test is cb11).</summary>
     Friend Function MaskAlphaTestRef(lightClass As SseShadowLightClass, light540 As Single, shadowBiasMultiplier As Single) As Vector4
         Dim s As Single = If(lightClass = SseShadowLightClass.Directional, ShadowDirectionalBiasScale, 1.0F)
@@ -72,106 +74,6 @@ Friend Module SseUtilityConstants
         If Fo4GBufferConstants.GateMutantOn("sse-bias-no-knob") Then b = 1.0F
 #End If
         Return New Vector4(0.0F, y * b, z * b, 0.0F)
-    End Function
-
-    ''' <summary>fPoissonRadiusScale:Display (Setting 0x1420D9148, .data 4.0) = [0x1420D9150], read at 0x141566C2D / C4E.</summary>
-    Friend Const PoissonRadiusScale As Single = 4.0F
-
-    ''' <summary>ShadowSampleParam of the mask (cb0, ST 0x141566C12..C5F, technique bit 21): with the filter selector [0x1420D6844] in
-    ''' 2..4 (add -2 / cmp 2 / ja, 0x141566C12..C1E; SseUtilityTechnique.ShadowFilterType, the one owner) .z = .w = fPoissonRadiusScale /
-    ''' float(resolution) (0x141566C24..C5F; [0x1434869C0] = the shadow map's resolution); another filter writes neither. .x / .y not
-    ''' written (the PS reads .zw).</summary>
-    Friend Function ShadowSampleParamMask(shadowMapResolution As Integer) As Vector4
-        Dim f As Long = CLng(SseUtilityTechnique.ShadowFilterType) - 2L      ' the unsigned compare of add -2 / cmp 2 / ja
-        If f < 0L OrElse f > 2L Then Return Vector4.Zero
-        Dim r As Single = PoissonRadiusScale / CSng(CLng(CUInt(shadowMapResolution)))
-        Return New Vector4(0.0F, 0.0F, r, r)
-    End Function
-
-    ''' <summary>The split distances of the mask (cb0, ST 0x141566B1E..BDD, technique bit 21) from the sun's shadow light [[0x1420D68B0]
-    ''' + 0x210]: n = light+0x140 (the splits, &lt;= 2), the view distances end[i] = light+0x5A4 + 4 i and start[i] = light+0x598 + 4 i,
-    ''' the main camera's near / far [[0x1433D3D28] + 0x160 / + 0x164]. Each one to depth: (d f - f n) / (d (f - n)) (0x141566B48..B9A:
-    ''' f n and f - n once, then mulss / subss / divss in that order). EndSplitDistances = (z(end 0), z(end 1), z(end n-1)
-    ''' (0x141566BB0..BBD), float(n) (0x141566BC1..BCC)); StartSplitDistances = (z(start 0), z(start 1), -, float([0x141B49710] = 4))
-    ''' (0x141566BD2..BDD). A split index &gt;= n is not written (0 here); StartSplitDistances.z is not written.</summary>
-    Friend Function SplitDistances(splitEnds As Single(), splitStarts As Single(), near As Single, far As Single) As (EndSplit As Vector4, StartSplit As Vector4)
-        Dim n = splitEnds.Length
-        ' light+0x140 <= 2 (its one writer 0x14155C850 and its 4 callers, F1 informe 1); 0 would make the exe read end[-1].
-        If n < 1 OrElse n > 2 OrElse splitStarts.Length <> n Then Throw New ArgumentOutOfRangeException(NameOf(splitEnds), "the splits are 1 or 2")
-        Dim fn As Single = far * near
-        Dim fmn As Single = far - near
-        Dim e(1) As Single, s(1) As Single
-        For i = 0 To n - 1
-            Dim de = splitEnds(i)
-            e(i) = (de * far - fn) / (de * fmn)
-            Dim ds = splitStarts(i)
-            s(i) = (ds * far - fn) / (ds * fmn)
-        Next
-        Return (New Vector4(e(0), e(1), e(n - 1), CSng(n)), New Vector4(s(0), s(1), 0.0F, CSng(StartSplitW)))
-    End Function
-
-    ''' <summary>iNumSplits:Display (Setting 0x1420D9050, .data 2): [light+0x140] of the sun (0x14150BD6C -&gt; 0x14157E587, 0x14155C850).</summary>
-    Friend Const EngineSplitCount As Integer = 2
-    ''' <summary>fFirstSliceDistance:Display (.data 1250, value 0x1420D9470) and its floor [0x141B5BFAC] = 500; fSplitOverlap:Display (.data 100, value 0x1420D94E8), [0x141B5BE44] = 2.</summary>
-    Friend Const FirstSliceDistance As Single = 1250.0F
-    Friend Const FirstSliceFloor As Single = 500.0F
-    Friend Const SplitOverlap As Single = 100.0F
-
-    ''' <summary>THE SPLIT DISTANCES OF THE SUN (0x14157F080: light +0x598 start[i], +0x5A4 end[i]; read by ST 0x141566B60 / B82), of the camera's near / far (+0x160, +0x164,
-    ''' 0x14157F116): F = min(far, fShadowDistance [0x1434869A8]) (0x14157F12A..145). The slices (0x14157FF1C..FB5): t[0] = min(D / n, max(fFirstSliceDistance, 500)) / D with D = the
-    ''' Setting's fShadowDistance (0x1420D9458); t[i] = ((1 - t[0]) i) / (n - 1) + t[0]. end[i] = ((near pow(F / near, t[i]) + ((F - near) t[i] + near)) 0.5 + fSplitOverlap (0x14158005F..08E,
-    ''' 0.5 = [0x141B5BE14]); start[0] = near (xmm10 = near, 0x14157F7D7, stored 0x141580070), start[i + 1] = end[i] - fSplitOverlap 2 (0x141581657..678). Each split's camera is the engine's
-    ''' over the preview's camera (EngineSunBox, user decision 6-nov-2026).</summary>
-    Friend Function EngineSplitSlices(near As Single, far As Single, n As Integer) As (Ends As Single(), Starts As Single())
-        Dim d As Single = ShadowDistance
-        Dim f As Single = Math.Min(d, far)
-        Dim t(n - 1) As Single
-        t(0) = Math.Min(d / CSng(n), Math.Max(FirstSliceDistance, FirstSliceFloor)) / d
-        For i = 1 To n - 1
-            t(i) = ((1.0F - t(0)) * CSng(i)) * (1.0F / CSng(n - 1)) + t(0)
-        Next
-        Dim e(n - 1) As Single, s(n - 1) As Single
-        Dim q As Single = f / near
-        Dim span As Single = f - near
-        s(0) = near
-        For i = 0 To n - 1
-            e(i) = (((span * t(i) + near) + MathF.Pow(q, t(i)) * near) * 0.5F) + SplitOverlap
-            If i + 1 < n Then s(i + 1) = e(i) - SplitOverlap * 2.0F
-        Next
-        Return (e, s)
-    End Function
-
-    ''' <summary>The split's matrix ([light+0x148] + 0xF0 i; the D3DXMATRIX ShadowMapProj rebases, row-vector) from the rig's fit: world -&gt; (u, v, depth, w) of the map drawn in D3D rows:
-    ''' u = (x + w) / 2, v = (w - y) / 2, depth = z of the fit's view x projection (the texture rows the reader takes, as Fo4DeferredLightLaw.ShadowMapProjRows).</summary>
-    Friend Function SplitMatrixOfFit(viewProj As Matrix4) As Matrix4
-        Dim c0 = viewProj.Column0, c1 = viewProj.Column1, c2 = viewProj.Column2, c3 = viewProj.Column3
-        Dim u = 0.5F * c0 + 0.5F * c3
-        Dim v = 0.5F * c3 - 0.5F * c1
-        Return New Matrix4(u.X, v.X, c2.X, c3.X,
-                           u.Y, v.Y, c2.Y, c3.Y,
-                           u.Z, v.Z, c2.Z, c3.Z,
-                           u.W, v.W, c2.W, c3.W)
-    End Function
-
-    ''' <summary>[0x141B49710] = 4 (cvtsi2ss of its dword, 0x141566BD2..BD8).</summary>
-    Friend Const StartSplitW As Integer = 4
-
-    ''' <summary>fShadowDistance:Display (Setting 0x1420D9450, .data 8000) = [0x1434869A8]; [0x1434869AC] = its square (mulss,
-    ''' 0x1414EAE8B..E9F).</summary>
-    Friend Const ShadowDistance As Single = 8000.0F
-    ''' <summary>[0x14192D610] = 1e8, the fade distance of a light without its flag +0x63.</summary>
-    Friend ReadOnly ShadowFadeOff As Single = BitConverter.UInt32BitsToSingle(&H4CBEBC20UI)
-
-    ''' <summary>ShadowLightParam (PS cb2) of the mask techniques (0x141567685): .z = <see cref="LightFadeDistance"/> of the light's
-    ''' byte +0x63 (0x1415676C8..6F6; the sun's is <see cref="LightByte63"/>(Nothing)); .x = [[light+0x48]+0x128] with technique bits
-    ''' 23 / 24 (t AND &H1800000, 0x1415676FC..713), light +0x568 with bit 22 (0x141567715..71B) (0x141567721..72B), else not written
-    ''' (XWritten false: the sun's mask technique has neither).</summary>
-    Friend Function ShadowLightParam(t As UInteger, byte63 As Byte, niLight128 As Single, light568 As Single) As (Value As Vector4, XWritten As Boolean)?
-        If Not UtlMaskTechnique(t) Then Return Nothing
-        Dim z As Single = LightFadeDistance(byte63)
-        If (t And &H1800000UI) <> 0UI Then Return (New Vector4(niLight128, 0.0F, z, 0.0F), True)
-        If (t And &H400000UI) <> 0UI Then Return (New Vector4(light568, 0.0F, z, 0.0F), True)
-        Return (New Vector4(0.0F, 0.0F, z, 0.0F), False)
     End Function
 
     ' =============================================================================================================================
@@ -375,166 +277,10 @@ Friend Module SseUtilityConstants
         Return New Vector4(1.0F / p.D9658, p.D965C, 0.0F, 0.0F)
     End Function
 
-    ''' <summary>The BSLight byte +0x63 of a light: the BSLight ctor 0x141575930 stores 1 (0x141575A3F); ShadowSceneNode's light
-    ''' factory 0x14150C810 then stores its creation parameters' byte +5 (0x14150CA3B..A3F). The sun (the directional shadow light
-    ''' [[0x1420D68B0] + 0x210]) is made by the ShadowSceneNode ctor through BSShadowDirectionalLight's ctor 0x14157E490
-    ''' (0x14150BDB4 -&gt; 0x14155C4B0 -&gt; 0x141575930) and stored at 0x14150BDC1: only the ctor writes it. No other store of any width
-    ''' covering +0x63 in the light classes' functions or those that reach a ShadowSceneNode (cover8 sweep over .text).
-    ''' <paramref name="factoryParam5"/> = Nothing for a light the factory did not make (the sun).</summary>
-    Friend Function LightByte63(factoryParam5 As Byte?) As Byte
-        If factoryParam5.HasValue Then Return factoryParam5.Value
-#If DEBUG Then
-        ' ParityGate sse-constants-law [light63]: the sun's byte taken as unset.
-        If Fo4GBufferConstants.GateMutantOn("sse-light63-param") Then Return 0
-#End If
-        Return BSLightCtorByte63
-    End Function
-
-    ''' <summary>0x141575A3F: mov byte ptr [rdi+0x63], 1.</summary>
-    Friend Const BSLightCtorByte63 As Byte = 1
-
-    ''' <summary>The fade distance a light's byte +0x63 picks (0x1415676C8..6E0): set = [0x1434869AC] = fShadowDistance^2 (the settings
-    ''' applier's mulss, 0x1414EAE8B..E9F); clear = [0x14192D610] = 1e8.</summary>
-    Friend Function LightFadeDistance(byte63 As Byte) As Single
-        Dim d As Single = ShadowDistance
-        Return If(byte63 <> 0, d * d, ShadowFadeOff)
-    End Function
-
-    ''' <summary>[0x1417F6BA8] = 10000: the far of a light without its byte +0x63 in the shadow fade (0x1415677DE).</summary>
-    Friend ReadOnly ShadowFadeFarOff As Single = BitConverter.UInt32BitsToSingle(&H461C4000UI)
-
-    ''' <summary>What ShadowFadeParam .z reads (0x14156773E..841): the light's NiLight [light+0x48] world translation +0xA0..+0xA8 and
-    ''' its +0x128, the camera node [0x1433D3E68] (written by 0x140655A10 / 0x1414E9F80) world translation +0xA0..+0xA8 and its
-    ''' rotation column +0x7C / +0x88 / +0x94, and the main camera's near / far [[0x1433D3D28] + 0x160 / + 0x164].</summary>
-    Friend Structure SseShadowFadeInputs
-        Public LightPosition As Vector3
-        Public Light128 As Single
-        Public CameraPosition As Vector3
-        Public CameraAxis As Vector3      ' (+0x7C, +0x88, +0x94)
-        Public Near As Single
-        Public Far As Single
-    End Structure
-
-    ''' <summary>ShadowFadeParam (VS cb2) of the mask techniques (0x141567685): .x = <see cref="LightFadeDistance"/> (0x1415676E0..6E8);
-    ''' without technique bit 21 (0x14156772E) .z: d = ((dy a.y + dx a.x) + dz a.z) + light +0x128 with dv = light - camera
-    ''' (0x14156776E..7C6), z = minss(byte63 ? fShadowDistance : 10000, d) (0x1415677CE..7ED), v = (z f - f n) / ((f - n) z)
-    ''' (0x1415677F1..81B), then &gt; 1 gives 1 and not &gt;= 0 gives 0 (0x14156781F..82E) (0x141567841). The call to 0x141010620
-    ''' (the light's rect +0x544..+0x550) sets the viewport, no constant.</summary>
-    Friend Function ShadowFadeParam(t As UInteger, byte63 As Byte, f As SseShadowFadeInputs) As (Value As Vector4, ZWritten As Boolean)?
-        If Not UtlMaskTechnique(t) Then Return Nothing
-        Dim x As Single = LightFadeDistance(byte63)
-        If (t And &H200000UI) <> 0UI Then Return (New Vector4(x, 0.0F, 0.0F, 0.0F), False)
-        Dim dx As Single = f.LightPosition.X - f.CameraPosition.X
-        Dim dy As Single = f.LightPosition.Y - f.CameraPosition.Y
-        Dim dz As Single = f.LightPosition.Z - f.CameraPosition.Z
-        Dim d As Single = ((dy * f.CameraAxis.Y + dx * f.CameraAxis.X) + dz * f.CameraAxis.Z) + f.Light128
-        Dim z As Single = SseD3dx9.MinPs(If(byte63 <> 0, ShadowDistance, ShadowFadeFarOff), d)
-        Dim v As Single = (z * f.Far - f.Far * f.Near) / ((f.Far - f.Near) * z)
-#If DEBUG Then
-        ' ParityGate sse-constants-law [utility]: the clamp to [0, 1] dropped.
-        If Fo4GBufferConstants.GateMutantOn("sse-shadowfade-noclamp") Then Return (New Vector4(x, 0.0F, v, 0.0F), True)
-#End If
-        If v > 1.0F Then
-            v = 1.0F
-        ElseIf Not (v >= 0.0F) Then
-            v = 0.0F
-        End If
-        Return (New Vector4(x, 0.0F, v, 0.0F), True)
-    End Function
-
     ''' <summary>[0x14331C458..60]: .bss, no RIP writer (ripx --writes): (0, 0, 0). The ShadowSceneNode's +0x2E8 point (read with
-    ''' [0x1433D3DB0] = 0x16 or 0x11, 0x14156837B..3A1) is the other source of the rebasing offset.</summary>
+    ''' [0x1433D3DB0] = 0x16 or 0x11, 0x14154BC83..CEB) is the other source of the offset. Read by SseLightingConstants.PointLights (the point-light
+    ''' law's o).</summary>
     Friend ReadOnly ShadowRebaseOrigin As Vector3 = Vector3.Zero
-
-    ''' <summary>[0x1420D6811] (.data 1, no RIP writer): the rebasing takes +[0x14331C458] (0x141568352..379 jne).</summary>
-    Friend Const FocusShadowKeyByte As Byte = 1
-
-    ''' <summary>The point the split matrices are rebased on (0x141568352..3DB): o = [0x1420D6811] != 0 ? +[0x14331C458..60] :
-    ''' -([0x1433D3DB0] = 0x16 or 0x11 ? [[0x1420D68B0]+0x2E8..] : [0x14331C458..]) (xorps with [0x141B5C730]); p = o + the frame
-    ''' eye (addss, 0x1415683CA..3DB).</summary>
-    Friend Function ShadowRebasePoint(eye As Vector3, mode3DB0 As Integer, ssn2E8 As Vector3) As Vector3
-        Dim o As Vector3
-        If FocusShadowKeyByte <> 0 Then
-            o = ShadowRebaseOrigin
-        Else
-            Dim src = If(mode3DB0 = &H16 OrElse mode3DB0 = &H11, ssn2E8, ShadowRebaseOrigin)
-            o = New Vector3(-src.X, -src.Y, -src.Z)
-        End If
-        Return New Vector3(o.X + eye.X, o.Y + eye.Y, o.Z + eye.Z)
-    End Function
-
-    ''' <summary>A split / focus matrix M rebased on p: row 3 c = M[3][c] + ((p.x M[0][c] + p.y M[1][c]) + p.z M[2][c])
-    ''' (0x14156846E..567, 0x141568622..72E, 0x141568765..864), then D3DXMatrixTranspose (0x14156856D / 0x141568734 / 0x14156886A).</summary>
-    Friend Function RebasedTranspose(m As Matrix4, p As Vector3, route As SseD3dx9.SseD3dxRoute) As Matrix4
-        Dim r As Matrix4 = m
-#If DEBUG Then
-        ' ParityGate sse-constants-law [shadowproj]: the rebasing dropped.
-        If Fo4GBufferConstants.GateMutantOn("sse-shadowproj-noeye") Then Return SseD3dx9.MatrixTranspose(route, r)
-#End If
-        r.M41 = m.M41 + ((p.X * m.M11 + p.Y * m.M21) + p.Z * m.M31)
-        r.M42 = m.M42 + ((p.X * m.M12 + p.Y * m.M22) + p.Z * m.M32)
-        r.M43 = m.M43 + ((p.X * m.M13 + p.Y * m.M23) + p.Z * m.M33)
-        r.M44 = m.M44 + ((p.X * m.M14 + p.Y * m.M24) + p.Z * m.M34)
-        Return SseD3dx9.MatrixTranspose(route, r)
-    End Function
-
-    ''' <summary>ShadowMapProj[9] (PS cb2, 0x141568300 called from the mask SG 0x1415676B5): a directional light (vfuncs +0x28 and
-    ''' +0x38 false, 0x1415683E4..3FD): for each split i &lt; light +0x140 whose bit i is set in the pass byte +0x1D (0x141568430..43D),
-    ''' rows 3 i .. 3 i + 2 = rows 0..2 of RebasedTranspose(the split's matrix [light+0x148] + 0xF0 i) (0x141568443..5A6); another light:
-    ''' rows 0..3 = RebasedTranspose(the first one) (0x141568759..86A). Rows not reached stay Nothing.</summary>
-    Friend Function ShadowMapProj(directional As Boolean, splitMatrices As Matrix4(), passSplitMask As Byte, p As Vector3,
-                                  route As SseD3dx9.SseD3dxRoute) As Vector4?()
-        Dim rows(8) As Vector4?
-        If directional Then
-            For i = 0 To splitMatrices.Length - 1
-                If ((passSplitMask >> i) And 1) = 0 Then Continue For
-                Dim r = RebasedTranspose(splitMatrices(i), p, route)
-                rows(3 * i) = r.Row0 : rows(3 * i + 1) = r.Row1 : rows(3 * i + 2) = r.Row2
-            Next
-        Else
-            Dim r = RebasedTranspose(splitMatrices(0), p, route)
-            rows(0) = r.Row0 : rows(1) = r.Row1 : rows(2) = r.Row2 : rows(3) = r.Row3
-        End If
-        Return rows
-    End Function
-
-    ''' <summary>FocusShadowMapProj[12] (PS cb2): with the light's byte +0x558 (0x1415685CA) and focus shadows ([0x1433D3E90] &gt; 0,
-    ''' 0x1415685D7): for each i &lt; count (at most 4: pushed while the count is below [0x1420D6814] = iNumFocusShadow:Display 4,
-    ''' 0x14065A536..542) rows 3 i .. 3 i + 2 = rows 0..2 of RebasedTranspose(the light's inline matrix +0x160 + 0xF0 i)
-    ''' (0x141568600..894).</summary>
-    Friend Function FocusShadowMapProj(light558 As Boolean, focusMatrices As Matrix4(), p As Vector3, route As SseD3dx9.SseD3dxRoute) As Vector4?()
-        Dim rows(11) As Vector4?
-        If Not light558 Then Return rows
-        For i = 0 To focusMatrices.Length - 1
-            Dim r = RebasedTranspose(focusMatrices(i), p, route)
-            rows(3 * i) = r.Row0 : rows(3 * i + 1) = r.Row1 : rows(3 * i + 2) = r.Row2
-        Next
-        Return rows
-    End Function
-
-    ''' <summary>fMaxFocusShadowMapDistance:Display (Setting 0x1420D9190, .data 450) = [0x1420D9198]; fFadingFracStart (Setting
-    ''' 0x1420D9178, .data 0.25) = [0x1420D9180].</summary>
-    Friend ReadOnly MaxFocusShadowMapDistance As Single = BitConverter.UInt32BitsToSingle(&H43E10000UI)
-    Friend ReadOnly FadingFracStart As Single = BitConverter.UInt32BitsToSingle(&H3E800000UI)
-
-    ''' <summary>FocusShadowFadeParam (PS cb0, ST, the mask techniques): r = fMaxFocusShadowMapDistance^2 (0x141566D1C..D2C); for each
-    ''' i &lt; count, s = fFadingFracStart r (0x141566D40..54), d = the float at [0x1433D3E80] + 16 i (0x141566D58): d &gt;= s gives
-    ''' (r - d) / (r - s), else 1.0 (0x141566D5D..D76), into component i (0x141566D7A). Components i &gt;= count are not written.</summary>
-    Friend Function FocusShadowFadeParam(t As UInteger, focusDistances As Single()) As Single?()
-        Dim c(3) As Single?
-        If Not UtlMaskTechnique(t) Then Return c
-        Dim r As Single = MaxFocusShadowMapDistance * MaxFocusShadowMapDistance
-        For i = 0 To focusDistances.Length - 1
-            Dim s As Single = FadingFracStart * r
-            Dim d = focusDistances(i)
-#If DEBUG Then
-            ' ParityGate sse-constants-law [focus]: the start of the fade band dropped (every focus shadow fades).
-            If Fo4GBufferConstants.GateMutantOn("sse-focusfade-noband") Then s = Single.NegativeInfinity
-#End If
-            c(i) = If(d >= s, (r - d) / (r - s), 1.0F)
-        Next
-        Return c
-    End Function
 
     ''' <summary>TreeParams (VS cb2, technique bit 26, 0x141567CDC..E0D) = (a ? a +0x164 6 : 0, TreeParamsY, TreeFade, a ? a +0x160 :
     ''' 1.0) - the helpers are SseLightingConstants' (one owner).</summary>
@@ -544,75 +290,38 @@ Friend Module SseUtilityConstants
                            SseLightingConstants.TreeFade(a, band), If(a.Present, a.F160, 1.0F))
     End Function
 
-    ''' <summary>HighDetailRange (VS cb0, ST): (t AND &H1E00100) = 0x100 gives SseLightingConstants.HighDetailRangeLod (0x141566874..8DB);
-    ''' technique bit 21 with [0x1420D6811] != 0 gives (EndSplitDistances .x, .y, .z, 0) (0x141566BE3..C0A).</summary>
-    Friend Function UtlHighDetailRange(t As UInteger, lodBounds As Vector4, eye As Vector3, endSplit As Vector4) As Vector4?
+    ''' <summary>HighDetailRange (VS cb0, ST): (t AND &H1E00100) = 0x100 gives SseLightingConstants.HighDetailRangeLod (0x141566874..8DB). The exe's other
+    ''' writer, technique bit 21 (a mask technique, 0x141566BE3..C0A), left with the mask's laws (shadows v3 F5, <see cref="SeatKindNoFrameReader"/>): a mask
+    ''' technique is not drawn, so it is outside this law's domain and gets Nothing.</summary>
+    Friend Function UtlHighDetailRange(t As UInteger, lodBounds As Vector4, eye As Vector3) As Vector4?
         If (t And &H1E00100UI) = &H100UI Then Return SseLightingConstants.HighDetailRangeLod(lodBounds, eye)
-        If (t And &H200000UI) <> 0UI AndAlso FocusShadowKeyByte <> 0 Then Return New Vector4(endSplit.X, endSplit.Y, endSplit.Z, 0.0F)
         Return Nothing
     End Function
 
-    ''' <summary>[0x141B5BE6C] = 5.0, [0x141B5BDF8] = 0.2, [0x141B5BE14] = 0.5, [0x141B4E100] = 0.5: the split scheme of 0x141566E95..FB0.</summary>
-    Friend ReadOnly SplitSchemeNear As Single = BitConverter.UInt32BitsToSingle(&H40A00000UI)
-    Friend ReadOnly SplitSchemeScale As Single = BitConverter.UInt32BitsToSingle(&H3E4CCCCDUI)
-    Friend ReadOnly SplitSchemeStep As Single = BitConverter.UInt32BitsToSingle(&H3F000000UI)
-    Friend ReadOnly SplitSchemeBlend As Single = BitConverter.UInt32BitsToSingle(&H3F000000UI)
+    ''' <summary>THE SEAT OF A NAME WHOSE LAW LEFT WITH THE MASK (shadows v3 F5): the screen-space shadow mask of the sun is not drawn since shadows v3 F1 (the
+    ''' app's visibility pass replaces it, v3 §3.2, §10.1), so the names only the mask techniques write (and EndSplitDistances' other writer, technique bit 18,
+    ''' which no frame drew either) have no reader in the frame; their laws left the library with shadows v3 F5 - the order of the reviewer, veredicto F0 r2
+    ''' adenda 11 (veredicto_sombras_f0_r2.md line 1692: «salen en F5 con su re-derivación; no tienen lector en el cuadro») and v3 §11.10 («Salen: ... filas de
+    ''' máscara de SseConstantsLawGate, SseRecordLawGates, SseTechniqueLawGate»). ParityGate sse-constants-law [census] accepts the kind only on a utility
+    ''' seat that cites <see cref="NoFrameReaderCitation"/>.</summary>
+    Friend Const SeatKindNoFrameReader As String = "no-frame-reader"
+    ''' <summary>The citation every <see cref="SeatKindNoFrameReader"/> seat carries.</summary>
+    Friend Const NoFrameReaderCitation As String = "shadows v3 F5: the mask's law left (veredicto F0 r2 adenda 11, line 1692; v3 §11.10)"
 
-    ''' <summary>EndSplitDistances / StartSplitDistances / ShadowSampleParam outside technique bit 21 (ST):
-    ''' <list type="bullet">
-    ''' <item>a mask technique (0x141566C6B..D04): End = ([0x1434869B4] (written by the mask pass 0x141539B10, 0x141539D44, and
-    ''' 0x14098A3C0), float(4)) (.zw not written); Start.w = float([0x141B49710] = 4) (0x141566C93..CA6); with the filter 2..4,
-    ''' ShadowSampleParam = (-, -, 4 / res, 4 (4 / res)) (0x141566CC9..D04);</item>
-    ''' <item>no mask, technique bit 18 and a PS (0x141566E95..FB0): for i = 0, 1: s = (float(i) + 1.0) 0.5; End[i] = (powf(D 0.2, s) 5)
-    ''' (1 - 0.5) + ((D - 5) s + 5) 0.5 with D = [0x1434869A8] (the ucrt powf the exe imports, api-ms-win-crt-math powf, IAT
-    ''' 0x1417C8E88, thunk 0x1415A98CA; Havok.Motor.Simd.PowCrt calls MathF.Pow, which coreclr 8 serves with the same api-set powf);
-    ''' End .z / .w are the bytes [rsp+0x38..0x3F] the movups copies (0x141566F77..FB0): the RowPitch / DepthPitch the D3D11 runtime
-    ''' returned in the D3D11_MAPPED_SUBRESOURCE of the PS cb0 Map (0x141566834..852, pMappedResource = rsp+0x30) - inputs, as bits.</item>
-    ''' </list></summary>
-    Friend Function SplitDistancesNoBit21(t As UInteger, psBound As Boolean, end86B4 As Single, shadowDistance As Single, shadowMapResolution As Integer,
-                                          mapRowPitch As UInteger, mapDepthPitch As UInteger) As (EndSplit As Vector4?, StartW As Single?, SampleZW As Vector2?)
-        If (t And &H200000UI) <> 0UI Then Return (Nothing, Nothing, Nothing)
-        If UtlMaskTechnique(t) Then
-            Dim e As New Vector4(end86B4, CSng(StartSplitW), 0.0F, 0.0F)
-            Dim f As Long = CLng(SseUtilityTechnique.ShadowFilterType) - 2L
-            Dim zw As Vector2? = Nothing
-            If f >= 0L AndAlso f <= 2L Then
-                Dim z As Single = PoissonRadiusScale / CSng(CLng(CUInt(shadowMapResolution)))
-                zw = New Vector2(z, PoissonRadiusScale * z)
-            End If
-            Return (e, CSng(StartSplitW), zw)
-        End If
-        If (t And &H40000UI) = 0UI OrElse Not psBound Then Return (Nothing, Nothing, Nothing)
-        Dim v(1) As Single
-        Dim near As Single = SplitSchemeNear
-        Dim dScaled As Single = shadowDistance * SplitSchemeScale
-        Dim dSpan As Single = shadowDistance - near
-        Dim keep As Single = 1.0F - SplitSchemeBlend
-#If DEBUG Then
-        ' ParityGate sse-constants-law [splits]: the logarithmic part's weight taken as the whole.
-        If Fo4GBufferConstants.GateMutantOn("sse-split18-blend") Then keep = 1.0F
-#End If
-        For i = 0 To 1
-            Dim s As Single = (CSng(i) + 1.0F) * SplitSchemeStep
-            Dim lg As Single = Havok.Motor.Simd.PowCrt(dScaled, s) * near
-            v(i) = lg * keep + ((dSpan * s) + near) * SplitSchemeBlend
-        Next
-        Return (New Vector4(v(0), v(1), BitConverter.UInt32BitsToSingle(mapRowPitch), BitConverter.UInt32BitsToSingle(mapDepthPitch)), Nothing, Nothing)
-    End Function
     ''' <summary>The names of the utility blocks and where they live (see SseLightingConstants.Seats).</summary>
     Friend ReadOnly Seats As (Stage As String, Name As String, Kind As String, Seat As String)() = {
-        ("utl-ps", "AlphaTestRef", "law", "MaskAlphaTestRef (.y / .z of the mask) and PrepassAlphaTestRef (.x / .w)"),
+        ("utl-ps", "AlphaTestRef", "law", "MaskAlphaTestRef (.y / .z of the mask: the input of beta_max) and PrepassAlphaTestRef (.x / .w)"),
         ("utl-ps", "BaseColor", "law", "BaseColor"),
         ("utl-ps", "DebugColor", "law", "DebugColor"),
-        ("utl-ps", "EndSplitDistances", "law", "SplitDistances (bit 21) and SplitDistancesNoBit21"),
-        ("utl-ps", "FocusShadowFadeParam", "law", "FocusShadowFadeParam"),
-        ("utl-ps", "FocusShadowMapProj", "law", "FocusShadowMapProj"),
+        ("utl-ps", "EndSplitDistances", SeatKindNoFrameReader, "the split ends of the mask (bit 21) and of technique bit 18 - " & NoFrameReaderCitation),
+        ("utl-ps", "FocusShadowFadeParam", SeatKindNoFrameReader, "the focus shadows of the mask - " & NoFrameReaderCitation),
+        ("utl-ps", "FocusShadowMapProj", SeatKindNoFrameReader, "the focus shadows of the mask - " & NoFrameReaderCitation),
         ("utl-ps", "PropertyColor", "law", "PropertyColor"),
         ("utl-ps", "RefractionPower", "law", "RefractionPower"),
-        ("utl-ps", "ShadowLightParam", "law", "ShadowLightParam"),
-        ("utl-ps", "ShadowMapProj", "law", "ShadowMapProj"),
-        ("utl-ps", "ShadowSampleParam", "law", "ShadowSampleParamMask (bit 21) and SplitDistancesNoBit21"),
-        ("utl-ps", "StartSplitDistances", "law", "SplitDistances (bit 21) and SplitDistancesNoBit21"),
+        ("utl-ps", "ShadowLightParam", SeatKindNoFrameReader, "the mask techniques - " & NoFrameReaderCitation),
+        ("utl-ps", "ShadowMapProj", SeatKindNoFrameReader, "the split matrices of the mask - " & NoFrameReaderCitation),
+        ("utl-ps", "ShadowSampleParam", SeatKindNoFrameReader, "the mask filter (bit 21 and the mask without it) - " & NoFrameReaderCitation),
+        ("utl-ps", "StartSplitDistances", SeatKindNoFrameReader, "the split starts of the mask - " & NoFrameReaderCitation),
         ("utl-ps", "VPOSOffset", "law", "SseLightingConstants.VposOffset"),
         ("utl-ps", "cb11_AlphaTestRef", "law", "SseLightingConstants.Cb11AlphaTestRef"),
         ("utl-ps", "scb12_44", "law", "SseLightingConstants.Cb12Row44"),
@@ -620,7 +329,7 @@ Friend Module SseUtilityConstants
         ("utl-vs", "EyePos", "law", "UtlEyePos"),
         ("utl-vs", "HighDetailRange", "law", "UtlHighDetailRange"),
         ("utl-vs", "ParabolaParam", "law", "ParabolaParam"),
-        ("utl-vs", "ShadowFadeParam", "law", "ShadowFadeParam"),
+        ("utl-vs", "ShadowFadeParam", SeatKindNoFrameReader, "the mask techniques - " & NoFrameReaderCitation),
         ("utl-vs", "TexcoordOffset", "law", "SseLightingConstants.TexcoordOffset"),
         ("utl-vs", "TreeParams", "law", "UtlTreeParams"),
         ("utl-vs", "WaterParams", "law", "WaterParams"),

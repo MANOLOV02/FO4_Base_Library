@@ -1328,7 +1328,9 @@ void main()
         Dim writes = RePositionWrite.Matches(code)
         Dim wrapped = RePositionWrapped.Matches(code).Count
         If writes.Count <> wrapped Then v.Add($"{writes.Count} write(s) of gl_Position, {wrapped} of the form gl_Position = gl43ClipToGl(...)")
-        If writes.Count > 0 AndAlso ReVersion.IsMatch(code) AndAlso Not source.Contains(ClipGlsl) AndAlso Not source.Contains(ClipGlslCapture) Then
+        ' veredicto F0 r2 adenda 26b: the clip contract's texts are found whatever the line breaks of the text and of Gl43.vb (ProgramSpec compiles the LF form)
+        Dim fuenteLf = Lf(source)
+        If writes.Count > 0 AndAlso ReVersion.IsMatch(code) AndAlso Not fuenteLf.Contains(Lf(ClipGlsl)) AndAlso Not fuenteLf.Contains(Lf(ClipGlslCapture)) Then
             v.Add("a shader that writes gl_Position without Gl43.ClipGlsl")
         End If
         For Each m As Match In ReUniformBlock.Matches(code)
@@ -1341,6 +1343,14 @@ void main()
     End Function
 
 #End If
+
+    ''' <summary>THE ONE SEAT of the line-break normalisation of a text (veredicto F0 r2 adenda 26, rev-f63; 26b): <paramref name="texto"/> with every CRLF
+    ''' line break as LF. A program's text joins string literals of VB sources with CRLF and with LF line breaks (the working tree's class of a file is
+    ''' git's, core.autocrlf); this is the form a program's text is hashed, keyed and compiled in (ProgramSpec, ProgramCompiler.StageError) and the form
+    ''' a gate compares, hashes or splits a text in. Outside DEBUG: the library's builds and ParityGate Release use it.</summary>
+    Friend Shared Function Lf(texto As String) As String
+        Return texto.Replace(vbCrLf, vbLf)
+    End Function
 
     ''' <summary>The Debug check of a shader text every program is built from (ProgramCompiler: compiled, or loaded from the program
     ''' binary cache): a text with GlslViolations is refused (InvalidOperationException) and every text is recorded (GateCompiledTexts,
@@ -1370,13 +1380,27 @@ void main()
     ''' <summary>GATE (ola 2b rev-B13): a harness declares, where it produces it, that <paramref name="text"/> is its own (a mutant, an
     ''' oracle, a probe), under the name <paramref name="site"/>; returns the text unchanged. Every compiled text not declared here is
     ''' the app's (ShadowGate's gl43-glsl coverage check: it must be one the gate gl43-glsl evaluates). In Release nothing is
-    ''' recorded.</summary>
+    ''' recorded. In Debug the text is first checked ASCII (<see cref="GateHarnessAscii"/>: veredicto F0 r2 adenda 24 - every harness text is swept where it
+    ''' is built, the one seat for all of them). The text is recorded by the hash of its LF form (<see cref="Lf"/>: veredicto F0 r2 adenda 26b), the form
+    ''' ProgramSpec builds and GateCompiledTexts records.</summary>
     Friend Shared Function GateHarnessText(site As String, text As String) As String
 #If DEBUG Then
-        GateHarnessTexts(GateSha256(text)) = site
+        GateHarnessAscii(site, text)
+        GateHarnessTexts(GateSha256(Lf(text))) = site
 #End If
         Return text
     End Function
+
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY (veredicto F0 r2 adenda 24): a harness's GLSL text is ASCII only - a character above U+007F throws, with the site, the character's code
+    ''' and its position (the driver refuses it, and the harness texts are no list's: ParityGate glsl-ascii [harness-ascii] calls this sub itself).</summary>
+    Friend Shared Sub GateHarnessAscii(site As String, text As String)
+        For i = 0 To text.Length - 1
+            Dim c = text(i)
+            If AscW(c) > &H7F Then Throw New InvalidOperationException($"harness GLSL '{site}': non-ASCII character U+{AscW(c):X4} at {i} (a GLSL text is ASCII only)")
+        Next
+    End Sub
+#End If
 
 #If DEBUG Then
     ''' <summary>DEBUG ONLY (rev-B11 / B13): the SHA-256 (UTF-8, uppercase hex) of every text a program was built from in this process
@@ -1385,6 +1409,13 @@ void main()
 
     ''' <summary>DEBUG ONLY (rev-B13): the SHA-256 of every text a harness declared (GateHarnessText), with its site.</summary>
     Friend Shared ReadOnly GateHarnessTexts As New ConcurrentDictionary(Of String, String)(StringComparer.Ordinal)
+
+    ''' <summary>DEBUG ONLY (veredicto F0 r2 adenda 26, rev-f65): whether any of <paramref name="hashes"/> (SHA-256 of a program's stage texts) is a text a
+    ''' harness declared (GateHarnessTexts) - the one test of "a harness's program, not the app's": ProgramCatalog.NoteBuilt (not counted against the
+    ''' manifest) and ProgramCompiler.Build (not in the program binary cache).</summary>
+    Friend Shared Function GateAnyHarnessText(hashes As IEnumerable(Of Byte())) As Boolean
+        Return hashes.Any(Function(h) GateHarnessTexts.ContainsKey(Convert.ToHexString(h)))
+    End Function
 
     ''' <summary>DEBUG ONLY: the key of a text in GateCompiledTexts / GateHarnessTexts.</summary>
     Friend Shared Function GateSha256(s As String) As String

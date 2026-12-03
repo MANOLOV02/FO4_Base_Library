@@ -316,6 +316,9 @@ Public Class PreviewControl
     Private _sseDecalBaseMark As LazyProgram(Of Shader_Base_Class)
     Private _sseDecalBaseSurface As LazyProgram(Of Shader_Class_SseDecalBaseSurface)
     Private _groundShadow As LazyProgram(Of Ground_Shadow_Shader_Class)
+    Private _shadowVisibility As LazyProgram(Of ShadowVisibility_Shader_Class)
+    Private _appAoBlur As LazyProgram(Of AppAoBlur_Shader_Class)
+    Private _shadowVisibilityView As LazyProgram(Of ShadowVisibilityView_Shader_Class)
     ''' <summary>Fallout 4's edit views (Shader_Class_Fo4EditView, ola 7f): the wireframe and the shader debug views - the game's shapes are drawn by its transcribed programs (SharedFo4Deferred).</summary>
     Public Property SharedFo4EditViewShader As Shader_Class_Fo4EditView
         Get
@@ -378,6 +381,24 @@ Public Class PreviewControl
             _groundShadow?.SetProgram(value)
         End Set
     End Property
+    ''' <summary>The visibility pass's program (shadows v3 §3.1 (3), ShadowVisibility_Shader_Class; PreviewModel.DrawShadowVisibility).</summary>
+    Friend ReadOnly Property SharedShadowVisibilityShader As ShadowVisibility_Shader_Class
+        Get
+            Return _shadowVisibility?.GetProgram()
+        End Get
+    End Property
+    ''' <summary>The AO blur's program (shadows v3 §7.3, AppAoBlur_Shader_Class; SseSaoTargets.Run, in place of the engine's BlurH / BlurV).</summary>
+    Friend ReadOnly Property SharedAppAoBlurShader As AppAoBlur_Shader_Class
+        Get
+            Return _appAoBlur?.GetProgram()
+        End Get
+    End Property
+    ''' <summary>The debug view of the shadow visibility's program (shadows v3 §10.6, ShadowVisibilityView_Shader_Class; DrawShadowVisibilityView).</summary>
+    Friend ReadOnly Property SharedShadowVisibilityViewShader As ShadowVisibilityView_Shader_Class
+        Get
+            Return _shadowVisibilityView?.GetProgram()
+        End Get
+    End Property
     ''' <summary>Fallout 4's post app passes (ImageSpaceAppPrograms), each built on its first use.</summary>
     Friend SharedFo4PostApp As ImageSpaceAppPrograms
     ''' <summary>The six passes of the Skyrim SE SAO: their records in SharedSseEngine's image-space family (S4 F4.3).</summary>
@@ -387,8 +408,9 @@ Public Class PreviewControl
     Friend SharedFo4Deferred As Fo4DeferredPrograms
     ''' <summary>Skyrim SE's transcribed programs (g6 Lighting, g7 Utility; Ola SSE S1 F3): each record built on its first use.</summary>
     Friend SharedSseEngine As SseEnginePrograms
-    ''' <summary>Skyrim SE's screen-space shadow mask (RT 0x12; DrawSseShadowMask). Made in Sub New with the control's seat (11g.1).</summary>
-    Friend ReadOnly SseMask As SseShadowMask
+    ''' <summary>The frame's shadow visibility target (shadows v3 §3.4; both games: Fallout 4's APP pair, Skyrim SE's t14 / t5). Made in Sub New with the
+    ''' control's seat (11g.1).</summary>
+    Friend ReadOnly ShadowVisibility As ShadowVisibilityTarget
     ''' <summary>Skyrim SE's CharacterLight input t11 (the rig's, SseCharacterLightInput).</summary>
     Friend ReadOnly SseCharacterLight As New SseCharacterLightInput()
     ''' <summary>The compile or link error that left Skyrim SE / Fallout 4 without their programs (v4 B-rev-05), for the status card
@@ -577,12 +599,17 @@ Public Class PreviewControl
     Private Shared ReadOnly RowSseDecalBaseMark As New SlotRow(Of Shader_Base_Class)("SharedSseDecalBaseMark", DecalBase_Mark_Shader_Class.Spec, Function(id) New DecalBase_Mark_Shader_Class(id))
     Private Shared ReadOnly RowSseDecalBaseSurface As New SlotRow(Of Shader_Class_SseDecalBaseSurface)("SharedSseDecalBaseSurfaceShader", Shader_Class_SseDecalBaseSurface.Spec, Function(id) New Shader_Class_SseDecalBaseSurface(id))
     Private Shared ReadOnly RowGroundShadow As New SlotRow(Of Ground_Shadow_Shader_Class)("SharedGroundShadowShader", Ground_Shadow_Shader_Class.Spec, Function(id) New Ground_Shadow_Shader_Class(id))
+    Private Shared ReadOnly RowShadowVisibility As New SlotRow(Of ShadowVisibility_Shader_Class)("SharedShadowVisibilityShader", ShadowVisibility_Shader_Class.Spec, Function(id) New ShadowVisibility_Shader_Class(id))
+    Private Shared ReadOnly RowAppAoBlur As New SlotRow(Of AppAoBlur_Shader_Class)("SharedAppAoBlurShader", AppAoBlur_Shader_Class.Spec, Function(id) New AppAoBlur_Shader_Class(id))
+    Private Shared ReadOnly RowShadowVisibilityView As New SlotRow(Of ShadowVisibilityView_Shader_Class)("SharedShadowVisibilityViewShader", ShadowVisibilityView_Shader_Class.Spec, Function(id) New ShadowVisibilityView_Shader_Class(id))
 
     ''' <summary>The control's own slots, (name, spec) in slot order (ProgramCatalog's app-sets).</summary>
     Friend Shared Function ControlSlotSpecs() As (Name As String, Spec As ProgramSpec)()
         Return {(RowFo4EditView.Name, RowFo4EditView.Spec), (RowSse.Name, RowSse.Spec), (RowFloor.Name, RowFloor.Spec),
                 (RowBackground.Name, RowBackground.Spec),
-                (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowSseDecalBaseSurface.Name, RowSseDecalBaseSurface.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec)}
+                (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowSseDecalBaseSurface.Name, RowSseDecalBaseSurface.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
+                (RowShadowVisibility.Name, RowShadowVisibility.Spec),
+                (RowAppAoBlur.Name, RowAppAoBlur.Spec), (RowShadowVisibilityView.Name, RowShadowVisibilityView.Spec)}
     End Function
 
     ''' <summary>F9: the GLControlSettings this control's context was made with (the one origin of the builder's hidden context).</summary>
@@ -699,8 +726,7 @@ Public Class PreviewControl
         Dim r As System.Collections.IList() = {PreviewModel.GateDrawLog, PreviewModel.GateDrawPlacementLog, GateSoftCopyColourDraws, PreviewModel.GatePrepassVaoLog,
                             PreviewModel.GateSseLitPasses, PreviewModel.GateSseEffectUniforms, PreviewModel.GateSseEffectTextures,
                             PreviewModel.GateSseRefractionDraws, PreviewModel.GateSsePrepassDrawn, PreviewModel.GateSseViewCuts,
-                            PreviewModel.GateSseCasterDraws, PreviewModel.GateDecalRasterLog, Fo4DeferredTargets.GateFo4SunLights,
-                            Fo4DeferredTargets.GateFo4FocusLights}
+                            PreviewModel.GateSseCasterDraws, PreviewModel.GateDecalRasterLog, Fo4DeferredTargets.GateFo4SunLights}
         If Fo4GBufferConstants.GateMutantOn("gate-frame-logs-census-short") Then r = r.Where(Function(l) l Is Nothing OrElse l IsNot PreviewModel.GateDecalRasterLog).ToArray()
         Return r
     End Function
@@ -709,7 +735,7 @@ Public Class PreviewControl
     ''' the closed census of GateFrameLogs).
     ''' <para>THE INTEGER Gate* COUNTERS a frame raises (census 18-nov, coordinator: those compared against an exact count take the frame's
     ''' life, those that must read 0 may keep counting pending frames - stricter): NONE moves here. Exact counts already per frame by
-    ''' construction: GateFo4FocusPasses (reset at RunLights; --ray-law = casting), GateFadeGroupsEvaluated / InScene (assigned per frame),
+    ''' construction: GateFadeGroupsEvaluated / InScene (assigned per frame),
     ''' GateSwapsInPresent (reset per present). Exact counts not of draws: GateFramesAborted (AbortFrame only, never a pending frame),
     ''' GateLinkedProgramsBound (= programs wrapped: a lifecycle), GateRenderFailuresLogged (one per failure). Must read 0 - pending frames
     ''' counted, stricter: GateEditViewWithoutReason, GateEditViewFilterWrites, GateOutsideFramePending, GateMapsDrawn ("still"). Presence
@@ -722,8 +748,8 @@ Public Class PreviewControl
         {"GateAlphaCuts", "[alpha-cut]'s cuts: a cut in a pending frame is a real one (with GateAlphaCutsBadView, must read 0)"},
         {"GateUnitUnbound", "[unit-binds]' offenders: given back by their own mark (_gateUnitUnboundMark)"},
         {"GateNoticeIdConflicts", "a contract that must read empty: a conflict met in a pending frame is a real one"},
-        {"GateLightFactors", "keyed by light: every frame rewrites its lights' entries, the complete frame last"},
         {"GateBuildLog", "the programs built: a pending frame's builds are real builds"},
+        {"GateProgramDigests", "the digest of each GL program name built (the D4 instrument): a lifecycle, not a frame's"},
         {"GateClipObjects", "the clip objects' ledger by context (created / deleted): a lifecycle, not a frame's"},
         {"GateSets", "the program holders made: a lifecycle, not a frame's"},
         {"GateProgramSites", "the programs created / deleted by site: a lifecycle, not a frame's"},
@@ -773,6 +799,9 @@ Public Class PreviewControl
         _sseDecalBaseMark = ProgramSlot(RowSseDecalBaseMark)
         _sseDecalBaseSurface = ProgramSlot(RowSseDecalBaseSurface)
         _groundShadow = ProgramSlot(RowGroundShadow)
+        _shadowVisibility = ProgramSlot(RowShadowVisibility)
+        _appAoBlur = ProgramSlot(RowAppAoBlur)
+        _shadowVisibilityView = ProgramSlot(RowShadowVisibilityView)
         SharedSseEngine = New SseEnginePrograms(_builder)
         SharedSseSao = New SseSaoPrograms(SharedSseEngine)
         SharedFo4PostApp = New ImageSpaceAppPrograms(_builder)
@@ -802,7 +831,8 @@ Public Class PreviewControl
     ''' <summary>Every slot of the control's own programs and of its holder of the post app passes; Fallout 4's deferred programs are
     ''' their holder's (Fo4DeferredPrograms) and Skyrim SE's engine programs, the SAO's records included, SseEnginePrograms'.</summary>
     Private Iterator Function ProgramSlots() As IEnumerable(Of IProgramSlot)
-        For Each s As IProgramSlot In {_fo4EditView, _sseShader, _floor, _background, _sseDecalBaseMark, _sseDecalBaseSurface, _groundShadow}
+        For Each s As IProgramSlot In {_fo4EditView, _sseShader, _floor, _background, _sseDecalBaseMark, _sseDecalBaseSurface, _groundShadow, _shadowVisibility,
+                                       _appAoBlur, _shadowVisibilityView}
             If s IsNot Nothing Then Yield s
         Next
         If SharedFo4PostApp IsNot Nothing Then
@@ -822,7 +852,7 @@ Public Class PreviewControl
         Next
         SharedFo4Deferred?.Dispose()
         SharedSseEngine?.Dispose()
-        SseMask.Free()
+        ShadowVisibility.Free()
         SseCharacterLight.Free()
         _fo4EditView = Nothing
         _sseShader = Nothing
@@ -831,6 +861,9 @@ Public Class PreviewControl
         _sseDecalBaseMark = Nothing
         _sseDecalBaseSurface = Nothing
         _groundShadow = Nothing
+        _shadowVisibility = Nothing
+        _appAoBlur = Nothing
+        _shadowVisibilityView = Nothing
         SharedSseSao = Nothing : SharedFo4PostApp = Nothing : SharedFo4Deferred = Nothing : SharedSseEngine = Nothing
     End Sub
 
@@ -1687,10 +1720,10 @@ Public Class PreviewControl
     Public Sub New(settings As GLControlSettings)
         MyBase.New(settings)
         ' S4 11g.1: the control's sampler seat first (creating it touches no GL), then, in this explicit order, every class that binds
-        ' samplers - the census of PreviewControl's fields: SseMask, _refraction, _sao, _fo4 (and its own DecalBaseTarget), _fo4Post,
+        ' samplers - the census of PreviewControl's fields: ShadowVisibility, _refraction, _sao, _fo4 (and its own DecalBaseTarget), _fo4Post,
         ' _ssePost (S4 F4.5), _sseDecalBase. Each throws ArgumentNullException with Nothing.
         _samplers = New TextureSamplers()
-        SseMask = New SseShadowMask(_samplers)
+        ShadowVisibility = New ShadowVisibilityTarget(_samplers)
         _refraction = New RefractionTargets(_samplers)
         _sao = New SseSaoTargets(_samplers)
         _fo4 = New Fo4DeferredTargets(_samplers)
@@ -2237,7 +2270,7 @@ Public Class PreviewControl
             Dim cpuSkinMode As Boolean = Not Config_App.Current.Setting_GPUSkinning
             Dim playingNow As Boolean = PlayingAnimation
             ' CON SOMBRAS ENCENDIDAS LOS BOUNDS EXACTOS SE RECALCULAN TAMBIEN EN PLAY. Sin sombras, la caja de recorte en play es la
-            ' caja por hueso (ComputeBoundsFromBoneBoxes, O(huesos), conservadora: chunk C8 D-L6); ShadowMapMath.Fit encuadra el ortho
+            ' caja por hueso (ComputeBoundsFromBoneBoxes, O(huesos), conservadora: chunk C8 D-L6); AppShadowLaw.Fit encuadra el ortho
             ' sobre ESE AABB y la pasada 1 del skinning si corre por frame, asi que con la caja congelada un brazo
             ' levantado sale del encuadre, no escribe silueta, y el receptor lee borde blanco = "iluminado".
             ' El margen de la esfera envolvente no alcanza (~7,5 u sobre la cabeza en un cuerpo de 60x40x180).
@@ -2991,6 +3024,25 @@ Public Class PreviewControl
             Return _saoDepth.Texture
         End Get
     End Property
+    ''' <summary>GATE ONLY (CierreEnLoteNpcGate --ao-planes, F4: the AO blur's pixels without a plane, adenda 14): of the last frame, the pixels with a depth in
+    ''' the SAO's copy (below the clear 1.0) and how many of them the z-prepass did not leave (their D24 code differs from the prepass's copy: AppAoBlurLaw keeps
+    ''' RawAO there, unblurred). (0, 0) without both copies.</summary>
+    Friend Function GateAoPlanelessPixels() As (Drawn As Integer, NoPlane As Integer)
+        Dim pre = _Model?.FramePrepassPlanes.Depth
+        If _saoDepth.Texture = 0 OrElse Not pre.HasValue OrElse pre.Value = 0 Then Return (0, 0)
+        Dim n = Me.Width * Me.Height
+        Dim a(n - 1) As UInteger, b(n - 1) As UInteger
+        Gl43.GetTexImage(_saoDepth.Texture, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.DepthStencil, PixelType.UnsignedInt248, n * 4, a)
+        Gl43.GetTexImage(pre.Value, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.DepthStencil, PixelType.UnsignedInt248, n * 4, b)
+        Dim dibujados = 0, sinPlano = 0
+        For i = 0 To n - 1
+            Dim ca = a(i) >> 8, cb = b(i) >> 8
+            If ca = &HFFFFFFUI Then Continue For
+            dibujados += 1
+            If ca <> cb Then sinPlano += 1
+        Next
+        Return (dibujados, sinPlano)
+    End Function
 #End If
 
 #If DEBUG Then
@@ -3039,7 +3091,11 @@ Public Class PreviewControl
         If saoCorre Then
             ' NiCamera viewFrustum of the preview's projection (symmetric perspective): right = 1/P00, top = 1/P11.
             Dim r As Single = 1.0F / projection.M11, t As Single = 1.0F / projection.M22
-            _sao.Run(SharedSseSao, _saoDepth.Texture, _targets.AoNormalTexture, w, h, lastNear, lastFar, New Vector4(-r, r, t, -t))
+            GpuStageClock.Mark("sao", True)
+            Dim planos = Model.FramePrepassPlanes
+            _sao.Run(SharedSseSao, SharedAppAoBlurShader, _saoDepth.Texture, planos.Depth, planos.Gradient, _targets.AoNormalTexture, w, h, lastNear, lastFar,
+                     New Vector4(-r, r, t, -t))
+            GpuStageClock.Mark("sao", False)
         End If
         Dim texSao = If(saoCorre, _sao.KSaoTexture, 0)
 #If DEBUG Then
@@ -3063,11 +3119,11 @@ Public Class PreviewControl
         End If
         Dim fr = Model.FrameEngineRows
         Dim k = SseImageSpaceLaw.CompositeConstantsOf(fog.Value, lastNear, lastFar, solDir, SseLightingConstants.Cb12Eye(fr).Xyz, solColor)
-        ' t5 = RT 0x12, the shadow mask (DrawSseShadowMask: cleared to (1, 0, 0, 0) and the casting lights' channels; the PS reads .x =
-        ' channel 0, the main light's); t6 = the NULL SRV (SSR is not drawn: EngineTexture.SrvNull, 11c rev-42).
+        ' t5 = the frame's shadow visibility target (ShadowVisibilityTarget, in place of the game's RT 0x12: cleared to 1 and the casting lights'
+        ' channels; the PS reads .x = channel 0, the main light's); t6 = the NULL SRV (SSR is not drawn: EngineTexture.SrvNull, 11c rev-42).
         _sao.RunComposite(SharedSseEngine, compuesto,
                           New SseSaoTargets.CompositeInputs With {.KSao = texSao, .Depth = _saoDepth.Texture, .Normals = _targets.AoNormalTexture,
-                                                                  .SnowSpecAlpha = _targets.SnowSpecAlphaTexture, .ShadowMask = SseMask.Texture,
+                                                                  .SnowSpecAlpha = _targets.SnowSpecAlphaTexture, .ShadowMask = ShadowVisibility.Texture,
                                                                   .SsrSource = EngineDefaultTextureId(EngineDefaultTextureLaw.EngineTexture.SrvNull),
                                                                   .Coverage = _targets.CoverageTexture},
                           _targets.SceneTexture, w, h, k, fr)
@@ -3146,6 +3202,11 @@ Public Class PreviewControl
     Friend Shared GateStageGlRows As Boolean = False
 #End If
 
+#If DEBUG Then
+    ''' <summary>GATE ONLY (shadows v3 adenda 11 rev-f42): True draws every frame straight into the window, as when SceneTargets.Ensure fails (RenderScene).</summary>
+    Friend Shared GateDenyOffscreenTargets As Boolean = False
+#End If
+
     ''' <summary>The frame draws into the offscreen targets (SceneTargets: the HDR target or the display target), the condition of the
     ''' D3D-order stage: its rows are turned in those images at the stage's end (FrameRowMirror); the window's default framebuffer, the
     ''' frame's target only when the offscreen targets could not be allocated, has no image to turn.</summary>
@@ -3208,14 +3269,47 @@ Public Class PreviewControl
         _fo4.EndDecalBase(SharedFo4Deferred)
     End Sub
 
-    ''' <summary>The rest of Fallout 4's opaque frame after the G-buffer (propuesta v3 G): depth copy and t15, lights, the envmap copy
+    ''' <summary>Fallout 4's G-buffer stage closes (Fo4DeferredTargets.EndGBuffer: sRGB writes off, the depth copy t3 / t7, RT 0x28 by CameraZAndMipsCS), before
+    ''' the visibility pass (shadows v3 §3.2: after the G-buffer and the decals' base, before RunLights, reading the depth the light PS reads).</summary>
+    Friend Sub EndFo4GBuffer()
+        _fo4.EndGBuffer(SharedFo4Deferred, lastNear, lastFar)
+    End Sub
+
+    ''' <summary>Fallout 4's G-buffer depth copy (valid after EndFo4GBuffer) and its facet gradient: the visibility pass's inputs (shadows v3 §3.2, E-F0-6).</summary>
+    Friend ReadOnly Property Fo4DepthCopyTexture As Integer
+        Get
+            Return _fo4.DepthCopyTexture
+        End Get
+    End Property
+    Friend ReadOnly Property Fo4FacetGradientTexture As Integer
+        Get
+            Return _fo4.FacetGradientTexture
+        End Get
+    End Property
+
+    ''' <summary>Skyrim SE's z-prepass framebuffer bound (ShadowVisibilityTarget.BeginSsePrepass on the frame's depth renderbuffer: the prepass writes its depth
+    ''' and the facet gradient, shadows v3 E-F0-6). False when the frame draws into the window (no scene targets) or the framebuffer is incomplete: the prepass
+    ''' draws into the frame's framebuffer then, without a gradient, and the frame has no visibility pass (PreviewModel.DrawOpaqueStage).</summary>
+    Friend Function BeginSsePrepassGradient() As Boolean
+        If _frameFbo = 0 Then Return False
+        Return ShadowVisibility.BeginSsePrepass(_targets.DepthRenderbuffer, Me.Width, Me.Height)
+    End Function
+
+    ''' <summary>The frame's framebuffer bound again after a pass that bound its own (the z-prepass's, the visibility pass), at the frame's viewport.</summary>
+    Friend Sub RebindSceneFramebuffer()
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _frameFbo)
+        GL.Viewport(0, 0, Me.Width, Me.Height)
+    End Sub
+
+    ''' <summary>The rest of Fallout 4's opaque frame after the G-buffer (propuesta v3 G; EndFo4GBuffer and the visibility pass before it): lights, the envmap copy
     ''' (the composite's first call, 0x1421F82C4), composite 1, the depth blit, composite 2 into the scene target; post off: the
     ''' direct resolve onto the display target. Everything stays in D3D row order (UPPER_LEFT) for the forward stage that follows
     ''' (the zfight-overlay fix, 8-oct-2026: one orientation for every draw that tests against the G-buffer depth, as the game has
     ''' one); EndD3dRowsStage turns the frame's targets to GL rows. Leaves the frame's framebuffer bound.</summary>
     Friend Sub FinishFo4Deferred(frame As Fo4DeferredFrame)
-        _fo4.EndGBuffer(SharedFo4Deferred, lastNear, lastFar)
+        GpuStageClock.Mark("fo4lights", True)
         _fo4.RunLights(SharedFo4Deferred, frame)
+        GpuStageClock.Mark("fo4lights", False)
         ' gates-v6 (rev-E16): a light technique without a program is not drawn, and the frame's notice says so
         Fo4DeferredTargets.ReportSkippedLights(_Model, _fo4.SkippedLightTechniques)
         Fo4EnvMap.CopyQueued()
@@ -3375,14 +3469,6 @@ Public Class PreviewControl
     Friend Shared GateSoftCopyColourDraws As List(Of Integer) = Nothing
 #End If
 
-#If DEBUG Then
-    ''' <summary>GATE (ShadowGate --ray-law): the G-buffer's framebuffer, its depth the frame's.</summary>
-    Friend ReadOnly Property GateFo4GBufferFramebuffer As Integer
-        Get
-            Return _fo4.GBufferFramebuffer
-        End Get
-    End Property
-#End If
 
     ''' <summary>Counts the changes of what the scene's shapes draw (RunRenderPipeline): part of the key of a shadow map (PreviewModel.DrawMapIfChanged).</summary>
     Friend ShadowContentGeneration As Long
@@ -3434,7 +3520,7 @@ Public Class PreviewControl
     ''' display target, 8-bit exact). True when the frame of the game drawing it has the post.</summary>
     Private Function FramePostOn() As Boolean
         ' Its programs are built by their first use in the post (a failure aborts the frame: AbortFrame), so they do not decide it.
-        If _bgVao = 0 OrElse Shader_Base_Class.DebugView <> ShaderDebugView.None OrElse
+        If _bgVao = 0 OrElse ShaderDebugViewLaw.ShaderView <> ShaderDebugView.None OrElse
            Not _Model.FrameImaging.Settings.ApplyPostProcess Then Return False
         Return FrameGameIsSse OrElse SharedFo4Deferred IsNot Nothing
     End Function
@@ -3480,6 +3566,11 @@ Public Class PreviewControl
         ' offscreen frame never reads -, only up to the first presented frame (DefaultFramebufferAttemptsClose below).
         Gl43.MeasureDefaultFramebufferIfNeeded()
         Dim offscreen = _targets.Ensure(Me.Width, Me.Height)
+#If DEBUG Then
+        ' GATE ONLY (shadows v3 adenda 11 rev-f42; ShadowGate --shadow-sample --window-shadow-gate): the frame as when its offscreen targets could not be
+        ' allocated - drawn straight into the window.
+        If GateDenyOffscreenTargets Then offscreen = False
+#End If
         ' S0 fase 7 rev-08: a change of game since the last frame is a gesture: the new game's programs are retried.
         Dim frameIsSse = FrameGameIsSse
         If _lastFrameGameIsSse.HasValue AndAlso _lastFrameGameIsSse.Value <> frameIsSse Then ForgetProgramFailures(frameIsSse)
@@ -3541,6 +3632,7 @@ Public Class PreviewControl
         _statusDrawnInFrame = False
         _lastFrameHdrScene = False
         _inFrame = True
+        GpuStageClock.Mark("frame", True)
         Try
             If hdr Then
                 ' Linear radiance + coverage; the background is composited by the post (it is UI).
@@ -3616,6 +3708,8 @@ Public Class PreviewControl
                 ' against the scene's depth (shared by both targets).
                 Model.RenderDisplayOverlays(projection, camera)
             End If
+            ' shadows v3 §10.6: a frame view replaces the presented image with the visibility target's channel (the game's frame ran whole above)
+            If ShaderDebugViewLaw.IsFrameView(Shader_Base_Class.DebugView) AndAlso Model.Can_Render Then DrawShadowVisibilityView()
             _inFrame = False
             ' F9: a record, light or composite this frame asked for is still being built: the frame is not presented.
             If _framePending Then PendingFrame()
@@ -3629,7 +3723,37 @@ Public Class PreviewControl
             _inFrame = False
             Model.FrameIsHdr = False
             _fo4GBufferThisFrame = False
+            GpuStageClock.Mark("frame", False)
         End Try
+    End Sub
+
+    ''' <summary>THE DEBUG VIEW OF THE SHADOW VISIBILITY (shadows v3 §10.6): at the end of a frame view's frame (ShaderDebugViewLaw.IsFrameView; the game's frame ran
+    ''' whole, its visibility pass included), one full-screen draw of ShadowVisibilityView_Shader_Class into the presented image (_frameFbo: the display target
+    ''' with the post, the scene target without it), over everything: the channel of ShaderDebugViewLaw.FrameViewChannel of this frame's visibility target, in the
+    ''' presented image's rows (the target in D3D rows, the image in GL rows once the D3D-order stage ended: _frameRowsD3D, the one owner). No blend, no depth.
+    ''' Without the target (never ensured: nothing cast) the view is white. Release: it is the user's UI. Its program pending: the frame goes on and the next
+    ''' one draws it (F9: no wait).</summary>
+    Private Sub DrawShadowVisibilityView()
+        Dim p = SharedShadowVisibilityViewShader
+        If p Is Nothing Then Exit Sub
+        Dim tex = ShadowVisibility.Texture
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _frameFbo)
+        GL.Viewport(0, 0, Me.Width, Me.Height)
+        GL.ColorMask(True, True, True, True)
+        GL.Disable(EnableCap.Blend)
+        GL.Disable(EnableCap.DepthTest)
+        GL.DepthMask(False)
+        p.Use()
+        p.SetInt("uChannel", ShaderDebugViewLaw.FrameViewChannel(Shader_Base_Class.DebugView))
+        p.SetBool("uHasTarget", tex <> 0)
+        p.SetBool("uRowsFlip", Not _frameRowsD3D)
+        If tex <> 0 Then
+            Gl43.BindTextureUnit(AppShadowGlsl.VisibilityViewUnit, TextureTarget.Texture2D, tex)
+            ShadowVisibility.Samplers.BindTo("shadow-visibility-view", AppShadowGlsl.VisibilityViewUnit, 0, 0, 0.0F, False)
+        End If
+        FullscreenPass.Draw(p, ShadowVisibility.EmptyVao, AppShadowGlsl.VisibilityViewUnit + 1)
+        GL.BindSampler(AppShadowGlsl.VisibilityViewUnit, 0)
+        GL.DepthMask(True)
     End Sub
 
     ''' <summary>The frame's notice (PreviewModel.ReportUndrawn): one line per reason with its shape count - the preview's gaps
@@ -3846,6 +3970,12 @@ Public Class PreviewControl
     ''' the frame did not leave it there whole (_lastFrameHdrScene: no post program, or a status card drawn in its place).
     ''' Draws a pending frame first, like CaptureBitmap; reads only.</summary>
     Public Function CaptureSceneLinear() As Single()
+        Return CaptureScene(Of Single)(3, PixelType.Float)
+    End Function
+
+    ''' <summary>CaptureSceneLinear's frame and read, as <paramref name="perPixel"/> values of <paramref name="type"/> per pixel (RGB) of the
+    ''' scene target: the one seat of the draw-then-read of the HDR scene (the radiance as floats; a gate's packed codes).</summary>
+    Private Function CaptureScene(Of T As Structure)(perPixel As Integer, type As PixelType) As T()
         If Me.IsInDesignMode OrElse Me.Width <= 0 OrElse Me.Height <= 0 Then Return Nothing
         DrawCompleteFrame()
         ThrowIfRenderFailed()
@@ -3855,15 +3985,34 @@ Public Class PreviewControl
             GL.GetInteger(GetPName.PackAlignment, prevPackAlignment)
         Catch
         End Try
-        Dim px(Me.Width * Me.Height * 3 - 1) As Single
+        Dim px(Me.Width * Me.Height * perPixel - 1) As T
         Try
             GL.PixelStore(PixelStoreParameter.PackAlignment, 4)
-            Gl43.GetTexImage(_targets.SceneTexture, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.Rgb, PixelType.Float, px.Length * 4, px)
+            Gl43.GetTexImage(_targets.SceneTexture, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.Rgb, type,
+                             px.Length * Runtime.InteropServices.Marshal.SizeOf(Of T)(), px)
         Finally
             GL.PixelStore(PixelStoreParameter.PackAlignment, prevPackAlignment)
         End Try
         Return px
     End Function
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --shadow-consumers [ambient]): CaptureSceneLinear's frame as the target STORES it, without a conversion -
+    ''' one UInteger per pixel, GL rows, the R11G11B10F texel packed as UNSIGNED_INT_10F_11F_11F_REV (GL 4.6 §8.4.4.2, Table 8.8: R in bits
+    ''' 0..10, G in 11..21, B in 22..31), so a gate compares the format's codes. Nothing when CaptureSceneLinear would give nothing.</summary>
+    Friend Function GateCaptureScenePacked() As UInteger()
+        Return CaptureScene(Of UInteger)(1, PixelType.UnsignedInt10F11F11FRev)
+    End Function
+
+    ''' <summary>GATE ONLY: an R11G11B10F texture of <paramref name="w"/> x <paramref name="h"/> read back packed, as GateCaptureScenePacked
+    ''' (the one reader of a packed small-float target for the gates: ShadowGate's Fo4DeferredGates and --shadow-consumers).</summary>
+    Friend Shared Function GateReadPacked11(tex As Integer, w As Integer, h As Integer) As UInteger()
+        Dim b(w * h - 1) As UInteger
+        GL.PixelStore(PixelStoreParameter.PackAlignment, 4)
+        Gl43.GetTexImage(tex, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.Rgb, PixelType.UnsignedInt10F11F11FRev, b.Length * 4, b)
+        Return b
+    End Function
+#End If
 
     ''' <summary>The last frame's notice lines (PreviewModel.FrameNoticeLines: what it did not draw as the game does - the
     ''' preview's gaps, the game's own undrawn shapes, missing textures...), whether or not the window shows them
@@ -4505,7 +4654,13 @@ Public Class PreviewControl
         ' DataSize 0 -, or a vertex box that is not finite): GetSceneBounds leaves its seeds (+MaxValue / MinValue) or a NaN and the framing
         ' below would make the view NaN (S5 F2 report, Continuacion f F10). The camera stays as constructed (RenderableMesh.NoVertexBox).
         If PreviewModel.RenderableMesh.NoVertexBox(minB, maxB) Then Return
+        FrameBox(minB, maxB)
+    End Sub
 
+    ''' <summary>THE APP'S FRAMING OF A BOX (the body of <see cref="CenterCamera"/>, which frames the scene's box with it): the orbit's focus on the box's
+    ''' centre, the distance that fits its height and width in the view plus the margin, the zoom limits around it and the angles reset. CierreEnLoteNpcGate's
+    ''' close-up (--face-closeup; shadows v3 §11.11, the face of an NPC: the box of its head parts) frames with this same law.</summary>
+    Friend Sub FrameBox(minB As Vector3, maxB As Vector3)
         ' 2) Centro y tamaño
         Dim center As Vector3 = (minB + maxB) * 0.5F
         Dim size As Vector3 = maxB - minB
@@ -5526,7 +5681,7 @@ Public Class PreviewModel
     Friend Shared Sub GateNoteUnbound(line As String)
         If Not GateUnitUnbound.Contains(line) Then GateUnitUnbound.Add(line)
     End Sub
-    ''' <summary>DEBUG ONLY (Ola SSE S1 F5: ShadowGate --sse-rig-passes, --sse-character-light, --sse-shadow-law, --sse-eye-fallback): when not Nothing,
+    ''' <summary>DEBUG ONLY (Ola SSE S1 F5: ShadowGate --sse-rig-passes, --sse-character-light, --sse-eye-fallback, --sse-shadow-decals): when not Nothing,
     ''' every pass of a Skyrim SE colour draw appends what the GL holds right before its draw call (RenderableMesh.GateCaptureSseLitPass), and every
     ''' caster draw of Skyrim SE's emitter the box it was culled with and what it drew with (RenderDepthIntoSse, RenderableMesh.RenderShadowMapSse).
     ''' Nothing = off.</summary>
@@ -5643,7 +5798,7 @@ Public Class PreviewModel
     ''' through the edit-view program (Shader_Class_Fo4EditView; rev-20: no forward lighting exists for a lighting shape).</summary>
     Friend ReadOnly Property FrameUsesFo4Deferred As Boolean
         Get
-            Return Not FrameIsSse AndAlso Shader_Base_Class.DebugView = ShaderDebugView.None
+            Return Not FrameIsSse AndAlso ShaderDebugViewLaw.ShaderView = ShaderDebugView.None
         End Get
     End Property
 
@@ -6000,8 +6155,8 @@ Public Class PreviewModel
         ''' the eye term of that camera (ApplyFrameEye; D4, design F2.4), rounded outward to Single.</summary>
         Public BoundsMin As Vector3
         Public BoundsMax As Vector3
-        ''' <summary>The culling box of a caster of a map anchored at the world origin (the ground catcher's, ShadowMapMath.Fit): the base with
-        ''' e = 0. The sun's maps take CasterBoxForEye with their split camera's origin.</summary>
+        ''' <summary>The culling box of a caster with the eye at the world origin: the base with e = 0. The maps (the character's and the ground's) take
+        ''' CasterBoxForEye with the frame's eye (shadows v3 E-F0-2: the emitter skins with it).</summary>
         Public CasterBoundsMin As Vector3
         Public CasterBoundsMax As Vector3
         ''' <summary>The base of the culling boxes (SetCullBase): the box (AABB(Q) off play, the per-bone union B in play), which of the two
@@ -8864,6 +9019,64 @@ Public Class PreviewModel
                                      .Normals = If(cpu, _layerRawNrm, vboNormal)}
         End Function
 
+        ''' <summary>THE APP'S NORMAL BY VERTEX of a draw of <paramref name="p"/> (AppSkinLaw.SurfaceNormalGlsl: the foot of Skyrim SE's effect decals' base surface,
+        ''' Ola SSE S2 F3.8, and the shadow normal n_s of the engine feet that write the facet gradient, shadows v3 adenda 11 rev-f37): the draw's skin (AppSkinOf, S5 F2
+        ''' tramo l34 C1 / C2: the shape's, or a layer's palette over the raw buffers) on the GPU route when the app skins on the GPU and the three skin buffers are
+        ''' built (SkinningHelper.ExtractSkinnedGeometry builds them together: the foot reads them only when all are), else the CPU-skinned normals its buffer holds;
+        ''' bGPUSkinning and uBoneCount as the colour draws of the app's programs set them (DrawMaterial), the model's normal matrix (the inverse transpose of
+        ''' MeshData.Transform: Vertex_SSE's mv_normalMatrix without the view, the rig's world frame), the normals at SSBO 15 and, on the GPU route, the palette at 0
+        ''' and the bone indices and weights at 16 / 17. <paramref name="shadowNormal"/>: the draw writes the facet gradient's target - uAppShadowNormal on
+        ''' (AppShadowGlsl.ShadowNormalVertexGlsl), off again with the buffers by <see cref="EndAppShadowNormal"/> after the draw (the program is shared with every
+        ''' other draw of its technique, as bEnginePosition); <paramref name="cpuStream"/>: its engine VS takes the CPU route (the stage's EffectiveCpuLayout), so
+        ''' the shadow normal is N' of the CPU stream that VS reads (engineCpuVbo at SSBO 18, uAppShadowCpuStream).</summary>
+        ''' <summary>The skin of the app's normal by vertex of a draw of <paramref name="layer"/> (BindAppSurfaceNormal, and the n_s gate's reference): AppSkinOf on the
+        ''' GPU when the app skins on the GPU and the three skin buffers are built (SkinningHelper.ExtractSkinnedGeometry builds them together).</summary>
+        Private Function AppSurfaceSkin(layer As OverlayMaterialLayer) As AppSkin
+            Return AppSkinOf(layer, ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning AndAlso vboBoneIndices > 0 AndAlso vboBoneWeights > 0)
+        End Function
+
+        Private Sub BindAppSurfaceNormal(p As Shader_Base_Class, layer As OverlayMaterialLayer, shadowNormal As Boolean, Optional cpuStream As Boolean = False)
+            Dim sk = AppSurfaceSkin(layer)
+            p.SetBool("bGPUSkinning", sk.Gpu)
+            p.SetInt("uBoneCount", sk.BoneCount)
+            Dim modelNormal As New OpenTK.Mathematics.Matrix3(MeshData.Transform)
+            modelNormal.Invert() : modelNormal.Transpose()
+            p.SetMatrix3("appModelNormal", modelNormal)
+            GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 15, sk.Normals)
+            If sk.Gpu Then
+                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, sk.BoneSsbo)
+                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 16, vboBoneIndices)
+                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 17, vboBoneWeights)
+            End If
+            If shadowNormal Then
+                p.SetBool("uAppShadowNormal", True)
+                p.SetBool("uAppShadowCpuStream", cpuStream)
+                ' the writer of the engine buffer's normal byte (AppShadowGlsl.EngineNormalByteGlsl): the v83 converter's for a converted NiTriShape
+                p.SetBool("uAppNormalBytePacker", _engineV83 IsNot Nothing)
+                If cpuStream Then GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 18, engineCpuVbo)
+            End If
+        End Sub
+
+        ''' <summary>shadows v3 adenda 11 rev-f37: whether this shape's Fallout 4 engine draw of <paramref name="technique"/> (a G-buffer record's, or an effect's
+        ''' when <paramref name="effect"/>) takes the CPU route - the stage's own rule (Fo4GBufferSource / Fo4EffectSource.EffectiveCpuLayout on EngineCpuRoute),
+        ''' the one its VAO follows (EngineVaoFor / EffectVaoFor): BindAppSurfaceNormal's cpuStream.</summary>
+        Private Function Fo4ShadowNormalCpuStream(technique As UInteger, effect As Boolean) As Boolean
+            If effect Then Return Fo4EffectSource.EffectiveCpuLayout(Fo4EffectSource.VertexShaderId(technique), EngineCpuRoute()) <> Fo4CpuRouteLayout.None
+            Return Fo4GBufferSource.EffectiveCpuLayout(New Fo4Technique(technique).Key().Vs, EngineCpuRoute()) <> Fo4CpuRouteLayout.None
+        End Function
+
+        ''' <summary>After a draw that wrote the shadow normal (<see cref="BindAppSurfaceNormal"/> with shadowNormal): uAppShadowNormal off in <paramref name="p"/>
+        ''' (made current). <paramref name="releaseBuffers"/>: the app's vertex buffers, the CPU stream and the palette unbound too (SSBO 0, 15..18: a later draw that binds
+        ''' none reads no stale buffer); False inside a draw whose own program still reads them (the translucent decals' base surface inside DrawMaterial).</summary>
+        Private Sub EndAppShadowNormal(p As Shader_Base_Class, releaseBuffers As Boolean)
+            p.Use()
+            p.SetBool("uAppShadowNormal", False)
+            If Not releaseBuffers Then Exit Sub
+            For Each b In {0, 15, 16, 17, 18}
+                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, b, 0)
+            Next
+        End Sub
+
         ''' <summary>S5 F2 tramo l34 (5.3): the VAO of the raw NIF streams of this shape (the GPU route's upload, DrawStreams, into four
         ''' buffers of its own) with the shape's other buffers - colour, UV / weight, mask, bone indices and weights, the pre-skin normals and
         ''' the index buffer - at the locations SetupMesh_GL gives them. Reloaded when the shape's streams were uploaded again.</summary>
@@ -8992,6 +9205,108 @@ Public Class PreviewModel
             Return SseEffectVaoFor(cpuRoute, SseEffectTechnique.VertexShaderKey(t))
         End Function
 
+        ''' <summary>DEBUG / GATE (ShadowGate --shadow-sample --shadow-normal-gate, shadows v3 adenda 11 rev-f37): the shadow normal's inputs of this shape's own
+        ''' draw on <paramref name="p"/> (BindAppSurfaceNormal with shadowNormal, the one writer; <paramref name="cpuStream"/>: its VS takes the CPU route). The
+        ''' caller releases the buffers with <see cref="GateReleaseShadowNormal"/>.</summary>
+        Friend Sub GateBindShadowNormal(p As Shader_Base_Class, cpuStream As Boolean)
+            BindAppSurfaceNormal(p, Nothing, True, cpuStream)
+        End Sub
+
+        ''' <summary>DEBUG / GATE (--shadow-normal-gate, shadows v3 adenda 13 rev-f46): THE REFERENCE OF n_s FOR A DRAW WHOSE VERTEX STAGE HANDS NO VERTEX NORMAL
+        ''' (model-space normals, an effect VS without one): per vertex, the mesh buffer's normal through the CPU transcription of the law the foot runs
+        ''' (AppShadowGlsl.ShadowNormalVertexGlsl), the buffers read back as the GPU reads them:
+        ''' <list type="bullet">
+        ''' <item><paramref name="cpuStream"/> (the draw's VS takes the CPU route): N' of the CPU stream, rebuilt from the engine stage's bytes by
+        ''' EngineVertexPacker.PackCpuRoute over cb10's rows (EngineSkin.PaletteRows of this draw's bones and MeshData.Transform: the rows carry the
+        ''' transform, so N' is in the rig's world frame), into a scratch stream (the draw's own is not touched);</item>
+        ''' <item>else the normals buffer the foot reads at SSBO 15 (AppSurfaceSkin: vboNormal, the raw NIF's on the GPU skin, the CPU-skinned ones without it)
+        ''' through the engine byte's writer (EngineVertexPacker.NormalByte, or EnginePackByte(n, -1, +1) for a converted v83 shape) and its UNORM decode
+        ''' (b / 255 * 2 - 1); on the GPU skin, the game's blend (EngineSkin.Blend over cb10's rows of the palette the foot reads at SSBO 0 - read back - and
+        ''' MeshData.Transform, with the bone indices and weights of SSBO 16 / 17 - read back) and the normal law of one vertex (FastSkin.MatrizDeNormales:
+        ''' cofactors / det, D2; each byte of SSBO 16 handed to the blend as the UNORM8 component it reads, b / 255, so the blend's row is 3 b: bones[b] of the
+        ''' foot); without it, the normal law of MeshData.Transform alone (the foot's appModelNormal).</item>
+        ''' </list>
+        ''' The directions only are compared (the gate normalises). Nothing without a buffer to read.</summary>
+        Friend Function GateCpuLawShadowNormals(cpuStream As Boolean) As Vector3d()
+            Dim n = MeshData.Meshgeometry.Vertices.Length
+            Dim r(n - 1) As Vector3d
+            Dim w(3) As Single
+            If cpuStream Then
+                If _engineStage Is Nothing OrElse _engineCpuInputs.Elements Is Nothing Then Return Nothing
+                Dim rowsCpu As Vector4() = Nothing
+                EngineSkin.PaletteRows(EnginePaletteBones(Nothing), MeshData.Transform, rowsCpu)
+                Dim stage(n * EngineVertexPacker.CpuRouteFloats - 1) As Single
+                For i = 0 To n - 1
+                    EngineVertexPacker.PackCpuRoute(stage, i, _engineStage, _engineCpuInputs, rowsCpu, w)
+                    Dim o = i * EngineVertexPacker.CpuRouteFloats
+                    r(i) = New Vector3d(stage(o + 4), stage(o + 5), stage(o + 6))
+                Next
+                Return r
+            End If
+            Dim sk = AppSurfaceSkin(Nothing)
+            If sk.Normals = 0 Then Return Nothing
+            Dim nrm(3 * n - 1) As Single
+            GL.BindBuffer(BufferTarget.ArrayBuffer, sk.Normals)
+            GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, nrm.Length * 4, nrm)
+            Dim v83 = _engineV83 IsNot Nothing
+            Dim byteDe = Function(c As Single) As Single
+                             Dim b = If(v83, EngineVertexPacker.EnginePackByte(c, -1.0F, 1.0F), EngineVertexPacker.NormalByte(c))
+                             Return CSng(b) / 255.0F * 2.0F - 1.0F
+                         End Function
+            Dim rows As Vector4() = Nothing
+            Dim idx() As Byte = Nothing, wgt() As Single = Nothing
+            If sk.Gpu Then
+                Dim pal(sk.BoneCount * 16 - 1) As Single
+                GL.BindBuffer(BufferTarget.ShaderStorageBuffer, sk.BoneSsbo)
+                GL.GetBufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, pal.Length * 4, pal)
+                GL.BindBuffer(BufferTarget.ShaderStorageBuffer, 0)
+                Dim bones(sk.BoneCount - 1) As Matrix4
+                For k = 0 To sk.BoneCount - 1
+                    Dim o = 16 * k
+                    bones(k) = New Matrix4(pal(o), pal(o + 1), pal(o + 2), pal(o + 3), pal(o + 4), pal(o + 5), pal(o + 6), pal(o + 7),
+                                           pal(o + 8), pal(o + 9), pal(o + 10), pal(o + 11), pal(o + 12), pal(o + 13), pal(o + 14), pal(o + 15))
+                Next
+                EngineSkin.PaletteRows(bones, MeshData.Transform, rows)
+                ReDim idx(4 * n - 1) : ReDim wgt(4 * n - 1)
+                GL.BindBuffer(BufferTarget.ArrayBuffer, vboBoneIndices)
+                GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, idx.Length, idx)
+                GL.BindBuffer(BufferTarget.ArrayBuffer, vboBoneWeights)
+                GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, wgt.Length * 4, wgt)
+            End If
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
+            Dim t = MeshData.Transform
+            Dim eT = FastSkin.MatrizDeNormales(t.M11, t.M12, t.M13, t.M21, t.M22, t.M23, t.M31, t.M32, t.M33)
+            For i = 0 To n - 1
+                Dim nb = New Vector3(byteDe(nrm(3 * i)), byteDe(nrm(3 * i + 1)), byteDe(nrm(3 * i + 2)))
+                Dim m = t, e = eT
+                If sk.Gpu Then
+                    Dim r0, r1, r2 As Vector4, sw As Single
+                    ' the bone index as the blend reads a BLENDINDICES component (UNORM8, b / 255 -> row 3 b: EngineSkin.RowIndex); SSBO 16 holds the raw byte,
+                    ' the bone of the palette the foot reads (AppSkinLaw.SurfaceNormalGlsl: bones[b])
+                    EngineSkin.Blend(EngineStageGame(), rows, New Vector4(EngineSkin.Unorm8(idx(4 * i)), EngineSkin.Unorm8(idx(4 * i + 1)), EngineSkin.Unorm8(idx(4 * i + 2)), EngineSkin.Unorm8(idx(4 * i + 3))),
+                                     New Vector4(wgt(4 * i), wgt(4 * i + 1), wgt(4 * i + 2), wgt(4 * i + 3)), w, r0, r1, r2, sw)
+                    m = EngineSkin.MatrixOfRows(r0, r1, r2)
+                    e = FastSkin.MatrizDeNormales(m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33)
+                End If
+                Dim pW As Vector3, nS As Vector3, cxS As Vector3, cyS As Vector3
+                FastSkin.UnVerticeCon(m, e, Vector3d.Zero, nb, nb, nb, False, pW, nS, cxS, cyS)
+                r(i) = New Vector3d(nS.X, nS.Y, nS.Z)
+            Next
+            Return r
+        End Function
+
+        ''' <summary>DEBUG / GATE (--shadow-normal-gate): the CPU-route rule of this shape's Fallout 4 engine draw of <paramref name="technique"/> (Fo4ShadowNormalCpuStream).</summary>
+        Friend Function GateFo4ShadowNormalCpuStream(technique As UInteger, effect As Boolean) As Boolean
+            Return Fo4ShadowNormalCpuStream(technique, effect)
+        End Function
+
+        ''' <summary>DEBUG / GATE (--shadow-normal-gate): the buffers GateBindShadowNormal bound, released (SSBO 0, 15..18).</summary>
+        Friend Shared Sub GateReleaseShadowNormal()
+            For Each b In {0, 15, 16, 17, 18}
+                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, b, 0)
+            Next
+        End Sub
+
         ''' <summary>DEBUG / GATE: every active float uniform of <paramref name="p"/> (in use) read back from the GL, by name (arrays: name[i]).</summary>
         Friend Shared Function GateReadUniforms(p As Shader_Base_Class) As Dictionary(Of String, Single())
             Dim r As New Dictionary(Of String, Single())(StringComparer.Ordinal)
@@ -9067,7 +9382,7 @@ Public Class PreviewModel
             GL.ActiveTexture(TextureUnit.Texture14)
             r.Unit14 = GL.GetInteger(GetPName.TextureBinding2D)
             GL.ActiveTexture(CType(activa, TextureUnit))
-            For c = 0 To 3 : r.MaskViews(c) = pc.SseMask.ChannelView(c) : Next
+            For c = 0 To 3 : r.MaskViews(c) = pc.ShadowVisibility.ChannelView(c) : Next
             For Each nm In GateSseLitPass.Names
                 Dim loc = GL.GetUniformLocation(p.ProgramId, nm)
                 If loc < 0 Then Continue For
@@ -9274,6 +9589,32 @@ Public Class PreviewModel
             UnbindMaterialSamplers()
         End Sub
 
+        ''' <summary>Skyrim SE's emitter technique of this shape (RenderShadowMapSse's, its one owner): slot 0x2B in mode 0xE, the shape casting.</summary>
+        Private Function SseEmitterTechnique(md As MaterialData) As UInteger
+            Return SseUtilityTechnique.Slot2BTechnique(md.SseInputs(), SseUtilityTechnique.SseUtilityMode.ShadowMapDirectional, castShadows:=True, acc12E:=True)
+        End Function
+
+#If DEBUG Then
+        ''' <summary>GATE (shadows v3 adenda 11 rev-f43, ShadowGate --emitter-eye-same): how THE EMITTER draws this shape, from the emitters' own owners - the
+        ''' face it culls (Fallout 4: Fo4UtilityTechnique.CullsBack of its flags, back or none; Skyrim SE: ResolveDrawFaceMode, DrawBoth none, DrawCW front, else
+        ''' back; GL's front face stays CCW in the map's LOWER_LEFT pass, Gl43.FrontFace) and whether its fragment stage alpha tests (Fallout 4: the technique's
+        ''' TechAlphaTest bit; Skyrim SE: a PS bound, SseUtilityTechnique.PixelShaderNull false - the PS tests only cb11, 34 of 34 - with a reference above 0).</summary>
+        Friend Function GateEmitterState(isSse As Boolean) As (CullBack As Boolean, CullFront As Boolean, AlphaTest As Boolean)
+            Dim md = MeshData.Material
+            If isSse Then
+                Dim f = ResolveDrawFaceMode(md)
+                ' the PS kills where alpha * vc.a - cb11[0].x < 0 (SseLightingConstants.Cb11AlphaTestRef = SseRenderPassLaw.SubgroupThreshold, set by
+                ' SetSseUtilityPsConstants): with the reference 0 ("No test: 0") a non-negative alpha is never killed
+                Dim alfa = Not SseUtilityTechnique.PixelShaderNull(SseEmitterTechnique(md)) AndAlso SseLightingConstants.Cb11AlphaTestRef(md.SseInputs()).X > 0.0F
+                Return (f <> EffectiveFaceMode.DrawBoth AndAlso f <> EffectiveFaceMode.DrawCW, f = EffectiveFaceMode.DrawCW, alfa)
+            End If
+            ' the laws RenderShadowMapFo4 takes (Fo4RenderPassLaw.ShadowPassAlphaTest, Fo4UtilityTechnique.ShadowMapTechnique / CullsBack), read here
+            Dim atE = Fo4RenderPassLaw.ShadowPassAlphaTest(md.HasAlphaTest, md.EngineAlphaAtRest().Threshold)
+            Dim tE = Fo4UtilityTechnique.ShadowMapTechnique(md.Fo4Flags(), atE.Test)
+            Return (Fo4UtilityTechnique.CullsBack(md.Fo4Flags()), False, (tE And Fo4UtilityTechnique.TechAlphaTest) <> 0UI)
+        End Function
+#End If
+
         ''' <summary>FALLOUT 4'S REFRACTION NORMALS OF THIS SHAPE (ola 4: b07, D:\WinTmp\rc\ola4\re.md 1.1, 6): the technique of
         ''' RefractionLaw <paramref name="r"/> on its b07 program (Fo4DeferredPrograms.UtilityProgram), the VS constants of
         ''' BindUtilityVertexStage with the frame's rows, EyePos (SetupGeometry 0x142241902..9C8, with RENDER_NORMAL): .xyz with
@@ -9423,6 +9764,104 @@ Public Class PreviewModel
         Friend Function EngineGeometryWorld(layer As OverlayMaterialLayer) As Vector4()
             Return Fo4GBufferConstants.EngineWorldRows(EngineGeometryModel(layer))
         End Function
+
+#If DEBUG Then
+        ''' <summary>GATE (ShadowGate --emitter-eye-same, shadows v3 E-F0-2): THE POSITIONS THE FRAME DRAWS this shape with, in double - the law of the F0
+        ''' oracle's PosicionesDibujadas (D:\WinTmp\rc\olasse\sombras\impl\tool\ShadowOracle.vb: F5 brings the oracle onto this one owner), not the CPU
+        ''' world cache (SkinningHelper.GetWorldVertices: the unpacked positions and the file's weights). Each vertex's VS inputs as the input assembler hands them
+        ''' (EngineVertexPacker.CpuRouteInputValues: Fallout 4's half positions, the half weights, the UNORM8 indices); a skinned draw (the skinned bit of the
+        ''' technique - Fallout 4 EngineSkinnedBit, Skyrim SE the lighting descriptor's or the effect's - and weights in the stage) blended by the engine's law
+        ''' (EngineSkin.Blend over the rows of EngineSkin.PaletteRows of the draw's palette and MeshData.Transform) and placed as its camera-relative VS places it,
+        ''' P = M p - s E + E (s = the chain of the weights: (1 - s) E stays when the four do not add to one); a rigid one by Fallout 4's cb2 World
+        ''' (EngineGeometryWorld) or Skyrim SE's NiTransform world relative to the eye (SseLightingConstants.World), P = rows p + E.
+        ''' <paramref name="absRel"/>: per vertex and component the absolute terms of the camera-relative chain, sum_k |w_k| (|R_k| |p| + |t_k - E|) (E-F0-1, the
+        ''' input of gamma_m); <paramref name="sMax"/>: max |1 - s| over the skinned vertices (0 for a rigid draw). Nothing when the shape has no engine stage.</summary>
+        Friend Function GateDrawnPositions(isSse As Boolean, eye As Vector3d, ByRef absRel As Vector3d(), ByRef sMax As Double) As Vector3d()
+            absRel = Nothing
+            sMax = 0.0
+            If _engineStage Is Nothing OrElse _engineCpuInputs.Stride <= 0 Then Return Nothing
+            Dim inp = _engineCpuInputs
+            Dim n = MeshData.Meshgeometry.Vertices.Length
+            Dim r(n - 1) As Vector3d
+            ReDim absRel(n - 1)
+            Dim game = If(isSse, Config_App.Game_Enum.Skyrim, Config_App.Game_Enum.Fallout4)
+            Dim md = MeshData.Material
+            Dim skinTech As Boolean
+            If isSse Then
+                Dim s = md.SseInputs()
+                skinTech = If(s.IsEffect, s.Skinned, s.LitSkinned)
+            Else
+                skinTech = md.EngineSkinnedBit(False)
+            End If
+            Dim weights = inp.Present IsNot Nothing AndAlso inp.Present.Length > 4 AndAlso inp.Present(3) AndAlso inp.Present(4)
+            Dim skinned = skinTech AndAlso weights
+            Dim rows As Vector4() = Nothing, world As Vector4() = Nothing, sseRel As Vector4() = Nothing
+            Dim eyeF = eye
+            If skinned Then
+                EngineSkin.PaletteRows(EnginePaletteBones(Nothing), MeshData.Transform, rows)
+            ElseIf isSse Then
+                Dim e3 As New Vector3(CSng(eye.X), CSng(eye.Y), CSng(eye.Z))
+                sseRel = SseLightingConstants.World(EngineNiWorld(Nothing), e3)
+                eyeF = New Vector3d(e3.X, e3.Y, e3.Z)
+            Else
+                world = EngineGeometryWorld(Nothing)
+            End If
+            Dim w(3) As Single
+            For i = 0 To n - 1
+                Dim v = EngineVertexPacker.CpuRouteInputValues(_engineStage, inp, i)
+                Dim px = CDbl(v.Position.X), py = CDbl(v.Position.Y), pz = CDbl(v.Position.Z)
+                If skinned Then
+                    Dim r0 As Vector4, r1 As Vector4, r2 As Vector4, sw As Single
+                    EngineSkin.Blend(game, rows, v.BlendIndices, v.BlendWeight, w, r0, r1, r2, sw)
+                    Dim k = 1.0 - sw
+                    sMax = Math.Max(sMax, Math.Abs(k))
+                    r(i) = New Vector3d(r0.X * px + r0.Y * py + r0.Z * pz + r0.W + k * eye.X,
+                                        r1.X * px + r1.Y * py + r1.Z * pz + r1.W + k * eye.Y,
+                                        r2.X * px + r2.Y * py + r2.Z * pz + r2.W + k * eye.Z)
+                    Dim ax = 0.0, ay = 0.0, az = 0.0
+                    Dim ix = {v.BlendIndices.X, v.BlendIndices.Y, v.BlendIndices.Z, v.BlendIndices.W}
+                    For kk = 0 To 3
+                        Dim b = EngineSkin.RowIndex(ix(kk))
+                        Dim q0 = EngineSkin.PaletteRow(rows, b), q1 = EngineSkin.PaletteRow(rows, b + 1), q2 = EngineSkin.PaletteRow(rows, b + 2)
+                        Dim aw = Math.Abs(CDbl(w(kk)))
+                        ax += aw * (Math.Abs(q0.X * px) + Math.Abs(q0.Y * py) + Math.Abs(q0.Z * pz) + Math.Abs(q0.W - eye.X))
+                        ay += aw * (Math.Abs(q1.X * px) + Math.Abs(q1.Y * py) + Math.Abs(q1.Z * pz) + Math.Abs(q1.W - eye.Y))
+                        az += aw * (Math.Abs(q2.X * px) + Math.Abs(q2.Y * py) + Math.Abs(q2.Z * pz) + Math.Abs(q2.W - eye.Z))
+                    Next
+                    absRel(i) = New Vector3d(ax, ay, az)
+                ElseIf sseRel IsNot Nothing Then
+                    Dim q0 = sseRel(0), q1 = sseRel(1), q2 = sseRel(2)
+                    r(i) = New Vector3d(q0.X * px + q0.Y * py + q0.Z * pz + q0.W + eyeF.X,
+                                        q1.X * px + q1.Y * py + q1.Z * pz + q1.W + eyeF.Y,
+                                        q2.X * px + q2.Y * py + q2.Z * pz + q2.W + eyeF.Z)
+                    absRel(i) = New Vector3d(Math.Abs(q0.X * px) + Math.Abs(q0.Y * py) + Math.Abs(q0.Z * pz) + Math.Abs(CDbl(q0.W)),
+                                             Math.Abs(q1.X * px) + Math.Abs(q1.Y * py) + Math.Abs(q1.Z * pz) + Math.Abs(CDbl(q1.W)),
+                                             Math.Abs(q2.X * px) + Math.Abs(q2.Y * py) + Math.Abs(q2.Z * pz) + Math.Abs(CDbl(q2.W)))
+                Else
+                    r(i) = New Vector3d(world(0).X * px + world(0).Y * py + world(0).Z * pz + world(0).W,
+                                        world(1).X * px + world(1).Y * py + world(1).Z * pz + world(1).W,
+                                        world(2).X * px + world(2).Y * py + world(2).Z * pz + world(2).W)
+                    absRel(i) = New Vector3d(Math.Abs(world(0).X * px) + Math.Abs(world(0).Y * py) + Math.Abs(world(0).Z * pz) + Math.Abs(world(0).W - eye.X),
+                                             Math.Abs(world(1).X * px) + Math.Abs(world(1).Y * py) + Math.Abs(world(1).Z * pz) + Math.Abs(world(1).W - eye.Y),
+                                             Math.Abs(world(2).X * px) + Math.Abs(world(2).Y * py) + Math.Abs(world(2).Z * pz) + Math.Abs(world(2).W - eye.Z))
+                End If
+            Next
+            Return r
+        End Function
+
+        ''' <summary>GATE (ShadowGate --emitter-eye-same): the triangles the draw reads - its element buffer (zaps and hidden segments already out, in the
+        ''' draw's order and rotation), 32-bit indices. Nothing without one. Context current.</summary>
+        Friend Function GateDrawnTriangles() As UInteger()
+            If ebo = 0 OrElse indexCount <= 0 Then Return Nothing
+            Dim idx(indexCount - 1) As UInteger
+            ' GL_COPY_READ_BUFFER_BINDING (0x8F36, GL 4.6 Table 23.5): not in OpenTK's GetPName
+            Dim prev = GL.GetInteger(CType(&H8F36, GetPName))
+            GL.BindBuffer(BufferTarget.CopyReadBuffer, ebo)
+            GL.GetBufferSubData(BufferTarget.CopyReadBuffer, IntPtr.Zero, indexCount * 4, idx)
+            GL.BindBuffer(BufferTarget.CopyReadBuffer, prev)
+            Return idx
+        End Function
+#End If
 
         ''' <summary>The geometry's world NiTransform as the app's row-vector model: the matrix of EngineGeometryWorld and of WorldView's
         ''' W (ola 2b: 0x1422094B0 reads the same geom + 0x70 as SetupGeometry's World, 0x1422059AE).</summary>
@@ -10712,7 +11151,7 @@ Public Class PreviewModel
         End Function
 
         ''' <summary>Ola 7e (7c-8, A22): THE FRAME'S WORLD BOUND, the one decision every pass of THIS frame reads (the alpha sort and the
-        ''' refraction fade through FrameWorldBoundCentre, the focus shadow's subject PreviewModel.FocusSubject): WorldBoundSphere, and when
+        ''' refraction fade through FrameWorldBoundCentre): WorldBoundSphere, and when
         ''' the preview cannot build the game's sphere the frame's notice says so once per reader (FrameNoticeId.PlacedWithoutEngineBound,
         ''' WorldBoundMissingNotice; <paramref name="layer"/> naming an overlay layer) and Nothing is returned - each reader then places the
         ''' shape by its vertex box. The occlusion dialog's reading (EngineCoverage) is not a frame and keeps WorldBoundSphere.</summary>
@@ -11766,7 +12205,7 @@ Public Class PreviewModel
             Dim md = MeshData.Material
             Dim pm = Me.ParentModel
             Dim s = md.SseInputs()
-            Dim t = SseUtilityTechnique.Slot2BTechnique(s, SseUtilityTechnique.SseUtilityMode.ShadowMapDirectional, castShadows:=True, acc12E:=True)
+            Dim t = SseEmitterTechnique(md)
             Dim cpu = EngineCpuRoute()
             Dim errorText As String = Nothing, st As ProgramState
             Dim p = pm.ParentControl.SharedSseEngine.UtilityProgram(t, cpu, errorText, st)
@@ -11822,14 +12261,14 @@ Public Class PreviewModel
             Dim t = SsePrepassTechnique(s)
             Dim cpu = EngineCpuRoute()
             Dim errorText As String = Nothing, st As ProgramState
-            Dim p = pm.ParentControl.SharedSseEngine.UtilityProgram(t, cpu, errorText, st)
+            Dim p = pm.ParentControl.SharedSseEngine.PrepassProgram(t, cpu, errorText, st)
 #If DEBUG Then
             ' ShadowGate --sse-prepass-law [prepass-effect-missing] directed mutant (s2_propuesta.md F5: "0x2000A082 drawn"): a technique without a record
             ' drawn anyway, with its vertex-colour neighbour's program (t Or 1)
             If p Is Nothing AndAlso st = ProgramState.Failed AndAlso SseUtilityTechnique.MissingEnginePrograms(t) IsNot Nothing AndAlso
                Fo4GBufferConstants.GateMutantOn("sse-eff-prepass-missing-drawn") Then
                 t = t Or 1UI
-                p = pm.ParentControl.SharedSseEngine.UtilityProgram(t, cpu, errorText, st)
+                p = pm.ParentControl.SharedSseEngine.PrepassProgram(t, cpu, errorText, st)
             End If
 #End If
             If p Is Nothing Then
@@ -11840,8 +12279,15 @@ Public Class PreviewModel
                 Exit Sub
             End If
             p.Use()
+#If DEBUG Then
+            ' GATE ONLY (adenda 11 rev-f41, the facet census): the prepass draw names itself; its alpha test is its depth PS's record (PrepassCutRecord > 0)
+            If AppShadowGlsl.GateFacetCensus Then pm.GateCensusDraw(p, Me, material, layer IsNot Nothing, NoticeName(OverlayLayerOf(material)), "sse-prepass", Nothing, False, SseUtilityTechnique.PrepassCutRecord(t) > 0)
+#End If
             Dim psBound = Not SseUtilityTechnique.PixelShaderNull(t)
             BindSseUtilityStage(p, material, s, t, psBound, cpu, pm.FrameEngineRows, layer)
+            ' shadows v3 adenda 11 rev-f37: the prepass's foot writes the smooth normal n_s of the drawn vertex for the facet gradient's target
+            ' (AppShadowGlsl.SseShadowNormalFootGlsl), from the app's own vertex buffers with the draw's skin.
+            BindAppSurfaceNormal(p, layer, True, SseUtilitySource.EffectiveCpuLayout(SseUtilityTechnique.VertexShaderKey(t), cpu) <> Fo4CpuRouteLayout.None)
 #If DEBUG Then
             ' ShadowGate --layer-placement-sse [lps-prepass] directed mutant: a layer's z-prepass draws at its base's world (the World the utility
             ' stage wrote, rewritten from the base's NiTransform).
@@ -11854,6 +12300,8 @@ Public Class PreviewModel
             GL.Disable(EnableCap.Blend)
             GL.Disable(EnableCap.PolygonOffsetFill)
             GL.ColorMask(False, False, False, False)
+            ' shadows v3 E-F0-6: the facet gradient of the triangle whose depth the prepass keeps (the prepass's framebuffer has that draw buffer only).
+            GL.ColorMask(AppShadowGlsl.FacetGradientBuffer, True, True, True, True)
             GL.Enable(EnableCap.DepthTest)
             GL.DepthFunc(SsePrepassDepthFunc)
             GL.DepthMask(True)
@@ -11865,6 +12313,7 @@ Public Class PreviewModel
 #End If
             GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
             GL.BindVertexArray(0)
+            EndAppShadowNormal(p, True)
             UnbindMaterialSamplers()
             GL.DepthFunc(DepthFunction.Lequal)
             GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
@@ -12398,26 +12847,10 @@ Public Class PreviewModel
             p.SetFloat("sseLitTailZ", SseRenderPassLaw.Classify(s).TailZ)
             p.SetFloat("uSceneToLinear", Shader_Base_Class.SceneToLinearExponent(True))
             p.SetInt("uBaseOpacity", opacity)
-            ' The surface's normal, Vertex_SSE's (the foot): the app's normals, bone indices and weights by vertex (SSBO 15 / 16 / 17), the
-            ' palette (SSBO 0) and the GPU-skin switch and bone count as the colour draws of Vertex_SSE set them (DrawMaterial), the model's
-            ' normal matrix (Vertex_SSE's mv_normalMatrix without the view), the two-sided flip of its material (ApplyMaterial's bDoubleSided).
-            ' The three skin buffers are built together (SkinningHelper.ExtractSkinnedGeometry): the GPU skin reads them only when all are.
-            ' S5 F2 tramo l34 (C1 / C2): the draw's skin (AppSkinOf: an overlay layer with a palette of its own blends its own {world} over the
-            ' raw buffers).
-            Dim sk = AppSkinOf(layer, ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning AndAlso vboBoneIndices > 0 AndAlso vboBoneWeights > 0)
-            Dim gpuSkin = sk.Gpu
-            p.SetBool("bGPUSkinning", gpuSkin)
-            p.SetInt("uBoneCount", sk.BoneCount)
-            Dim modelNormal As New OpenTK.Mathematics.Matrix3(MeshData.Transform)
-            modelNormal.Invert() : modelNormal.Transpose()
-            p.SetMatrix3("appModelNormal", modelNormal)
+            ' The surface's normal, Vertex_SSE's (the foot, AppSkinLaw.SurfaceNormalGlsl): the app's normals by vertex with the draw's skin (BindAppSurfaceNormal),
+            ' the two-sided flip of its material (ApplyMaterial's bDoubleSided).
+            BindAppSurfaceNormal(p, layer, False)
             p.SetBool("bDoubleSided", material.MaterialBase.TwoSided)
-            GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 15, sk.Normals)
-            If gpuSkin Then
-                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, sk.BoneSsbo)
-                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 16, vboBoneIndices)
-                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 17, vboBoneWeights)
-            End If
             GL.Enable(EnableCap.DepthTest)
             target.SurfaceDrawStencil()
             GL.Enable(EnableCap.Blend)
@@ -12719,14 +13152,14 @@ Public Class PreviewModel
             p.SetVector4("scb12_43", SseLightingConstants.Cb12Row43())
             p.SetVector4("scb12_44", SseLightingConstants.Cb12Row44())
 
-            ' ---- t14: channel k of the mask (rev-17), bits 13 + 14 (0x1415486C4..6DA) ----
+            ' ---- t14: channel k of the visibility target (rev-17; ShadowVisibilityTarget.ChannelView), bits 13 + 14 (0x1415486C4..6DA) ----
             If (t And &H6000UI) = &H6000UI Then
                 Dim canal = k
 #If DEBUG Then
                 ' ShadowGate --sse-rig-passes: every pass reads the key's channel.
                 If Fo4GBufferConstants.GateMutantOn("sse-fill-key-channel") Then canal = 0
 #End If
-                Gl43.BindTextureUnit(14, TextureTarget.Texture2D, pc.SseMask.ChannelView(canal))
+                Gl43.BindTextureUnit(14, TextureTarget.Texture2D, pc.ShadowVisibility.ChannelView(canal))
                 Dim m = SamplerLaw.MaskSlot
                 GL.BindSampler(14, pc.Samplers.Get_(m.Addr, m.Filt, m.Lod, False))
                 _samplerUnitsBound = _samplerUnitsBound Or (1 << 14)
@@ -13025,10 +13458,12 @@ Public Class PreviewModel
                     p.SetMatrix4("appInvViewProj", fr.AppInvViewProj)
                     p.SetVector4Array("cb12_view", fr.View)
                     p.SetInt("uBaseOpacity", opacity)
+                    BindAppSurfaceNormal(p, layer, True, Fo4ShadowNormalCpuStream(tq, True))   ' shadows v3 rev-f37: n_s for the facet gradient's target
                     target.WithAlphaBound(2, Sub()
                                                  GL.BindVertexArray(EffectVaoFor(EngineCpuRoute(), tq))
                                                  GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
                                              End Sub)
+                    EndAppShadowNormal(p, False)
                     GL.Disable(EnableCap.Blend)
                 End If
                 Dim pgb As Fo4_Deferred_Shader_Class = Nothing
@@ -13048,15 +13483,20 @@ Public Class PreviewModel
                     Dim p = pgb
                     Dim mb = material.MaterialBase
                     p.Use()
+#If DEBUG Then
+                    If AppShadowGlsl.GateFacetCensus Then pm.GateCensusDraw(p, Me, material, layer IsNot Nothing, NoticeName(layer), "decal-base-surface-fo4", gbuf.Value.Technique, False, False)
+#End If
                     pm.ParentControl.SubirUniformsDeFondo(p)                       ' was BeginFo4DecalBase's (one program per tuple now)
                     BindEngineVertexStage(p, material, EngineCpuRoute(), gbuf.Value.Technique, layer)
                     p.SetBool("bModelSpace", mb.ModelSpaceNormals)
                     p.SetBool("bDoubleSided", mb.TwoSided)
                     p.SetInt("uBaseOpacity", opacity)
+                    BindAppSurfaceNormal(p, layer, True, Fo4ShadowNormalCpuStream(gbuf.Value.Technique, False))   ' shadows v3 rev-f37: n_s for the facet gradient's target
                     target.WithAlphaBound(2, Sub()
                                                  GL.BindVertexArray(EngineVaoFor(EngineCpuRoute(), gbuf.Value.Technique))
                                                  GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
                                              End Sub)
+                    EndAppShadowNormal(p, False)
                     GL.Disable(EnableCap.Blend)
                 End If
                 shader.Use()
@@ -13255,7 +13695,7 @@ Public Class PreviewModel
 #If DEBUG Then
             ' Ola 7f tester (ShadowGate, every run: [editview-census]): a colour draw of a normal frame given the edit views' program.
             If TypeOf shader Is Shader_Class_Fo4EditView AndAlso
-               Shader_Base_Class.DebugView = ShaderDebugView.None AndAlso Not MeshData.Shape.Wireframe Then PreviewModel.GateEditViewWithoutReason += 1
+               ShaderDebugViewLaw.ShaderView = ShaderDebugView.None AndAlso Not MeshData.Shape.Wireframe Then PreviewModel.GateEditViewWithoutReason += 1
 #End If
             ' The record without its early depth tests when this draw's depth write has to follow its kill (DrawsWithoutEarlyTests:
             ' a translucent decal's base, or a prepass shape or layer in a frame without its prepass; ola 7h rounds 2-3, re23 3).
@@ -13268,6 +13708,12 @@ Public Class PreviewModel
             If shader IsNot Nothing AndAlso sinTempranas Then shader = RecordWithoutEarlyTests(shader, gbuf)
             If shader Is Nothing Then Exit Sub
             shader.Use()
+#If DEBUG Then
+            ' GATE ONLY (shadows v3 adenda 11 rev-f41, the facet census): this draw names itself to the census's writer
+            If AppShadowGlsl.GateFacetCensus Then ParentModel.GateCensusDraw(shader, Me, material, layer IsNot Nothing, NoticeName(layer), If(decalBase <> DecalBaseStep.None, "decal-base-" & decalBase.ToString(),
+                                                                                    If(gbuf.HasValue, "gbuffer", If(fx.HasValue, "effect", "frame"))),
+                                                                              If(gbuf.HasValue, gbuf.Value.Technique, CType(Nothing, UInteger?)), Not sinTempranas, False)
+#End If
             If layer IsNot Nothing Then shader.SetBool("bEnginePosition", enginePos)
             shader.SetMatrix4("matProjection", projection)
             shader.SetMatrix4("matView", view)
@@ -13295,6 +13741,10 @@ Public Class PreviewModel
             If sk.BoneSsbo > 0 Then
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, sk.BoneSsbo)
             End If
+            ' shadows v3 adenda 11 rev-f37: a G-buffer record's and an effect's foot write the smooth normal n_s of the drawn vertex for the facet gradient's
+            ' target (AppShadowGlsl.Fo4ShadowNormalFootGlsl), from the app's own vertex buffers with the draw's skin.
+            Dim shadowNormal = gbuf.HasValue OrElse fx.HasValue
+            If shadowNormal Then BindAppSurfaceNormal(shader, layer, True, Fo4ShadowNormalCpuStream(If(gbuf.HasValue, gbuf.Value.Technique, fx.Value.Technique), Not gbuf.HasValue))
 
             '=============================== DRAW ===============================
             ' The engine buffer for a G-buffer record or an effect (their VS read the engine layout, ola 2 / ola 3); the app's VAO otherwise.
@@ -13353,6 +13803,7 @@ Public Class PreviewModel
             If sk.BoneSsbo > 0 Then
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, 0)
             End If
+            If shadowNormal Then EndAppShadowNormal(shader, True)
 
             ' SSE billboard list: every effect pass leaves mode 4 for the next (RestoreGeometry 0x141557FF1..8019).
             If Me.ParentModel.FrameIsSse AndAlso mat IsNot Nothing AndAlso material.SsePass().List = SseRenderPassLaw.SseList.Billboard Then
@@ -13750,7 +14201,7 @@ Public Class PreviewModel
         End Function
 
 #If DEBUG Then
-        ''' <summary>GATE (ShadowGate --focus-probe): the cull of this shape's draws: 1 CCW, 2 CW, 3 both (ResolveDrawFaceMode).</summary>
+        ''' <summary>GATE (ShadowGate SseEffectF5Gates): the cull of this shape's draws: 1 CCW, 2 CW, 3 both (ResolveDrawFaceMode).</summary>
         Friend ReadOnly Property GateDrawFaceMode As Integer
             Get
                 Return CInt(ResolveDrawFaceMode(MeshData.Material))
@@ -13768,7 +14219,7 @@ Public Class PreviewModel
             ' ShadowGate --sse-effect-edit-frames [eff-dbg-backface] directed mutant: a two-sided effect's back faces culled in Skyrim SE's debug views
             ' (the engine's batch keeps them: 0x141560D4F..D86, bit 36 kTwoSided -> 2, and its prepass keeps the back face where the front one is cut)
             If Fo4GBufferConstants.GateMutantOn("sse-dbg-eff-cull-back") AndAlso f = EffectiveFaceMode.DrawBoth AndAlso Me.ParentModel.FrameIsSse AndAlso
-               Shader_Base_Class.DebugView <> ShaderDebugView.None AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.IsBGEM() Then Return EffectiveFaceMode.DrawCCW
+               ShaderDebugViewLaw.ShaderView <> ShaderDebugView.None AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.IsBGEM() Then Return EffectiveFaceMode.DrawCCW
 #End If
             If f = EffectiveFaceMode.DrawBoth AndAlso Me.ParentModel.FrameIsSse AndAlso material.MaterialBase IsNot Nothing Then
                 Dim inp = material.SseInputs()
@@ -14063,11 +14514,8 @@ Public Class PreviewModel
             shader.SetVector3("directional2.diffuse", lights.BackDiffuse)
             shader.SetVector3("directional2.direction", lights.BackDir)
 
-            ' LOS UNIFORMS DE SOMBRA NO SE SUBEN ACA. Son constantes de FRAME (matriz de la luz, bias,
-            ' radio del PCF, la textura), no de malla: los sube PreviewModel.UploadShadowUniforms una sola
-            ' vez, justo despues del pase de profundidad. Subirlos por malla costaba ocho uniforms + un
-            ' bind de textura por draw, y ademas copiaba una LightFit (tres Matrix4) en cada acceso a la
-            ' propiedad. Es el mismo criterio que ya tiene el rig de luces con _frameLights.
+            ' NO SHADOW UNIFORMS HERE: the lit shapes read the frame's visibility target (shadows v3 §3.1), whose pass and the ground receiver take theirs
+            ' once per frame (PreviewModel.UploadVisibilityFilter).
 
             '===============================
             ' ?? TEXTURAS (Sample BINDs)
@@ -14208,7 +14656,7 @@ Public Class PreviewModel
             ' Post off (PreviewImagingSettings) = the frame is direct and the fragment applies the 2.3.8 display law,
             ' unless a debug view wants the raw values.
             shader.SetBool("bLegacyDisplay", Not Me.ParentModel.FrameIsHdr AndAlso Not Me.ParentModel.FrameGBufferStage AndAlso
-                                             Shader_Base_Class.DebugView = ShaderDebugView.None)
+                                             ShaderDebugViewLaw.ShaderView = ShaderDebugView.None)
             shader.SetFloat("uSceneToLinear", Shader_Base_Class.SceneToLinearExponent(isSSE))
 
             '
@@ -14218,7 +14666,7 @@ Public Class PreviewModel
             ' propiedad Shared, NO del shader que toco dibujar. Ver Shader_Base_Class.DebugView, que
             ' explica por que dejo de ser un campo de instancia. Con None (el default y el unico estado
             ' en el que arranca la app) el GLSL ni entra al bloque: `if (DebugMode > 0.0)`.
-            shader.SetFloat("DebugMode", CSng(Shader_Base_Class.DebugView))
+            shader.SetFloat("DebugMode", CSng(ShaderDebugViewLaw.ShaderView))
 
             ' Alpha global
             shader.SetFloat("alpha", material.PreviewAlpha())
@@ -14338,6 +14786,13 @@ Public Class PreviewModel
                 If GateMascaraDeCalcaAbierta() Then GL.ColorMask(1, True, True, True, True) : GL.ColorMask(2, True, True, True, True) : GL.ColorMask(3, True, True, True, True) : GL.ColorMask(4, True, True, True, True)
             End If
             If fx.HasValue Then ApplyFo4EffectDraw(shader, material, fx.Value, layer)
+            ' shadows v3 E-F0-6: in the G-buffer stage the facet gradient is written by the draw whose depth the G-buffer keeps - one that writes it, or a z-prepass
+            ' shape's draw, whose depth its own prepass wrote (it tests LESS_EQUAL against it without writing) - and masked otherwise (the translucent decals:
+            ' LESS_EQUAL without writing over another surface's depth), so the gradient left is the one of the triangle whose depth is left.
+            If Me.ParentModel.FrameGBufferStage Then
+                Dim gradiente = writeDepth OrElse (Me.ParentModel.FramePrepassRuns AndAlso Me.ParentModel.DrawnByPrepass(material))
+                GL.ColorMask(AppShadowGlsl.FacetGradientBuffer, gradiente, gradiente, gradiente, gradiente)
+            End If
 
             Dim bias = ResolveDepthBias(material)
             ' v5: a depth format whose unit cannot be measured leaves THIS draw without its bias, said in the frame's notice; the frame
@@ -15551,7 +16006,7 @@ Public Class PreviewModel
         _shadowActive = False
         _shadowCount = 0
         _groundActive = False
-        _groundCount = 0
+        OlvidarEncuadresDeSuelo()
         meshes.Clear()
         _untakenNifs.Clear()
 #If DEBUG Then
@@ -15780,68 +16235,39 @@ Public Class PreviewModel
     ' Estado del shadow map de ESTE frame. Lo llena RenderShadowPass antes de cualquier draw iluminado y
     ' lo consume ApplyMaterial, que es quien sube los uniforms. Igual que _frameLights: se resuelve una
     ' vez por frame y depende solo de (rig activo, camara, geometria).
-    ''' <summary>Encuadre de CADA capa del mapa del personaje, indexado por CAPA (no por luz).</summary>
-    Private ReadOnly _shadowFits(PreviewShadowSettings.MaxShadowLights - 1) As ShadowMapMath.LightFit
-    ''' <summary>The character's fit of each layer (ShadowMapMath.Fit of the scene from the light's direction): only the ground catcher's
-    ''' reference - its logical size (GroundMapSize) and its depth bias - (user decision 6-nov-2026: the ground keeps the character's size).</summary>
-    Private ReadOnly _shadowFitsPersonaje(PreviewShadowSettings.MaxShadowLights - 1) As ShadowMapMath.LightFit
-    ''' <summary>The frame notice of a casting rig light parallel to the world's Y (FrameNoticeId.RigLightParallelToY).</summary>
-    Friend Const RigLightParallelToY As String = "Light parallel to the world's Y axis: the game's sun box has no basis for it; this light casts no shadow"
-
-    ''' <summary>The rig light's name as the Light Rig window shows it (ShadowMapMath.LuzDelRig's order).</summary>
-    Private Shared Function RigLightName(luz As Integer) As String
-        Select Case luz
-            Case 0 : Return "Key Light"
-            Case 1 : Return "Fill Left"
-            Case 2 : Return "Fill Right"
-            Case Else : Return "Back Light"
-        End Select
-    End Function
-
-    ''' <summary>Split 1 of each light (EngineSunBox), the layer after its split 0.</summary>
-    Private ReadOnly _shadowFitsSplit1(PreviewShadowSettings.MaxShadowLights - 1) As ShadowMapMath.LightFit
-    ''' <summary>The focus shadow of each light (EngineSunBox.FocusFit), its layer ShadowTarget.FocusLayer(capa).</summary>
-    Private ReadOnly _shadowFitsFocus(PreviewShadowSettings.MaxShadowLights - 1) As ShadowMapMath.LightFit
-    ''' <summary>This frame's lights have a focus shadow: the subject has a bound (FocusSubject).</summary>
-    Private _focusActive As Boolean
-    ''' <summary>The preview's subject is the player's role: the engine gives the player a focus shadow first, at distance 0 and with no distance test (SSE 0x14065A47B..4C5: xorps xmm1, xmm1, then
-    ''' 0x1406623E0 stores it in [0x1433D3E80] + 16 i; FO4 0x140C394F3..544). The other actors' 450 u (fMaxFocusShadowMapDistance, 0x14065A4D7..534, FO4 0x140C39686) is their distance
-    ''' to the player (the list of the player's own object, SSE 0x14065A4F4..50A), and the preview has no player. So the mask's fade (SSE 0x141566D58) reads 0: 1, no fade.</summary>
-    Private Const FocusDistanceSq As Single = 0.0F
-
-    ''' <summary>This frame has focus shadows (GATE and the frame's passes).</summary>
-    Friend ReadOnly Property FocusShadowsActive As Boolean
-        Get
-            Return _focusActive
-        End Get
-    End Property
-
-#If DEBUG Then
-    ''' <summary>GATE (ShadowGate --ray-law): the technique of the last mask drawn.</summary>
-    Friend GateSseMaskTechnique As UInteger
-#End If
-
-    ''' <summary>What defines a drawn shadow map: the storage, the fit's matrices, the casters and their content, the raster bias. Equal: its texels are the same (the map is a function of these).</summary>
+    ''' <summary>The framing of EACH LAYER of the character's map (AppShadowLaw.Fit, shadows v3 §4), indexed by LAYER (ShadowMapMath.SlotsDeSombra), not by light.</summary>
+    Private ReadOnly _shadowFrames(PreviewShadowSettings.MaxShadowLights - 1) As AppShadowLaw.LightFrame
+    ''' <summary>The frame's eye E the maps of this frame were skinned with (E-F0-2: the camera's eye, the one FrameEngineRows takes; E-F0-5: part of each map's key).</summary>
+    Private _shadowEye As Vector3
+    ''' <summary>The casters' box with this frame eye's term (eMin / eMax of RenderShadowPass: the union of RenderableMesh.CasterBoxForEye), the bound of every
+    ''' vertex the maps of this frame rasterize: the visibility filter's rectangle of texels the casters can cover (AppShadowLaw.CasterTexels, F6b).</summary>
+    Private _casterEyeMin As Vector3, _casterEyeMax As Vector3
+    ''' <summary>What defines a drawn shadow map: the storage, the emitter's view and projection (relative to the frame's eye, AppShadowLaw.EmitterMatrices), the
+    ''' frame's eye itself (E-F0-5: the emitter skins with E, so two eyes draw different texels with the same rows), the map's format (v3 §4.5) and the casters and
+    ''' their content. Equal: its texels are the same (the map is a function of these).</summary>
     Private Structure ShadowMapKey
         Public Storage As Long
-        ''' <summary>The layer was cleared, not drawn (ClearMapIfDrawn): nothing occludes in it.</summary>
-        Public Cleared As Boolean
         Public View As Matrix4, Proj As Matrix4
+        Public Eye As Vector3
+        Public Bits As Integer
         Public Casters As Long
-        Public Bias As Single
         Public Valid As Boolean
 #If DEBUG Then
-        ''' <summary>GATE: a mutant a gate turned on inside its process draws other texels with the rest of the key equal (ShadowGate --fo4-shadow-law: utl-bias-zero, utl-cull-none; --fo4-gbuffer-scenes: World = identity).</summary>
+        ''' <summary>GATE: a mutant a gate turned on inside its process draws other texels with the rest of the key equal (--fo4-gbuffer-scenes: World = identity; the emitter's utl-cull-none left with shadows v3 F5).</summary>
         Public Mutant As String
 #End If
     End Structure
     ''' <summary>The key of each layer of the character's map as last drawn.</summary>
     Private ReadOnly _shadowMapKeys As New Dictionary(Of Integer, ShadowMapKey)
+    ''' <summary>The key of each layer of the ground's map as last drawn (shadows v3 §4.6: the same cache law, its own target).</summary>
+    Private ReadOnly _groundMapKeys As New Dictionary(Of Integer, ShadowMapKey)
     ''' <summary>A caster did not reach its program while a map was being drawn: that map is not kept.</summary>
     Friend ShadowEmitterMissed As Boolean
 #If DEBUG Then
     ''' <summary>GATE (ShadowGate --map-cache): the maps drawn so far, and every map drawn whatever its key (the reference of the bit-for-bit rule).</summary>
     Friend GateMapsDrawn As Integer
+    ''' <summary>GATE (ShadowGate --map-cache [ground-*], F3): the ground's maps among GateMapsDrawn (the layers drawn through _groundMapKeys).</summary>
+    Friend GateGroundMapsDrawn As Integer
     Friend Shared GateMapCacheOff As Boolean
 #End If
 
@@ -15859,101 +16285,45 @@ Public Class PreviewModel
         Return (ParentControl.ShadowContentGeneration << 32) Xor CLng(hc.ToHashCode())
     End Function
 
-    ''' <summary>A map of the character's array, drawn only when what defines it changed (ShadowMapKey): the texels already there are the same, so no pixel of the frame changes.</summary>
-    Private Sub DrawMapIfChanged(target As ShadowMapTarget, layer As Integer, mapSize As Integer, fit As ShadowMapMath.LightFit, casters As List(Of RenderableMesh), huella As Long)
-        Dim k As New ShadowMapKey With {.Storage = target.StorageSerial, .View = fit.View, .Proj = fit.Proj, .Casters = huella, .Bias = If(FrameIsSse, 0.0F, _shadowBias), .Valid = True}
+    ''' <summary>A map of a shadow array (the character's, or the ground's: shadows v3 §4.6), drawn only when what defines it changed (ShadowMapKey, kept per
+    ''' target in <paramref name="keys"/>): the texels already there are the same, so no pixel of the frame changes. With the camera still, no map is drawn;
+    ''' orbiting with "follow" off draws one per light and frame (E-F0-5).</summary>
+    Private Sub DrawMapIfChanged(target As ShadowMapTarget, layer As Integer, fr As AppShadowLaw.LightFrame, eye As Vector3,
+                                 casters As List(Of RenderableMesh), huella As Long, keys As Dictionary(Of Integer, ShadowMapKey))
+        ' the emitter's rows relative to the eye it skins with (AppShadowLaw.EmitterMatrices, E-F0-2)
+        Dim view As Matrix4, proj As Matrix4
+        AppShadowLaw.EmitterMatrices(fr, eye, view, proj)
+        Dim k As New ShadowMapKey With {.Storage = target.StorageSerial, .View = view, .Proj = proj, .Eye = eye, .Bits = fr.Bits, .Casters = huella, .Valid = True}
 #If DEBUG Then
         k.Mutant = If(RenderableMesh.GateWorldIdentity, "world-identity", Fo4GBufferConstants.GateVertexConstantsMutant)
+        ' shadows v3 §11.9 map-key-no-eye: the key without the frame's eye - out of every term of the key, its own field and the emitter's projection, which is
+        ' relative to it (E-F0-2) and, since adenda 11 rev-f40, anchored with the eye term (its near follows the eye in steps of a code: the near out too) -, so
+        ' a map skinned with another eye is reused (E-F0-5).
+        If Fo4GBufferConstants.GateMutantOn("map-key-no-eye") Then
+            k.Eye = Vector3.Zero
+            Dim sinOjo = fr
+            sinOjo.WNear = 0.0
+            AppShadowLaw.EmitterMatrices(sinOjo, Vector3.Zero, k.View, k.Proj)
+        End If
 #End If
         Dim prev As ShadowMapKey
-        Dim igual = _shadowMapKeys.TryGetValue(layer, prev) AndAlso prev.Valid AndAlso prev.Storage = k.Storage AndAlso prev.Casters = k.Casters AndAlso prev.Bias = k.Bias AndAlso prev.View = k.View AndAlso prev.Proj = k.Proj
+        Dim igual = keys.TryGetValue(layer, prev) AndAlso prev.Valid AndAlso prev.Storage = k.Storage AndAlso prev.Casters = k.Casters AndAlso
+                    prev.Bits = k.Bits AndAlso prev.Eye = k.Eye AndAlso prev.View = k.View AndAlso prev.Proj = k.Proj
 #If DEBUG Then
         If GateMapCacheOff OrElse GateSseCasterDraws IsNot Nothing OrElse Not String.Equals(prev.Mutant, k.Mutant) Then igual = False
 #End If
         If igual Then Exit Sub
         ShadowEmitterMissed = False
-        RenderDepthInto(target, layer, mapSize, fit, casters, filasD3D:=True)
+        RenderDepthInto(target, layer, fr.Side, view, proj, eye, casters)
 #If DEBUG Then
         GateMapsDrawn += 1
+        If keys Is _groundMapKeys Then GateGroundMapsDrawn += 1
+        If GateCountClamped AndAlso keys Is _shadowMapKeys Then GateClampedFragments(layer) = GateClampedOf(target, layer, fr.Side, view, proj, eye, casters)
 #End If
         k.Valid = Not ShadowEmitterMissed
-        _shadowMapKeys(layer) = k
+        keys(layer) = k
     End Sub
 
-    ''' <summary>A layer of the character's array no pixel reads this frame, cleared to 1.0 (nothing occludes, the border's value) once per storage: a
-    ''' pixel the CPU's prediction missed reads lit, never another map or a texture never written.</summary>
-    Private Sub ClearMapIfDrawn(target As ShadowMapTarget, layer As Integer, mapSize As Integer)
-        Dim prev As ShadowMapKey = Nothing
-        If _shadowMapKeys.TryGetValue(layer, prev) AndAlso prev.Cleared AndAlso prev.Storage = target.StorageSerial Then Exit Sub
-        target.BindForWrite(layer, mapSize)
-        GL.DepthMask(True)
-        GL.Clear(ClearBufferMask.DepthBufferBit)
-        _shadowMapKeys(layer) = New ShadowMapKey With {.Storage = target.StorageSerial, .Cleared = True}
-    End Sub
-
-    ''' <summary>This frame's prediction of the second split (SceneReadsSecondSplit): drawn when True, its layer cleared when False (GATE).</summary>
-    Friend ReadOnly Property ShadowReadsSecondSplit As Boolean
-        Get
-            Return _shadowReadsSplit1
-        End Get
-    End Property
-    Private _shadowReadsSplit1 As Boolean
-
-    ''' <summary>The focus fit of layer <paramref name="capa"/> (GATE).</summary>
-    Friend ReadOnly Property ShadowFitFocus(capa As Integer) As ShadowMapMath.LightFit
-        Get
-            Return _shadowFitsFocus(capa)
-        End Get
-    End Property
-
-    ''' <summary>THE FOCUS SHADOW'S SUBJECT: the actor node's world bound, each child's merged in order (NiNode's update: SSE 0x140EE2920, FO4 0x1416BF480 slot +0x198; a child
-    ''' of radius 0 is skipped, SSE 0x140EE2969; merge EngineWorldBound.MergeBound) - in the preview, every shape it draws (user decision 8-nov-2026). Which pixels the focus reaches is not the subject's: in Skyrim SE the mask reads the index 0 (SseShadowMask.FocusIndexTexture). A shape
-    ''' the preview has no engine bound for enters by its vertex box, with the frame's notice (RenderableMesh.FrameWorldBoundSphere, the decision the alpha sort reads too). False with nothing drawn.</summary>
-    Private Function FocusSubject(ByRef sphere As EngineWorldBound.Sphere) As Boolean
-        Dim b = ActorNodeBound(meshes.Where(Function(m) m IsNot Nothing AndAlso DrawsShape(m)))
-        If Not b.HasValue Then Return False
-        sphere = b.Value
-        Return sphere.Radius > 0.0F
-    End Function
-    ''' <summary>Where split 0 ends (the view distance s_0: FO4's FadeDistances, the cut of the second layer).</summary>
-    Private _shadowSplitEnd0 As Single
-
-    ''' <summary>The fit of split <paramref name="split"/> (0 / 1) of layer <paramref name="capa"/> (GATE, ShadowGate --sun-box-law).</summary>
-    Friend ReadOnly Property ShadowFitDeSplit(capa As Integer, split As Integer) As ShadowMapMath.LightFit
-        Get
-            Return If(split = 0, _shadowFits(capa), _shadowFitsSplit1(capa))
-        End Get
-    End Property
-
-    ''' <summary>The preview's camera as the sun's box reads it (the engine reads its camera +0x150..+0x16C and scales the axes): the eye and the
-    ''' right / up / forward of the view the frame draws with (OrbitCamera.GetViewMatrix: its columns), the frustum's half-extents at unit
-    ''' distance tan(PreviewFovYDegrees / 2) and that times the aspect, the frame's near / far. The one owner: the box (SunSplitsDeLuz) and
-    ''' the gates that rebuild it (ShadowGate --sun-box-law, [capa-por-luz]).</summary>
-    Friend Function SunCamera() As (Eye As Vector3, Fwd As Vector3, Right As Vector3, Up As Vector3, TanH As Single, TanV As Single, Near As Single, Far As Single)
-        Dim cam = ParentControl.camera
-        Dim v = cam.GetViewMatrix()
-        Dim right As New Vector3(v.M11, v.M21, v.M31)
-        Dim up As New Vector3(v.M12, v.M22, v.M32)
-        Dim fwd As New Vector3(-v.M13, -v.M23, -v.M33)
-        Dim tanV = CSng(Math.Tan(MathHelper.DegreesToRadians(PreviewControl.PreviewFovYDegrees) * 0.5F))
-        Dim tanH = tanV * CSng(ParentControl.Width) / CSng(Math.Max(1, ParentControl.Height))
-        Dim nf = ParentControl.FrameNearFar
-        Return (cam.GetEyePosition(), fwd, right, up, tanH, tanV, nf.X, nf.Y)
-    End Function
-
-    ''' <summary>THE SUN'S SPLITS OF RIG LIGHT <paramref name="luz"/>: the engine's box (EngineSunBox) over the preview's camera (SunCamera) and
-    ''' the light's direction of the frame (FrameLights.DirDeLuz: world space, already turned by "Lights follow the camera") (user decision
-    ''' 6-nov-2026).</summary>
-    Private Function SunSplitsDeLuz(luz As Integer, mapSize As Integer) As EngineSunBox.SunSplit()
-        Dim c = SunCamera()
-        Dim dir = _frameLights.DirDeLuz(luz)
-#If DEBUG Then
-        ' ShadowGate --sun-box-law [follow]: the box from the rig's direction before "Lights follow the camera" turns it (the receivers keep the
-        ' turned one).
-        If Fo4GBufferConstants.GateMutantOn("sun-box-unturned-dir") Then dir = ShadowMapMath.LuzDelRig(Config_App.Current.ActiveLights(), luz).Direction()
-#End If
-        Return EngineSunBox.Splits(FrameIsSse, dir, c.Eye, c.Fwd, c.Right, c.Up, c.TanH, c.TanV, c.Near, c.Far, mapSize)
-    End Function
     ''' <summary>Luz del rig -> capa, o -1. El fragment lo indexa por LUZ. Orden canonico:
     ''' ShadowMapMath.LuzDelRig.</summary>
     Private ReadOnly _shadowSlots(PreviewShadowSettings.MaxShadowLights - 1) As Integer
@@ -15965,25 +16335,12 @@ Public Class PreviewModel
     ''' de maquina.</summary>
     Private _shadowSoftness As Single
     Private _shadowDarkness As Single
-    ''' <summary>The rig's Shadow Bias multiplier (PreviewLightRig.ShadowBiasMultiplier, user decision 26-oct-2026), read ONCE per frame with the rest of the
-    ''' shadow's look (RenderShadowPass) for its three consumers - Fallout 4's emitter (RenderDepthIntoFo4: SetupTechnique's index 8 x
-    ''' it), the app receivers (UploadShadowUniforms: the normal offset and the depth bias x it) and Fallout 4's sun receiver
-    ''' (BuildFo4DeferredFrame: Fo4DeferredFrame.ShadowBiasGrowth, which is the deviation, _shadowBiasDeviation). All of them run after it
-    ''' in the same frame, and only with a map.</summary>
-    Private _shadowBias As Single
-    ''' <summary>The same read's deviation (PreviewLightRig.ShadowBiasDeviation = multiplier - 1): the sun receiver's AppShadowBiasGrowth.</summary>
-    Private _shadowBiasDeviation As Single
+    ''' <summary>The rig's Bias of this frame as beta in game units along the light (shadows v3 §6.6), the visibility filter's uBias (UploadVisibilityFilter).</summary>
+    Private _shadowBias As Double
     Private _shadowActive As Boolean
     ' Buffers REUTILIZADOS para subir los uniforms de array. Campos y no locales por la misma razon que
     ' _shadowCasters y _shadowPlanes: esto corre en cada frame que se repinta.
-    Private ReadOnly _bufViewProj(PreviewShadowSettings.MaxShadowLights * 16 - 1) As Single
-    Private ReadOnly _bufDepthBias(PreviewShadowSettings.MaxShadowLights - 1) As Single
     Private ReadOnly _bufContrib(PreviewShadowSettings.MaxShadowLights * 3 - 1) As Single
-    ''' <summary>Escala de UV por capa del mapa del PERSONAJE. Es 1.0 siempre —ese mapa ocupa la capa
-    ''' entera—; existe para que el uniform se suba con la misma ruta que el del suelo y no haya dos
-    ''' caminos, uno de los cuales se olvidaria de actualizar el dia que el personaje tambien reserve
-    ''' de mas.</summary>
-    Private ReadOnly _shadowUvScale(PreviewShadowSettings.MaxShadowLights - 1) As Single
     ''' <summary>Buffer REUTILIZADO de casters: el pase corre en cada frame que se repinta, asi que una
     ''' List nueva por frame es basura de GC en el camino de dibujo — el mismo motivo por el que
     ''' BlendedDepthBuffer es un campo y no un local.
@@ -16058,22 +16415,15 @@ Public Class PreviewModel
         Dim total As Vector3 = _frameLights.AmbientSky
         For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
             total += _frameLights.DifusoDeLuz(luz) * Math.Max(_frameLights.DirDeLuz(luz).Z, 0.0F)
-        Next
-        For capa = 0 To _groundCount - 1
-            Dim luz = _groundLuzDeCapa(capa)
-            ' Una capa que este frame no califica (su luz esta por debajo de la elevacion minima) existe,
-            ' esta limpia y se samplea igual — pero no aporta: su contribucion va en CERO. Asi el termino
-            ' que le resta el fragment es nulo pase lo que pase con el lookup.
-            Dim c As Vector3 = If(_groundValida(capa),
-                                  _frameLights.DifusoDeLuz(luz) * Math.Max(_frameLights.DirDeLuz(luz).Z, 0.0F),
-                                  Vector3.Zero)
-            _bufContrib(capa * 3 + 0) = c.X
-            _bufContrib(capa * 3 + 1) = c.Y
-            _bufContrib(capa * 3 + 2) = c.Z
+            ' BY RIG LIGHT (the receiver's loop runs over the lights, AppShadowGlsl.Fragment_GroundShadow): a light without a ground layer this frame (below the
+            ' horizon, or its footprint off the floor) puts nothing the receiver can take away - the receiver skips it by its layer (uLayer = -1).
+            Dim c As Vector3 = If(_groundSlots(luz) >= 0, _frameLights.DifusoDeLuz(luz) * Math.Max(_frameLights.DirDeLuz(luz).Z, 0.0F), Vector3.Zero)
+            _bufContrib(luz * 3 + 0) = c.X
+            _bufContrib(luz * 3 + 1) = c.Y
+            _bufContrib(luz * 3 + 2) = c.Z
         Next
         shader.SetVector3("uGroundTotal", total)
-        shader.SetVector3Array("uGroundContrib[0]", _bufContrib, _groundCount)
-        shader.SetInt("uGroundCount", _groundCount)
+        shader.SetVector3Array("uGroundContrib[0]", _bufContrib, PreviewShadowSettings.MaxShadowLights)
     End Sub
 
     ''' <summary>Libera el VAO/VBO del receptor de suelo. Lo llama PreviewControl.Clean junto con el
@@ -16088,18 +16438,15 @@ Public Class PreviewModel
     ''' <summary>Plano del receptor de suelo (Z de mundo) y si este frame lo dibuja.</summary>
     Private _groundZ As Single
     Private _groundActive As Boolean
-    ''' <summary>Encuadre del mapa ANCHO por CAPA, a que luz corresponde cada capa, su escala de UV
-    ''' (region logica / textura reservada) y si este frame se dibujo de verdad.</summary>
-    Private ReadOnly _groundFits(PreviewShadowSettings.MaxShadowLights - 1) As ShadowMapMath.LightFit
+    ''' <summary>THE GROUND'S FRAMING OF EACH LAYER (AppShadowLaw.GroundFit, shadows v3 §4.6), indexed by layer - the character's layer of the same light -, and
+    ''' the light -&gt; ground layer of this frame (-1: below the horizon or off the floor).</summary>
+    Private ReadOnly _groundFrames(PreviewShadowSettings.MaxShadowLights - 1) As AppShadowLaw.LightFrame
+    Private ReadOnly _groundSlots As Integer() = {-1, -1, -1, -1}
 #If DEBUG Then
-    ''' <summary>DEBUG ONLY (ShadowGate, el bloque del suelo): las ENTRADAS con que este frame encuadro el mapa del suelo de cada capa
-    ''' (la luz, la caja de los casters, el plano del suelo y el tamano de la config), para que el arnes rehaga el encuadre por su ley.</summary>
-    Private ReadOnly _groundFitInputs(PreviewShadowSettings.MaxShadowLights - 1) As (Dir As Vector3, CastersMin As Vector3, CastersMax As Vector3, GroundZ As Single, MapSize As Integer)?
+    ''' <summary>DEBUG ONLY (ShadowGate, the ground's checks): per rig light, the inputs this frame framed its ground map with, so that the harness redoes the
+    ''' framing by its law (AppShadowLaw.GroundFit).</summary>
+    Private ReadOnly _groundFitInputs(PreviewShadowSettings.MaxShadowLights - 1) As (Dir As Vector3, DrawnMin As Vector3, DrawnMax As Vector3, CastersMin As Vector3, CastersMax As Vector3, GroundZ As Single, FloorHalf As Single, MapSize As Integer, Softness As Single, Depth16 As Boolean)?
 #End If
-    Private ReadOnly _groundLuzDeCapa(PreviewShadowSettings.MaxShadowLights - 1) As Integer
-    Private ReadOnly _groundUvScale(PreviewShadowSettings.MaxShadowLights - 1) As Single
-    Private ReadOnly _groundValida(PreviewShadowSettings.MaxShadowLights - 1) As Boolean
-    Private _groundCount As Integer
     Private _groundQuadCenter As Vector3
     Private _groundQuadHalf As Vector2
     Private _groundQuad As GroundShadowQuad
@@ -16131,82 +16478,28 @@ Public Class PreviewModel
         End Get
     End Property
 
-    ''' <summary>CRONOMETRO DE GPU DEL PASE DE PROFUNDIDAD. Apagado por default: cuando esta en False no
-    ''' se crea ni una query y el camino de dibujo queda exactamente como antes.
-    ''' <para>HACE FALTA UNA QUERY DE GL Y NO UN Stopwatch. El pase de profundidad es trabajo de GPU; un
-    ''' cronometro de CPU alrededor mide el ENCOLADO de comandos, que no tiene nada que ver con lo que
-    ''' cuesta. Y un <c>GL.Finish</c> para forzarlo mediria ademas todo lo que hubiera pendiente de antes.
-    ''' <c>TimeElapsed</c> lo mide en la GPU y se lee UN FRAME DESPUES, para no frenar el pipeline.</para>
-    ''' <para>Existe para contestar una pregunta concreta: cuanto del costo de la feature es el pase de
-    ''' profundidad —que se podria saltear en un frame donde nada que lo alimenta cambio— y cuanto es el
-    ''' lookup por fragmento, que se paga siempre. El A/B que alterna `Enabled` los mezcla.</para></summary>
-    Friend Shared Property MedirPaseDeProfundidad As Boolean = False
-
-    ''' <summary>Nanosegundos de GPU del ultimo pase de profundidad medido (los DOS mapas). 0 si no hay
-    ''' medicion todavia.</summary>
-    Friend Shared ReadOnly Property NsPaseDeProfundidad As Long
+    ''' <summary>The framing of layer <paramref name="capa"/> this frame (AppShadowLaw.Fit; Valid = False out of range or without a map). The harness reads it.</summary>
+    Friend ReadOnly Property ShadowFrameDeCapa(capa As Integer) As AppShadowLaw.LightFrame
         Get
-            Return _nsPaseProfundidad
+            If capa < 0 OrElse capa >= _shadowCount Then Return Nothing
+            Return _shadowFrames(capa)
         End Get
     End Property
 
-    Private Shared _nsPaseProfundidad As Long
-    Private _queryProf As Integer
-    Private _queryEnVuelo As Boolean
-
-    ''' <summary>Arranca la query si la medicion esta prendida, y cosecha la del frame anterior.</summary>
-    Private Sub AbrirCronometroDeProfundidad()
-        If Not MedirPaseDeProfundidad Then Exit Sub
-        If _queryProf = 0 Then _queryProf = GL.GenQuery()
-        If _queryEnVuelo Then
-            ' Un frame de atraso: para este punto el resultado ya esta y no se frena nada.
-            Dim listo As Integer = 0
-            GL.GetQueryObject(_queryProf, GetQueryObjectParam.QueryResultAvailable, listo)
-            If listo <> 0 Then
-                Dim ns As Long = 0
-                GL.GetQueryObject(_queryProf, GetQueryObjectParam.QueryResult, ns)
-                _nsPaseProfundidad = ns
-                _queryEnVuelo = False
-            Else
-                Exit Sub   ' todavia en vuelo: no se puede reusar la misma query
-            End If
-        End If
-        GL.BeginQuery(QueryTarget.TimeElapsed, _queryProf)
-    End Sub
-
-    Private Sub CerrarCronometroDeProfundidad()
-        If Not MedirPaseDeProfundidad OrElse _queryProf = 0 OrElse _queryEnVuelo Then Exit Sub
-        GL.EndQuery(QueryTarget.TimeElapsed)
-        _queryEnVuelo = True
-    End Sub
-
-    ''' <summary>Encuadre de la capa 0 (la primera luz que castea). Lo consume el arnes.
-    ''' <para>Sirve como representante para TexelWorld y DepthRange porque los dos son iguales en todas
-    ''' las capas: el extent sale de la esfera envolvente, que no depende de la direccion de la luz.</para></summary>
-    Friend ReadOnly Property ShadowFit As ShadowMapMath.LightFit
-        Get
-            Return _shadowFits(0)
-        End Get
-    End Property
-
+    ''' <summary>The frame's eye the maps of this frame were skinned with (E-F0-2). The harness reads it.</summary>
 #If DEBUG Then
-    ''' <summary>The character's fit of layer <paramref name="capa"/> (the ground catcher's reference, _shadowFitsPersonaje). GATE.</summary>
-    Friend ReadOnly Property ShadowFitPersonajeDeCapa(capa As Integer) As ShadowMapMath.LightFit
+    ''' <summary>GATE (ShadowGate --emitter-eye-same): the casters of this frame's maps, as RenderShadowPass drew them (RenderableMesh.ShadowCasterCut).</summary>
+    Friend ReadOnly Property GateShadowCasters As IReadOnlyList(Of RenderableMesh)
         Get
-            If capa < 0 OrElse capa >= PreviewShadowSettings.MaxShadowLights Then Return Nothing
-            Return _shadowFitsPersonaje(capa)
-        End Get
-    End Property
-
-    ''' <summary>Encuadre de una capa concreta. Para el arnes: verificar que cada luz encuadra desde SU
-    ''' direccion y no desde la de la key.</summary>
-    Friend ReadOnly Property ShadowFitDeCapa(capa As Integer) As ShadowMapMath.LightFit
-        Get
-            If capa < 0 OrElse capa >= PreviewShadowSettings.MaxShadowLights Then Return Nothing
-            Return _shadowFits(capa)
+            Return _shadowCasters
         End Get
     End Property
 #End If
+    Friend ReadOnly Property ShadowEye As Vector3
+        Get
+            Return _shadowEye
+        End Get
+    End Property
 
     ''' <summary>Cuantas luces castean este frame, y a que capa fue cada una.</summary>
     Friend ReadOnly Property ShadowCount As Integer
@@ -16222,20 +16515,22 @@ Public Class PreviewModel
         End Get
     End Property
 
-#If DEBUG Then
-    ''' <summary>Encuadre del mapa ANCHO del suelo, y si este frame lo dibujo. Los consume el arnes
-    ''' Tools/ShadowGate para verificar que prender el suelo NO le cambia el encuadre al personaje.</summary>
-    Friend ReadOnly Property GroundFit As ShadowMapMath.LightFit
+    ''' <summary>The ground map's framing of rig light <paramref name="luz"/> this frame (AppShadowLaw.GroundFit; Valid = False without a ground layer). The harness
+    ''' reads it.</summary>
+    Friend ReadOnly Property GroundFrameDeLuz(luz As Integer) As AppShadowLaw.LightFrame
         Get
-            Return _groundFits(0)
+            If luz < 0 OrElse luz >= PreviewShadowSettings.MaxShadowLights OrElse _groundSlots(luz) < 0 Then Return Nothing
+            Return _groundFrames(_groundSlots(luz))
         End Get
     End Property
 
-    ''' <summary>Las entradas con que se encuadro <see cref="GroundFit"/> este frame (Nothing si la capa 0 no dibujo suelo). Las consume
-    ''' el arnes para rehacer el encuadre por su ley (ola 9 ronda 3).</summary>
-    Friend ReadOnly Property GroundFitInputs As (Dir As Vector3, CastersMin As Vector3, CastersMax As Vector3, GroundZ As Single, MapSize As Integer)?
+#If DEBUG Then
+    ''' <summary>The inputs rig light <paramref name="luz"/>'s ground map was framed with this frame (Nothing without a ground layer). GATE: the harness redoes the
+    ''' framing by its law.</summary>
+    Friend ReadOnly Property GroundFitInputs(luz As Integer) As (Dir As Vector3, DrawnMin As Vector3, DrawnMax As Vector3, CastersMin As Vector3, CastersMax As Vector3, GroundZ As Single, FloorHalf As Single, MapSize As Integer, Softness As Single, Depth16 As Boolean)?
         Get
-            Return _groundFitInputs(0)
+            If luz < 0 OrElse luz >= PreviewShadowSettings.MaxShadowLights Then Return Nothing
+            Return _groundFitInputs(luz)
         End Get
     End Property
 #End If
@@ -16274,7 +16569,7 @@ Public Class PreviewModel
         _shadowActive = False
         _shadowCount = 0
         _groundActive = False
-        _groundCount = 0
+        OlvidarEncuadresDeSuelo()
         If ParentControl Is Nothing Then Exit Sub
 
         Dim cfg = Config_App.Current.ActiveShadows().Sanitized()
@@ -16282,11 +16577,15 @@ Public Class PreviewModel
         ' criterio "con la sombra apagada no se asigna un byte de GPU" tiene CINCO salidas —opcion apagada,
         ' sin shader, sin casters, encuadre invalido y fallo de Ensure— y liberar en una sola es no
         ' cumplirlo: prender sombras + suelo y despues DESTILDAR sombras deja los dos mapas colgados hasta el
-        ' Clean. Los dos arrays se reservan al MISMO lado, a 2 B el texel (D16): por luz, las capas del personaje
-        ' (ShadowMapMath.CharacterLayersPerLight: las dos divisiones del sol y la del foco) y una del suelo; a 2048 con una
-        ' sola luz y el foco son 3 x 8 + 8 = 32 MiB, con las cuatro 128 MiB, y a 4096 con las cuatro 512 MiB. Ver el cartel
-        ' de VRAM del dialogo, que hace esta cuenta con la misma funcion.
-        If Not cfg.Enabled Then SoltarMapasDeSombra() : Exit Sub
+        ' Clean. Los dos arrays se reservan al MISMO lado y en el formato del selector (2 B el texel en D16, 4 en D32F): una capa por
+        ' luz en el del personaje y una por luz en el del suelo (AppShadowLaw.ShadowReservedBytes, la cuenta del cartel de VRAM del dialogo).
+        If Not cfg.Enabled Then
+#If DEBUG Then
+            ' the mutant of ShadowGate --rig-window [master] (v3 §11.9 master-off-reserves): the master off keeps the maps reserved
+            If Fo4GBufferConstants.GateMutantOn("master-off-reserves") Then Exit Sub
+#End If
+            SoltarMapasDeSombra() : Exit Sub
+        End If
 
 
         ' CASTERS. El gate es CastShadows del material resuelto, que ya es game-aware (bit 9 de SF1 en
@@ -16310,10 +16609,6 @@ Public Class PreviewModel
         Next
         If casters.Count = 0 Then SoltarMapasDeSombra() : Exit Sub
 
-        ' Encuadre sobre el AABB de TODO lo visible, no solo de los casters: asi cualquier receptor cae
-        ' adentro del mapa. Lo que quede afuera lee el borde blanco de la textura = "iluminado".
-        Dim bmin As Vector3, bmax As Vector3
-        ParentControl.GetSceneBounds(bmin, bmax)
         ' EL PLANO DEL RECEPTOR ES EL PISO DECLARADO POR LA APP, no el punto mas bajo del AABB. Antes
         ' era `bmin.Z` y eso fallaba de dos formas distintas:
         '  1. Wardrobe Manager pone `FloorOffset = -HighHeelHeight`: con un outfit de tacos el piso real y
@@ -16325,555 +16620,493 @@ Public Class PreviewModel
         ' pase del receptor resuelve el empate con PolygonOffset, como un decal, sin mover la sombra.
         _groundZ = CSng(FloorOffset)
 
-        ' ===================== MAPA 1: AJUSTADO AL PERSONAJE =====================
-        ' DOS MAPAS, NO UNO. Con un solo mapa compartido, meter el receptor de suelo obligaba a agrandar
-        ' el encuadre hasta cubrir donde ATERRIZA la sombra —la cabeza esta a ~180 u y con la key a 26
-        ' grados su sombra cae a 180/tan(26) = 369 u de los pies— y como el mapa tiene un tamano FIJO, cada
-        ' texel pasaba a cubrir 2,4 veces mas mundo: la sombra sobre el PERSONAJE se volvia 2,4 veces mas
-        ' gruesa (medido: texel 0,077 -> 0,181 u). Con un mapa propio para el suelo, el del personaje
-        ' vuelve al encuadre ajustado y no se pierde nada de nitidez.
-        ' El del suelo se DIBUJA a menos resolucion a proposito: es una mancha grande y difusa, no
-        ' necesita filo, y cuanto menos lo decide GroundMapSize a partir de los dos radios.
-        ' PERO SE RESERVA AL MISMO TAMANO QUE EL DEL PERSONAJE, y este comentario decia lo contrario
-        ' ("el extra de VRAM va de 1/16 del mapa del personaje a igualarlo"). Dejo de ser cierto al
-        ' arreglar el churn: el tamano LOGICO sigue saliendo de GroundMapSize —y es el viewport con el que
-        ' se dibuja— pero la TEXTURA se reserva fija, porque un tamano de textura que depende de la
-        ' elevacion de la luz se recrea varias veces por arrastre de camara. O sea: la resolucion es la de
-        ' antes, la VRAM no. Ver ShadowMapMath.UvScaleDeCapa.
+        ' ===================== TWO ARRAYS: THE CHARACTER'S AND THE GROUND'S =====================
+        ' The ground has its own map per light (shadows v3 §4.6): framing the character's over where its shadow LANDS (a head at ~180 u, the key at 26 degrees:
+        ' 369 u from the feet) would make every texel of the character's map cover that much more world. Each array is one layer per casting light, M x M, the
+        ' selector's format (AppShadowLaw.ShadowReservedBytes): its shape is the config's, never the camera's.
         ' ===================== REPARTO DE CAPAS =====================
         ' Que luces castean lo decide el RIG (PreviewLight.CastsShadow) y lo resuelve una funcion PURA,
         ' con orden fijo y sin alocar: ver ShadowMapMath.SlotsDeSombra y su gate `shadow-slots`.
         Dim rigVivo = Config_App.Current.ActiveLights()
-        ' El LOOK de la sombra (blandura, oscuridad, receptor de suelo) vive en el RIG, no en
-        ' PreviewShadowSettings: es parte del set de luces igual que la temperatura o el balance key/fill.
-        ' Se copia al frame aca, junto al reparto de capas, porque UploadShadowUniforms corre despues y no
-        ' tiene el rig a mano.
-        ' In its game's range at the source (PreviewLightRig.WithShadowSoftnessInRange: the knob, the presets, the config's load).
+        ' THE LOOK OF THE SHADOW (Softness, Darkness, ground catcher) lives in the RIG: copied to the frame here, with the layers, because the visibility pass and the
+        ' ground's upload run after and do not have the rig at hand. Softness in its range at the source (PreviewLightRig.WithShadowSoftnessInRange); the Bias as the
+        ' separation beta in game units along each light (shadows v3 §6.6, AppShadowLaw.BiasSeparation of the rig's v in [0, 1]).
         _shadowSoftness = rigVivo.ShadowSoftnessTexels
         _shadowDarkness = rigVivo.ShadowDarkness
-        ' In its range at the source (PreviewLightRig.WithShadowBiasInRange: the knob, the presets, the config's load).
-        _shadowBiasDeviation = rigVivo.ShadowBiasDeviation
-        _shadowBias = rigVivo.ShadowBiasMultiplier()
-#If DEBUG Then
-        ' ShadowGate --fo4-rig-knobs / --shadow-bias / --fo4-shadow-law: the Shadow Bias does not reach the shaders (the game's bias).
-        If Fo4GBufferConstants.GateMutantOn("shadow-bias-off") Then _shadowBiasDeviation = 0.0F : _shadowBias = PreviewLightRig.EngineShadowBias
-#End If
+        _shadowBias = AppShadowLaw.BiasSeparation(rigVivo.ShadowBiasSeparation)
+        ' Darkness 0 (v3 §6.5): every channel is 1, so no map and no filter (AppShadowLaw.ShadowMapsNeeded).
+        If Not AppShadowLaw.ShadowMapsNeeded(_shadowDarkness) Then SoltarMapasDeSombra() : Exit Sub
         _shadowCount = ShadowMapMath.SlotsDeSombra(rigVivo, _shadowSlots)
-#If DEBUG Then
-        ' ShadowGate --sun-box-law [mixed]: a light whose shadow is off gets a box and a layer anyway (the on / off ignored).
-        If Fo4GBufferConstants.GateMutantOn("sun-ignore-off") Then
-            For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
-                If _shadowSlots(luz) < 0 Then _shadowSlots(luz) = luz : _shadowCount += 1
-            Next
-        End If
-#End If
         If _shadowCount <= 0 Then SoltarMapasDeSombra() : Exit Sub
-        ' Both games draw their maps with the engine's emitter in every frame, the debug views' too (RenderDepthIntoFo4, its b07 technique;
-        ' RenderDepthIntoSse, its g7 technique of mode 0xE; Ola SSE S1 F4: the app's Skyrim SE depth program left).
+        ' Both games draw their maps with the engine's emitter (RenderDepthIntoFo4, its b07 technique; RenderDepthIntoSse, its g7 technique of mode 0xE): the law of
+        ' the material decides what casts (v3 §2.3); the framing, the format and the depth are the app's (AppShadowLaw, v3 §4).
 
-        ' EL ENCUADRE ES POR LUZ PERO EL TAMANO DE TEXEL ES COMUN: Fit toma el extent de la esfera
-        ' envolvente, invariante a la rotacion, asi que Radius/TexelWorld/DepthRange salen iguales para
-        ' las cuatro y lo unico que cambia es la ViewProj. Por eso las capas de un array alcanzan.
-        ' THE SUN'S BOX OF EACH CASTING LIGHT (EngineSunBox over the preview's camera; user decision 6-nov-2026, replaces rev-27 / D-9): the
-        ' engine has one directional with a shadow (the sun); its law runs on each rig light that casts, with that light's direction. A light
-        ' whose basis the engine leaves at zero (parallel to the world's Y) gets no layer this frame and the frame says so; the others keep
-        ' theirs (user decision 6-nov-2026). The layers are packed again in the canonical order (ShadowMapMath.LuzDelRig).
-        ' Beside it, the CHARACTER'S FIT of each layer (ShadowMapMath.Fit of the scene, the box of rev-27): the ground catcher's reference only
-        ' (GroundMapSize and its bias; user decision 6-nov-2026: the ground keeps the character's size).
-        Dim capas = 0
-        ' The focus shadow (EngineSunBox.FocusFit): the actor's world translate is the world's origin in the preview (the rig stands there).
-        Dim focoEsfera As EngineWorldBound.Sphere
-        Dim focoOjo = ParentControl.camera.GetEyePosition()
-        ' Darkness 0 (the rig's knob): every factor is 1, the focus shadow contributes nothing, so no map layer and no pass.
-        _focusActive = FocusSubject(focoEsfera) AndAlso ShadowMapMath.FocusReserved(_shadowDarkness)
+        ' WHAT IS FRAMED (v3 §4.2): the box of the shapes the frame draws (DrawsShape: RenderHide and the helper shapes not shown are out, HelperShapeGate) united with
+        ' the casters' (ShadowCasterCut), their final positions (recomputed every frame with shadows on: the skinning's exact bounds, RenderAll); not the engine's
+        ' sphere. The casters' box alone gives the depth extent on each light (§4.3).
+        Dim dMin = New Vector3(Single.MaxValue), dMax = New Vector3(Single.MinValue)
+        Dim cMin = New Vector3(Single.MaxValue), cMax = New Vector3(Single.MinValue)
+        For Each mesh In casters
+            cMin = Vector3.ComponentMin(cMin, mesh.MeshData.Meshgeometry.Minv) : cMax = Vector3.ComponentMax(cMax, mesh.MeshData.Meshgeometry.Maxv)
+        Next
+        dMin = cMin : dMax = cMax
+        For Each mesh In meshes
+            If Not DrawsShape(mesh) Then Continue For
+            dMin = Vector3.ComponentMin(dMin, mesh.MeshData.Meshgeometry.Minv) : dMax = Vector3.ComponentMax(dMax, mesh.MeshData.Meshgeometry.Maxv)
+        Next
+        ' THE FRAME'S EYE (E-F0-2): the emitter skins with the same eye as the frame - the camera's, the one FrameEngineRows takes in RenderAll - so the drawn mesh
+        ' of the map and the receiver's are the same one.
+        _shadowEye = ParentControl.camera.GetEyePosition()
+        ' THE DEPTH ANCHORING OVER WHAT THE EMITTER RASTERIZES (adenda 11 rev-f40): the casters' boxes with the eye term of that eye (E-F0-2: P = M p + (1 - s) E,
+        ' t = 1 - s over each caster's referenced vertices as the VS chains its weights; RenderableMesh.CasterBoxForEye, the box its culling already takes), so
+        ' the near is past every vertex the map draws; the depth clamp stays as a net (RenderDepthInto, GateClampedFragments counts what it would keep).
+        Dim eMin = New Vector3(Single.MaxValue), eMax = New Vector3(Single.MinValue)
+        For Each mesh In casters
+            Dim ojoMin As Vector3, ojoMax As Vector3
+            mesh.CasterBoxForEye(_shadowEye, ojoMin, ojoMax)
+            eMin = Vector3.ComponentMin(eMin, ojoMin) : eMax = Vector3.ComponentMax(eMax, ojoMax)
+        Next
+        _casterEyeMin = eMin : _casterEyeMax = eMax
 #If DEBUG Then
-        ' ShadowGate --sun-box-law [focus-present]: the frame without the focus shadow (the sun alone). The app's box (rev-27) was the sun's one map.
-        If Fo4GBufferConstants.GateMutantOn("focus-off") OrElse Fo4GBufferConstants.GateMutantOn("sun-box-app") OrElse Fo4GBufferConstants.GateSunBoxAppFixture OrElse (Fo4GBufferConstants.GateFocusOffFixture AndAlso Not Fo4GBufferConstants.GateMutantOn("focus-fixture-ignored")) Then _focusActive = False
-        ' (focus-fixture-ignored: the fixture without effect - ShadowGate --sun-box-law [subject] / [eye], probador S3 r2 H4 / N4)
+        ' rev-f40's near-anchor-no-eye left (adenda 13 (4): one mutant per gate; the clamp gate keeps near-anchor-mid). rev-f40 directed mutant near-anchor-mid (the clamp count's own control): the casters' box cut at its middle, so the near falls inside the casters and
+        ' the clamp keeps fragments the --clamp-gate must count.
+        If Fo4GBufferConstants.GateMutantOn("near-anchor-mid") Then eMin = cMin : eMax = (cMin + cMax) * 0.5F
+        ' shadows v3 §11.9 fit-camera-dependent (--shadow-stability's one mutant, F5d): the framing cut by the camera (v3 round 2) - the drawn box clipped to the
+        ' half space in front of the camera's focus plane (normal = focus to eye)
+        If Fo4GBufferConstants.GateMutantOn("fit-camera-dependent") Then MutanteRecorteDeCamara(dMin, dMax, _shadowEye, ParentControl.camera.FocusPosition)
 #End If
+        Dim capas = 0
         For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
             If _shadowSlots(luz) < 0 Then Continue For
-            Dim sp = SunSplitsDeLuz(luz, cfg.MapSize)
-            Dim f0 = sp(0).Fit, f1 = sp(1).Fit
-            Dim personaje = ShadowMapMath.Fit(_frameLights.DirDeLuz(luz), bmin, bmax, cfg.MapSize)
-#If DEBUG Then
-            ' ShadowGate --sun-box-law [box]: the app's box of the scene (ShadowMapMath.Fit, rev-27) for both splits instead of the engine's.
-            If Fo4GBufferConstants.GateMutantOn("sun-box-app") OrElse Fo4GBufferConstants.GateSunBoxAppFixture Then f0 = personaje : f1 = personaje
-            ' ShadowGate --sun-box-law [box]: the key's box for every light.
-            If Fo4GBufferConstants.GateMutantOn("sun-box-key-for-all") Then
-                Dim spk = SunSplitsDeLuz(0, cfg.MapSize) : f0 = spk(0).Fit : f1 = spk(1).Fit
-            End If
-#End If
-            If Not f0.Valid OrElse Not f1.Valid Then
-#If DEBUG Then
-                ' ShadowGate --sun-box-law [parallel-y]: one degenerate light turns every light's shadow off (the proposal's first form).
-                If Fo4GBufferConstants.GateMutantOn("sun-parallel-all-off") Then _shadowCount = 0 : SoltarMapasDeSombra() : Exit Sub
-#End If
-                _shadowSlots(luz) = -1
-                ReportUndrawn(RigLightName(luz), RigLightParallelToY, FrameNoticeId.RigLightParallelToY)
-                Continue For
-            End If
+            Dim fr = AppShadowLaw.Fit(_frameLights.DirDeLuz(luz), dMin, dMax, eMin, eMax, cfg.MapSize, _shadowSoftness, cfg.Depth16)
+            If Not fr.Valid Then _shadowSlots(luz) = -1 : Continue For
             _shadowSlots(luz) = capas
-            _shadowFits(capas) = f0 : _shadowFitsSplit1(capas) = f1 : _shadowSplitEnd0 = sp(0).EndDistance
-            If _focusActive Then
-                _shadowFitsFocus(capas) = EngineSunBox.FocusFit(FrameIsSse, f0, focoEsfera.Center, focoEsfera.Radius, Vector3.Zero, focoOjo, cfg.MapSize)
-#If DEBUG Then
-                ' ShadowGate --ray-law: the focus map's matrix three texels to the side in the receiver only (ViewProj; the emitter draws with View and Proj).
-                If Fo4GBufferConstants.GateMutantOn("focus-shift") Then
-                    Dim ff = _shadowFitsFocus(capas)
-                    Dim eje = New Vector3(ff.View.M11, ff.View.M21, ff.View.M31) * (3.0F * ff.TexelWorld)
-                    ff.ViewProj = Matrix4.CreateTranslation(eje) * ff.ViewProj
-                    _shadowFitsFocus(capas) = ff
-                End If
-#End If
-            End If
-            _shadowFitsPersonaje(capas) = personaje
+            _shadowFrames(capas) = fr
             capas += 1
         Next
         _shadowCount = capas
         If _shadowCount <= 0 Then SoltarMapasDeSombra() : Exit Sub
 
         If ParentControl.ShadowTarget Is Nothing Then ParentControl.ShadowTarget = New ShadowMapTarget()
-        ' `_shadowCount = 0` EN LAS SALIDAS TEMPRANAS, no solo en la cabecera del metodo. El render no se
-        ' rompia —UploadShadowUniforms sube bShadows=False por `active`— pero `ShadowCount` es una propiedad
-        ' que el ARNES lee, y en un frame que no dibujo ni un mapa reportaba "2 casters". Dos checks
-        ' (`strength-cero` y `sin-casters`) se apoyan justo en ese numero: quedaban midiendo contra un valor
-        ' que describe una intencion, no lo que se dibujo.
-        ' THE LAYERS OF A LIGHT (ShadowMapMath.CharacterLayersPerLight, user decision 10-nov-2026): its sun splits and, with the focus shadow, the focus
-        ' map, each in its own layer of one array (one texture, the same side and comparison for all: the focus shares the sun's ShadowSampleParam,
-        ' 4 / the map's side). The shape follows the config only (the rig's Darkness gives the focus its layer), never the camera: a shape that
-        ' followed it recreated the whole texture when the view crossed the second split. A layer no pixel reads this frame is cleared (split 1
-        ' when the scene does not reach it, SceneReadsSecondSplit; the focus layer when nothing is drawn to fit it): a mispredicted pixel reads lit, never
-        ' another map.
-        Dim leeSegunda = SceneReadsSecondSplit(bmin, bmax)
-        _shadowReadsSplit1 = leeSegunda
-        Dim focoReservado = ShadowMapMath.FocusReserved(_shadowDarkness)
-        Dim capasPorLuz = ShadowMapMath.CharacterLayersPerLight(FrameIsSse, _shadowDarkness)
-#If DEBUG Then
-        ' ShadowGate --sun-box-law [shape-fixed]: the shape that followed the camera (three layers only with the second split read and the focus).
-        If Fo4GBufferConstants.GateMutantOn("shadow-shape-camera") Then capasPorLuz = If(leeSegunda AndAlso _focusActive, 3, 2) : focoReservado = _focusActive
-#End If
-        If Not ParentControl.ShadowTarget.Ensure(cfg.MapSize, _shadowCount * capasPorLuz, media:=MapaEn16Bits(cfg), splits:=LayersPerLight, stride:=capasPorLuz) Then _shadowCount = 0 : SoltarMapasDeSombra() : Exit Sub
+        ' `_shadowCount = 0` EN LAS SALIDAS TEMPRANAS, no solo en la cabecera del metodo: `ShadowCount` es una propiedad que el ARNES lee.
+        ' ONE LAYER PER CASTING LIGHT (v3 §4.3; AppShadowLaw.ShadowReservedBytes): M x M each, in the selector's format (§4.5), a function of the config only (user
+        ' decision 10-nov-2026: the shape never follows the camera).
+        ' rev-f45 (adenda 13): a reservation the GL refuses cuts the shadows WITH ITS CAUSE, each casting light listed (RigShadowNotDrawn, rev-f42's seat).
+        If Not ParentControl.ShadowTarget.Ensure(cfg.MapSize, _shadowCount, media:=cfg.Depth16) Then
+            ReportReservationRefused(ShadowMapsMemoryReason)
+            _shadowCount = 0 : SoltarMapasDeSombra() : Exit Sub
+        End If
 
-        ' NI UN glGet NI UN ARRAY POR FRAME ACA. El doc de ShadowMapTarget.BindForWrite dice que los
-        ' glGet de framebuffer son los que fuerzan a varios drivers a vaciar la lista de comandos diferida
-        ' — y el caller hacia justo uno por frame, mas otro del viewport, mas un array de 4 Integer de
-        ' basura de GC en el camino de dibujo. Los dos valores ya se conocen: RenderAll solo es alcanzable
-        ' desde RenderScene, que dibuja contra el SCENE TARGET del control (o el framebuffer 0 si no se pudo
-        ' alocar), y el viewport es lastW/lastH (los fija ResizeViewport y son los mismos con los que se armo
-        ' la proyeccion de este frame).
+        ' NI UN glGet NI UN ARRAY POR FRAME ACA: el framebuffer previo es el SCENE TARGET del control y el viewport es lastW/lastH.
         Dim prevFbo As Integer = ParentControl.SceneFramebuffer
         Dim huellaEmisores = CastersFingerprint(casters)
-
         For capa = 0 To _shadowCount - 1
-            ' El mapa del PERSONAJE usa la capa entera: viewport = lado reservado, escala de UV 1.0. La
-            ' reserva-mas-grande-que-el-viewport es cosa del mapa ANCHO, cuyo tamano depende de la camara.
-            _shadowUvScale(capa) = 1.0F
-            Dim primera = ParentControl.ShadowTarget.FirstLayer(capa)
-            DrawMapIfChanged(ParentControl.ShadowTarget, primera, cfg.MapSize, _shadowFits(capa), casters, huellaEmisores)
-            ' The second split, with its own camera (EngineSunBox): only when a pixel reads it; else its layer is cleared.
-            If leeSegunda Then
-                DrawMapIfChanged(ParentControl.ShadowTarget, primera + 1, cfg.MapSize, _shadowFitsSplit1(capa), casters, huellaEmisores)
-            Else
-                ClearMapIfDrawn(ParentControl.ShadowTarget, primera + 1, cfg.MapSize)
-            End If
-            If focoReservado Then
-                If _focusActive Then
-                    DrawMapIfChanged(ParentControl.ShadowTarget, ParentControl.ShadowTarget.FocusLayer(capa), cfg.MapSize, _shadowFitsFocus(capa), casters, huellaEmisores)
-                Else
-                    ClearMapIfDrawn(ParentControl.ShadowTarget, ParentControl.ShadowTarget.FocusLayer(capa), cfg.MapSize)
-                End If
-            End If
+            Dim fr = _shadowFrames(capa)
+            ' The window of the light in a viewport of its side inside the layer (§4.3): the rest of the layer is cleared to 1.0 = nothing occludes.
+            Dim ojoEmisor = _shadowEye
+#If DEBUG Then
+            ' shadows v3 E-F0-2 emitter-eye-light-origin: the emitter skinned with the eye at the map's origin (the world's), not the frame's.
+            If Fo4GBufferConstants.GateMutantOn("emitter-eye-light-origin") Then ojoEmisor = Vector3.Zero
+#End If
+            DrawMapIfChanged(ParentControl.ShadowTarget, capa, fr, ojoEmisor, casters, huellaEmisores, _shadowMapKeys)
         Next
         _shadowSettings = cfg
         _shadowActive = True
 
-        ' ===================== MAPA 2: ANCHO, SOLO PARA EL SUELO =====================
+        ' ===================== THE GROUND (shadows v3 §4.6) =====================
         If Not rigVivo.ShadowOnGround Then
-            ' Apagada la opcion, el mapa ancho se SUELTA. Sin esto quedaban colgados hasta el Clean 16 MB
-            ' (2048, una luz casteante) o 64 MB (2048, las cuatro), contradiciendo el criterio del otro
-            ' target ("con la opcion apagada nunca se asigna un byte de GPU").
-            ' Este comentario decia "~3 MB": era la cuenta de cuando el mapa ancho se dimensionaba solo y
-            ' salia tipicamente 512. Con la reserva fija mide lo mismo que el del personaje.
+            ' The option off: the ground's array is released (no byte of GPU for a feature that is off).
             ParentControl.GroundShadowTarget?.Release()
-            OlvidarEncuadresDeSuelo()
         Else
-            ' EL RECEPTOR ES POR LUZ Y LA HUELLA ES LA UNION. Cada luz proyecta su propia sombra sobre
-            ' el plano y necesita SU capa. Si se recortara a la huella de una sola, la sombra de las
-            ' otras saldria cortada en seco — que es exactamente el sintoma que ExpandForGroundShadow
-            ' existe para evitar.
-            ' LA FORMA DEL ARRAY ES FUNCION DE LA CONFIG, NO DE LA CAMARA, Y ESO ES EL ARREGLO DEL
-            ' CHURN. Se reservan SIEMPRE `_shadowCount` capas de `cfg.MapSize`, aunque una luz no
-            ' califique este frame: la cantidad de luces que superan la elevacion minima CAMBIA al
-            ' orbitar (la direccion la rota la camara con el default de luces-siguen-camara), y si eso
-            ' decidiera la forma del array, cada cruce del umbral seria un Release + TexImage3D en el
-            ' camino de dibujo. Una capa que no califica no se dibuja: queda en 1.0 = iluminada, y su
-            ' aporte entra en cero. Cuesta VRAM y no cuesta ni un frame que dependa de la historia.
-            Dim gmin = bmin, gmax = bmax          ' union de huellas
-            Dim hayAlguna As Boolean = False
-            Dim minPorCapa(PreviewShadowSettings.MaxShadowLights - 1) As Vector3
-            Dim maxPorCapa(PreviewShadowSettings.MaxShadowLights - 1) As Vector3
-            Dim califica(PreviewShadowSettings.MaxShadowLights - 1) As Boolean
+            ' PER LIGHT, ITS OWN LAYER AND FRAMING: the light's footprint on the floor's plane clipped to the declared floor (AppShadowLaw.GroundFit: the same
+            ' step, cap and anchors as the character's, the same casters' depth box with the eye term). A light below the horizon, or whose footprint misses the
+            ' floor, keeps its layer undrawn and unread (uLayer = -1): the array's shape is the config's, never the camera's - with "follow" the elevations move
+            ' every frame of a drag, and a shape that followed them would be a Release + TexStorage in the draw path at each crossing.
+            Dim floorHalf = If(Floor Is Nothing, 0.0, CDbl(Floor.DeclaredHalfSize))
+            Dim gmin = New Vector3(Single.MaxValue), gmax = New Vector3(Single.MinValue)
+            Dim alguna = False
             For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
                 Dim capa = _shadowSlots(luz)
                 If capa < 0 Then Continue For
-                _groundLuzDeCapa(capa) = luz
-                Dim lmin = bmin, lmax = bmax
-                Dim expandida As Boolean
-                ShadowMapMath.ExpandForGroundShadow(lmin, lmax, _frameLights.DirDeLuz(luz), _groundZ, expandida)
-                califica(capa) = expandida
-                If Not expandida Then Continue For
-                minPorCapa(capa) = lmin
-                maxPorCapa(capa) = lmax
-                gmin = Vector3.ComponentMin(gmin, lmin)
-                gmax = Vector3.ComponentMax(gmax, lmax)
-                hayAlguna = True
+                Dim fpMin As Vector3, fpMax As Vector3
+                Dim gf = AppShadowLaw.GroundFit(_frameLights.DirDeLuz(luz), dMin, dMax, eMin, eMax, _groundZ, floorHalf, cfg.MapSize, _shadowSoftness, cfg.Depth16, fpMin, fpMax)
+                If Not gf.Valid Then Continue For
+                _groundFrames(capa) = gf
+                _groundSlots(luz) = capa
+#If DEBUG Then
+                _groundFitInputs(luz) = (_frameLights.DirDeLuz(luz), dMin, dMax, eMin, eMax, _groundZ, CSng(floorHalf), cfg.MapSize, _shadowSoftness, cfg.Depth16)
+#End If
+                gmin = Vector3.ComponentMin(gmin, fpMin) : gmax = Vector3.ComponentMax(gmax, fpMax)
+                alguna = True
             Next
-
-            If Not hayAlguna Then
-                ' NINGUNA LUZ CALIFICA ESTE FRAME => NO SE DIBUJA, PERO **NO SE SUELTA EL TARGET**.
-                ' Soltarlo era el ultimo agujero del arreglo del churn, y contradecia el principio que este
-                ' mismo bloque enuncia doce lineas mas arriba: la forma del array es funcion de la CONFIG,
-                ' no de la camara. `hayAlguna` SI depende de la camara —es "alguna luz casteante supera
-                ' L.Z >= 0,2" y con luces-siguen-camara (el default) orbitar rota esas direcciones en cada
-                ' frame del arrastre—, asi que un Release aca es un TexImage3D de 2048x2048 en el camino de
-                ' dibujo cada vez que el usuario cruza esa elevacion, ida y vuelta, con la sombra de piso
-                ' apareciendo y desapareciendo.
-                ' La VRAM queda reservada mientras la OPCION siga prendida, que es exactamente el criterio:
-                ' apagar "Ground shadow" (config) si suelta, y eso lo hace la rama de arriba.
-                OlvidarEncuadresDeSuelo()
-            Else
+            ' NO LIGHT REACHES THE GROUND THIS FRAME: nothing drawn, and the array is NOT released (whether a light reaches it depends on the camera with "follow").
+            If alguna Then
                 If ParentControl.GroundShadowTarget Is Nothing Then ParentControl.GroundShadowTarget = New ShadowMapTarget()
-                ' RESERVA FIJA: mismo lado que el mapa del personaje, mismas capas. Los dos numeros salen
-                ' de la config, asi que Ensure devuelve True sin recrear nada mientras el usuario no toque
-                ' la calidad ni las casillas.
-                ' Misma precision que el mapa del personaje: es UNA perilla para toda la feature, no dos.
-                If Not ParentControl.GroundShadowTarget.Ensure(cfg.MapSize, _shadowCount, media:=MapaEn16Bits(cfg)) Then
-                    ' El target no se pudo reservar: este frame no hay receptor, y los encuadres del frame
-                    ' anterior no valen. Misma razon que la rama de arriba.
+                ' The same reservation as the character's array: one layer per casting light, M x M, the selector's format (AppShadowLaw.ShadowReservedBytes).
+                If Not ParentControl.GroundShadowTarget.Ensure(cfg.MapSize, _shadowCount, media:=cfg.Depth16) Then
+                    ReportReservationRefused(GroundMapsMemoryReason)
                     OlvidarEncuadresDeSuelo()
                 Else
-                    Dim algunaDibujada As Boolean = False
-                    For capa = 0 To _shadowCount - 1
-                        _groundUvScale(capa) = 1.0F
-                        _groundValida(capa) = False
-                        ' Y EL ENCUADRE SE BORRA, no se deja el del frame pasado. `_groundFits(capa)` solo
-                        ' se asigna si la capa califica, asi que sin esto una luz que ESTE frame quedo bajo la
-                        ' elevacion minima seguia publicando por `GroundFit` el encuadre de cuando si
-                        ' calificaba — un dato rancio que el arnes leeria como si fuera de este frame. Un
-                        ' LightFit en cero se nota (Valid = False, Radius = 0); uno viejo se cree.
-                        _groundFits(capa) = Nothing
-#If DEBUG Then
-                        _groundFitInputs(capa) = Nothing
-#End If
-                        If Not califica(capa) Then Continue For
-                        ' El tamano LOGICO de esta capa sale de su propio radio: una key alta y un fill rasante
-                        ' conservan cada uno su resolucion optima, que un unico tamano de textura para todas
-                        ' pierde. Las dos trampas de la funcion las cubre `ground-mapsize`.
-                        Dim dirLuz = _frameLights.DirDeLuz(_groundLuzDeCapa(capa))
-                        Dim radioTent = ShadowMapMath.Fit(dirLuz, minPorCapa(capa), maxPorCapa(capa), cfg.MapSize).Radius
-                        Dim gLog As Integer = ShadowMapMath.GroundMapSize(_shadowFitsPersonaje(0).Radius, radioTent, cfg.MapSize)
-                        If gLog <= 0 Then Continue For
-                        Dim gfit = ShadowMapMath.Fit(dirLuz, minPorCapa(capa), maxPorCapa(capa), gLog)
-                        If Not gfit.Valid Then Continue For
-                        _groundFits(capa) = gfit
-#If DEBUG Then
-                        _groundFitInputs(capa) = (dirLuz, bmin, bmax, _groundZ, cfg.MapSize)
-#End If
-                        _groundUvScale(capa) = ShadowMapMath.UvScaleDeCapa(gLog, cfg.MapSize)
-                        _groundValida(capa) = True
-                        RenderDepthInto(ParentControl.GroundShadowTarget, capa, gLog, gfit, casters, filasD3D:=False)
-                        algunaDibujada = True
+                    For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
+                        Dim capa = _groundSlots(luz)
+                        If capa >= 0 Then DrawMapIfChanged(ParentControl.GroundShadowTarget, capa, _groundFrames(capa), _shadowEye, casters, huellaEmisores, _groundMapKeys)
                     Next
-                    ' NO SE LIMPIAN LAS CAPAS QUE NO CALIFICAN, aunque TexImage3D con IntPtr.Zero deje el
-                    ' contenido indefinido: limpiarlas cuesta un glFramebufferTextureLayer + un glClear por capa
-                    ' y por frame —la misma revalidacion de FBO que `_capaAttachada` existe para evitar— y no
-                    ' protegen de nada, porque esas capas nunca se leen:
-                    '  1. `SubirAporteDelSuelo` le pone contribucion CERO a las capas `Not _groundValida(capa)`,
-                    '     y el fragment hace `continue` sobre contribucion cero. Ese `continue` es el guardian.
-                    '  2. Y sin el, limpiar tampoco salvaria: esas capas tienen la ViewProj en cero —se la deja
-                    '     el `_groundFits(capa) = Nothing` del bucle de arriba, UNICO punto que deja una capa en
-                    '     cero con `_groundCount` todavia mayor que cero— asi que el lookup divide por w = 0 y
-                    '     las coordenadas salen NaN, sin importar que profundidad haya guardada adentro.
-                    If algunaDibujada Then
-                        _groundCount = _shadowCount
-                        ' El quad NO se dimensiona con un radio: ese radio es la media diagonal de la
-                        ' esfera 3D e incluye la ALTURA. La huella real es la union gmin/gmax en XY.
-                        ShadowMapMath.GroundQuadFromFootprint(gmin, gmax, _groundZ, _groundQuadCenter, _groundQuadHalf)
-                        _groundActive = True
-                    End If
+                    ' The quad is the union of the footprints on the plane (each one's XY; never a sphere's radius, which carries the height).
+                    ShadowMapMath.GroundQuadFromFootprint(gmin, gmax, _groundZ, _groundQuadCenter, _groundQuadHalf)
+                    _groundActive = True
                 End If
             End If
         End If
 
+#If DEBUG Then
+        ' shadows v3 §11.3 (F5d, --shadow-knobs): the layer of light GateStepMapLight rewritten as a STEP every frame (GateEscribirEscalon)
+        If GateStepMapLight >= 0 AndAlso GateStepMapLight < PreviewShadowSettings.MaxShadowLights AndAlso _shadowSlots(GateStepMapLight) >= 0 Then GateEscribirEscalon(_shadowSlots(GateStepMapLight))
+#End If
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, prevFbo)
         GL.Viewport(0, 0, ParentControl.lastW, ParentControl.lastH)
         GL.Enable(EnableCap.CullFace)
         GL.CullFace(TriangleFace.Back)
     End Sub
 
-    ''' <summary>Dibuja la silueta de <paramref name="casters"/> en un shadow map. Es el cuerpo compartido
-    ''' por los dos mapas (el ajustado al personaje y el ancho del suelo): el estado GL y el orden de los
-    ''' draws tienen que ser IDENTICOS en los dos o la sombra del piso no coincidiria con la del cuerpo.
-    ''' <para>NO restaura framebuffer ni viewport: lo hace el caller una sola vez despues del ultimo mapa.</para></summary>
-    ''' <param name="viewport">Lado LOGICO que ocupa esta capa dentro de la textura. El
-    ''' <c>GL.Clear</c> de abajo limpia la capa ENTERA (glClear no mira el viewport, lo acota el scissor
-    ''' y esta apagado), asi que lo que quede fuera de la region logica queda en 1.0 = nada ocluye — que
-    ''' es exactamente lo que devuelve el borde blanco. De eso depende que la reserva fija sea correcta.</param>
-    Private Sub RenderDepthInto(target As ShadowMapTarget, capa As Integer, viewport As Integer,
-                                fit As ShadowMapMath.LightFit,
-                                casters As List(Of RenderableMesh), filasD3D As Boolean)
-        target.BindForWrite(capa, viewport)
+#If DEBUG Then
+    ''' <summary>GATE ONLY (shadows v3 §11.3; F5d --shadow-sample --step-map k; F5e ShadowGate --shadow-knobs and --shadow-consumers [ambient]): the light whose
+    ''' layer the frame rewrites as a step after its maps are drawn (-1 none). The visibility pass then reads a map whose lit texels are known.</summary>
+    Friend Shared GateStepMapLight As Integer = -1
+    ''' <summary>GATE ONLY (F5e, adenda 15 (c)): the step's edge turned by this angle in degrees from the window's columns (0 = F5d's vertical step).</summary>
+    Friend Shared GateStepMapAngleDeg As Double = 0.0
+    ''' <summary>GATE ONLY (F5e, adenda 15 rev-f54): the whole layer at depth 0 - every texel occludes every receiver whose reference is above 0 (V = 0).</summary>
+    Friend Shared GateStepMapFull As Boolean = False
 
-        GL.Clear(ClearBufferMask.DepthBufferBit)
-        If FrameIsSse Then
-            RenderDepthIntoSse(fit, casters, filasD3D)
-        Else
-            RenderDepthIntoFo4(fit, casters, filasD3D)
-        End If
+    ''' <summary>GATE ONLY: layer <paramref name="capa"/> of the character's map as a STEP on the window's grid - a texel whose centre (i + 1/2, j + 1/2) lies on
+    ''' the occluded side of the line through the window's centre (Side / 2, Side / 2) turned <see cref="GateStepMapAngleDeg"/> from the columns, cos a (x - Side / 2)
+    ''' + sin a (y - Side / 2) &lt; 0, at depth 0 (the code nearest the light: it occludes every receiver whose reference is above 0), the rest of the layer the
+    ''' clear 1.0 (lit); with <see cref="GateStepMapFull"/> every texel at 0. At 0 degrees the occluded texels are the columns i &lt; floor(Side / 2), F5d's step.
+    ''' By TexSubImage3D over the whole layer (GL 4.6 8.6: a depth texture takes DEPTH_COMPONENT float data, converted to its format).</summary>
+    Private Sub GateEscribirEscalon(capa As Integer)
+        Dim maps = ParentControl.ShadowTarget
+        If maps Is Nothing OrElse Not maps.Ready Then Exit Sub
+        Dim m = maps.Size
+        Dim mitad = _shadowFrames(capa).Side / 2.0
+        Dim ca = Math.Cos(GateStepMapAngleDeg * Math.PI / 180.0), sa = Math.Sin(GateStepMapAngleDeg * Math.PI / 180.0)
+        Dim datos(m * m - 1) As Single
+        For j = 0 To m - 1
+            For i = 0 To m - 1
+                Dim ocluye = GateStepMapFull OrElse ca * (i + 0.5 - mitad) + sa * (j + 0.5 - mitad) < 0.0
+                datos(j * m + i) = If(ocluye, 0.0F, 1.0F)
+            Next
+        Next
+        Dim prevTex = GL.GetInteger(GetPName.TextureBinding2DArray)
+        Dim prevPbo = GL.GetInteger(GetPName.PixelUnpackBufferBinding)
+        GL.BindBuffer(BufferTarget.PixelUnpackBuffer, 0)
+        GL.BindTexture(TextureTarget.Texture2DArray, maps.Texture)
+        GL.TexSubImage3D(TextureTarget.Texture2DArray, 0, 0, 0, capa, m, m, 1, OpenTK.Graphics.OpenGL4.PixelFormat.DepthComponent, PixelType.Float, datos)
+        GL.BindTexture(TextureTarget.Texture2DArray, prevTex)
+        GL.BindBuffer(BufferTarget.PixelUnpackBuffer, prevPbo)
     End Sub
 
-    ''' <summary>SKYRIM SE'S EMITTER into the layer the caller bound and cleared: the casters with their g7 technique (RenderableMesh.RenderShadowMapSse), the frame rows of the light's
-    ''' camera (the eye = the split camera's world translate, LightFit.Origin, H-S3), no colour, no blend, the cull of each draw; in the order of the shadow finish 0x1415206A0
-    ''' (X11, Ola SSE S3 F3.3): first the batch and lists 1 / 9 (depth LESS_EQUAL with writes, mode 3, no raster bias), then list 4 (SseRenderPassLaw.ShadowMapList: the decals the
-    ''' shadow accumulators register) by 0x14151FF00 with SseRenderPassLaw.List4DepthState of the shadow flags (0x400 / 0x500, bit 5 never: depth 1, LESS_EQUAL without writing)
-    ''' and its bias index's raster bias and viewport offset (Gl43.DepthBias, ApplyRasterBias's range), then depth 3 and bias 0 again (0x14152001D..0B0). The map of the
-    ''' character and the ground's are the same emitter. A map a receiver of the engine reads (<paramref name="filasD3D"/>) in D3D rows; the ground catcher's, an app receiver, in GL rows.</summary>
-    Private Sub RenderDepthIntoSse(fit As ShadowMapMath.LightFit, casters As List(Of RenderableMesh), filasD3D As Boolean)
+    ''' <summary>shadows v3 §11.9 fit-camera-dependent (F5d, the mutant of --shadow-stability): the drawn box clipped to the half space in front of the camera's
+    ''' focus plane (the plane through <paramref name="foco"/> with normal focus -> eye): the box of the kept corners and of the edges' crossings of the plane.
+    ''' A box wholly behind the plane is left as it is.</summary>
+    Private Shared Sub MutanteRecorteDeCamara(ByRef mn As Vector3, ByRef mx As Vector3, ojo As Vector3, foco As Vector3)
+        Dim n = ojo - foco
+        If n.LengthSquared = 0.0F Then Exit Sub
+        Dim esq(7) As Vector3
+        For i = 0 To 7
+            esq(i) = New Vector3(If((i And 1) = 0, mn.X, mx.X), If((i And 2) = 0, mn.Y, mx.Y), If((i And 4) = 0, mn.Z, mx.Z))
+        Next
+        Dim s = esq.Select(Function(p) Vector3.Dot(p - foco, n)).ToArray()
+        Dim pts As New List(Of Vector3)
+        For i = 0 To 7
+            If s(i) >= 0.0F Then pts.Add(esq(i))
+            For Each b In {1, 2, 4}
+                Dim j = i Or b
+                If j = i Then Continue For
+                If (s(i) < 0.0F) <> (s(j) < 0.0F) Then pts.Add(esq(i) + (esq(j) - esq(i)) * (s(i) / (s(i) - s(j))))
+            Next
+        Next
+        If pts.Count = 0 Then Exit Sub
+        mn = pts.Aggregate(Function(a, b) Vector3.ComponentMin(a, b))
+        mx = pts.Aggregate(Function(a, b) Vector3.ComponentMax(a, b))
+    End Sub
+#End If
+
+    ''' <summary>Dibuja la silueta de <paramref name="casters"/> en un shadow map. Es el cuerpo compartido
+    ''' por los dos mapas (el de cada luz y el ancho del suelo): el estado GL y el orden de los draws tienen que ser IDENTICOS en los dos.
+    ''' <para>NO restaura framebuffer ni viewport: lo hace el caller una sola vez despues del ultimo mapa.</para>
+    ''' <para>Both maps are drawn in GL rows (LOWER_LEFT): their readers are the app's (the visibility pass, AppShadowLaw.ReceiverRows: texel row j = light axis y
+    ''' from J0 T; the ground catcher's lookup, GroundShadowShaderSource), no engine receiver reads a map any more (shadows v3 §2).</para>
+    ''' <para>DEPTH CLAMP (GL 4.6 13.7, GL_DEPTH_CLAMP): the depth range of a light's map is anchored on the casters' vertex boxes, independent of the camera
+    ''' (v3 §4.3, E-F0-5), while the emitter rasterizes the positions its VS skins relative to the frame's eye, which differ from those boxes by the eye term
+    ''' (E-F0-2: up to 3.66e-4 |E|). A fragment past the anchored near is then kept at depth 0 - still the nearest occluder - instead of being clipped away.</para></summary>
+    ''' <param name="viewport">Lado LOGICO que ocupa esta capa dentro de la textura. El <c>GL.Clear</c> de abajo limpia la capa ENTERA (glClear no mira el
+    ''' viewport), asi que lo que quede fuera de la region logica queda en 1.0 = nada ocluye, que es exactamente lo que devuelve el borde blanco.</param>
+    ''' <param name="eye">The eye of the emitter's rows (Fo4GBufferConstants.EngineFrameRows): the frame's eye, for the character's maps and the ground's
+    ''' (E-F0-2).</param>
+    Private Sub RenderDepthInto(target As ShadowMapTarget, capa As Integer, viewport As Integer, view As Matrix4, proj As Matrix4, eye As Vector3,
+                                casters As List(Of RenderableMesh))
+        target.BindForWrite(capa, viewport)
+        GL.Clear(ClearBufferMask.DepthBufferBit)
+        DrawEmitters(view, proj, eye, casters, Nothing)
+    End Sub
+
+    ''' <summary>The emitter's draws into the bound depth target (RenderDepthInto's, and the clamp count's of the gate): GL rows (LOWER_LEFT, the caller's origin put
+    ''' back), the depth clamp, the game's emitter of the frame. <paramref name="gateFunc"/> (GATE ONLY, GateClampedOf): that depth function and no depth write.</summary>
+    Private Sub DrawEmitters(view As Matrix4, proj As Matrix4, eye As Vector3, casters As List(Of RenderableMesh), gateFunc As DepthFunction?)
+        Dim origen = Gl43.Origin                                     ' the caller's origin, restored after the map
+        If origen <> ClipOrigin.LowerLeft Then Gl43.ClipControl(ClipOrigin.LowerLeft)
+        GL.Enable(EnableCap.DepthClamp)
+        Try
+            If FrameIsSse Then
+                RenderDepthIntoSse(view, proj, eye, casters, gateFunc)
+            Else
+                RenderDepthIntoFo4(view, proj, eye, casters, gateFunc)
+            End If
+        Finally
+            GL.Disable(EnableCap.DepthClamp)
+            If gateFunc.HasValue Then GL.DepthFunc(DepthFunction.Lequal) : GL.DepthMask(True)
+            If origen <> ClipOrigin.LowerLeft Then Gl43.ClipControl(origen)
+        End Try
+    End Sub
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (shadows v3 adenda 11 rev-f40; ShadowGate --shadow-sample --clamp-gate, CierreEnLoteNpcGate --clamp-gate by reflection): count the
+    ''' fragments of the character's maps the depth clamp keeps (DrawMapIfChanged, after each map it draws). Off: no count.</summary>
+    Friend Shared GateCountClamped As Boolean
+    ''' <summary>GATE ONLY (rev-f40): per layer of the character's map, the fragments the depth clamp kept when the layer's map was last drawn (GateClampedOf); -1 =
+    ''' not counted.</summary>
+    Friend ReadOnly GateClampedFragments As Long() = Enumerable.Repeat(-1L, PreviewShadowSettings.MaxShadowLights).ToArray()
+    ''' <summary>GATE ONLY (rev-f40): per layer, the fragments the clamp kept at the near (window depth 0.0) and at the far (1.0) behind GateClampedFragments.</summary>
+    Friend ReadOnly GateClampedPasses As (Near As Long, Far As Long)() = New (Near As Long, Far As Long)(PreviewShadowSettings.MaxShadowLights - 1) {}
+
+    ''' <summary>GATE ONLY (rev-f40: "un chequeo Debug cuenta los fragmentos recortados por el clamp"): the casters of the map just drawn drawn twice more, with the
+    ''' map's own projection and the depth clamp, into a scratch DEPTH_COMPONENT32F target of the window's side - a float depth: the comparison takes the
+    ''' fragment's z_w as it is (GL 4.6 13.8.1, 17.3.4; no conversion to fixed point) - cleared once to 0.0 and once to 1.0, depth EQUAL, no write, each under a
+    ''' SAMPLES_PASSED occlusion query (GL 4.6 17.3.5): the fragments whose clamped z_w is exactly the near's 0.0 (GL 4.6 17.3.4: with DEPTH_CLAMP z_w is
+    ''' clamped to [min(n,f), max(n,f)]) and exactly the far's 1.0. A fragment the clamp did not touch is strictly inside: the anchored near is strictly above
+    ''' the casters' top (AppShadowLaw.Fit) and the range keeps them below 1 - 2^-24. The count does not rest on the clip with the clamp off: drawing without it
+    ''' gave the same fragments as with it under the mutant near-anchor-mid, which does clamp (measured, a11g3, f1\estado_a11_g3.md).</summary>
+    Private Function GateClampedOf(target As ShadowMapTarget, layer As Integer, side As Integer, view As Matrix4, proj As Matrix4, eye As Vector3,
+                                   casters As List(Of RenderableMesh)) As Long
+        Dim n(1) As Long
+        Dim prevFbo = GL.GetInteger(GetPName.DrawFramebufferBinding)
+        Dim tex = Gl43.CreateTexture(TextureTarget.Texture2D)
+        Gl43.TexStorage2D(tex, TextureTarget2d.Texture2D, 1, SizedInternalFormat.DepthComponent32f, side, side)
+        Dim fbo = GL.GenFramebuffer()
+        Dim q = GL.GenQuery()
+        Try
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, fbo)
+            GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, TextureTarget.Texture2D, tex, 0)
+            GL.DrawBuffer(DrawBufferMode.None)
+            GL.ReadBuffer(ReadBufferMode.None)
+            GL.Viewport(0, 0, side, side)
+            For pass = 0 To 1
+                GL.DepthMask(True)
+                GL.ClearDepth(If(pass = 0, 0.0, 1.0))
+                GL.Clear(ClearBufferMask.DepthBufferBit)
+                GL.BeginQuery(QueryTarget.SamplesPassed, q)
+                DrawEmitters(view, proj, eye, casters, DepthFunction.Equal)
+                GL.EndQuery(QueryTarget.SamplesPassed)
+                GL.GetQueryObject(q, GetQueryObjectParam.QueryResult, n(pass))
+            Next
+        Finally
+            GL.ClearDepth(1.0)
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, prevFbo)
+            GL.DeleteQuery(q)
+            GL.DeleteFramebuffer(fbo)
+            GL.DeleteTexture(tex)
+        End Try
+        GateClampedPasses(layer) = (n(0), n(1))
+        Return n(0) + n(1)
+    End Function
+#End If
+
+    ''' <summary>The emitter's frame rows and its culling planes: EngineFrameRows of (view, proj, eye) (the VS takes clip = (p - eye) R P), and the planes of the
+    ''' absolute view-projection T(-eye) R P the casters' boxes (RenderableMesh.CasterBoxForEye of that eye: the box the skinned VS can reach) are tested against.</summary>
+    Private Function EmitterRows(view As Matrix4, proj As Matrix4, eye As Vector3) As Fo4FrameRows
+        RenderableMesh.ExtractFrustumPlanes(Matrix4.CreateTranslation(-eye) * view.ClearTranslation() * proj, _shadowPlanes)
+        Return Fo4GBufferConstants.EngineFrameRows(view, proj, eye)
+    End Function
+
+    ''' <summary>SKYRIM SE'S EMITTER into the layer the caller bound and cleared: the casters with their g7 technique (RenderableMesh.RenderShadowMapSse), the frame rows
+    ''' of (view, proj, eye), no colour, no blend, the cull of each draw, depth LESS_EQUAL with writes (mode 3), NO RASTER BIAS (shadows v3 §10.1: the receiver's
+    ''' reference carries the whole margin, §6). The list-4 casters (SseRenderPassLaw.ShadowMapList, the decals the shadow accumulators register) are drawn by the
+    ''' shadow finish 0x1415206A0 with SseRenderPassLaw.List4DepthState of the shadow flags (0x14151FF00): drawn here only when that state writes depth (mode 3) - a
+    ''' draw that writes no depth leaves no texel of a depth map.</summary>
+    Private Sub RenderDepthIntoSse(view As Matrix4, proj As Matrix4, eye As Vector3, casters As List(Of RenderableMesh), gateFunc As DepthFunction?)
         GL.Enable(EnableCap.DepthTest)
-        GL.DepthFunc(DepthFunction.Lequal)
-        GL.DepthMask(True)
+        GL.DepthFunc(If(gateFunc, DepthFunction.Lequal))
+        GL.DepthMask(Not gateFunc.HasValue)
         GL.Disable(EnableCap.Blend)
         GL.Disable(EnableCap.PolygonOffsetFill)
         GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
-        Dim origen = Gl43.Origin
-        If filasD3D Then Gl43.ClipControl(ClipOrigin.UpperLeft)
         Try
-            Dim ojo = fit.Origin
-#If DEBUG Then
-            ' ShadowGate --sun-box-law [emitter-eye]: the eye 0 of the app's box (rev-27) with the engine's camera.
-            If Fo4GBufferConstants.GateMutantOn("sun-emitter-eye-zero") Then ojo = Vector3.Zero
-            ' ShadowGate --sse-shadow-law [emitter-eye]: the frame camera's eye in the emitter (cb12[40]) and in its casters' boxes, not the shadow camera's origin.
-            Dim ojoPrincipal = Fo4GBufferConstants.GateMutantOn("sse-emitter-main-eye")
-            If ojoPrincipal Then ojo = FrameEngineRows.Eye.Xyz
-#End If
-            Dim rows = Fo4GBufferConstants.EngineFrameRows(fit.View, fit.Proj, ojo)
-            RenderableMesh.ExtractFrustumPlanes(fit.ViewProj, _shadowPlanes)
-            Dim lista4 As New List(Of RenderableMesh)
+            Dim rows = EmitterRows(view, proj, eye)
             For Each mesh In casters
                 Dim cajaMin As Vector3, cajaMax As Vector3
-                mesh.CasterBoxForEye(ojo, cajaMin, cajaMax)
+                mesh.CasterBoxForEye(eye, cajaMin, cajaMax)
 #If DEBUG Then
-                If ojoPrincipal Then cajaMin = mesh.BoundsMin : cajaMax = mesh.BoundsMax
-                If GateSseCasterDraws IsNot Nothing Then GateSseCasterDraws.Add(New GateSseCasterDraw With {.Mesh = mesh, .Shape = mesh.MeshData.Shape?.ShapeName, .BoxMin = cajaMin, .BoxMax = cajaMax})
+                Dim lista4 = mesh.MeshData.Material.SseShadowList() = SseRenderPassLaw.SseShadowList.List4
+                If GateSseCasterDraws IsNot Nothing Then GateSseCasterDraws.Add(New GateSseCasterDraw With {.Mesh = mesh, .Shape = mesh.MeshData.Shape?.ShapeName, .BoxMin = cajaMin, .BoxMax = cajaMax, .List4 = lista4, .DepthWrite = SseEmitterWritesDepth(mesh)})
 #End If
                 If Not RenderableMesh.IsAABBInFrustum(cajaMin, cajaMax, _shadowPlanes) Then Continue For
-                If mesh.MeshData.Material.SseShadowList() = SseRenderPassLaw.SseShadowList.List4 Then lista4.Add(mesh) : Continue For
+                If Not SseEmitterWritesDepth(mesh) Then Continue For
                 mesh.RenderShadowMapSse(rows)
             Next
-            If lista4.Count > 0 Then
-                ' 0x14151FF00 with the shadow flags: List4DepthState, its bias row and viewport offset; afterwards depth 3, bias 0 (0x14152001D..0B0).
-                Dim st = SseRenderPassLaw.List4DepthState(SseRenderPassLaw.ShadowFinishFlags, SseRenderPassLaw.PreviewB51)
-                Dim idx = If(st.BiasIndex, 0)
-                GL.DepthFunc(DepthFunction.Lequal)
-                GL.DepthMask(st.DepthMode = 3)
-                Try
-                Dim biasMissing = ApplyRasterBias(SseRasterBiasState(idx))
-                If biasMissing IsNot Nothing Then
-                    For Each mesh In lista4 : ReportUndrawn(mesh.NoticeName(Nothing), "Shadow map " & biasMissing, FrameNoticeId.ShadowMapDepthBiasNotMeasured) : Next
-                End If
-                For Each mesh In lista4
-#If DEBUG Then
-                    If GateSseCasterDraws IsNot Nothing Then
-                        Dim d = GateSseCasterDraws.LastOrDefault(Function(x) x.Mesh Is mesh)
-                        If d IsNot Nothing Then d.List4 = True : d.DepthWrite = st.DepthMode = 3
-                    End If
-                    ' ShadowGate --sse-shadow-decals' CONTROL frame (not a mutant): the list-4 casters registered and fitted but not drawn - the map a
-                    ' draw without depth writes must leave bit for bit.
-                    If Fo4GBufferConstants.GateMutantOn("sse-shadow-list4-undrawn") Then Continue For
-#End If
-                    mesh.RenderShadowMapSse(rows)
-                Next
-                Finally
-                    ' afterwards depth 3 and bias 0 (0x14152001D..0B0), also when a draw throws (reviewer rev-12's note)
-                    GL.DepthMask(True)
-                    ApplyRasterBias(DepthBiasState.None)
-                End Try
-            End If
         Finally
-            If filasD3D Then Gl43.ClipControl(origen)
             GL.BindVertexArray(0)
         End Try
     End Sub
 
-    ''' <summary>The layers a casting light takes in the character's map: the engine's splits in Skyrim SE's frame (iNumSplits, s0_re.md 5: the arraySize), one otherwise.</summary>
-    Private ReadOnly Property LayersPerLight As Integer
-        Get
-            Return ShadowMapMath.SunSplitLayers(FrameIsSse)
-        End Get
-    End Property
-
-    ''' <summary>Does any pixel of the scene read the second split? The PS reads it past StartSplitDistances.y (rec 11381 L1050, L1088): the farthest view distance of the scene's box against
-    ''' its start (EngineSplitSlices). Not read: the layer is not drawn (cleared, nothing occludes).</summary>
-    Private Function SceneReadsSecondSplit(bmin As Vector3, bmax As Vector3) As Boolean
-        Dim nf = ParentControl.FrameNearFar
-        ' SSE: past StartSplitDistances.y (rec 11381 L1088); FO4: past FadeDistances.x = d(s_0) (rec3227: the cascade-1 reads).
-        Dim corte = If(FrameIsSse, SseUtilityConstants.EngineSplitSlices(nf.X, nf.Y, SseUtilityConstants.EngineSplitCount).Starts(1), _shadowSplitEnd0)
-        Dim v = ParentControl.camera.GetViewMatrix()
-        For i = 0 To 7
-            Dim c As New Vector3(If((i And 1) = 0, bmin.X, bmax.X), If((i And 2) = 0, bmin.Y, bmax.Y), If((i And 4) = 0, bmin.Z, bmax.Z))
-            If -Vector3.TransformPosition(c, v).Z > corte Then Return True
-        Next
-        Return False
+    ''' <summary>A SKYRIM SE CASTER THE EMITTER DRAWS (RenderDepthIntoSse; its one owner, also ShadowGate --emitter-eye-same's, rev-f43): every caster but a list-4
+    ''' one (SseRenderPassLaw.ShadowMapList, the decals the shadow accumulators register) whose shadow finish 0x1415206A0 draws with a depth state that writes no
+    ''' depth (SseRenderPassLaw.List4DepthState of the shadow flags, 0x14151FF00, not mode 3): a draw that writes no depth leaves no texel of a depth map.</summary>
+    Friend Shared Function SseEmitterWritesDepth(mesh As RenderableMesh) As Boolean
+        If mesh.MeshData.Material.SseShadowList() <> SseRenderPassLaw.SseShadowList.List4 Then Return True
+        Return SseRenderPassLaw.List4DepthState(SseRenderPassLaw.ShadowFinishFlags, SseRenderPassLaw.PreviewB51).DepthMode = 3
     End Function
 
-    ''' <summary>The map's precision: Fallout 4 draws its maps in D16_UNORM, the engine's (re.md 7, H-1 closed: the DS descriptors of
-    ''' the shadow maps, 0x142234B8E..BEA, created by 0x141822330 as R16_TYPELESS / D16_UNORM; the unit of its DepthBias is 2^-16),
-    ''' every Fallout 4 frame (user decision 14-oct-2026, rev-E08: the 16-bit box is fixed and disabled in Fallout 4, LightRigForm);
-    ''' Skyrim SE's engine emitter too (s1_propuesta F3.2: D16 fixed), in every frame since Ola SSE S1 F4 (the debug views' maps are the
-    ''' engine's as well): PreviewShadowSettings.Depth16 has no reader in the frame. The one owner: ShadowMapMath.MapDepth16.</summary>
-    Private Function MapaEn16Bits(cfg As PreviewShadowSettings) As Boolean
-        Return ShadowMapMath.MapDepth16
-    End Function
-
-    ''' <summary>FALLOUT 4'S EMITTER (ola 4; D:\WinTmp\rc\ola4\re.md 2.2) into the layer the caller bound and cleared (the pass clears
-    ''' its target, 0x14224F578..596): the casters with their b07 technique (RenderableMesh.RenderShadowMapFo4), the frame rows of the
-    ''' light's camera (0x14182BC80 from 0x14224F59B..5B2: Fo4GBufferConstants.EngineFrameRows of the fit's view and orthographic
-    ''' projection, eye at the origin the view is anchored at, ShadowMapMath.Fit), depth LESS_EQUAL with writes (mode 3), no colour
-    ''' (the target has none), no blend, the bias of SetupTechnique's index 8 times the rig's Shadow Bias (Fo4UtilityTechnique.ShadowMapBias
-    ''' of _shadowBias, D3D11.3 15.10
-    ''' on the 16-bit map through Gl43.DepthBias), the cull of each draw (its own). The map of
-    ''' a light the receiver reads (<paramref name="filasD3D"/>) is drawn in D3D rows (UPPER_LEFT: row 0 = clip y +1, the convention of
-    ''' its ShadowMapProj, Fo4DeferredLightLaw.ShadowMapProjRows); the ground catcher's wide map, an app receiver, in GL rows (the
-    ''' convention of its own lookup, GroundShadowShaderSource).</summary>
-    Private Sub RenderDepthIntoFo4(fit As ShadowMapMath.LightFit, casters As List(Of RenderableMesh), filasD3D As Boolean)
+    ''' <summary>FALLOUT 4'S EMITTER (ola 4; D:\WinTmp\rc\ola4\re.md 2.2) into the layer the caller bound and cleared (the pass clears its target,
+    ''' 0x14224F578..596): the casters with their b07 technique (RenderableMesh.RenderShadowMapFo4), the frame rows of (view, proj, eye) (0x14182BC80 from
+    ''' 0x14224F59B..5B2: Fo4GBufferConstants.EngineFrameRows), depth LESS_EQUAL with writes (mode 3), no colour (the target has none), no blend, the cull of each
+    ''' draw (its own), NO RASTER BIAS (shadows v3 §10.1: SetupTechnique's index-8 bias left the emitter; the receiver's
+    ''' reference carries the margin, §6).</summary>
+    Private Sub RenderDepthIntoFo4(view As Matrix4, proj As Matrix4, eye As Vector3, casters As List(Of RenderableMesh), gateFunc As DepthFunction?)
         GL.Enable(EnableCap.DepthTest)
-        GL.DepthFunc(DepthFunction.Lequal)
-        GL.DepthMask(True)
+        GL.DepthFunc(If(gateFunc, DepthFunction.Lequal))
+        GL.DepthMask(Not gateFunc.HasValue)
         GL.Disable(EnableCap.Blend)
+        GL.Disable(EnableCap.PolygonOffsetFill)
         GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
-        Dim bias = Fo4UtilityTechnique.ShadowMapBias(_shadowBias)
-        Dim biasMissing = Gl43.DepthBias(bias.DepthBias, bias.Slope, bias.Clamp)
-        If biasMissing IsNot Nothing Then
-            For Each mesh In casters : ReportUndrawn(mesh.NoticeName(Nothing), "Shadow map " & biasMissing, FrameNoticeId.ShadowMapDepthBiasNotMeasured) : Next
-        End If
-        Dim origen = Gl43.Origin                                     ' the caller's origin, restored after the map
-        If filasD3D Then Gl43.ClipControl(ClipOrigin.UpperLeft)
         Try
-            Dim ojo = fit.Origin
-#If DEBUG Then
-            If Fo4GBufferConstants.GateMutantOn("sun-emitter-eye-zero") Then ojo = Vector3.Zero
-#End If
-            Dim rows = Fo4GBufferConstants.EngineFrameRows(fit.View, fit.Proj, ojo)
-            RenderableMesh.ExtractFrustumPlanes(fit.ViewProj, _shadowPlanes)
+            Dim rows = EmitterRows(view, proj, eye)
             For Each mesh In casters
                 Dim cajaMin As Vector3, cajaMax As Vector3
-                mesh.CasterBoxForEye(ojo, cajaMin, cajaMax)
+                mesh.CasterBoxForEye(eye, cajaMin, cajaMax)
                 If Not RenderableMesh.IsAABBInFrustum(cajaMin, cajaMax, _shadowPlanes) Then Continue For
                 mesh.RenderShadowMapFo4(rows)
             Next
         Finally
-            If filasD3D Then Gl43.ClipControl(origen)
-            GL.Disable(EnableCap.PolygonOffsetFill)
             GL.BindVertexArray(0)
         End Try
     End Sub
 
-    ''' <summary>Borra los encuadres del mapa ANCHO y apaga su cuenta. Se llama desde TODA salida en la que
-    ''' el receptor de suelo no se dibuja pero el target NO se suelta.
-    ''' <para>NO ES HIGIENE: <c>_groundFits</c> sobrevive entre frames, y sin esto una capa que este frame
-    ''' no califica sigue publicando por <c>GroundFit</c> el encuadre de cuando SI calificaba — con
-    ''' <c>Valid = True</c>, o sea indistinguible de uno fresco para quien lo lee. Un <c>LightFit</c> en cero
-    ''' se nota; uno viejo se cree.</para>
-    ''' <para>NO es esta funcion la que alimenta el <c>continue</c> del fragment del suelo, aunque lo
-    ''' parezca: aca siempre se sale con <c>_groundCount = 0</c>, o sea que el bucle de ese fragment ni
-    ''' itera. La capa en cero que ESE guardian ataja la deja el <c>_groundFits(capa) = Nothing</c> del bucle
-    ''' de dibujo de <see cref="RenderShadowPass"/>, que es el unico punto donde una capa queda en cero con
-    ''' <c>_groundCount</c> todavia mayor que cero.</para></summary>
+    ''' <summary>No ground layer this frame (each light -1, each framing cleared): the start of every frame's pass and every exit that draws no ground. A framing
+    ''' of a frame before is never published as this frame's (GroundFrameDeLuz, GroundFitInputs read these).</summary>
     Private Sub OlvidarEncuadresDeSuelo()
-        For capa = 0 To PreviewShadowSettings.MaxShadowLights - 1
-            _groundFits(capa) = Nothing
-            _groundValida(capa) = False
-            _groundUvScale(capa) = 1.0F
+        For i = 0 To PreviewShadowSettings.MaxShadowLights - 1
+            _groundSlots(i) = -1
+            _groundFrames(i) = Nothing
+#If DEBUG Then
+            _groundFitInputs(i) = Nothing
+#End If
         Next
-        _groundCount = 0
     End Sub
 
-    ''' <summary>Sube al shader ILUMINADO (o al del suelo) todo lo que necesita <c>shadowFactorAt()</c>.
-    ''' Se llama UNA vez por frame y por programa, no por malla: son constantes del frame.
-    ''' <para>Con <c>active = False</c> sube <c>bShadows = false</c> y nada mas: el fragment ni calcula el
-    ''' factor, y el frame sale igual al de antes de que existiera la feature.</para>
-    ''' Its one receiver is the ground's program (SharedGroundShadowShader), which indexes by LAYER (its loop runs 0..uGroundCount):
-    ''' the light-to-layer table (uShadowSlot) left with its last reader (Ola SSE S2 rev-02: uploaded, declared, read by no text).</summary>
-    ''' <param name="fits">Encuadres POR CAPA.</param>
-    ''' <param name="count">Cuantas capas tiene el target.</param>
-    ''' <param name="uvScale">Region logica / textura reservada, POR CAPA. 1.0 en el mapa del personaje.</param>
-    Private Sub UploadShadowUniforms(shader As Shader_Base_Class, fits() As ShadowMapMath.LightFit,
-                                     count As Integer, uvScale() As Single,
-                                     target As ShadowMapTarget, active As Boolean,
-                                     unit As TextureUnit, normalBiasTexels As Single,
-                                     depthBiasWorld As Single)
-        If shader Is Nothing Then Exit Sub
-        shader.Use()
-        If Not active OrElse target Is Nothing OrElse count <= 0 Then
-            shader.SetBool("bShadows", False)
-            Exit Sub
-        End If
-
-        shader.SetBool("bShadows", True)
-
-        ' Las matrices van aplanadas a un buffer REUTILIZADO: una llamada de GL para las N.
-        For capa = 0 To count - 1
-            CopiarMatriz(fits(capa).ViewProj, _bufViewProj, capa * 16)
-            ' EL BIAS DE PROFUNDIDAD ENTRA EN UNIDADES DE MUNDO Y SE NORMALIZA CON EL DepthRange DE SU
-            ' PROPIA CAPA. En el mapa del personaje las N capas tienen el mismo rango (esfera envolvente);
-            ' en el ANCHO no, porque su extent es la huella proyectada y depende de la elevacion de cada
-            ' luz. Un solo valor para todas dejaba la sombra de la luz mas rasante despegada del pie.
-            ' x the rig's Shadow Bias (_shadowBias: 1 = this bias as it is, x 1.0 exact; 0 = none).
-            _bufDepthBias(capa) = If(fits(capa).DepthRange > 0.0F, (depthBiasWorld * _shadowBias) / fits(capa).DepthRange, 0.0F)
+    ''' <summary>THE VISIBILITY FILTER'S UNIFORMS (AppShadowGlsl.VisibilityFilterGlsl), one upload for its two receivers - the frame's visibility pass
+    ''' (DrawShadowVisibility) and the ground receiver (DrawGroundReceiver): per rig light k its layer (<paramref name="slots"/>(k), -1 = no shadow), the
+    ''' receiver's rows relative to the frame's eye (AppShadowLaw.ReceiverRows of <paramref name="frames"/> and <paramref name="eye"/>, E-F0-4), the light's
+    ''' basis, r_w(s), r' of kernel C (adenda 15 rev-f50) and T / code (AppShadowLaw.LightFrame), the Bias beta in the comparison's unit (v3 §6.6); the format's map value to the comparison's unit, 1 / M, Darkness, and
+    ''' the margin's inputs, one law for both formats (adenda 16 rev-f57): the gammas, 1 / the comparison's unit per light and the stored value's step. Each in
+    ''' double and rounded once. The receiver's own inputs are its caller's.</summary>
+    Private Sub UploadVisibilityFilter(p As Shader_Base_Class, frames As AppShadowLaw.LightFrame(), slots As Integer(), eye As Vector3, mapSize As Integer)
+        Dim n = PreviewShadowSettings.MaxShadowLights
+        Dim layer(n - 1) As Integer, rw(n - 1) As Single, rtTent(n - 1) As Single, tInCodes(n - 1) As Single, invQUnit(n - 1) As Single, bias(n - 1) As Single
+        Dim ax(n * 3 - 1) As Single, ay(n * 3 - 1) As Single, az(n * 3 - 1) As Single
+        Dim rowsU(n - 1) As Vector4, rowsV(n - 1) As Vector4, rowsQ(n - 1) As Vector4
+        Dim casterTexels(n * 4 - 1) As Integer
+        Dim mapScale = 0.0, storedStep = 0.0
+        For luz = 0 To n - 1
+            layer(luz) = slots(luz)
+            If layer(luz) < 0 Then Continue For
+            Dim fr = frames(layer(luz))
+            AppShadowLaw.ReceiverRows(fr, eye, rowsU(luz), rowsV(luz), rowsQ(luz))
+            ' T / QUnit: the slope's unit, texels to the comparison's (D16 codes, D32F R_z: AppShadowLaw.TexelInCodes, a power of 2, exact)
+            rw(luz) = CSng(fr.Rw) : rtTent(luz) = CSng(fr.RtTent) : tInCodes(luz) = CSng(AppShadowLaw.TexelInCodes(fr))
+            invQUnit(luz) = CSng(1.0 / fr.QUnit)
+            ' beta (v3 §6.6) in the comparison's unit of this light: a length along Az moves the light depth by itself, the reference by beta / QUnit
+            bias(luz) = CSng(_shadowBias / fr.QUnit)
+#If DEBUG Then
+            ' GATE (ShadowGate --fo4-rig-knobs [rig-knobs bias], v3 §11.9 vis-bias-x4): the rig's Bias four times over
+            If Fo4GBufferConstants.GateMutantOn("vis-bias-x4") Then bias(luz) = CSng(4.0 * _shadowBias / fr.QUnit)
+#End If
+            ax(luz * 3) = CSng(fr.Ax.X) : ax(luz * 3 + 1) = CSng(fr.Ax.Y) : ax(luz * 3 + 2) = CSng(fr.Ax.Z)
+            ay(luz * 3) = CSng(fr.Ay.X) : ay(luz * 3 + 1) = CSng(fr.Ay.Y) : ay(luz * 3 + 2) = CSng(fr.Ay.Z)
+            az(luz * 3) = CSng(fr.Az.X) : az(luz * 3 + 1) = CSng(fr.Az.Y) : az(luz * 3 + 2) = CSng(fr.Az.Z)
+            ' the texels the casters can cover in this layer (AppShadowLaw.CasterTexels, F6b): outside them the layer holds the cleared 1.0
+            Dim ct = AppShadowLaw.CasterTexels(fr, _casterEyeMin, _casterEyeMax)
+#If DEBUG Then
+            ' GATE (--shadow-knobs, --step-map): the character's layer of light GateStepMapLight is rewritten whole as a step (GateEscribirEscalon), not by the casters
+            If frames Is _shadowFrames AndAlso luz = GateStepMapLight Then ct = (0, 0, mapSize - 1, mapSize - 1)
+#End If
+            casterTexels(luz * 4) = ct.IMin : casterTexels(luz * 4 + 1) = ct.JMin : casterTexels(luz * 4 + 2) = ct.IMax : casterTexels(luz * 4 + 3) = ct.JMax
+            mapScale = fr.MapScale : storedStep = fr.StoredStep
         Next
-        ' El nombre va con el `[0]` puesto: es un literal internado y asi el setter no aloca una String por
-        ' llamada en el camino de dibujo. Ver el doc de SetMatrix4Array.
-        shader.SetMatrix4Array("matShadowViewProj[0]", _bufViewProj, count)
-        shader.SetFloatArray("uShadowDepthBias[0]", _bufDepthBias, count)
-        shader.SetFloatArray("uShadowUvScale[0]", uvScale, count)
-
-        ' Acotado ACA: el rig no tiene un Sanitized() y estos dos ya no pasan por el de PreviewShadowSettings.
-        shader.SetFloat("uShadowIntensity", Math.Clamp(_shadowDarkness, 0.0F, 1.0F))
-        ' | EL NORMAL-OFFSET ES CERO PARA EL RECEPTOR DE SUELO, y no es una omision. Su unica funcion es
-        ' matar el auto-sombreado de superficies rasantes, y el quad del piso NO ES CASTER: no puede
-        ' auto-sombrearse. En cambio SI paga el desvio: el mapa del suelo tiene texeles mucho mas grandes
-        ' y eso se traduce en sombra DESPEGADA del pie (peter-panning).
-        ' | ES UN ESCALAR PARA TODAS LAS CAPAS porque el texel del mapa del personaje es el mismo en
-        ' todas (esfera envolvente). Ver el comentario del bloque de uniforms en el GLSL.
-        ' | x THE RIG'S SHADOW BIAS (_shadowBias), like the depth bias above: one multiplier of the whole bias of the shadow.
-        shader.SetFloat("uShadowNormalBias", normalBiasTexels * fits(0).TexelWorld * _shadowBias)
-
-        ' | LA SUAVIDAD ES CONTINUA: el radio entero es el techo y el SOBRANTE viaja en el espaciado de
-        ' los taps, que es lo que hace continuo el desenfoque sin cambiar la cantidad de muestras.
-        Dim soft As Single = _shadowSoftness           ' the rig's, in its game's range at the source (PreviewLightRig.WithShadowSoftnessInRange)
-        Dim radio As Integer = CInt(Math.Ceiling(soft))
-        shader.SetInt("uShadowPcfRadius", radio)
-        Dim paso As Single = If(radio > 0, soft / radio, 1.0F)
-        Dim invSize As Single = If(target.Size > 0, paso / target.Size, 0.0F)
-        shader.SetVector2("uShadowTexelUV", New Vector2(invSize, invSize))
-        ' | LA UNIDAD ES UN PARAMETRO, y tiene que serlo. El sampler uniform es POR PROGRAMA, pero el
-        ' binding de la unidad es ESTADO GLOBAL del contexto. El pase del suelo corre entre DECAL y
-        ' BLENDED; si usara la misma unidad que el pase iluminado, dejaria ahi el array ANCHO y las
-        ' mallas BLENDED y el pase de OVERLAYS samplearian esa textura con las matrices del encuadre
-        ' AJUSTADO: coordenadas de un encuadre contra la textura de otro.
-        ' 14 espeja el t14 del motor para el pase iluminado; 15 queda para el suelo. Las dos son
-        ' EXCLUSIVAS de sombras y ahora ademas de target TEXTURE_2D_ARRAY: ver BindTextureArray.
-        shader.BindTextureArray("texShadowMap", target.Texture, unit)
+        p.SetIntArray("uLayer[0]", layer, n)
+        p.SetVector4Array("uRowU", rowsU) : p.SetVector4Array("uRowV", rowsV) : p.SetVector4Array("uRowQ", rowsQ)
+        p.SetVector3Array("uAx[0]", ax, n) : p.SetVector3Array("uAy[0]", ay, n) : p.SetVector3Array("uAz[0]", az, n)
+        p.SetFloatArray("uRw[0]", rw, n) : p.SetFloatArray("uRtTent[0]", rtTent, n) : p.SetFloatArray("uTexelInCodes[0]", tInCodes, n)
+        p.SetFloatArray("uBias[0]", bias, n)
+        p.SetIVector4Array("uCasterTexels[0]", casterTexels, n)
+        ' the map value to the comparison's unit (AppShadowLaw.LightFrame.MapScale): 2^b - 1 for D16, 1 for D32F
+        p.SetFloat("uMapCodes", CSng(mapScale))
+        ' THE MARGIN'S INPUTS (rev-f39; adenda 16 rev-f57: both formats; AppShadowGlsl.FloatMarginSelfOpsGlsl): the gammas, 1 / the comparison's unit per light
+        ' (LightFrame.QUnit) and the stored value's step (LightFrame.StoredStep)
+        Dim g(AppShadowGlsl.FloatMarginGammaCount - 1) As Single
+        For k = 0 To g.Length - 1 : g(k) = CSng(AppShadowLaw.Gamma(k)) : Next
+        p.SetFloatArray("uGamma[0]", g, g.Length)
+        p.SetFloatArray("uInvQUnit[0]", invQUnit, n)
+        p.SetFloat("uMapStep", CSng(storedStep))
+        p.SetFloat("uInvMapSize", CSng(1.0 / mapSize))
+        p.SetFloat("uDarkness", _shadowDarkness)
     End Sub
 
-    ''' <summary>Aplana una Matrix4 de OpenTK a un buffer de floats en el orden que espera glUniform
-    ''' (column-major, que es como OpenTK guarda sus filas y como ya se sube con SetMatrix4).</summary>
-    Friend Shared Sub CopiarMatriz(m As Matrix4, destino As Single(), offset As Integer)
-        destino(offset + 0) = m.M11 : destino(offset + 1) = m.M12 : destino(offset + 2) = m.M13 : destino(offset + 3) = m.M14
-        destino(offset + 4) = m.M21 : destino(offset + 5) = m.M22 : destino(offset + 6) = m.M23 : destino(offset + 7) = m.M24
-        destino(offset + 8) = m.M31 : destino(offset + 9) = m.M32 : destino(offset + 10) = m.M33 : destino(offset + 11) = m.M34
-        destino(offset + 12) = m.M41 : destino(offset + 13) = m.M42 : destino(offset + 14) = m.M43 : destino(offset + 15) = m.M44
+    ''' <summary>THE GROUND RECEIVER (shadows v3 §4.6; AppShadowGlsl.Fragment_GroundShadow, one program for both formats): the visibility filter's uniforms of
+    ''' the ground's frames (UploadVisibilityFilter), the quad's centre relative to the frame's eye and the plane's P.z (FloorOffset - eye.z), each in double and
+    ''' rounded once (E-F0-4), the declared floor's half side (its edge), what reaches the plane (SubirAporteDelSuelo), the target's kind and the display
+    ''' encode; the ground's array at the filter's unit through the sampler row app-shadow-gather (as the visibility pass reads the character's). The quad's
+    ''' blend and depth state are its own (GroundShadowQuad.Render). Nothing while its program is being built.</summary>
+    Private Sub DrawGroundReceiver(vp As Matrix4)
+        Dim pc = ParentControl
+        Dim maps = pc.GroundShadowTarget
+        If maps Is Nothing OrElse Not maps.Ready Then Exit Sub
+        Dim p As Shader_Base_Class = pc.SharedGroundShadowShader
+        If p Is Nothing Then Exit Sub
+        If _groundQuad Is Nothing Then _groundQuad = New GroundShadowQuad()
+        p.Use()
+        UploadVisibilityFilter(p, _groundFrames, _groundSlots, _shadowEye, maps.Size)
+        Dim c = _groundQuadCenter, e = _shadowEye
+        p.SetVector3("uGroundCenterRel", New Vector3(CSng(CDbl(c.X) - CDbl(e.X)), CSng(CDbl(c.Y) - CDbl(e.Y)), CSng(CDbl(c.Z) - CDbl(e.Z))))
+        p.SetFloat("uGroundEyeZ", CSng(CDbl(_groundZ) - CDbl(e.Z)))
+        p.SetFloat("uFloorHalfSize", If(Floor Is Nothing, 0.0F, Floor.DeclaredHalfSize))
+        SubirAporteDelSuelo(p)
+        p.SetBool("bHdrTarget", FrameIsHdr)
+        ' The ratio goes to the display background through the game's display encode: FO4 pow(1/2.2), SSE raw.
+        p.SetFloat("uDisplayExponent", Shader_Base_Class.DisplayExponent(pc.FrameGameIsSse))
+        Gl43.BindTextureUnit(AppShadowGlsl.VisibilityMapsUnit, TextureTarget.Texture2DArray, maps.Texture)
+        pc.ShadowVisibility.Samplers.BindAppShadowGatherTo("ground-shadow-maps", AppShadowGlsl.VisibilityMapsUnit)
+        If FrameIsHdr Then pc.SetGroundCatcherOutputs(True)
+        GateNotarQuadDelSuelo(vp)
+        GpuStageClock.Mark("ground", True)
+        _groundQuad.Render(p, vp, _groundQuadCenter, _groundQuadHalf)
+        GpuStageClock.Mark("ground", False)
+        If FrameIsHdr Then pc.SetGroundCatcherOutputs(False)
+        GL.BindSampler(AppShadowGlsl.VisibilityMapsUnit, 0)
+    End Sub
+
+    ''' <summary>rev-f45 (adenda 13): the reasons of FrameNoticeId.RigShadowNotDrawn when the GL refuses a shadow array's storage (ShadowMapTarget.Ensure).</summary>
+    Friend Const ShadowMapsMemoryReason As String = "No shadows: the video memory of the shadow maps could not be reserved; a lower shadow quality or fewer casting lights needs less"
+    Friend Const GroundMapsMemoryReason As String = "No ground shadow: the video memory of the ground's shadow maps could not be reserved; a lower shadow quality or fewer casting lights needs less"
+
+    ''' <summary>rev-f45: each casting light of this frame (its layer, _shadowSlots) listed under <paramref name="reason"/> (FrameNoticeId.RigShadowNotDrawn, the
+    ''' class of rev-f42's notice: the shadow the rig asks for, the preview cannot draw it in this frame).</summary>
+    Private Sub ReportReservationRefused(reason As String)
+#If DEBUG Then
+        ' ShadowGate --shadow-sample --window-shadow-gate directed mutant (rev-f42's, the same seat): the refused reservation says nothing.
+        If Fo4GBufferConstants.GateMutantOn("window-shadow-silent") Then Exit Sub
+#End If
+        For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
+            If _shadowSlots(luz) >= 0 Then ReportUndrawn($"rig light {luz + 1}", reason, FrameNoticeId.RigShadowNotDrawn)
+        Next
     End Sub
 
     Public Property FloorOffset As Double = -0.00F
@@ -17049,6 +17282,10 @@ Public Class PreviewModel
         ' ---- PreviewGap: the game draws it, the preview cannot
         ''' <summary>A light of the rig whose technique has no program (Fo4DeferredTargets.ReportSkippedLights).</summary>
         RigLightWithoutProgram
+        ''' <summary>Shadows v3 adenda 11 rev-f42: a rig light whose map was drawn this frame but whose shadow is not, because the frame has no visibility pass -
+        ''' Skyrim SE's frame drawn straight into the window (its offscreen targets could not be allocated: no z-prepass framebuffer, no gradient) or without its
+        ''' gradient target or its depth copy (PreviewModel.ReportShadowsNotDrawn).</summary>
+        RigShadowNotDrawn
         ''' <summary>A precombined shape: its geometry lives in the .csg (RenderableMesh.PrecombinedGap).</summary>
         PrecombinedGeometry
         ''' <summary>The deferred pass's gap (Fo4GBufferDraw.Gap / Fo4EffectDraw.Gap): a runtime resource of its stages, its program's
@@ -17200,8 +17437,6 @@ Public Class PreviewModel
         OverlayHostStageNotBuilt
         ''' <summary>A draw without its depth bias: the depth format's polygon offset unit is not measured (Gl43.DepthBias).</summary>
         DepthBiasNotMeasured
-        ''' <summary>Fallout 4's shadow map casters without their depth bias (the same cause).</summary>
-        ShadowMapDepthBiasNotMeasured
         ''' <summary>A transform at rest not applied to a skinned shape mounted on the skeleton (the game NOT TRACED: NodeRestLayer).</summary>
         MountedTransformNotTraced
         ''' <summary>S5 F2 P2 (S6f): the Skyrim SE physics XML a NIF declares could not be read - its moved bones placed by the law, without
@@ -17213,7 +17448,7 @@ Public Class PreviewModel
         ''' its faces (RE_FO4_WORLD_ENVMAP 1.4) is not reproduced.</summary>
         EnvCubeMoreMipsThanArray
         ''' <summary>7c-8 (A22): a shape whose world bound the preview cannot build (EngineWorldBound.WorldSphere: Nothing) placed by its
-        ''' vertex box in a pass of the frame that reads it - the alpha sort, the refraction fade, the focus shadow's subject (the one
+        ''' vertex box in a pass of the frame that reads it - the alpha sort, the refraction fade (the one
         ''' decision RenderableMesh.FrameWorldBoundSphere).</summary>
         PlacedWithoutEngineBound
         ' ---- UndefinedInGame
@@ -17228,10 +17463,6 @@ Public Class PreviewModel
         ''' <summary>C3: a skinned shape with triangles whose draw sees the previous skinned draw's bone palette
         ''' (RenderableMesh.PaletteOfPreviousDraw).</summary>
         PaletteOfPreviousDraw
-        ''' <summary>A rig light that casts, parallel to the world's Y: the sun's basis of both engines crosses the light with Y and leaves a
-        ''' zero basis there (SSE 0x14157F4E9 with 1e-6, FO4 0x142250DCE..DD8), with no other rule; that light alone draws no shadow this frame
-        ''' (user decision 6-nov-2026; PreviewModel.RigLightParallelToY, the one producer).</summary>
-        RigLightParallelToY
         ''' <summary>S5 F6.2 (user decision D-S5-5, 15-nov-2026): a Fallout 4 G-buffer draw with LOD_Landscape (technique bit 9) on a material that
         ''' is not BSLightingShaderMaterialLODLandscape - the game binds t13 / t15 from outside the material, the preview binds neither
         ''' (RenderableMesh.Fo4LodLandscapeOutsideMaterial, the one producer: ApplyFo4GBufferDraw).</summary>
@@ -17301,7 +17532,7 @@ Public Class PreviewModel
         End If
 #End If
         Select Case id
-            Case FrameNoticeId.RigLightWithoutProgram, FrameNoticeId.PrecombinedGeometry, FrameNoticeId.PassGap,
+            Case FrameNoticeId.RigLightWithoutProgram, FrameNoticeId.RigShadowNotDrawn, FrameNoticeId.PrecombinedGeometry, FrameNoticeId.PassGap,
                  FrameNoticeId.ShadowMapProgramGap, FrameNoticeId.RefractionNormalsProgramGap,
                  FrameNoticeId.ParticleSystemNotDrawn, FrameNoticeId.WaterShaderNotSupported, FrameNoticeId.SkyShaderNotSupported,
                  FrameNoticeId.PipboyScreenNotDrawn, FrameNoticeId.ShapeLoadFailed
@@ -17347,13 +17578,13 @@ Public Class PreviewModel
             Case FrameNoticeId.SwitchInactiveShown : Return (FrameNoticeKind.DrawnForEditing, I)
             Case FrameNoticeId.TextureNotLoaded, FrameNoticeId.TextureNotLoadedReadInconsistently, FrameNoticeId.TextureHeaderUnread,
                  FrameNoticeId.OverlayTessellatedHost, FrameNoticeId.OverlayHostStageNotBuilt, FrameNoticeId.DepthBiasNotMeasured,
-                 FrameNoticeId.ShadowMapDepthBiasNotMeasured, FrameNoticeId.MountedTransformNotTraced,
+                 FrameNoticeId.MountedTransformNotTraced,
                  FrameNoticeId.SmpPhysicsXmlNotRead, FrameNoticeId.TransformRestNotDeterminable,
                  FrameNoticeId.EnvCubeMoreMipsThanArray, FrameNoticeId.PlacedWithoutEngineBound
                 Return (FrameNoticeKind.DrawnDifferently, E)                        ' what the preview cannot draw as the game does
             Case FrameNoticeId.TextureReadInconsistently, FrameNoticeId.RecolorWithoutBase, FrameNoticeId.ParallaxUndefinedView,
                  FrameNoticeId.SseEyeWithoutEyeData, FrameNoticeId.TexturePathOverflowsBuffer, FrameNoticeId.PaletteOfPreviousDraw,
-                 FrameNoticeId.RigLightParallelToY, FrameNoticeId.Fo4LodLandscapeOutsideMaterial
+                 FrameNoticeId.Fo4LodLandscapeOutsideMaterial
                 Return (FrameNoticeKind.UndefinedInGame, W)                         ' what the game leaves undefined (a stack overrun: user decision 27-oct-2026;
                                                                                     ' S5 F6.2: textures read from outside the material, D-S5-5)
             Case FrameNoticeId.MissingTexture : Return (FrameNoticeKind.MissingTexture, E)
@@ -17616,9 +17847,9 @@ Public Class PreviewModel
         Dim bucketsRebuilt = RenderBucketsStale()
         If bucketsRebuilt Then RebuildRenderBuckets()
 
-        AbrirCronometroDeProfundidad()
+        GpuStageClock.Mark("maps", True)
         RenderShadowPass()
-        CerrarCronometroDeProfundidad()
+        GpuStageClock.Mark("maps", False)
 
         ' Note: ShapeDataLoaded is intentionally NOT checked here. Each mesh.Render() guards
         ' against null RelatedNifShape internally. Checking ShapeDataLoaded at this level would
@@ -17717,6 +17948,10 @@ Public Class PreviewModel
                     FrameGBufferStage = True
                     DrawOpaqueStage(projection, camera)
                     FrameGBufferStage = False
+                    ParentControl.EndFo4GBuffer()
+                    ' shadows v3 §3.2: the visibility pass after the G-buffer and the decals' base, before RunLights, reading the depth the light PS reads.
+                    BeginShadowVisibility()
+                    DrawShadowVisibility(projection, viewMatrix, ParentControl.Fo4DepthCopyTexture, ParentControl.Fo4FacetGradientTexture)
                     ParentControl.FinishFo4Deferred(BuildFo4DeferredFrame(projection, viewMatrix))
                     ' No new SOFT copy for the blit (rev-04): FO4's SOFT reads the live depth (0x14183C863); a copy taken in the G-buffer
                     ' stage comes from the G-buffer depth (CopySceneDepth), the blit is straight D24S8 -&gt; D24S8 NEAREST, and the lights and
@@ -17766,7 +18001,7 @@ Public Class PreviewModel
         Get
 #If DEBUG Then
             ' ShadowGate --sse-effect-edit-frames [eff-dbg-prepass-cut] / --ola7f [e12 views' rows]: a game's debug views back in GL rows.
-            If Shader_Base_Class.DebugView <> ShaderDebugView.None AndAlso
+            If ShaderDebugViewLaw.ShaderView <> ShaderDebugView.None AndAlso
                Fo4GBufferConstants.GateMutantOn(If(FrameIsSse, "sse-dbg-view-gl-rows", "fo4-dbg-view-gl-rows")) Then Return False
 #End If
             Return ParentControl.FrameDrawsOffscreen
@@ -17788,28 +18023,7 @@ Public Class PreviewModel
         ' EL ORDEN ES ESTE Y NO OTRO: despues de OPAQUE/DECAL para que el personaje lo tape por
         ' depth-test, y ANTES de BLENDED para que el pelo alpha-blend y los ojos compongan encima. Movido
         ' arriba de todo taparia la sombra con el cuerpo; movido al final la sombra pisaria al pelo.
-        If _shadowActive AndAlso _groundActive Then
-            If _groundQuad Is Nothing Then _groundQuad = New GroundShadowQuad()
-            ' El quad usa OTRO programa, asi que necesita su propia copia de los uniforms de sombra
-            ' (los uniforms son por-programa, no globales).
-            ' El quad usa OTRO programa, asi que recibe su propia copia de los uniforms — y ahi esta el
-            ' truco de los dos mapas: MISMOS nombres de uniform, valores DISTINTOS (el encuadre ancho y su
-            ' textura). Por eso no hubo que tocar una linea de GLSL.
-            UploadShadowUniforms(ParentControl.SharedGroundShadowShader, _groundFits, _groundCount, _groundUvScale,
-                                 ParentControl.GroundShadowTarget, _groundActive,
-                                 TextureUnit.Texture15, 0.0F,
-                                 PreviewShadowSettings.DepthBiasTexels * _shadowFitsPersonaje(0).TexelWorld)
-            SubirAporteDelSuelo(ParentControl.SharedGroundShadowShader)
-            ParentControl.SharedGroundShadowShader.Use()
-            ParentControl.SharedGroundShadowShader.SetBool("bHdrTarget", FrameIsHdr)
-            ' The ratio goes to the display background through the game's display encode: FO4 pow(1/2.2), SSE raw.
-            ParentControl.SharedGroundShadowShader.SetFloat("uDisplayExponent",
-                Shader_Base_Class.DisplayExponent(ParentControl.FrameGameIsSse))
-            If FrameIsHdr Then ParentControl.SetGroundCatcherOutputs(True)
-            GateNotarQuadDelSuelo(vp)
-            _groundQuad.Render(ParentControl.SharedGroundShadowShader, vp, _groundQuadCenter, _groundQuadHalf)
-            If FrameIsHdr Then ParentControl.SetGroundCatcherOutputs(False)
-        End If
+        If _shadowActive AndAlso _groundActive Then DrawGroundReceiver(vp)
 
         ' 4. BLENDED — back to front, STABLE on equal keys (FO4 alpha list: bottom-up merge sort that keeps the
         ' left run first on equal keys, 0x14221DBD0/DBD2; equal keys in registration order, the list appends: FO4 0x14222204C..079).
@@ -18319,7 +18533,7 @@ Public Class PreviewModel
     ''' <summary>THE ACTOR NODE'S WORLD BOUND (one seat, D-S3-2; user decision 8-nov-2026): each shape's frame sphere merged in order (NiNode's
     ''' update: SSE 0x140EE2920, FO4 0x1416BF480 slot +0x198; a sphere of radius 0 is skipped, SSE 0x140EE2969; merge EngineWorldBound.MergeBound),
     ''' a shape the preview has no engine bound for by its vertex box with the frame's notice (RenderableMesh.FrameSphereOrVertexBox). Nothing
-    ''' when none enters. Readers: the focus shadow's subject (FocusSubject) and Skyrim SE's actor fade node (FadeNodes).</summary>
+    ''' when none enters. Reader: Skyrim SE's actor fade node (FadeNodes; the focus shadow's subject, its other reader, left with shadows v3 F1).</summary>
     Private Function ActorNodeBound(shapes As IEnumerable(Of RenderableMesh)) As EngineWorldBound.Sphere?
         Dim acc As EngineWorldBound.Sphere? = Nothing
         For Each mesh In shapes
@@ -18615,13 +18829,11 @@ Public Class PreviewModel
             amb(c) = New Vector4(CSng(h.ZSlope * r2.X), CSng(h.ZSlope * r2.Y), CSng(h.ZSlope * r2.Z), h.Mean)
         Next
         Dim lights(PreviewShadowSettings.MaxShadowLights - 1) As Fo4DeferredLight
+        ' The channel of light i is i (ShadowVisibilityTarget: channel k = light k of ShadowMapMath.LuzDelRig), read only when the visibility pass wrote it.
+        Dim visibles = _visibilityDrawn AndAlso _shadowActive
         For i = 0 To lights.Length - 1
-            Dim layer = If(_shadowActive, _shadowSlots(i), -1)
             lights(i) = New Fo4DeferredLight With {.Dir = toEngineView(_frameLights.DirDeLuz(i)), .Color = _frameLights.DifusoDeLuz(i),
-                                                   .ShadowLayer = layer, .ShadowFit = If(layer >= 0, _shadowFits(layer), Nothing),
-                                                   .ShadowFit1 = If(layer >= 0, _shadowFitsSplit1(layer), Nothing), .SplitEnd0 = _shadowSplitEnd0,
-                                                   .FocusFit = If(layer >= 0 AndAlso _focusActive, _shadowFitsFocus(layer), Nothing),
-                                                   .FocusLayer = If(layer >= 0 AndAlso _focusActive, ParentControl.ShadowTarget.FocusLayer(layer), -1)}
+                                                   .ShadowChannel = If(visibles AndAlso _shadowSlots(i) >= 0, i, -1)}
         Next
         Return New Fo4DeferredFrame With {
             .W = ParentControl.Width, .H = ParentControl.Height, .Near = nf.X, .Far = nf.Y,
@@ -18630,12 +18842,9 @@ Public Class PreviewModel
             .View = view, .Eye = fr.Eye.Xyz,
             .Lights = lights,
             .Ambient = amb,
-            .ShadowMap = If(_shadowActive, ParentControl.ShadowTarget, Nothing),
+            .Visibility = If(visibles, ParentControl.ShadowVisibility.Texture, 0),
             .SunDir = lights(0).Dir, .SunColor = lights(0).Color,
-            .PostOn = FrameIsHdr,
-            .ShadowLift = Fo4DeferredLightLaw.RigShadowLift(rig.ShadowDarkness),
-            .ShadowRadiusGrowth = Fo4DeferredLightLaw.RigShadowRadiusScale(rig.ShadowSoftnessTexels) - 1.0F,
-            .ShadowBiasGrowth = _shadowBiasDeviation}
+            .PostOn = FrameIsHdr}
     End Function
 
     ''' <summary>THE Z-PREPASS'S MEMBERSHIP: does this frame's z-prepass draw the material <paramref name="md"/> (a shape's or an
@@ -18654,7 +18863,10 @@ Public Class PreviewModel
     ''' them inside its G-buffer stage (FrameGBufferStage).</summary>
     Private Sub DrawOpaqueStage(projection As Matrix4, camera As OrbitCamera)
         FrameBillboardEffectDrawn = False
-        _sseMaskDrawn = False
+        _visibilityDrawn = False
+#If DEBUG Then
+        If AppShadowGlsl.GateFacetCensus Then GateCensusDraws.Clear()
+#End If
         If FrameSseEngineLit Then
             Dim t11 = _frameLights.CharacterLightLuminance
 #If DEBUG Then
@@ -18664,7 +18876,11 @@ Public Class PreviewModel
             ParentControl.SseCharacterLight.Upload(t11)
         End If
         Dim enPrepass = Function(md As RenderableMesh.MaterialData) DrawnByPrepass(md)
+        _framePrepassPlanes = (0, 0)
         If FramePrepassRuns Then
+            ' shadows v3 E-F0-6: Skyrim SE's prepass writes the depth CopySceneDepth copies, so it writes the facet gradient too (its own framebuffer on the same
+            ' depth); Fallout 4's prepass draws into the G-buffer without colour, its G-buffer draws write the gradient.
+            Dim gradienteSse = FrameSseEngineLit AndAlso ParentControl.BeginSsePrepassGradient()
             GL.ColorMask(False, False, False, False)
             For Each mesh In meshes
                 If mesh Is Nothing OrElse mesh.MeshData?.Shape Is Nothing OrElse mesh.MeshData.Shape.Wireframe Then Continue For
@@ -18676,6 +18892,7 @@ Public Class PreviewModel
                 If enPrepass(it.Mesh.OverlayMaterialData(it.Layer)) Then it.Mesh.RenderOverlayLayer(projection, camera, it.Layer, ssePrepass:=True)
             Next
             GL.ColorMask(True, True, True, True)
+            If gradienteSse Then ParentControl.RebindSceneFramebuffer()
             FrameDepthDirty = True
             Dim softSse = True
 #If DEBUG Then
@@ -18685,7 +18902,22 @@ Public Class PreviewModel
                 ParentControl.CopySceneDepth()
                 FrameSceneDepthValid = True
             End If
-            If FrameIsSse AndAlso FrameSseEngineLit Then DrawSseShadowMask()
+            ' shadows v3 §7 / adenda 14: the planes the AO blur reads (the prepass's depth copy and the gradient written with it), only when both are this frame's
+            If gradienteSse AndAlso FrameSceneDepthValid Then _framePrepassPlanes = (ParentControl.SceneDepthTexture, ParentControl.ShadowVisibility.SseFacetGradient)
+            ' The frame's visibility target, where the game's mask pass ran (0x141539B10, after the prepass's depth copy; shadows v3 §3.2): cleared to 1
+            ' (ShadowVisibilityTarget.Clear), what the composite 16004 reads as its t5 with nothing cast.
+            If FrameIsSse AndAlso FrameSseEngineLit Then
+                BeginShadowVisibility()
+                ' shadows v3 §3.2: the visibility pass where the game's mask ran, reading SceneDepthTexture (the copy above) and the prepass's gradient.
+                If gradienteSse AndAlso FrameSceneDepthValid Then
+                    DrawShadowVisibility(projection, camera.GetViewMatrix(), ParentControl.SceneDepthTexture, ParentControl.ShadowVisibility.SseFacetGradient)
+                    ParentControl.RebindSceneFramebuffer()
+                Else
+                    ' adenda 11 rev-f42: no visibility pass, no shadow - said in the frame's notice, never in silence
+                    ReportShadowsNotDrawn(If(Not ParentControl.FrameDrawsOffscreen, WindowFrameShadowsReason,
+                                             If(Not gradienteSse, NoGradientTargetShadowsReason, NoDepthCopyShadowsReason)))
+                End If
+            End If
         End If
 
         FrameAoListOn = True
@@ -18766,134 +18998,304 @@ Public Class PreviewModel
 #End If
     End Sub
 
-    ''' <summary>THE SCREEN-SPACE SHADOW MASK OF SKYRIM SE'S FRAME (0x141539B10, after the prepass's depth copy; s1_re.md 4.2, F3.3): the target cleared to (1, 0, 0, 0), then for each rig light
-    ''' that casts (D-9) the mask technique (SseUtilityTechnique.MaskTechnique: with the focus shadows of the frame, FocusShadowsActive, PS key 0x00282102 = rec 11382, else 0x00282002 = rec 11381, with the
-    ''' filter 3) on a fullscreen triangle,
-    ''' writing its channel (SseShadowMask). Constants by name (SseUtilityConstants): VPOSOffset, the split distances (EngineSplitSlices of the frame's near / far), ShadowSampleParam (the rig's
-    ''' Softness scales the radius: 1 at its default, Fo4DeferredLightLaw.RigShadowRadiusScale, D-9), ShadowLightParam of the sun, ShadowMapProj rebased on the eye, AlphaTestRef with the
-    ''' rig's Shadow Bias, HighDetailRange (the triangle's depth), cb12 32..35 and 44, cb11 0 (no alpha test in this pass: the flush's x = 0, 0x14101118D..1AB); t2 = the scene depth copy, t4 = the
-    ''' light's layers. The target is cleared whether or not a light casts (S4 F4.4): the caller 0x141539A70 sets the clear colour and calls the
-    ''' pass whenever the byte [0x1420D6811] is set (0x141539A7A..AEE; .data 1, no RIP writer: s456\impl\re\f44\mask_clear.txt), and the pass's
-    ''' SetRenderTarget mode 0 clears (0x141539B54..B69): with no light that casts RT 0x12 is (1, 0, 0, 0), what the composite 16004 reads as its
-    ''' t5 (the sparkles' shadow). Without a shadow this frame no light is drawn: no lighting technique of the frame reads it (bits 13 / 14 off).</summary>
-    Private Sub DrawSseShadowMask()
-        _sseMaskDrawn = False
+    ''' <summary>THE FRAME'S VISIBILITY TARGET, OPENED (shadows v3 §3.4): ensured at the screen's size and cleared to (1, 1, 1, 1) - every channel lit - whether or not
+    ''' a light casts (the game's mask clear did the same, S4 F4.4: Skyrim SE's composite 16004 reads it as its t5). The visibility pass writes the casting lights'
+    ''' channels after it (PreviewModel.DrawShadowVisibility, shadows v3 F1 step (e)); until a pass has written them no lighting reads a channel
+    ''' (_visibilityDrawn: SseLightInMask, BuildFo4DeferredFrame).</summary>
+    Private Sub BeginShadowVisibility()
+        _visibilityDrawn = False
         Dim pc = ParentControl
-        Dim w = pc.Width, h = pc.Height
-        Dim mask = pc.SseMask
-        If Not mask.Ensure(w, h) Then Exit Sub
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, mask.Framebuffer)
-        GL.Viewport(0, 0, w, h)
-        GL.ColorMask(True, True, True, True)
-        GL.ClearColor(1.0F, 0.0F, 0.0F, 0.0F)
-#If DEBUG Then
-        ' ShadowGate --sse-shadow-law [clear]: the target cleared to 0.
-        If Fo4GBufferConstants.GateMutantOn("sse-mask-clear-zero") Then GL.ClearColor(0.0F, 0.0F, 0.0F, 0.0F)
-#End If
-        GL.Clear(ClearBufferMask.ColorBufferBit)
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, pc.SceneFramebuffer)
-        GL.Viewport(0, 0, pc.lastW, pc.lastH)
-        If Not _shadowActive OrElse pc.ShadowTarget Is Nothing Then Exit Sub
-        Dim t = SseUtilityTechnique.MaskTechnique(_focusActive)
-#If DEBUG Then
-        GateSseMaskTechnique = t
-#End If
-        Dim errorText As String = Nothing, st As ProgramState
-        Dim p = pc.SharedSseEngine.UtilityProgram(t, False, errorText, st)
-        If p Is Nothing Then
-            If st = ProgramState.Failed Then ReportUndrawn("Shadow mask", $"Shadow mask technique 0x{t:X8}: {errorText}", FrameNoticeId.ShadowMapProgramGap)
-            Exit Sub
-        End If
-        Dim fr = FrameEngineRows
-        Dim route = SseD3dx9.MachineRoute()
-        Dim nf = pc.FrameNearFar
-        Dim n = SseUtilityConstants.EngineSplitCount
-        Dim sl = SseUtilityConstants.EngineSplitSlices(nf.X, nf.Y, n)
-        Dim sd = SseUtilityConstants.SplitDistances(sl.Ends, sl.Starts, nf.X, nf.Y)
-        Dim eye = SseLightingConstants.Cb12Eye(fr).Xyz
-        Dim rebase = SseUtilityConstants.ShadowRebasePoint(eye, 0, Vector3.Zero)
-        Dim rig = Config_App.Current.ActiveLights()
-
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, mask.Framebuffer)
-        GL.Viewport(0, 0, w, h)
-        GL.ColorMask(True, True, True, True)
-        GL.Disable(EnableCap.DepthTest)
-        GL.DepthMask(False)
-        GL.Disable(EnableCap.Blend)
-        GL.Disable(EnableCap.CullFace)
-        GL.Disable(EnableCap.PolygonOffsetFill)
-        p.Use()
-        p.SetVector4("VPOSOffset", SseLightingConstants.VposOffset(w, h))
-        p.SetVector4("EndSplitDistances", sd.EndSplit)
-        p.SetVector4("StartSplitDistances", sd.StartSplit)
-        p.SetVector4("ShadowSampleParam", SseUtilityConstants.ShadowSampleParamMask(pc.ShadowTarget.Size) * Fo4DeferredLightLaw.RigShadowRadiusScale(_shadowSoftness))
-        Dim slp = SseUtilityConstants.ShadowLightParam(t, SseUtilityConstants.LightByte63(Nothing), 0.0F, 0.0F)
-        If slp.HasValue Then p.SetVector4("ShadowLightParam", slp.Value.Value)
-        p.SetVector4("AlphaTestRef", SseUtilityConstants.MaskAlphaTestRef(SseUtilityConstants.RigShadowLightClass, SseUtilityConstants.ShadowLightCtorBias(SseUtilityConstants.RigShadowLightClass), _shadowBias))
-        Dim hd = SseUtilityConstants.UtlHighDetailRange(t, Vector4.Zero, eye, sd.EndSplit)
-        If hd.HasValue Then p.SetVector4("HighDetailRange", hd.Value)
-        p.SetVector4Array("scb12_invviewproj", SseLightingConstants.Cb12InvViewProj(fr))
-        p.SetVector4("scb12_44", SseLightingConstants.Cb12Row44())
-        p.SetVector4("cb11_AlphaTestRef", Vector4.Zero)
-        p.SetFloat("uAppShadowLift", Fo4DeferredLightLaw.RigShadowLift(_shadowDarkness))
-        GL.BindSampler(2, 0)
-        Gl43.BindTextureUnit(2, TextureTarget.Texture2D, pc.SceneDepthTexture)
-        If _focusActive Then
-            ' rec 11382: t5 the engine's stencil view as its L1047 reads it, x = 0 (SseShadowMask.FocusIndexTexture: the focus branch L1140..1171 is skipped, as in the game); t6 the focus
-            ' map with its comparison sampler (drawn, as the engine draws it); the fade of FocusDistanceSq.
-            GL.BindSampler(5, 0)
-            Gl43.BindTextureUnit(5, TextureTarget.Texture2D, mask.FocusIndexTexture)
-            Dim fade = SseUtilityConstants.FocusShadowFadeParam(t, {FocusDistanceSq})
-            p.SetVector4("FocusShadowFadeParam", New Vector4(fade(0).Value, 0.0F, 0.0F, 0.0F))
-        End If
-        GL.BindVertexArray(mask.Vao)
-        For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
-            Dim capa = _shadowSlots(luz)
-            If capa < 0 Then Continue For
-            Dim m = SseUtilityConstants.SplitMatrixOfFit(_shadowFits(capa).ViewProj)
-            Dim m1 = SseUtilityConstants.SplitMatrixOfFit(_shadowFitsSplit1(capa).ViewProj)
-            Dim filas = SseUtilityConstants.ShadowMapProj(True, {m, m1}, CByte(3), rebase, route)
-            Dim plano(8) As Vector4
-            For i = 0 To 8 : plano(i) = If(filas(i), Vector4.Zero) : Next
-            p.SetVector4Array("ShadowMapProj", plano)
-            Gl43.BindTextureUnit(4, TextureTarget.Texture2DArray, pc.ShadowTarget.SplitsView(capa))
-            mask.BindComparison(4, pc.ShadowTarget.SplitsView(capa))
-            If _focusActive Then
-                ' Layer 0 + StartSplitDistances.w of t6 (rec 11382 L1145) clamps to this view's one layer (d3d_layer, the array index of D3D11): the light's own focus map.
-                Dim filasFoco = SseUtilityConstants.FocusShadowMapProj(True, {SseUtilityConstants.SplitMatrixOfFit(_shadowFitsFocus(capa).ViewProj)}, rebase, route)
-                Dim planoFoco(11) As Vector4
-                For i = 0 To 11 : planoFoco(i) = If(filasFoco(i), Vector4.Zero) : Next
-                p.SetVector4Array("FocusShadowMapProj", planoFoco)
-                Gl43.BindTextureUnit(6, TextureTarget.Texture2DArray, pc.ShadowTarget.LayerView(pc.ShadowTarget.FocusLayer(capa)))
-                mask.BindComparison(6, pc.ShadowTarget.LayerView(pc.ShadowTarget.FocusLayer(capa)))
-            End If
-            Dim canal = luz
-#If DEBUG Then
-            ' ShadowGate --sse-shadow-law [channel]: light k writes the next channel.
-            If Fo4GBufferConstants.GateMutantOn("sse-mask-channel-shift") Then canal = (luz + 1) Mod 4
-#End If
-            GL.ColorMask(canal = 0, canal = 1, canal = 2, canal = 3)
-            GL.DrawArrays(PrimitiveType.Triangles, 0, 3)
-        Next
-        GL.ColorMask(True, True, True, True)
-        _sseMaskDrawn = True
-        GL.BindVertexArray(0)
-        GL.BindSampler(4, 0)
-        Gl43.BindTextureUnit(4, TextureTarget.Texture2DArray, 0)
-        Gl43.BindTextureUnit(2, TextureTarget.Texture2D, 0)
-        If _focusActive Then
-            GL.BindSampler(6, 0)
-            Gl43.BindTextureUnit(6, TextureTarget.Texture2DArray, 0)
-            Gl43.BindTextureUnit(5, TextureTarget.Texture2D, 0)
-        End If
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, pc.SceneFramebuffer)
-        GL.Viewport(0, 0, pc.lastW, pc.lastH)
-        GL.Enable(EnableCap.DepthTest)
-        GL.DepthMask(True)
-        GL.DepthFunc(DepthFunction.Lequal)
-        GL.Enable(EnableCap.CullFace)
-        GL.CullFace(TriangleFace.Back)
+        Dim vis = pc.ShadowVisibility
+        If Not vis.Ensure(pc.Width, pc.Height) Then Exit Sub
+        vis.Clear()
     End Sub
+
+    ''' <summary>THE FRAME'S NOTICE OF A SHADOW NOT DRAWN (shadows v3 adenda 11 rev-f42: "sin sombra en silencio es un gesto que se vuelve nada sin decirlo"): each
+    ''' rig light whose map this frame drew (RenderShadowPass: _shadowActive, its layer) is listed under <paramref name="reason"/> (FrameNoticeId.RigShadowNotDrawn,
+    ''' the class of the table, PreviewGap / Error: the shadow the rig asks for, the preview cannot draw it in this frame). Nothing when no map was drawn.</summary>
+    Private Sub ReportShadowsNotDrawn(reason As String)
+#If DEBUG Then
+        ' ShadowGate --shadow-sample --window-shadow-gate directed mutant: the frame without its visibility pass says nothing (the silence rev-f42 removes).
+        If Fo4GBufferConstants.GateMutantOn("window-shadow-silent") Then Exit Sub
+#End If
+        If Not _shadowActive OrElse _shadowCount <= 0 Then Exit Sub
+        For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
+            If _shadowSlots(luz) >= 0 Then ReportUndrawn($"rig light {luz + 1}", reason, FrameNoticeId.RigShadowNotDrawn)
+        Next
+    End Sub
+
+    ''' <summary>The reasons of FrameNoticeId.RigShadowNotDrawn (rev-f42), one per cause of Skyrim SE's frame without its visibility pass (DrawOpaqueStage).</summary>
+    Friend Const WindowFrameShadowsReason As String = "No shadows: the frame is drawn straight into the window (its offscreen targets could not be allocated), which has no visibility pass"
+    Friend Const NoGradientTargetShadowsReason As String = "No shadows: the z-prepass framebuffer of the facet gradient is incomplete, so the frame has no visibility pass"
+    Friend Const NoDepthCopyShadowsReason As String = "No shadows: the frame has no copy of the scene depth, so it has no visibility pass"
+
+    ''' <summary>THE VISIBILITY PASS OF THE FRAME (shadows v3 §3.1 (3), §5.2, §6; the law E2rw: AppShadowGlsl.Fragment_ShadowVisibility), one draw for the four rig
+    ''' lights into the visibility target BeginShadowVisibility opened, channel k = light k (ShadowMapMath.LuzDelRig): the frame's depth <paramref name="depth"/>
+    ''' and facet gradient <paramref name="gradient"/> (both in the frame's D3D rows), the maps of this frame (RenderShadowPass) and, per casting light, its layer,
+    ''' the receiver's rows relative to the frame's eye (AppShadowLaw.ReceiverRows of _shadowFrames and _shadowEye, E-F0-4), the light's basis, r_w(s), r_t,ef and
+    ''' T / code (AppShadowLaw.LightFrame); the camera's axes and the projection's tanH / tanV and (B, A - 1) (EngineCameraLaw.Perspective: d = A - B / z_v),
+    ''' each from the frame's float matrices in double and rounded once. Nothing casts (or Darkness 0, §6.5): no draw, the target keeps 1. The program still
+    ''' being built marks the frame pending (LazyProgram.GetProgram) and no light reads a channel (_visibilityDrawn stays False).</summary>
+    Private Sub DrawShadowVisibility(projection As Matrix4, view As Matrix4, depth As Integer, gradient As Integer)
+        _visibilityDrawn = False
+        If Not _shadowActive OrElse _shadowCount <= 0 OrElse depth = 0 OrElse gradient = 0 Then Exit Sub
+        Dim pc = ParentControl
+        Dim maps = pc.ShadowTarget
+        If maps Is Nothing OrElse Not maps.Ready Then Exit Sub
+        ' ONE PROGRAM FOR BOTH FORMATS (adenda 16 rev-f57): the map's format (AppShadowLaw.Fit's IsFloat, the selector's) reaches the pass as the frames' uniforms -
+        ' the comparison's unit, the map value's scale and the stored value's step (UploadVisibilityFilter); the margin is one law (AppShadowGlsl.appFloatMargin).
+        Dim p As Shader_Base_Class = pc.SharedShadowVisibilityShader
+        p.Use()
+        p.SetVector2("uScreen", New Vector2(pc.Width, pc.Height))
+        p.SetVector2("uTan", New Vector2(CSng(1.0 / CDbl(projection.M11)), CSng(1.0 / CDbl(projection.M22))))
+        p.SetVector2("uDepthLin", New Vector2(CSng(-CDbl(projection.M43)), CSng(-CDbl(projection.M33) - 1.0)))
+        ' OpenTK row vectors: p_view = p V, so the camera's axes in the world are V's first three columns.
+        p.SetVector3("uCamX", view.Column0.Xyz) : p.SetVector3("uCamY", view.Column1.Xyz) : p.SetVector3("uCamZ", view.Column2.Xyz)
+        p.SetFloat("uFrameDepthCode", CSng(AppShadowLaw.FrameDepthCode))     ' the receiver's delta_pos (rev-f39): one code of the frame's D24 depth
+        UploadVisibilityFilter(p, _shadowFrames, _shadowSlots, _shadowEye, maps.Size)
+#If DEBUG Then
+        _gateVisibilityInputs = (depth, gradient)
+        _gateVisibilityProgram = p
+        GateTexelProbeBind(p)
+#End If
+        GpuStageClock.Mark("visibility", True)
+        pc.ShadowVisibility.Draw(p, depth, gradient, maps.Texture)
+        GpuStageClock.Mark("visibility", False)
+        _visibilityDrawn = True
+    End Sub
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY: the screen textures the last visibility pass read (the frame's depth and its facet gradient), for <see cref="GateWriteShadowTrace"/>.</summary>
+    Private _gateVisibilityInputs As (Depth As Integer, Gradient As Integer)
+    ''' <summary>GATE ONLY: the program the last visibility pass drew with (D16's or the float map's, rev-f39), for <see cref="GateWriteShadowTrace"/>.</summary>
+    Private _gateVisibilityProgram As Shader_Base_Class
+    ''' <summary>GATE ONLY (adenda 21 point 2): the program of the depth as the pass reads it (AppShadowGlsl.GateDepthAsPassFragment), built at the first trace.</summary>
+    Private _gateDepthAsPassProgram As Shader_Base_Class
+
+    ''' <summary>GATE ONLY (veredicto F0 r2 adenda 20 point 3, rev-f62): the texel probe's buffer (AppShadowGlsl.GateTexelProbe): a counter (16 bytes) and
+    ''' three vec4 per texel, zeroed before each visibility pass.</summary>
+    Private _gateTexelProbeBuffer As Integer
+
+    ''' <summary>GATE ONLY: the probe's size in bytes (the counter's 16 and three vec4 per texel).</summary>
+    Private Shared ReadOnly GateTexelProbeBytes As Integer = 16 + 48 * AppShadowGlsl.GateTexelProbeTexels
+
+    ''' <summary>GATE ONLY (rev-f62): with the texel probe on, its buffer zeroed and bound at AppShadowGlsl.GateTexelProbeBinding and the probed pixel set on
+    ''' the visibility program <paramref name="p"/> (in use). Nothing without the probe.</summary>
+    Private Sub GateTexelProbeBind(p As Shader_Base_Class)
+        If Not AppShadowGlsl.GateTexelProbe Then Exit Sub
+        If _gateTexelProbeBuffer = 0 Then _gateTexelProbeBuffer = GL.GenBuffer()
+        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _gateTexelProbeBuffer)
+        GL.BufferData(BufferTarget.ShaderStorageBuffer, GateTexelProbeBytes, New Byte(GateTexelProbeBytes - 1) {}, BufferUsageHint.DynamicRead)
+        GL.BindBuffer(BufferTarget.ShaderStorageBuffer, 0)
+        GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, AppShadowGlsl.GateTexelProbeBinding, _gateTexelProbeBuffer)
+        GL.Uniform2(GL.GetUniformLocation(p.ProgramId, "uGateProbePixel"), AppShadowGlsl.GateTexelProbePixel.X, AppShadowGlsl.GateTexelProbePixel.Y)
+    End Sub
+
+    ''' <summary>PROBE ONLY (shadows v3 F1 step M; Debug, judges nothing): THE SHADOW TRACE of the frame last drawn - every input and the output of the
+    ''' visibility pass (<see cref="DrawShadowVisibility"/>, AppShadowGlsl.Fragment_ShadowVisibility) as the GL holds them after the frame, so that a measurement
+    ''' re-derives offline, per pixel, the receiver P, the facet normal n_f, cos psi_f and V_k of each light with the law's own inputs. Files in
+    ''' <paramref name="dir"/>, named &lt;baseName&gt;_trace*:
+    ''' <list type="bullet">
+    ''' <item>.json: W, H, the game, whether the pass drew, the program's float uniforms (RenderableMesh.GateReadUniforms: the very values the draw used, a program
+    ''' keeps its uniforms) and uLayer (ints), the maps' size, layers and the format's bits;</item>
+    ''' <item>_depth.f32.gz: the depth texture the pass read (window depth, float32);</item>
+    ''' <item>_gradient.rgba32f.gz: the facet gradient and n_s the pass read (E-F0-6, adenda 11 rev-f37: .xy the gradient, .zw n_s octahedral);</item>
+    ''' <item>_visibility.rgba16.gz: the visibility target (channel k = 1 - Darkness (1 - V_k));</item>
+    ''' <item>_maps.f32.gz: the maps' layers, float32 per texel as a depth read returns them (GL 4.6 8.4.4.2: the normalized value);</item>
+    ''' <item>_gnormal.rg16.gz (Fallout 4): the G-buffer normal (RT 0x1B R16G16_UNORM), the shading normal the light PS decodes (rec3227 L1066..L1072).</item>
+    ''' </list>
+    ''' Rows as the textures hold them (the frame's D3D rows: row 0 = the top of the screen). Returns the files written; empty when the frame drew no
+    ''' visibility pass.</summary>
+    Friend Function GateWriteShadowTrace(dir As String, baseName As String) As List(Of String)
+        Dim files As New List(Of String)
+        Dim pc = ParentControl
+        If Not _visibilityDrawn OrElse pc Is Nothing OrElse pc.ShadowTarget Is Nothing OrElse pc.ShadowVisibility Is Nothing Then Return files
+        pc.EnsureContextCurrent()
+        Dim w = pc.Width, h = pc.Height
+        Dim gz = Sub(suffix As String, data As Byte())
+                     Dim f = Path.Combine(dir, baseName & suffix)
+                     Using fs As New FileStream(f, FileMode.Create, FileAccess.Write)
+                         Using z As New Compression.GZipStream(fs, Compression.CompressionLevel.Optimal)
+                             z.Write(data, 0, data.Length)
+                         End Using
+                     End Using
+                     files.Add(f)
+                 End Sub
+        Dim bytesOf = Function(a As Array, elemBytes As Integer) As Byte()
+                          Dim b(a.Length * elemBytes - 1) As Byte
+                          System.Buffer.BlockCopy(a, 0, b, 0, b.Length)
+                          Return b
+                      End Function
+        ' rev-f62 (veredicto F0 r2 adenda 21 point 2): the depth the trace's reader takes is the one the visibility pass reads - the same D24 texture through
+        ' the pass's sampler and texelFetch (AppShadowGlsl.GateDepthAsPassFragment, ShadowVisibilityTarget.GateReadDepthAsPass), its float stored as it is.
+        ' GetTexImage's (the normalized value, GL 4.6 8.4.4.2) differs from the pass's fetch on this driver by an ulp (rev-f62, F6f's probe): it is kept as the
+        ' frame's record (_trace_depth_getteximage.f32.gz; two traces of one frame compare it). The instrument's mutant trace-depth-getteximage stores
+        ' GetTexImage's as the reader's depth (the traces of before F6g).
+        Dim depthRec(w * h - 1) As Single
+        Gl43.GetTexImage(_gateVisibilityInputs.Depth, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.DepthComponent, PixelType.Float, depthRec.Length * 4, depthRec)
+        gz("_trace_depth_getteximage.f32.gz", bytesOf(depthRec, 4))
+        Dim depthPath = "pass"
+        If Fo4GBufferConstants.GateMutantOn("trace-depth-getteximage") Then
+            depthPath = "getteximage"
+            gz("_trace_depth.f32.gz", bytesOf(depthRec, 4))
+        Else
+            If _gateDepthAsPassProgram Is Nothing Then _gateDepthAsPassProgram = New Fo4_Deferred_Shader_Class(Fo4DeferredAppSource.Vertex_Fullscreen, AppShadowGlsl.GateDepthAsPassFragment())
+            Dim depthBits = pc.ShadowVisibility.GateReadDepthAsPass(_gateDepthAsPassProgram, _gateVisibilityInputs.Depth)
+            If depthBits Is Nothing Then Return files
+            gz("_trace_depth.f32.gz", bytesOf(depthBits, 4))
+        End If
+        Dim grad(w * h * 4 - 1) As Single
+        Gl43.GetTexImage(_gateVisibilityInputs.Gradient, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.Rgba, PixelType.Float, grad.Length * 4, grad)
+        gz("_trace_gradient.rgba32f.gz", bytesOf(grad, 4))
+        gz("_trace_visibility.rgba16.gz", bytesOf(pc.ShadowVisibility.GateRead(), 2))
+        Dim maps = pc.ShadowTarget
+        Dim mapTexels(maps.Size * maps.Size * maps.Layers - 1) As Single
+        Gl43.GetTexImage(maps.Texture, TextureTarget.Texture2DArray, 0, OpenTK.Graphics.OpenGL4.PixelFormat.DepthComponent, PixelType.Float, mapTexels.Length * 4, mapTexels)
+        gz("_trace_maps.f32.gz", bytesOf(mapTexels, 4))
+        If Not FrameIsSse Then
+            Dim nrm(w * h * 2 - 1) As UShort
+            Gl43.GetTexImage(pc.GateFo4Targets.GateTextures.Normal, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.Rg, PixelType.UnsignedShort, nrm.Length * 2, nrm)
+            gz("_trace_gnormal.rg16.gz", bytesOf(nrm, 2))
+        End If
+        Dim p = _gateVisibilityProgram
+        Dim layers(PreviewShadowSettings.MaxShadowLights - 1) As Integer
+        For k = 0 To layers.Length - 1
+            Dim one(0) As Integer
+            GL.GetUniform(p.ProgramId, GL.GetUniformLocation(p.ProgramId, $"uLayer[{k}]"), one)
+            layers(k) = one(0)
+        Next
+        Dim bits = 0, floatMap = False
+        For k = 0 To layers.Length - 1
+            If layers(k) >= 0 Then bits = _shadowFrames(layers(k)).Bits : floatMap = _shadowFrames(layers(k)).IsFloat
+        Next
+        ' F6c / F6d (veredicto F0 r2 adenda 18 / 19): which lift the pass compiled, read from the visibility program's own fragment text - refLift = SL3
+        ' (AppShadowGlsl.RefLiftLine, the cap q0 - rho), refLiftRhoZero = the cap at P (AppShadowGlsl.RefLiftRhoZeroLine, the mutant ref-lift-rho-zero);
+        ' neither = no lift (the mutant ref-lift-descending, or a trace of before) - and the margin's S (AppShadowGlsl.FloatMarginSelfOps); the trace's
+        ' reader (f1\scripts\m_traza.py) re-derives that law
+        Dim frag = ShadowVisibility_Shader_Class.Spec.Stages.First(Function(st) st.Type = ShaderType.FragmentShader).Source
+        Dim info As New Dictionary(Of String, Object) From {
+            {"width", w}, {"height", h}, {"game", If(FrameIsSse, "sse", "fo4")}, {"visibilityDrawn", _visibilityDrawn},
+            {"mapSize", maps.Size}, {"mapLayers", maps.Layers}, {"bits", bits}, {"floatMap", floatMap}, {"uLayer", layers},
+            {"refLift", frag.Contains(AppShadowGlsl.RefLiftLine)}, {"refLiftRhoZero", frag.Contains(AppShadowGlsl.RefLiftRhoZeroLine)},
+            {"marginSelfOps", AppShadowGlsl.FloatMarginSelfOps}, {"depthPath", depthPath},
+            {"uniforms", RenderableMesh.GateReadUniforms(p)}}
+        ' rev-f62 (adenda 20 point 3): the texel probe of the pass, when on - its pixel, the texels written and the records (three vec4 a texel)
+        If AppShadowGlsl.GateTexelProbe AndAlso _gateTexelProbeBuffer <> 0 Then
+            Dim raw(GateTexelProbeBytes \ 4 - 1) As Single
+            Gl43.GetBufferSubData(_gateTexelProbeBuffer, IntPtr.Zero, GateTexelProbeBytes, raw)
+            Dim nTexels = CInt(BitConverter.SingleToUInt32Bits(raw(0)))
+            Dim keep = Math.Min(nTexels, AppShadowGlsl.GateTexelProbeTexels)
+            Dim recs(keep * 12 - 1) As Single
+            Array.Copy(raw, 4, recs, 0, recs.Length)
+            gz("_trace_probe.f32.gz", bytesOf(recs, 4))
+            info("probePixel") = New Integer() {AppShadowGlsl.GateTexelProbePixel.X, AppShadowGlsl.GateTexelProbePixel.Y}
+            info("probeTexels") = nTexels
+            info("probeDepth") = CDbl(raw(1))   ' the window depth the pass read at the pixel (the header's second word, its bits)
+        End If
+        Dim fj = Path.Combine(dir, baseName & "_trace.json")
+        File.WriteAllText(fj, System.Text.Json.JsonSerializer.Serialize(info))
+        files.Add(fj)
+        Return files
+    End Function
+#End If
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (shadows v3 adenda 11 rev-f41, the facet census): the draws of this frame that write the facet gradient, in their order (DrawOpaqueStage
+    ''' clears it): draw id = index + 1 (0 = no writer); the shape, the site, the G-buffer record (-1 = none), whether its early depth tests are on
+    ''' (forceEarlyDepthStencil, Fo4GBufferSource.Records(ps).EarlyZ, and the draw not on the record without them), whether the record can kill (its
+    ''' transcribed function accumulates a kill: "kill = kill ||", the discard_nz of the record's asm) and, Skyrim SE's prepass, whether its depth PS alpha
+    ''' tests (SseUtilityTechnique.PrepassCutRecord &gt; 0); and (a11g5) the drawn mesh (the shadow trace's ids, ShadowGate --trace-ids, map a draw id to it), whether
+    ''' the draw's G-buffer tuple tessellates (Fo4GBufferSource.Tessellates of its HS), whether its material has model-space normals
+    ''' (MaterialBase.ModelSpaceNormals: the material receives no vertex normal before its map) and whether it is an overlay layer.</summary>
+    Friend ReadOnly GateCensusDraws As New List(Of (Name As String, Site As String, Record As Integer, EarlyTests As Boolean, Kills As Boolean, PrepassAlpha As Boolean, Mesh As RenderableMesh,
+                                                    Tess As Boolean, Msn As Boolean, Layer As Boolean))
+
+    ''' <summary>GATE ONLY (rev-f41): a draw of <paramref name="program"/> that writes the facet gradient enters the census and its id goes to the census's
+    ''' writer (AppShadowGlsl.GateFacetCensusGlsl's appGateDrawId).</summary>
+    Friend Sub GateCensusDraw(program As Shader_Base_Class, mesh As RenderableMesh, material As RenderableMesh.MaterialData, isLayer As Boolean, name As String, site As String,
+                              technique As UInteger?, earlyTestsOn As Boolean, prepassAlpha As Boolean)
+        If Not AppShadowGlsl.GateFacetCensus OrElse program Is Nothing Then Exit Sub
+        Dim rec = -1, early = False, kills = False
+        If technique.HasValue Then
+            Dim r As Fo4GBufferRecord = Nothing
+            If Fo4GBufferSource.Records.TryGetValue(New Fo4Technique(technique.Value).Key().Ps, r) Then
+                rec = r.Record : early = earlyTestsOn AndAlso r.EarlyZ : kills = r.Fn.Contains("kill = kill ||")
+            End If
+        End If
+        Dim tess = technique.HasValue AndAlso Fo4GBufferSource.Tessellates(New Fo4Technique(technique.Value).Key().Hs)
+        Dim msn = material IsNot Nothing AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.ModelSpaceNormals
+        GateCensusDraws.Add((name, site, rec, early, kills, prepassAlpha, mesh, tess, msn, isLayer))
+        Dim loc = GL.GetUniformLocation(program.ProgramId, "appGateDrawId")
+        If loc >= 0 Then GL.Uniform1(loc, GateCensusDraws.Count)
+    End Sub
+
+    ''' <summary>GATE ONLY (shadows v3 adenda 11 rev-f41: "los pixeles donde la profundidad y el gradiente vienen de triangulos distintos"): THE FACET CENSUS of
+    ''' the frame last drawn, as TSV lines (class TAB values...). The draws (GateCensusDraws): (a) Fallout 4's that write the gradient with the early depth tests
+    ''' AND a kill (the depth stays where the shader kills: GL 4.6 14.9), (b) Skyrim SE's prepass draws whose depth PS alpha tests. The pixels, over the depth
+    ''' the visibility pass read (_gateVisibilityInputs: the D24S8 copy, read as GL_UNSIGNED_INT and brought back to its 24-bit code, round(v (2^24 - 1) /
+    ''' (2^32 - 1)), exact) and the census's writer at each pixel (RGBA32F: its own window depth z_g, primitive, draw, written): the depth's triangle IS the
+    ''' gradient's when the stored code is one of the two codes closest to z_g (GL 4.6 2.3.5.2, eq. 2.3: the conversion returns one of them) - "same"; a pixel
+    ''' with a depth and no writer - "no-writer" (its depth came from a fragment that left no gradient: an early test whose shader killed, or a pass whose
+    ''' gradient is masked); a writer whose own depth converts to another code - "other" (a later depth write by a draw that left no gradient, or a depth that
+    ''' did not keep it), with code - round(z_g (2^24 - 1)) by count and the writer's draw. Two triangles within one code of each other at a pixel are not
+    ''' told apart by the depth: "same" counts them (their gradients may differ: a crossing). The pixels with no visibility pass: one line saying so.</summary>
+    Friend Function GateFacetCensusLines() As List(Of String)
+        Dim lines As New List(Of String)
+        Dim inv = Globalization.CultureInfo.InvariantCulture
+        Dim draws = GateCensusDraws.ToList()
+        Dim dA = draws.Where(Function(d) d.EarlyTests AndAlso d.Kills).ToList()
+        Dim dB = draws.Where(Function(d) d.PrepassAlpha).ToList()
+        lines.Add($"draws{vbTab}{draws.Count}")
+        lines.Add($"a-early-kill{vbTab}{dA.Count}{vbTab}{String.Join(" | ", dA.Select(Function(d) $"{d.Name} ({d.Site}, rec{d.Record})").Distinct())}")
+        lines.Add($"b-prepass-alpha{vbTab}{dB.Count}{vbTab}{String.Join(" | ", dB.Select(Function(d) $"{d.Name} ({d.Site})").Distinct())}")
+        ' a11g5: every draw that writes the gradient, with its normal path (site, record, tessellated, model-space normals, overlay layer)
+        For Each d In draws
+            lines.Add($"d-draw{vbTab}{d.Name}{vbTab}{d.Site}{vbTab}rec {d.Record}{vbTab}tess {d.Tess}{vbTab}msn {d.Msn}{vbTab}layer {d.Layer}")
+        Next
+        Dim pc = ParentControl
+        If Not _visibilityDrawn OrElse pc Is Nothing OrElse _gateVisibilityInputs.Depth = 0 OrElse _gateVisibilityInputs.Gradient = 0 Then
+            lines.Add("c-pixels" & vbTab & "no visibility pass")
+            Return lines
+        End If
+        pc.EnsureContextCurrent()
+        Dim w = pc.Width, h = pc.Height
+        Dim dep(w * h - 1) As UInteger
+        Gl43.GetTexImage(_gateVisibilityInputs.Depth, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.DepthComponent, PixelType.UnsignedInt, dep.Length * 4, dep)
+        Dim fac(w * h * 4 - 1) As Single
+        Gl43.GetTexImage(_gateVisibilityInputs.Gradient, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.Rgba, PixelType.Float, fac.Length * 4, fac)
+        Dim c24 = Math.Pow(2.0, 24.0) - 1.0, c32 = 4294967295.0
+        Dim receptores = 0L, mismo = 0L, sinEscritor = 0L, otro = 0L
+        Dim hist As New SortedDictionary(Of Long, Long)
+        Dim porDibujo As New Dictionary(Of Integer, (Same As Long, Other As Long))
+        For i = 0 To dep.Length - 1
+            Dim code = Math.Round(dep(i) * c24 / c32)
+            If code >= c24 Then Continue For                          ' the clear: no receiver
+            receptores += 1
+            Dim zg = CDbl(fac(4 * i)), drawId = CInt(fac(4 * i + 2)), escrito = fac(4 * i + 3)
+            If escrito = 0.0F Then sinEscritor += 1 : Continue For
+            Dim v = zg * c24
+            Dim igual = code >= Math.Floor(v) AndAlso code <= Math.Ceiling(v)
+            Dim cur As (Same As Long, Other As Long) = Nothing
+            porDibujo.TryGetValue(drawId, cur)
+            If igual Then
+                mismo += 1 : porDibujo(drawId) = (cur.Same + 1, cur.Other)
+            Else
+                otro += 1 : porDibujo(drawId) = (cur.Same, cur.Other + 1)
+                Dim dq = CLng(code - Math.Round(v))
+                Dim cnt = 0L
+                hist.TryGetValue(dq, cnt)
+                hist(dq) = cnt + 1
+            End If
+        Next
+        lines.Add($"c-pixels{vbTab}receivers {receptores}{vbTab}same {mismo}{vbTab}no-writer {sinEscritor}{vbTab}other {otro}")
+        lines.Add($"c-other-delta-codes{vbTab}{String.Join(" ", hist.Select(Function(kv) $"{kv.Key}:{kv.Value}"))}")
+        For Each kv In porDibujo.Where(Function(x) x.Value.Other > 0).OrderByDescending(Function(x) x.Value.Other)
+            Dim d = If(kv.Key >= 1 AndAlso kv.Key <= draws.Count, draws(kv.Key - 1), (Name:="?", Site:="?", Record:=-1, EarlyTests:=False, Kills:=False, PrepassAlpha:=False, Mesh:=CType(Nothing, RenderableMesh), Tess:=False, Msn:=False, Layer:=False))
+            lines.Add($"c-other-writer{vbTab}draw {kv.Key}{vbTab}{d.Name}{vbTab}{d.Site}{vbTab}rec {d.Record.ToString(inv)}{vbTab}early {d.EarlyTests}{vbTab}kills {d.Kills}{vbTab}same {kv.Value.Same}{vbTab}other {kv.Value.Other}")
+        Next
+        Return lines
+    End Function
+#End If
 
     ''' <summary>The translucent decals - Fallout 4's list 4 as its technique sequence, Skyrim SE's list 4 as its batch, each with its layers
     ''' (item 2b r19b-07, S5 F2.2: BuildListSequences) - for <paramref name="decalBase"/>'s step.</summary>
@@ -18939,22 +19341,33 @@ Public Class PreviewModel
     Friend Shared GateDisablePrepass As Boolean = False
 #End If
 
-    ''' <summary>This frame's lighting shapes draw with Skyrim SE's own frame (Ola SSE S1 F3: DrawSseEnginePrepass, RenderShadowMapSse, DrawSseShadowMask, DrawSseEngineLit).
+    ''' <summary>This frame's lighting shapes draw with Skyrim SE's own frame (Ola SSE S1 F3: DrawSseEnginePrepass, RenderShadowMapSse, DrawSseEngineLit; the shadow's visibility is the app's, shadows v3).
     ''' Every Skyrim SE frame but the debug views', which stay on Fragment_SSE until S7 (D-20) with Fallout 4's structure (Ola SSE S1 F4): no z-prepass
     ''' (FramePrepassRuns), the views write their own depth with the prepass's cut, the maps by the engine's emitter, no mask, no decal base.</summary>
     Friend ReadOnly Property FrameSseEngineLit As Boolean
         Get
-            Return FrameIsSse AndAlso Shader_Base_Class.DebugView = ShaderDebugView.None
+            Return FrameIsSse AndAlso ShaderDebugViewLaw.ShaderView = ShaderDebugView.None
         End Get
     End Property
 
-    ''' <summary>Was this frame's mask drawn (DrawSseShadowMask)? A frame whose mask program is still being built draws none, and a colour draw reads no t14.</summary>
-    Private _sseMaskDrawn As Boolean
+    ''' <summary>Skyrim SE's z-prepass planes of this frame (shadows v3 §7, adenda 14: the AO blur's test of the same surface): the prepass's depth copy
+    ''' (PreviewControl.SceneDepthTexture) and the facet gradient written with it (ShadowVisibilityTarget.SseFacetGradient), set by DrawOpaqueStage when the
+    ''' prepass wrote both this frame; (0, 0) otherwise (no prepass, no gradient target, no depth copy).</summary>
+    Private _framePrepassPlanes As (Depth As Integer, Gradient As Integer)
+    Friend ReadOnly Property FramePrepassPlanes As (Depth As Integer, Gradient As Integer)
+        Get
+            Return _framePrepassPlanes
+        End Get
+    End Property
+
+    ''' <summary>Did the visibility pass write this frame's channels (PreviewModel.DrawShadowVisibility)? A frame whose pass program is still being built writes none,
+    ''' and then no lighting reads a channel (Skyrim SE: no t14; Fallout 4: the sun's PS without its shadow).</summary>
+    Private _visibilityDrawn As Boolean
 
     ''' <summary>Does rig light <paramref name="luz"/> (ShadowMapMath.LuzDelRig order) have its channel in this frame's mask? r9b and [rsp+0x50] of GetRenderPasses
     ''' (0x14151A8B2..8D3: the frame has the light's shadow; P1: one directional per pass).</summary>
     Friend Function SseLightInMask(luz As Integer) As Boolean
-        Return _sseMaskDrawn AndAlso _shadowActive AndAlso _shadowSlots(luz) >= 0
+        Return _visibilityDrawn AndAlso _shadowActive AndAlso _shadowSlots(luz) >= 0
     End Function
 
     ''' <summary>THIS FRAME RUNS ITS Z-PREPASS (DrawOpaqueStage) - the one owner its readers ask: DrawOpaqueStage, and
@@ -19205,16 +19618,6 @@ End Class
 Public Class FloorRenderer
     Implements IDisposable
 
-    Friend Shared Property MedirCostoGpu As Boolean
-    Friend Shared ReadOnly Property NsCostoGpu As Long
-        Get
-            Return _nsCostoGpu
-        End Get
-    End Property
-    Private Shared _nsCostoGpu As Long
-    Private queryTiempo As Integer
-    Private queryEnVuelo As Boolean
-
     Private ReadOnly ParentControl As PreviewControl
     Private vao As Integer
     Private vbo As Integer
@@ -19235,6 +19638,14 @@ Public Class FloorRenderer
         End Set
     End Property
     Public Property Size As Single = 400.0F
+    ''' <summary>THE DECLARED FLOOR'S HALF SIDE (the square the floor draws, centred on the world's origin: Render scales its unit quad by max(Size, 1)): the
+    ''' one owner of the floor's extent - its edge (Floor_Shader_Class.FloorEdgeFadeGlsl) and the ground receiver's footprint and edge (shadows v3 §4.6:
+    ''' AppShadowLaw.GroundFootprint, AppShadowGlsl.Fragment_GroundShadow), whether the floor is drawn or not.</summary>
+    Friend ReadOnly Property DeclaredHalfSize As Single
+        Get
+            Return Math.Max(Size, 1.0F) * 0.5F
+        End Get
+    End Property
     Public Property StepSize As Single = 10.0F
     Public Property Color As Color = Color.FromKnownColor(KnownColor.ControlLight)
 
@@ -19276,24 +19687,7 @@ Public Class FloorRenderer
         If vao = 0 OrElse vertexCount <= 0 Then Exit Sub
         If IsNothing(ParentControl) OrElse IsNothing(ParentControl.SharedFloorShader) Then Exit Sub
 
-        Dim cronometrando As Boolean = False
-        If MedirCostoGpu Then
-            If queryTiempo = 0 Then queryTiempo = GL.GenQuery()
-            If queryEnVuelo Then
-                Dim listo As Integer
-                GL.GetQueryObject(queryTiempo, GetQueryObjectParam.QueryResultAvailable, listo)
-                If listo <> 0 Then
-                    Dim ns As Long
-                    GL.GetQueryObject(queryTiempo, GetQueryObjectParam.QueryResult, ns)
-                    _nsCostoGpu = ns
-                    queryEnVuelo = False
-                End If
-            End If
-            If Not queryEnVuelo Then
-                GL.BeginQuery(QueryTarget.TimeElapsed, queryTiempo)
-                cronometrando = True
-            End If
-        End If
+        GpuStageClock.Mark("floor", True)
 
         Dim shader = ParentControl.SharedFloorShader
 
@@ -19317,7 +19711,7 @@ Public Class FloorRenderer
         shader.SetMatrix4("matView", view)
         shader.SetMatrix4("matModel", model)
         shader.SetFloat("tileStep", safeStep)
-        shader.SetFloat("floorHalfSize", safeSize * 0.5F)
+        shader.SetFloat("floorHalfSize", DeclaredHalfSize)
         ' El fondo COMPLETO, de la misma funcion que el quad de fondo y la pasada de post: el piso se funde
         ' contra el fondo en el horizonte y tiene que evaluar la misma funcion en el mismo pixel.
         ParentControl.SubirUniformsDeFondo(shader)
@@ -19346,10 +19740,7 @@ Public Class FloorRenderer
 
         GL.UseProgram(0)
         GL.Enable(EnableCap.CullFace)
-        If cronometrando Then
-            GL.EndQuery(QueryTarget.TimeElapsed)
-            queryEnVuelo = True
-        End If
+        GpuStageClock.Mark("floor", False)
     End Sub
 
     Public Sub Rebuild()
@@ -19360,8 +19751,6 @@ Public Class FloorRenderer
     Public Sub Dispose() Implements IDisposable.Dispose
         If vao > 0 Then GL.DeleteVertexArray(vao) : vao = 0
         If vbo > 0 Then GL.DeleteBuffer(vbo) : vbo = 0
-        If queryTiempo > 0 Then GL.DeleteQuery(queryTiempo) : queryTiempo = 0
-        queryEnVuelo = False
         Initialized = False
         GC.SuppressFinalize(Me)
     End Sub

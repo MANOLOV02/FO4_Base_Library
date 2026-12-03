@@ -185,8 +185,8 @@ Public Module NifSceneVisibility
         RootList
         ''' <summary>BSOrderedNode's static bound of radius 0 (FO4 0x142245150, SSE 0x1415707F0).</summary>
         StaticBound
-        ''' <summary>NiSwitchNode: its active child's bound (FO4 0x1416CBF20; SSE 0x140EEDC40, or the constructor's with an index below 0
-        ''' or a null child).</summary>
+        ''' <summary>NiSwitchNode with Switch Node Flags bit 0: its active child's bound, or radius 0 with an index below 0 or a null child (FO4 0x1416CC370 /
+        ''' 0x1416CBF20, 0x1416CC3CE; SSE 0x140EEDC40, the constructor's).</summary>
         ActiveChild
         ''' <summary>BSDamageStage hidden at the load (SSE 0x140FE0040, FO4 0x1417D4160): the constructor's bound, radius 0.</summary>
         HiddenStage
@@ -1967,15 +1967,38 @@ Public Module NifSceneVisibility
         Return New NodeBound(BoundKind.Exact, acc, NodeCullCause.ChildrenRadius0)
     End Function
 
-    ''' <summary>NiSwitchNode (FO4 slot 51 0x1416CC370; vt 0x142685710, slot 48 0x1416CBF20): the active child's ([+0x144] = Index,
-    ''' SwitchActiveChild) bound, copied (0x1416CBFC7..CC03A). No active child (an index below 0, a null child, past the children): NOT
-    ''' TRACED (unknown).</summary>
+    ''' <summary>NiSwitchNode of Fallout 4 (vt 0x142685710; slot 51 0x1416CC370, the bound; slot 48 0x1416CBF20, the update), both by the Switch Node Flags
+    ''' word [+0x140] (the file's, LoadBinary 0x1416CB720; the loader's OR 2 at 0x1416CB781 leaves bit 0 as the file has it):
+    ''' <list type="bullet">
+    ''' <item>without bit 0 (test byte ptr [rcx + 0x140], 1 / je: slot 51 0x1416CC370..377 -&gt; jmp 0x1416BF480, slot 48 0x1416CBF68..F77 -&gt; jmp 0x1416BEFE0):
+    ''' NiNode's, the union of every child (NiNodeBound, with its bit-13 test: 0x1416BF48F..495 is inside 0x1416BF480) - D-S5-27 (1);</item>
+    ''' <item>with bit 0, the active child ([+0x144] = Index read signed, SwitchActiveChild): its bound copied, centre and radius (0x1416CC395..3CD;
+    ''' 0x1416CC00E..03A);</item>
+    ''' <item>with bit 0 and an index below 0 (mov eax, [rcx + 0x144] / test eax, eax / js 0x1416CC3CE: 0x1416CC379..381) or a null child (test r8, r8 / je
+    ''' 0x1416CC3CE: 0x1416CC390..393): radius 0 (0x1416CC3CE mov dword ptr [rcx + 0xBC], 0; the centre stays the constructor's) - D-S5-27 (2);</item>
+    ''' <item>with bit 0 and an index at or past the children: the engine reads past the array with no bounds check (0x1416CC385..38C) - not traced.</item>
+    ''' </list>
+    ''' D-S5-27 (user decision 27-nov-2026, shadows v3 F1): the corpus has 63 switches, all with bit 0 and none in (2) (the writer's trace:
+    ''' D:\WinTmp\rc\olasse\s456\impl\out\s5lote\i12\re\d_fo4_bound.txt, d_fo4_slot51_tail.txt); ParityGate fo4-switch-bound tests both branches on
+    ''' synthetic NIFs.</summary>
     Private Function SwitchBound(nif As Nifcontent_Class_Manolo, sw As NiSwitchNode, wsNode As Single, root As NiNode,
                                  ctx As BoundContext) As NodeBound
+        Dim soloActivo = (CInt(sw.SwitchNodeFlags) And 1) <> 0
+#If DEBUG Then
+        ' ParityGate fo4-switch-bound [no-bit0] directed mutant (D-S5-27 (1)): bit 0 ignored, the active child always.
+        If Fo4GBufferConstants.GateMutantOn("switch-no-bit0-active-child") Then soloActivo = True
+#End If
+        If Not soloActivo Then Return NiNodeBound(nif, sw, wsNode, root, False, ctx)
         Dim activo = SwitchActiveChild(nif, sw)
-        If activo.Kind <> SwitchChild.Active Then Return UnknownBound()
-        Dim child = TryCast(nif.GetBlock(activo.Block), NiAVObject)
-        If child Is Nothing Then Return UnknownBound()
+        If activo.Kind = SwitchChild.PastChildren Then Return UnknownBound()
+        Dim child = If(activo.Kind = SwitchChild.Active, TryCast(nif.GetBlock(activo.Block), NiAVObject), Nothing)
+        If child Is Nothing Then
+#If DEBUG Then
+            ' ParityGate fo4-switch-bound [no-child] directed mutant (D-S5-27 (2)): no active child read as not traced, as before D-S5-27.
+            If Fo4GBufferConstants.GateMutantOn("switch-bit0-invalid-child-unknown") Then Return UnknownBound()
+#End If
+            Return ZeroBound(NodeCullCause.ActiveChild)
+        End If
         Dim b = BoundOf(nif, child, wsNode, root, False, ctx)
         If b.Kind <> BoundKind.Exact Then Return b
         Return New NodeBound(BoundKind.Exact, b.Sphere, NodeCullCause.ActiveChild)

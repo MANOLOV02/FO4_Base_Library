@@ -193,11 +193,12 @@ Friend Module Fo4GBufferConstants
     ''' "efx-slot42-li", "efx-tech-addblend", "efx-tech-palette", "efx-tech-normals"; Fo4EffectSource.VertexShaderId "efx-vsid-mask");
     ''' --fo4-effect-constants: Fo4EffectConstants ("efx-world-eye", "efx-eyepos-skinned", "efx-falloff-order", "efx-softvs",
     ''' "efx-propcolor-w", "efx-alphatest-y", "efx-pspot", "efx-cameradata", "efx-li-soft", "efx-envscale", "efx-fog-on") and
-    ''' BindEffectVertexStage ("efx-world-cond", "efx-texoff") and RenderableMesh.EffectGeometryWorld ("efx-world-node", "efx-world-appskin"). Ola 4: --fo4-shadow-law, Fo4UtilityTechnique
-    ''' ("utl-shadow-clamped", "utl-shadow-alpha", "utl-cull-none", "utl-bias-zero"); the Shadow Bias (26-oct-2026): Render.vb
-    ''' RenderShadowPass and Fo4DeferredTargets.RunLights ("shadow-bias-off"), PreviewLightRig.WithShadowBiasInRange
-    ''' ("shadow-bias-no-range"); --fo4-light-law, Fo4DeferredLightLaw ("dfl-sun-ini",
-    ''' "dfl-no-blendsplit", "dfl-smp-gl-rows") and Fo4DeferredTargets.Ensure ("dfl-cmp-lequal"); --fo4-camz, Fo4DeferredTargets.RunCameraZ
+    ''' BindEffectVertexStage ("efx-world-cond", "efx-texoff") and RenderableMesh.EffectGeometryWorld ("efx-world-node", "efx-world-appskin"). Ola 4: Fo4UtilityTechnique
+    ''' (the emitter's law, which stays; its mutants utl-shadow-clamped / -alpha / utl-cull-none left with shadows v3 F5 - their gate of ola 4, G-4a,
+    ''' left with F1, and the image shows an emitter's failure: the user's rule of 29-nov); the Shadow Bias
+    ''' (26-oct-2026): PreviewLightRig.WithShadowBiasInRange ("shadow-bias-no-range"); --fo4-light-law, Fo4DeferredLightLaw ("dfl-sun-ini",
+    ''' "dfl-no-blendsplit"); shadows v3 F1: Render.vb DrawMapIfChanged ("map-key-no-eye") and RenderShadowPass ("emitter-eye-light-origin"),
+    ''' Config_App.LoadConfig ("depth16-migration-false"), NifSceneVisibility.SwitchBound ("switch-no-bit0-active-child", "switch-bit0-invalid-child-unknown"); --fo4-camz, Fo4DeferredTargets.RunCameraZ
     ''' ("camz-clipinfos", "camz-dispatch-w"); --fo4-post-law, Fo4ImageSpaceChain ("post-bloom-row6", "post-offsets-no7", "post-drp-zw1",
     ''' "post-lut-noweight"); --fo4-refraction-normals, Render.vb RenderRefractionNormalsFo4 ("utl-refr-power0", "utl-eyepos-world").
     ''' Ola SSE S1 F1.b: ParityGate engine-camera-motion, EngineCameraMotionEntry.Rotate ("camera-rotation-order") and .Run ("camera-fo4-a3dca0-rotates").
@@ -278,14 +279,6 @@ Friend Module Fo4GBufferConstants
     ''' camera's framing and the shadow map's, Render.vb), so a frame with some shapes hidden keeps the framing of the frame it is
     ''' compared with. Nothing = the visible shapes' own bounds.</summary>
     Friend GateSceneBounds As (Min As Vector3, Max As Vector3)? = Nothing
-
-    ''' <summary>DEBUG ONLY (ShadowGate --fo4-shadow-law, a FIXTURE, not a mutant): the sun's maps drawn with the app's box of the scene
-    ''' (ShadowMapMath.Fit, as the mutant sun-box-app) - the emitter's VS law (the pancaking on the light's near plane, the far clip, the raster
-    ''' against the oracle) does not depend on the box, and the engine's box over the preview's camera (EngineSunBox, the camera 15000 toward
-    ''' the sun) never has a mesh across its near plane: the fixture's tight box over the gate's shrunk bounds gives that subject.</summary>
-    Friend GateSunBoxAppFixture As Boolean = False
-    ''' <summary>DEBUG ONLY (ShadowGate --sun-box-law [subject], [eye]; a FIXTURE, not a mutant, so a mutant of the command line stays on): the frame without the focus shadow, the sun's maps alone.</summary>
-    Friend GateFocusOffFixture As Boolean = False
 
     ''' <summary>DEBUG ONLY (ShadowGate --effect-exposure, ola 3 rev-C1): the mean luminance the post reads (each game's chain writes
     ''' it over the 1 x 1 mean its pyramids left, Fo4ImageSpaceChain / SseImageSpaceChain, the rest of the post unchanged), so a frame can be shown with another frame's

@@ -351,15 +351,16 @@ Public Class Sse_Sao_Pass_Shader_Class
     End Sub
 End Class
 
-''' <summary>THE SIX PASSES OF THE SKYRIM SE SAO, the engine's records (S4 F4.3, s4_re 6): CameraZ 100 (VS 15996 / PS 15997, with the
+''' <summary>THE ENGINE'S PASSES OF THE SKYRIM SE SAO THE FRAME DRAWS, the engine's records (S4 F4.3, s4_re 6): CameraZ 100 (VS 15996 / PS 15997, with the
 ''' app's decision C of 3-oct-2026 marked in the sse-is block), Minify 105 (16005 / 16006), MinifyContrast 106 (16007 / 16008), RawAO
-''' 108 (16011 / 16012, the user's decision of 5-nov), BlurH 96 (15990 / 15991), BlurV 97 (15992 / 15993) - the PS listed, each with
-''' the VS of its load (SseImageSpaceSource.Programs). The control's passes are SseEnginePrograms' image-space family (ImageSpaceProgram:
+''' 108 (16011 / 16012, the user's decision of 5-nov) - the PS listed, each with the VS of its load (SseImageSpaceSource.Programs). The engine's
+''' BlurH 96 (15990 / 15991) and BlurV 97 (15992 / 15993) stay transcribed and leave what the frame draws (shadows v3 §7.1, §10.1: AppAoBlurLaw in
+''' their place). The control's passes are SseEnginePrograms' image-space family (ImageSpaceProgram:
 ''' asked together, built on their first use, a failure aborts the frame); a Debug gate's copy builds its own (ConMutacionDeGate).
 ''' Creating the object builds nothing.</summary>
 Friend NotInheritable Class SseSaoPrograms
-    ''' <summary>The PS records of the six passes, in pass order (CameraZ, Minify, MinifyContrast, RawAO, BlurH, BlurV).</summary>
-    Friend Shared ReadOnly Records As UInteger() = {15997UI, 16006UI, 16008UI, 16012UI, 15991UI, 15993UI}
+    ''' <summary>The PS records of the four passes, in pass order (CameraZ, Minify, MinifyContrast, RawAO).</summary>
+    Friend Shared ReadOnly Records As UInteger() = {15997UI, 16006UI, 16008UI, 16012UI}
 
     ''' <summary>The control's programs (Nothing in a gate's copy).</summary>
     Private ReadOnly _engine As SseEnginePrograms
@@ -398,18 +399,8 @@ Friend NotInheritable Class SseSaoPrograms
             Return PassProgram(3)
         End Get
     End Property
-    Friend ReadOnly Property BlurH As Shader_Base_Class
-        Get
-            Return PassProgram(4)
-        End Get
-    End Property
-    Friend ReadOnly Property BlurV As Shader_Base_Class
-        Get
-            Return PassProgram(5)
-        End Get
-    End Property
 
-    ''' <summary>F9 (r2 "Pedidos juntos"): the six asked at once (the SAO runs them one after another).</summary>
+    ''' <summary>F9 (r2 "Pedidos juntos"): the four asked at once (the SAO runs them one after another).</summary>
     Friend Sub RequestAll()
         If _slots IsNot Nothing Then
             For Each s In _slots : s.RequestOnly() : Next
@@ -419,7 +410,7 @@ Friend NotInheritable Class SseSaoPrograms
     End Sub
 
 #If DEBUG Then
-    ''' <summary>DEBUG ONLY (ShadowGate --sse-sao-law and its probe): the six passes with each record's fragment text through
+    ''' <summary>DEBUG ONLY (ShadowGate --sse-sao-law and its probe): the four passes with each record's fragment text through
     ''' <paramref name="gateMutation"/> (Nothing = the identity), built under <paramref name="derivativeHint"/> (F9 r8 rev-06), by
     ''' <paramref name="builder"/> - a copy of the gate's own, not the control's records.</summary>
     Friend Shared Function ConMutacionDeGate(builder As ProgramBuilder, gateMutation As Func(Of String, String),
@@ -433,7 +424,7 @@ Friend NotInheritable Class SseSaoPrograms
     End Sub
 #End If
 
-    ''' <summary>The specs of the six passes in pass order (name, spec): with no mutation and the default hint, exactly the control's
+    ''' <summary>The specs of the four passes in pass order (name, spec): with no mutation and the default hint, exactly the control's
     ''' (SseEnginePrograms.ImageSpaceSpec); a Debug gate passes its mutation <paramref name="m"/> of each fragment text and its
     ''' <paramref name="derivativeHint"/>.</summary>
     Friend Shared Function Specs(Optional m As Func(Of String, String) = Nothing,
@@ -461,8 +452,10 @@ End Class
 ''' glClipControl(UPPER_LEFT): the SAO targets and its two scene inputs (depth, normals) are in D3D row order (the frame's D3D-order
 ''' stage, PreviewControl.BeginD3dRowsStage), so every texture is read with the D3D uv as the engine reads it, no flip. Each input with
 ''' its pair from the block (all ADDR 0): CameraZ t0 FILT 0; Minify t0 FILT 0 for a level &lt;= 4, FILT 1 above (0x1415422AD..309);
-''' RawAO t0 the whole pyramid FILT 2, t1 the normals FILT 1; BlurH / BlurV t0 FILT 3, the state the block leaves after the RawAO draw
-''' (0x141542738..759; S4 F0.5 corrects RE_SAO_BOTH 1.5). The caller's clip origin is restored after the passes.
+''' RawAO t0 the whole pyramid FILT 2, t1 the normals FILT 1. The engine's BlurH into RT 0x42 and BlurV into kSAO leave the frame (shadows v3 §7.1):
+''' AppAoBlurLaw's two levels run in their place (adenda 14 of the F0 r2 verdict) - its own program on the app's full-screen triangle, reading by texelFetch
+''' the previous level, RawAO's target, CameraZ's level 0, the SAO's depth copy and the z-prepass's depth copy and facet gradient, one R16_UNORM intermediate,
+''' the last level into kSAO (RunAppAoBlur). The caller's clip origin is restored after the passes.
 ''' <para>S4 F4.4: the same targets draw the two passes of the world render that follow the block over the opaque scene, on the same
 ''' square and in the same D3D rows: ISSnowSSS (the object ISM+0x1E8, RunSnowSss) into RT 0x71, and the composite, the block's own second
 ''' call (RunComposite), from RT 0x71 back into the scene; each reports its binds under its own site.</para></summary>
@@ -472,7 +465,10 @@ Friend NotInheritable Class SseSaoTargets
     Private _w As Integer, _h As Integer, _levels As Integer
     Private _pyramid As Integer
     Private _views As Integer()
-    Private _ao As Integer, _blurH As Integer, _kSao As Integer
+    Private _ao As Integer, _kSao As Integer
+    ''' <summary>The AO blur's intermediate (AppAoBlurLaw: R16_UNORM, the first of its two levels) and the empty VAO of its full-screen triangle.</summary>
+    Private _aoTmp As Integer
+    Private _aoVao As Integer
     ''' <summary>RT 0x71 (SseImageSpaceLaw.TargetSize: W x H R11G11B10_FLOAT, 0x14153BA9F): what ISSnowSSS writes and the composite reads
     ''' as its t0 (S4 F4.4).</summary>
     Private _snowSss As Integer
@@ -484,9 +480,6 @@ Friend NotInheritable Class SseSaoTargets
     ''' ((-1,-1) (3,-1) (-1,3), uv = (x / 2 + 1/2, 1/2 - y / 2)) through the same engine VS, instead of the ISM's square. The gate sets it
     ''' and restores it in a Finally; nothing in the app.</summary>
     Friend Shared GateOldTriangle As Boolean
-    ''' <summary>GATE ONLY (ShadowGate --sse-sao-scene --before, steps (1) and (2) of S4 F4.3): BlurH / BlurV read their t0 with S3's FILT 2
-    ''' instead of the block's FILT 3. The gate sets it and restores it in a Finally; nothing in the app.</summary>
-    Friend Shared GateBlurFilt2 As Boolean
     Private _triVao, _triVbo As Integer
 #End If
 
@@ -531,7 +524,7 @@ Friend NotInheritable Class SseSaoTargets
     End Property
 
 #If DEBUG Then
-    ''' <summary>GATE ONLY: the CameraZ / Minify pyramid, the raw AO and the BlurH output of the last Run.</summary>
+    ''' <summary>GATE ONLY: the CameraZ / Minify pyramid and the raw AO of the last Run.</summary>
     Friend ReadOnly Property PyramidTexture As Integer
         Get
             Return _pyramid
@@ -540,11 +533,6 @@ Friend NotInheritable Class SseSaoTargets
     Friend ReadOnly Property RawAoTexture As Integer
         Get
             Return _ao
-        End Get
-    End Property
-    Friend ReadOnly Property BlurHTexture As Integer
-        Get
-            Return _blurH
         End Get
     End Property
 #End If
@@ -582,7 +570,7 @@ Friend NotInheritable Class SseSaoTargets
             GL.TextureView(_views(i), TextureTarget.Texture2D, _pyramid, PixelInternalFormat.R32f, i, 1, 0, 1)
         Next
         _ao = NewTex(SizedInternalFormat.Rgba8, 1, w, h)
-        _blurH = NewTex(SizedInternalFormat.Rgba8, 1, w, h)
+        _aoTmp = NewTex(SizedInternalFormat.R16, 1, w, h)
         _kSao = NewTex(SizedInternalFormat.Rgba8, 1, w, h)
         Dim rt71 = SseImageSpaceLaw.TargetSize(&H71, w, h)
         _snowSss = NewTex(rt71.Format, 1, rt71.W, rt71.H)
@@ -601,9 +589,12 @@ Friend NotInheritable Class SseSaoTargets
     ''' <summary>The passes of 0x141541F40 over <paramref name="depthTex"/> (the scene depth copy) and <paramref name="normalsTex"/>
     ''' (the SAO normals target), both in D3D rows (the frame's D3D-order stage), W x H; leaves kSAO. The caller rebinds its framebuffer
     ''' and viewport; its clip origin is restored. <paramref name="frustum"/> = NiCamera viewFrustum (left, right, top, bottom) of the
-    ''' frame's projection.</summary>
-    Public Sub Run(progs As SseSaoPrograms, depthTex As Integer, normalsTex As Integer, w As Integer, h As Integer,
-                   near As Single, far As Single, frustum As Vector4)
+    ''' frame's projection; <paramref name="blur"/> = the AO blur's program (AppAoBlur_Shader_Class, the control's slot PreviewControl.SharedAppAoBlurShader);
+    ''' <paramref name="prepassDepthTex"/> / <paramref name="facetGradientTex"/> = the z-prepass's depth copy and facet gradient of this frame (D3D rows), the
+    ''' planes of the blur's test of the same surface; 0 when the frame has none (no prepass, no gradient target): then no level runs and kSAO is RawAO's
+    ''' (one copy pass with BlurV 15993's law) - the frame's notice already says the gradient target is missing (PreviewModel.NoGradientTargetShadowsReason).</summary>
+    Public Sub Run(progs As SseSaoPrograms, blur As Shader_Base_Class, depthTex As Integer, prepassDepthTex As Integer, facetGradientTex As Integer,
+                   normalsTex As Integer, w As Integer, h As Integer, near As Single, far As Single, frustum As Vector4)
         If w <= 0 OrElse h <= 0 Then Return
         progs.RequestAll()
         Ensure(w, h)
@@ -645,8 +636,29 @@ Friend NotInheritable Class SseSaoTargets
             Cb12(ao)
             Pass(ao, _ao, w, h, {New ChainInput(0, _pyramid, 0, 2), New ChainInput(1, normalsTex, 0, 1)})
 
-            ' 4. BlurH (15991) -> _blurH; 5. BlurV (15993) -> kSAO.
-            RunBlurs(progs, _ao, w, h)
+            ' 4. The AO blur (shadows v3 §7, adenda 14: AppAoBlurLaw) of RawAO's target into kSAO, in place of the engine's BlurH 15991 / BlurV 15993.
+            Dim niveles = If(prepassDepthTex <> 0 AndAlso facetGradientTex <> 0, AppAoBlurLaw.LevelsOf(w, h), 0)
+            RunAppAoBlur(blur, k.SsaoInfos.Y, _ao, _ao, _views(0), depthTex, prepassDepthTex, facetGradientTex, w, h, niveles, Nothing)
+#If DEBUG Then
+            ' shadows v3 F0 / F3 M-AO: the phase sweep - RawAO with phi + 2 pi j / M and the frame's levels of the blur, the gate's delegate after RawAO
+            ' (level -1) and after each level; then phase 0 again so the frame goes on with its own kSAO.
+            If GateAoSweep IsNot Nothing AndAlso SseImageSpaceSource.GateAoPhaseOn Then
+                For j = 0 To GateAoPhases - 1
+                    ao.Use()
+                    ao.SetFloat("GateAoPhase", CSng(2.0 * Math.PI * j / GateAoPhases))
+                    Pass(ao, _ao, w, h, {New ChainInput(0, _pyramid, 0, 2), New ChainInput(1, normalsTex, 0, 1)})
+                    Dim jj = j
+                    GateAoSweep(_ao, -1, w, h, jj)
+                    RunAppAoBlur(blur, k.SsaoInfos.Y, _ao, _ao, _views(0), depthTex, prepassDepthTex, facetGradientTex, w, h, niveles, Sub(tex, nivel) GateAoSweep(tex, nivel, w, h, jj))
+                    ' the measurement's queue drained every 256 phases (no long run of commands left queued on the board)
+                    If (j And 255) = 255 Then GL.Finish()
+                Next
+                ao.Use()
+                ao.SetFloat("GateAoPhase", 0.0F)
+                Pass(ao, _ao, w, h, {New ChainInput(0, _pyramid, 0, 2), New ChainInput(1, normalsTex, 0, 1)})
+                RunAppAoBlur(blur, k.SsaoInfos.Y, _ao, _ao, _views(0), depthTex, prepassDepthTex, facetGradientTex, w, h, niveles, Nothing)
+            End If
+#End If
         Finally
             Gl43.ClipControl(origenDelLlamador)
         End Try
@@ -661,44 +673,76 @@ Friend NotInheritable Class SseSaoTargets
         Return ClipOrigin.UpperLeft
     End Function
 
-    ''' <summary>The FILT of BlurH / BlurV's t0: 3 (anisotropic 16), the state the block leaves after the RawAO draw (0x141542738..759).</summary>
-    Private Shared Function BlurFilt() As Integer
-#If DEBUG Then
-        ' ShadowGate --sse-sao-scene steps (1) / (2) (GateBlurFilt2); --sse-sao-law [sse-sao-law sampler]: S3's FILT 2.
-        If GateBlurFilt2 OrElse Fo4GBufferConstants.GateMutantOn("sao-law-blur-filt2") Then Return 2
-#End If
-        Return 3
-    End Function
-
-    ''' <summary>BlurH from <paramref name="aoTex"/> into _blurH, BlurV into kSAO; t0 ADDR 0 with BlurFilt.</summary>
-    Private Sub RunBlurs(progs As SseSaoPrograms, aoTex As Integer, w As Integer, h As Integer)
-        Dim blur = SseSaoConstants.BlurScreenInfos(w, h)
-        Dim bh = progs.BlurH
-        bh.Use()
-        bh.SetVector4("BlurScreenInfos", blur)
-        Cb12(bh)
-        Pass(bh, _blurH, w, h, {New ChainInput(0, aoTex, 0, BlurFilt())})
-
-        Dim bv = progs.BlurV
-        bv.Use()
-        bv.SetVector4("BlurScreenInfos", blur)
-        Cb12(bv)
-        Pass(bv, _kSao, w, h, {New ChainInput(0, _blurH, 0, BlurFilt())})
+    ''' <summary>THE AO BLUR (shadows v3 §7, adenda 14: AppAoBlurLaw): <paramref name="levels"/> levels of <paramref name="blur"/> over RawAO's target - level l
+    ''' reads by texelFetch (POINT: the site sse-sao-app-blur) the previous level's AO (the first, RawAO's .x), RawAO's depth key, CameraZ's level 0 (the cap),
+    ''' the SAO's depth copy <paramref name="depthTex"/>, the z-prepass's depth copy <paramref name="prepassDepthTex"/> and its facet gradient
+    ''' <paramref name="facetGradientTex"/> (the planes of the test); the first level writes the R16_UNORM intermediate, the last kSAO with BlurV 15993's law in
+    ''' the other components; no level (0) = one copy pass into kSAO with that law. <paramref name="k"/> = RawAO's constants (SsaoInfos.y: 16012's radius).
+    ''' <paramref name="eachLevel"/> (Debug, the M-AO sweep): called after each level with the texture it wrote.
+    ''' <para>shadows v3 F5: the inputs are the caller's (<paramref name="aoIn"/> the first level's AO in .r, <paramref name="rawTex"/> RawAO's target with
+    ''' its depth key in .yz, <paramref name="zTex"/> CameraZ's level 0, <paramref name="radiusNum"/> 16012's g_SSAOInfos.y): Run passes its own (RawAO's target
+    ''' twice and the pyramid's view 0), --sse-sao-law's blur law (GateRunAppAoBlur) its synthetic subject.</para></summary>
+    Private Sub RunAppAoBlur(blur As Shader_Base_Class, radiusNum As Single, aoIn As Integer, rawTex As Integer, zTex As Integer, depthTex As Integer,
+                             prepassDepthTex As Integer, facetGradientTex As Integer, w As Integer, h As Integer, levels As Integer,
+                             eachLevel As Action(Of Integer, Integer))
+        If _aoVao = 0 Then _aoVao = GL.GenVertexArray()
+        blur.Use()
+        blur.SetFloat("uRadiusNum", radiusNum)
+        blur.SetFloat("uFrameDepthCode", CSng(AppShadowLaw.FrameDepthCode))
+        blur.SetFloat("uGammaEps", CSng(AppShadowLaw.Gamma(AppAoBlurLaw.EpsOps)))
+        Dim src = aoIn
+        Dim n = Math.Max(levels, 1)
+        For l = 0 To n - 1
+            Dim ultimo = l = n - 1
+            Dim dst = If(ultimo, _kSao, _aoTmp)
+            blur.Use()
+            blur.SetInt("uLevel", If(levels = 0, -1, l))
+            blur.SetBool("uFinal", ultimo)
+            Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment0, dst, 0)
+            Gl43.DrawBuffer(_fbo, DrawBufferMode.ColorAttachment0)
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
+            GL.Viewport(0, 0, w, h)
+            GL.ColorMask(True, True, True, True)
+            Dim entradas = {src, rawTex, zTex, depthTex, prepassDepthTex, facetGradientTex}
+            For u = 0 To entradas.Length - 1
+                Gl43.BindTextureUnit(u, TextureTarget.Texture2D, entradas(u))
+                Samplers.BindTo("sse-sao-app-blur", u, 0, 0, 0.0F, False)
+            Next
+            FullscreenPass.Draw(blur, _aoVao, entradas.Length)
+            For u = 0 To entradas.Length - 1 : GL.BindSampler(u, 0) : Next
+            If levels > 0 Then eachLevel?.Invoke(dst, l)
+            src = dst
+        Next
     End Sub
 
 #If DEBUG Then
-    ''' <summary>GATE ONLY (ShadowGate --sse-sao-law): the two blur passes over a given RGBA8 AO texture (w x h, D3D row order).</summary>
-    Friend Sub GateRunBlurs(progs As SseSaoPrograms, aoTex As Integer, w As Integer, h As Integer)
-        progs.RequestAll()
+    ''' <summary>GATE (shadows v3 F0 / F3 M-AO): the phase sweep's delegate (texture, level - -1 = RawAO's target, else the blur's level l output -, w, h,
+    ''' phase index) and its phase count M; Nothing = no sweep (ShadowGate --ao-grid, CierreEnLoteNpcGate --ao-sweep: ShadowAoSweep.Accumulate).</summary>
+    Friend Shared GateAoSweep As Action(Of Integer, Integer, Integer, Integer, Integer)
+    Friend Shared GateAoPhases As Integer = 4096
+
+    ''' <summary>GATE ONLY (ShadowGate --sse-sao-law [sse-sao-law ao-blur], shadows v3 F5): the AO blur alone (RunAppAoBlur, the app's code) over the gate's
+    ''' synthetic subject - <paramref name="aoRawTex"/> both the first level's AO (.r) and RawAO's depth key (.yz), as Run passes RawAO's target twice -, under the
+    ''' passes' clip origin; the targets of a W x H frame (Ensure). <paramref name="levels"/> as Run computes them (AppAoBlurLaw.LevelsOf, 0 = the copy).</summary>
+    Friend Sub GateRunAppAoBlur(blur As Shader_Base_Class, radiusNum As Single, aoRawTex As Integer, zTex As Integer, depthTex As Integer, prepassDepthTex As Integer,
+                                facetGradientTex As Integer, w As Integer, h As Integer, levels As Integer)
         Ensure(w, h)
         Dim origenDelLlamador = Gl43.Origin
         Gl43.ClipControl(OrigenDeLasPasadas())
         Try
-            RunBlurs(progs, aoTex, w, h)
+            RunAppAoBlur(blur, radiusNum, aoRawTex, aoRawTex, zTex, depthTex, prepassDepthTex, facetGradientTex, w, h, levels, Nothing)
         Finally
             Gl43.ClipControl(origenDelLlamador)
         End Try
     End Sub
+
+    ''' <summary>GATE ONLY (--sse-sao-law [sse-sao-law ao-blur]): the blur's R16_UNORM intermediate - after a run of two levels, the first level's output (the
+    ''' second level's input).</summary>
+    Friend ReadOnly Property GateAoBlurIntermediateTexture As Integer
+        Get
+            Return _aoTmp
+        End Get
+    End Property
 
     ''' <summary>GATE ONLY (ShadowGate --sse-sao-law, its probe over a larger window): the passes' geometry drawn with the program, the
     ''' framebuffer and the viewport the caller bound; no depth, no blend, no culling, as Pass draws it.</summary>
@@ -947,10 +991,11 @@ Friend NotInheritable Class SseSaoTargets
             Next
             _views = Nothing
         End If
-        For Each t In {_pyramid, _ao, _blurH, _kSao, _snowSss}
+        For Each t In {_pyramid, _ao, _aoTmp, _kSao, _snowSss}
             If t <> 0 Then GL.DeleteTexture(t)
         Next
-        _pyramid = 0 : _ao = 0 : _blurH = 0 : _kSao = 0 : _snowSss = 0
+        _pyramid = 0 : _ao = 0 : _aoTmp = 0 : _kSao = 0 : _snowSss = 0
+        If _aoVao <> 0 Then GL.DeleteVertexArray(_aoVao) : _aoVao = 0
         FreeIsmQuad()
 #If DEBUG Then
         If _triVao <> 0 Then GL.DeleteVertexArray(_triVao) : _triVao = 0

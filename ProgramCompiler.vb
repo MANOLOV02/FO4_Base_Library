@@ -19,7 +19,11 @@ End Class
 ''' <summary>WHAT A PROGRAM IS BUILT FROM (F9 r2 §1.2 / rev-06): its stages (type and text, in order), the transform-feedback varyings
 ''' (captured interleaved) and the fragment-shader derivative hint the context compiles it under (GL 4.6 §21.5, table 23.51: DONT_CARE is
 ''' the initial value). Everything in it is in the program's digest (ProgramCompiler.ProgramDigest); nothing else a link sees is set by
-''' the app (the census of F9 r2 §2.1, kept closed by ParityGate program-compiler-single).</summary>
+''' the app (the census of F9 r2 §2.1, kept closed by ParityGate program-compiler-single).
+''' <para>Every stage's text is kept in its LF form (Gl43.Lf; veredicto F0 r2 adenda 26b, rev-f64 by C): a VB string literal of several lines carries its
+''' file's line break (CRLF or LF - with git's core.autocrlf the working tree's class is whoever wrote the file last) into the program's text, and the
+''' text is what the stage hashes, the digest, the catalog's and the cache's keys and the compile are made of; here, at the one entry of every build
+''' and digest, the text stops depending on it (ParityGate program-text-eol).</para></summary>
 Friend Structure ProgramSpec
     Friend ReadOnly Stages As IReadOnlyList(Of (Type As ShaderType, Source As String))
     Friend ReadOnly Varyings As String()
@@ -27,7 +31,13 @@ Friend Structure ProgramSpec
 
     Friend Sub New(stages As IReadOnlyList(Of (Type As ShaderType, Source As String)), Optional varyings As String() = Nothing,
                    Optional derivativeHint As HintMode = HintMode.DontCare)
-        Me.Stages = stages
+        Dim comoVienen = False
+#If DEBUG Then
+        ' GATE (ParityGate program-text-eol, subject mutant): the texts kept as the sources left them
+        comoVienen = Fo4GBufferConstants.GateMutantOn("program-text-eol-raw")
+#End If
+        Me.Stages = If(comoVienen OrElse stages Is Nothing, stages,
+                       stages.Select(Function(s) (Type:=s.Type, Source:=If(s.Source Is Nothing, Nothing, Gl43.Lf(s.Source)))).ToArray())
         Me.Varyings = varyings
         Me.DerivativeHint = derivativeHint
     End Sub
@@ -84,6 +94,10 @@ Friend NotInheritable Class ProgramCompiler
     ''' <summary>GATE ONLY (ShadowGate --program-first-frame): every program Build returned, with its build time and whether it came
     ''' from the cache.</summary>
     Friend Shared ReadOnly GateBuildLog As New List(Of (Program As Integer, Ms As Double, Hit As Boolean))
+    ''' <summary>GATE ONLY (shadows v3 §13.1, the D4 instrument of ShadowGate --sse-s3-scenes): the GL name of every program Build returned
+    ''' -> its digest (ProgramDigest, hex: the key the catalog's manifest lists), the last program to hold that name. A GL name changes between
+    ''' runs (F0, impl\f0\out\d4: 29, 30, 35, 52 / 54); the digest is the program's identity across runs (rev-f06).</summary>
+    Friend Shared ReadOnly GateProgramDigests As New ConcurrentDictionary(Of Integer, String)()
     ''' <summary>GATE ONLY (ShadowGate --program-abort): the name of the program slot (LazyProgram.Name) whose build fails, as a build
     ''' that does not compile would; Nothing = none.</summary>
     Friend Shared GateFailSlot As String = Nothing
@@ -236,6 +250,8 @@ Friend NotInheritable Class ProgramCompiler
         Dim reloj = Stopwatch.StartNew()
         ' GATE (F9 rev-20, ShadowGate --exit-during-first-frame): the run's salt in every stage (GateSalt).
         If GateSalt IsNot Nothing Then stages = stages.Select(Function(x) (x.Type, Salted(x.Source))).ToList()
+        ' GATE (shadows v3 adenda 11 rev-f41, the facet census): the census's writer in place of the facet gradient's (AppShadowGlsl.GateFacetCensusText).
+        If AppShadowGlsl.GateFacetCensus Then stages = stages.Select(Function(x) (x.Type, AppShadowGlsl.GateFacetCensusText(x.Source))).ToList()
 #End If
         For Each s In stages
             Gl43.CheckShaderText(s.Source)
@@ -251,6 +267,9 @@ Friend NotInheritable Class ProgramCompiler
         ' The one-shot compile failure (GateFailStageSlot) needs a compile: the slot it waits for is built without the cache until it fires
         ' (in the app the cache is warm after the first run, and a hit compiles nothing).
         If GateFailStagePending() Then useCache = False
+        ' veredicto F0 r2 adenda 26 rev-f65: a harness's program (a stage text a harness declared, the same test as ProgramCatalog.NoteBuilt) is not the
+        ' app's - it is compiled, never loaded from or stored in the program binary cache (in Release no harness text exists)
+        If Gl43.GateAnyHarnessText(hashes) Then useCache = False
 #End If
         Dim key As Byte() = Nothing
         If useCache Then
@@ -273,7 +292,7 @@ Friend NotInheritable Class ProgramCompiler
                 If ok <> 0 Then
                     ProgramBinaryCache.Accepted()
 #If DEBUG Then
-                    CountBuild(loaded, reloj.Elapsed.TotalMilliseconds, True)
+                    CountBuild(loaded, reloj.Elapsed.TotalMilliseconds, True, digest)
 #End If
                     Return loaded
                 End If
@@ -283,25 +302,45 @@ Friend NotInheritable Class ProgramCompiler
         End If
         Dim program = CompileAndLink(st, stages, hashes, varyings, useCache)
         If useCache Then
-            Dim length As Integer
-            GL.GetProgram(program, GetProgramParameterName.ProgramBinaryLength, length)
-            If length > 0 Then
-                Dim bin(length - 1) As Byte
-                Dim written As Integer, fmt As BinaryFormat
-                GL.GetProgramBinary(program, length, written, fmt, bin)
-                If written = length Then ProgramBinaryCache.Store(key, st.Identity, CInt(fmt), bin)
-            End If
+            Dim b = ProgramBinaryOf(program)
+            If b.Complete Then ProgramBinaryCache.Store(key, st.Identity, CInt(b.Format), b.Bytes)
         End If
 #If DEBUG Then
-        CountBuild(program, reloj.Elapsed.TotalMilliseconds, False)
+        CountBuild(program, reloj.Elapsed.TotalMilliseconds, False, digest)
 #End If
         Return program
     End Function
 
+    ''' <summary>The driver's binary of a linked <paramref name="program"/> (glGetProgramBinary, OpenGL 4.6 7.5): PROGRAM_BINARY_LENGTH
+    ''' bytes asked, the bytes the driver wrote returned (Nothing when the length is 0) with their format; Complete = it wrote all the
+    ''' length it declared (the only binary the cache stores). The one read of a program binary (ParityGate program-compiler-single):
+    ''' Build's cache and the D4 instrument (GateProgramBinary).</summary>
+    Private Shared Function ProgramBinaryOf(program As Integer) As (Format As BinaryFormat, Bytes As Byte(), Complete As Boolean)
+        Dim length As Integer
+        GL.GetProgram(program, GetProgramParameterName.ProgramBinaryLength, length)
+        If length <= 0 Then Return (CType(0, BinaryFormat), Nothing, False)
+        Dim bin(length - 1) As Byte
+        Dim written As Integer, fmt As BinaryFormat
+        GL.GetProgramBinary(program, length, written, fmt, bin)
+        If written < length Then Array.Resize(bin, Math.Max(written, 0))
+        Return (fmt, bin, written = length)
+    End Function
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (shadows v3 §13.1, the D4 instrument of ShadowGate --sse-s3-scenes, SseS3Scenes.InstrumentoD4): the driver's
+    ''' binary of <paramref name="program"/> as ProgramBinaryOf reads it (Bytes Nothing or empty = none written).</summary>
+    Friend Shared Function GateProgramBinary(program As Integer) As (Format As BinaryFormat, Bytes As Byte())
+        Dim b = ProgramBinaryOf(program)
+        Return (b.Format, b.Bytes)
+    End Function
+#End If
+
     ''' <summary>Compiles <paramref name="source"/> as a stage of type <paramref name="type"/> in the current context (the context's
     ''' object for that text) and returns its compile log when it does not compile, Nothing when it does (ShadowGate's per-stage
-    ''' census of the transcribed records: which stage of a program fails).</summary>
+    ''' census of the transcribed records: which stage of a program fails). The text is taken in its LF form (Gl43.Lf), as ProgramSpec takes every
+    ''' stage's (veredicto F0 r2 adenda 26b): the stage object is the one a build of the same text uses.</summary>
     Friend Shared Function StageError(type As ShaderType, source As String) As String
+        source = Gl43.Lf(source)
         Dim st = Current()
         Gl43.CheckShaderText(source)
         Dim s = StageOf(st, type, source, SHA256.HashData(Encoding.UTF8.GetBytes(source)))
@@ -437,11 +476,12 @@ Friend NotInheritable Class ProgramCompiler
     End Function
 
 #If DEBUG Then
-    Private Shared Sub CountBuild(program As Integer, ms As Double, hit As Boolean)
+    Private Shared Sub CountBuild(program As Integer, ms As Double, hit As Boolean, digest As Byte())
         Threading.Interlocked.Increment(GateBuilds)
         SyncLock GateBuildLog
             GateBuildLog.Add((program, ms, hit))
         End SyncLock
+        GateProgramDigests(program) = Convert.ToHexString(digest)
         GateBuildNote?.Invoke($"build {If(GateBuildingSlot, "(record)")}: {ms:F0} ms{If(hit, " (cache hit)", "")}")
     End Sub
 

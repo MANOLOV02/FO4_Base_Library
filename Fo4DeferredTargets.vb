@@ -21,21 +21,6 @@ void main()
 }
 "
 
-    ''' <summary>THE SUM OF ONE RIG LIGHT (Fo4DeferredTargets.SumLightOne; an app pass: the engine has one sun, the rig up to four): the light's
-    ''' isolated targets - its diffuse (texLightD, unit 6) and specular (texLightS, unit 7), already multiplied by its focus pass
-    ''' (DrawFocusPass) - read texel for texel into the frame's light targets RT 0x21 / 0x22 under the lights' additive state.</summary>
-    Friend Const Fragment_LightSum As String = "#version 430
-layout(binding = 6) uniform sampler2D texLightD;
-layout(binding = 7) uniform sampler2D texLightS;
-layout(location = 0) out vec4 oD;
-layout(location = 1) out vec4 oS;
-void main()
-{
-    oD = texelFetch(texLightD, ivec2(gl_FragCoord.xy), 0);
-    oS = texelFetch(texLightS, ivec2(gl_FragCoord.xy), 0);
-}
-"
-
     ''' <summary>POST OFF (direct frame, user rule: the material goes always): the composite's radiance through the 2.3.8 display tail
     ''' of lit surfaces (LegacyDisplaySource.legacyLitDisplay, one copy; Fragment_SSE's post-off tail reads it too). Drawn at z = 1
     ''' with GREATER: only engine geometry.
@@ -151,9 +136,11 @@ layout(location = 2) out vec4 o2;    // RT 0x1D  R8G8B8A8_UNORM
 layout(location = 3) out vec4 o3;    // RT 0x1E  R8G8B8A8_UNORM
 layout(location = 4) out vec4 o4;    // RT 0x1F  R8G8B8A8_UNORM_SRGB
 layout(location = " & SurfaceCoverageLocationGlsl & ") out vec4 oCoverage; // APP: the base's opacity a into DecalBaseTarget's coverage target (blended ONE / ONE_MINUS_SRC_ALPHA)
-" & D3d11SemanticsSource.Glsl & "
+// shadows v3 F1 (E-F0-6): the base takes the farthest decal's depth into the G-buffer, so its facet gradient is that surface's.
+" & AppShadowGlsl.FacetGradientGlsl & D3d11SemanticsSource.Glsl & "
 void decalBaseSurfaceOut(vec3 gn)
 {
+    appWriteFacetGradient();
     float a = (uBaseOpacity == 0) ? 1.0 : clamp(texelFetch(tBaseAlpha, ivec2(gl_FragCoord.xy), 0).a, 0.0, 1.0);
     vec3 bg = backgroundAt(gl_FragCoord.xy);
     o0 = vec4(a * pow(bg, vec3(" & Shader_Base_Class.EngineGammaGlsl & ")), 0.0);
@@ -232,13 +219,7 @@ End Class
 ''' request (r3 rev-12).</para></summary>
 Friend NotInheritable Class Fo4DeferredPrograms
     Private ReadOnly _builder As ProgramBuilder
-    Private ReadOnly _directResolve, _decalBase, _prepassRigid, _prepassAlpha, _lightSum As LazyProgram(Of Fo4_Deferred_Shader_Class)
-    ''' <summary>An app pass: a rig light's isolated targets onto the frame's (Fo4DeferredTargets.RunLights; the engine has one sun: Fragment_LightSum).</summary>
-    Friend ReadOnly Property LightSum As Fo4_Deferred_Shader_Class
-        Get
-            Return _lightSum.GetProgram()
-        End Get
-    End Property
+    Private ReadOnly _directResolve, _decalBase, _prepassRigid, _prepassAlpha As LazyProgram(Of Fo4_Deferred_Shader_Class)
     ''' <summary>The app passes, built on their first use (LazyProgram: a failure aborts the frame).</summary>
     Friend ReadOnly Property DirectResolve As Fo4_Deferred_Shader_Class
         Get
@@ -313,10 +294,6 @@ Friend NotInheritable Class Fo4DeferredPrograms
     ''' <summary>An app pass: DirectResolve (the fullscreen VS and its resolve).</summary>
     Friend Shared Function DirectResolveSpec() As ProgramSpec
         Return Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, Fo4DeferredAppSource.Fragment_DirectResolve)
-    End Function
-    ''' <summary>An app pass: LightSum (the fullscreen VS and a rig light's sum).</summary>
-    Friend Shared Function LightSumSpec() As ProgramSpec
-        Return Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, Fo4DeferredAppSource.Fragment_LightSum)
     End Function
     ''' <summary>An app pass: DecalBase (the fullscreen VS and the decals' base mark).</summary>
     Friend Shared Function DecalBaseSpec() As ProgramSpec
@@ -431,19 +408,17 @@ Friend NotInheritable Class Fo4DeferredPrograms
             If Not _composites.ContainsKey(t) Then _composites(t) = NewSlot($"composite technique 0x{t:X8}", Function() CompositeSpec(tc))
         Next
         _directResolve = NewSlot("DirectResolve", AddressOf DirectResolveSpec)
-        _lightSum = NewSlot("LightSum", AddressOf LightSumSpec)
         _decalBase = NewSlot("DecalBase", AddressOf DecalBaseSpec)
         _prepassRigid = NewSlot("PrepassRigid", AddressOf PrepassRigidSpec)
         _prepassAlpha = NewSlot("PrepassAlpha", AddressOf PrepassAlphaSpec)
 #If DEBUG Then
-        ' rev-E08: the rig's Darkness reaches the shadowed sun techniques the rig draws only through the line the generator
-        ' rewrote in their PS (Fo4DFLightSource.AppShadowDarknessLines): a law technique outside that list would lose it. The
-        ' Shadow Bias (26-oct-2026) the same, through its line (AppShadowBiasLines) in the same PS.
+        ' shadows v3 §2.1: the app's visibility reaches the shadowed sun techniques the rig draws only through the range the generator replaced in their PS
+        ' (Fo4DFLightSource.AppShadowVisibilityRanges): a law technique outside that list would keep the engine's cascade receiver.
         For Each ambient In {True, False}
             Dim ps = Fo4DFLightSource.PixelShaderId(Fo4DeferredLightLaw.SunTechnique(True, ambient))
-            If Not Fo4DFLightSource.AppShadowDarknessPs.Contains(ps) Then Throw New Exception($"light PS 0x{ps:X8} of the rig's shadowed sun is not in Fo4DFLightSource.AppShadowDarknessPs (the rig's Darkness would not reach it)")
+            If Not Fo4DFLightSource.CarriesShadowVisibility(ps) Then Throw New Exception($"light PS 0x{ps:X8} of the rig's shadowed sun is not of a class in Fo4DFLightSource.AppShadowVisibilityClasses (the app's visibility would not reach it)")
             Dim fn = Fo4DFLightSource.PixelShaders(ps).Fn
-            If Not Fo4DFLightSource.AppShadowBiasLines.Any(Function(l) fn.Contains("void " & l.Fn & "(")) Then Throw New Exception($"light PS 0x{ps:X8} of the rig's shadowed sun has no line of Fo4DFLightSource.AppShadowBiasLines (the rig's Shadow Bias would not reach it)")
+            If Not Fo4DFLightSource.AppShadowVisibilityRanges.Any(Function(l) fn.Contains("void " & l.Fn & "(")) Then Throw New Exception($"light PS 0x{ps:X8} of the rig's shadowed sun has no range of Fo4DFLightSource.AppShadowVisibilityRanges")
         Next
 #End If
     End Sub
@@ -1021,7 +996,6 @@ Friend NotInheritable Class Fo4DeferredPrograms
         _builder = src._builder
         _requests = New ProgramRecordRequests(Of Fo4_Deferred_Shader_Class)(_builder, Function(id, sp) New Fo4_Deferred_Shader_Class(id, sp), _built)
         _directResolve = If(role = "DirectResolve" AndAlso program IsNot Nothing, LazyProgram(Of Fo4_Deferred_Shader_Class).Fixed(role, program), src._directResolve)
-        _lightSum = src._lightSum
         _decalBase = If(role = "DecalBase" AndAlso program IsNot Nothing, LazyProgram(Of Fo4_Deferred_Shader_Class).Fixed(role, program), src._decalBase)
         _prepassRigid = If(role = "PrepassRigid" AndAlso program IsNot Nothing, LazyProgram(Of Fo4_Deferred_Shader_Class).Fixed(role, program), src._prepassRigid)
         _prepassAlpha = If(role = "PrepassAlpha" AndAlso program IsNot Nothing, LazyProgram(Of Fo4_Deferred_Shader_Class).Fixed(role, program), src._prepassAlpha)
@@ -1044,7 +1018,7 @@ Friend NotInheritable Class Fo4DeferredPrograms
     Private Iterator Function Slots() As IEnumerable(Of IProgramSlot)
         For Each s In _lights.Values : Yield s : Next
         For Each s In _composites.Values : Yield s : Next
-        For Each s As IProgramSlot In {_directResolve, _lightSum, _decalBase, _prepassRigid, _prepassAlpha}
+        For Each s As IProgramSlot In {_directResolve, _decalBase, _prepassRigid, _prepassAlpha}
             Yield s
         Next
     End Function
@@ -1109,16 +1083,9 @@ Friend Structure Fo4DeferredLight
     Public Dir As Vector3
     ''' <summary>LightColor.rgb, linear (the rig's diffuse: pow 2.2 and the dimmer already in it, PreviewLightRig).</summary>
     Public Color As Vector3
-    ''' <summary>The layer of the frame's shadow map this light draws (ShadowMapMath.SlotsDeSombra), -1 when it casts none.</summary>
-    Public ShadowLayer As Integer
-    ''' <summary>The light's splits (EngineSunBox.Fo4Splits over the preview's camera; Valid only with a layer): cascade 0 and cascade 1,
-    ''' and where cascade 0 ends (s_0, FadeDistances).</summary>
-    Public ShadowFit As ShadowMapMath.LightFit
-    Public ShadowFit1 As ShadowMapMath.LightFit
-    Public SplitEnd0 As Single
-    ''' <summary>The light's focus shadow (EngineSunBox.FocusFit; Valid only when the frame has it) and its layer of the frame's map.</summary>
-    Public FocusFit As ShadowMapMath.LightFit
-    Public FocusLayer As Integer
+    ''' <summary>The channel of the frame's visibility target this light's shadow reads (ShadowVisibilityTarget, shadows v3 §3.4: channel k = light k of
+    ''' ShadowMapMath.LuzDelRig), -1 when it casts none this frame.</summary>
+    Public ShadowChannel As Integer
 End Structure
 
 ''' <summary>What the light and composite passes of one frame receive (built by PreviewModel.BuildFo4DeferredFrame from the frame's
@@ -1130,30 +1097,21 @@ Friend Structure Fo4DeferredFrame
     ''' fog 41..46) and the first-person inverse projection 24..27 (InverseProjectionRows 100 z, notas D9).</summary>
     Public Rows As Fo4FrameRows
     Public InvProj1P As Vector4()
-    ''' <summary>The camera's GL view and eye (Fo4DeferredLightLaw.ShadowMapProjRows composes them with each light's map).</summary>
+    ''' <summary>The camera's GL view and eye.</summary>
     Public View As Matrix4, Eye As Vector3
     ''' <summary>The rig's lights in ShadowMapMath.LuzDelRig order (key, fill left, fill right, back).</summary>
     Public Lights As Fo4DeferredLight()
     ''' <summary>DirectionalAmbient rows 0..2 (propuesta D; the rig's ambient). Row 3, which the writer copies too (0x142247199..1A4),
     ''' is read by no light PS (rec3107 / 3109 / 3232 read cb2[6..8]).</summary>
     Public Ambient As Vector4()
-    ''' <summary>The frame's shadow map array (ParentControl.ShadowTarget) when a light casts; Nothing otherwise.</summary>
-    Public ShadowMap As ShadowMapTarget
+    ''' <summary>The frame's visibility target (ShadowVisibilityTarget's texture, shadows v3 §3.4: canal k = 1 - Darkness (1 - V_k)) when a light casts this
+    ''' frame; 0 otherwise. The sun's shadowed PS read it through the APP pair (Fo4DFLightSource.AppShadowVisibilityRanges).</summary>
+    Public Visibility As Integer
     ''' <summary>The composite's sun (SetupGeometry 0x1422174F0 with FOG, 0x14221790F): the rig's key, as the deferred frame's sun
     ''' (user decision rev-23 b) - SunDirection.xyz = the key's LightVector.xyz, SunColor.rgb = its colour.</summary>
     Public SunDir As Vector3, SunColor As Vector3
     ''' <summary>The post runs (the composite's pass 2 technique, Fo4DeferredLightLaw.CompositePass2).</summary>
     Public PostOn As Boolean
-    ''' <summary>APP, the rig's shadow look on the engine receiver (rev-E08, user decision 14-oct-2026): AppShadowLift of the sun's PS
-    ''' (Fo4DeferredLightLaw.RigShadowLift: 1 - Darkness; 0 = the game) and the growth of its Poisson radius, its scale minus 1
-    ''' (Fo4DeferredLightLaw.RigShadowRadiusScale - 1; 0 = the game). Both are 0 for the game, so a frame built without them (a gate's
-    ''' oracle frame) draws the game's receiver.</summary>
-    Public ShadowLift As Single, ShadowRadiusGrowth As Single
-    ''' <summary>APP, the rig's Shadow Bias on the engine receiver (user decision 26-oct-2026): AppShadowBiasGrowth of the sun's PS = the
-    ''' rig's deviation (PreviewLightRig.ShadowBiasDeviation, multiplier - 1; 0 = the game, as the other two). The receiver's line
-    ''' rec3227 L1086 / rec3232 L1101 (ref = z - 0.275 / (far - near)) takes 0.275 (1 + growth) (Fo4DFLightSource.AppShadowBiasLines):
-    ''' growth 0 is the game's line bit for bit, and so is a program whose uniform was never set (GL's 0).</summary>
-    Public ShadowBiasGrowth As Single
 End Structure
 
 ''' <summary>THE TARGETS AND THE NON-G-BUFFER PASSES OF THE FO4 DEFERRED FRAME (Tools/re-docs/RE_FO4_DEFERRED_FRAME_2026-10-03.md 1, 2,
@@ -1166,11 +1124,13 @@ End Structure
 Friend NotInheritable Class Fo4DeferredTargets
     Private _w As Integer, _h As Integer
     Private _albedo, _normal, _env, _gloss, _emit, _depth, _depthCopy, _lightD, _lightS, _rt2, _linZ As Integer
+    ''' <summary>The facet gradient of the G-buffer (shadows v3 E-F0-6, adenda 11 rev-f37: AppShadowGlsl.FacetGradientFormat of the screen, D3D rows), colour
+    ''' attachment AppShadowGlsl.FacetGradientBuffer of the G-buffer framebuffer and of the decals' base surface framebuffer: (dFdx, dFdy) of the window depth of
+    ''' the triangle whose depth the G-buffer keeps and its smooth normal n_s (AppShadowGlsl.FacetGradientGlsl).</summary>
+    Private _facet As Integer
     ''' <summary>RT 0x28's mip count (LinearZLevels; RT 0x29 + i is its mip i).</summary>
     Private _linZLevels As Integer
     Private _fboG, _fboL, _fboC1 As Integer
-    ''' <summary>A rig light with a focus shadow alone (RunLights): its diffuse and specular, and their framebuffer over the frame's depth.</summary>
-    Private _lightOneD, _lightOneS, _fboOne As Integer
     ''' <summary>The translucent decals' base (BeginDecalBase / EndDecalBase), with its alpha and coverage targets.</summary>
     Private ReadOnly _base As DecalBaseTarget
     ''' <summary>The control's sampler seat (TextureSamplers: every sampler of the deferred passes is bound through it, 11e / 11h).</summary>
@@ -1187,16 +1147,11 @@ Friend NotInheritable Class Fo4DeferredTargets
         _samplers.BindTo(site, unit, addr, 0, 0.0F, TextureSamplers.HasMips(tex, TextureTarget.Texture2D))
     End Sub
 
-    ''' <summary>s5 of a light with shadow: ADDR 0 = CLAMP, FILT 4 (0x142248363..387), ComparisonFunc 2 = LESS (0x1418564A6..4B7), through
-    ''' the seat's comparison row (TextureSamplers.GetComparison). The function is computed at each bind (rev-73).</summary>
-    Private Sub BindShadowCompare(view As Integer)
-        Dim func = DepthFunction.Less
-#If DEBUG Then
-        ' ShadowGate --fo4-light-law's mutant (Fo4GBufferConstants.GateMutantOn, the one switch): the comparison LESS_EQUAL, on the argument.
-        If Fo4GBufferConstants.GateMutantOn("dfl-cmp-lequal") Then func = DepthFunction.Lequal
-#End If
-        _samplers.BindComparisonTo("fo4-deferred-shadow", 5, 0, 4, func, TextureSamplers.HasMips(view, TextureTarget.Texture2DArray))
-    End Sub
+    ''' <summary>THE UNIT OF THE VISIBILITY TARGET IN THE SUN'S SHADOWED PS (the APP pair of shadows v3 §2.1, Fo4DFLightSource.AppShadowVisibilityRanges): a unit
+    ''' rec3227 / rec3232 bind nothing at (their resources: t0..t3, t5): the generator's unit (Fo4DFLightSource.AppShadowVisibilityUnit, the one owner - the PS
+    ''' declares its sampler there).</summary>
+    Friend Const ShadowVisibilityUnit As Integer = Fo4DFLightSource.AppShadowVisibilityUnit
+
     ''' <summary>This frame's G-buffer stage drew the base (BeginDecalBase succeeded since BeginGBuffer): composite 2 takes the coverage
     ''' of its pixels from it and the direct resolve mixes by the coverage.</summary>
     Private _baseDrawn As Boolean
@@ -1241,8 +1196,10 @@ Friend NotInheritable Class Fo4DeferredTargets
     ''' is not traced, re.md H-9;
     ''' RE_FO4_DEFERRED_FRAME 17.5).</summary>
     Private _noAo, _noSsr As Integer
-    Private Shared ReadOnly GBufferBuffers As DrawBuffersEnum() = {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.ColorAttachment1,
-        DrawBuffersEnum.ColorAttachment2, DrawBuffersEnum.ColorAttachment3, DrawBuffersEnum.ColorAttachment4}
+    ''' <summary>The G-buffer's draw buffers: location i -&gt; colour attachment i for the GBufferTargetCount RTs (o0..o4), none for the locations between them and
+    ''' the facet gradient, AppShadowGlsl.FacetGradientBuffer -&gt; its attachment (shadows v3 E-F0-6).</summary>
+    Private Shared ReadOnly GBufferBuffers As DrawBuffersEnum() = Enumerable.Range(0, AppShadowGlsl.FacetGradientBuffer + 1).Select(
+        Function(i) If(i < GBufferTargetCount OrElse i = AppShadowGlsl.FacetGradientBuffer, CType(DrawBuffersEnum.ColorAttachment0 + i, DrawBuffersEnum), DrawBuffersEnum.None)).ToArray()
     Private Shared ReadOnly LightBuffers As DrawBuffersEnum() = {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.ColorAttachment1}
 
 #If DEBUG Then
@@ -1280,6 +1237,21 @@ Friend NotInheritable Class Fo4DeferredTargets
     Public ReadOnly Property GBufferFramebuffer As Integer
         Get
             Return _fboG
+        End Get
+    End Property
+
+    ''' <summary>The frame's G-buffer depth copy (D24S8 sampled as depth, D3D rows), valid after EndGBuffer: the texture the lights and composites read (t3 / t7)
+    ''' and the visibility pass reads (shadows v3 §3.2: "leyendo la profundidad del PS de luz").</summary>
+    Friend ReadOnly Property DepthCopyTexture As Integer
+        Get
+            Return _depthCopy
+        End Get
+    End Property
+
+    ''' <summary>The facet gradient of the G-buffer (shadows v3 E-F0-6), read by the visibility pass.</summary>
+    Friend ReadOnly Property FacetGradientTexture As Integer
+        Get
+            Return _facet
         End Get
     End Property
 
@@ -1322,6 +1294,7 @@ Friend NotInheritable Class Fo4DeferredTargets
         _env = Tex(SizedInternalFormat.Rgba8, w, h)                 ' RT 0x1D R8G8B8A8_UNORM
         _gloss = Tex(SizedInternalFormat.Rgba8, w, h)               ' RT 0x1E R8G8B8A8_UNORM
         _emit = Tex(SizedInternalFormat.Srgb8Alpha8, w, h)          ' RT 0x1F R8G8B8A8_UNORM_SRGB (RGBEMIT = 1, rev-24)
+        _facet = Tex(AppShadowGlsl.FacetGradientFormat, w, h)      ' APP: the facet gradient and n_s (shadows v3 E-F0-6, adenda 11 rev-f37)
         _depth = Tex(SizedInternalFormat.Depth24Stencil8, w, h)     ' DS 1 D24_UNORM_S8_UINT
         _depthCopy = Tex(SizedInternalFormat.Depth24Stencil8, w, h)
         Gl43.TexParameter(_depthCopy, TextureTarget.Texture2D, TextureParameterName.DepthStencilTextureMode, CInt(All.DepthComponent))
@@ -1348,6 +1321,7 @@ Friend NotInheritable Class Fo4DeferredTargets
             Gl43.FramebufferTexture(_fboG, CType(FramebufferAttachment.ColorAttachment0 + i, FramebufferAttachment),
                                        {_albedo, _normal, _env, _gloss, _emit}(i), 0)
         Next
+        Gl43.FramebufferTexture(_fboG, CType(FramebufferAttachment.ColorAttachment0 + AppShadowGlsl.FacetGradientBuffer, FramebufferAttachment), _facet, 0)
         Gl43.FramebufferTexture(_fboG, FramebufferAttachment.DepthStencilAttachment, _depth, 0)
         ok = ok AndAlso Gl43.CheckFramebufferStatus(_fboG, FramebufferTarget.Framebuffer) = FramebufferStatus.FramebufferComplete
         _fboL = Gl43.CreateFramebuffer()
@@ -1355,13 +1329,6 @@ Friend NotInheritable Class Fo4DeferredTargets
         Gl43.FramebufferTexture(_fboL, FramebufferAttachment.ColorAttachment1, _lightS, 0)
         Gl43.FramebufferTexture(_fboL, FramebufferAttachment.DepthStencilAttachment, _depth, 0)
         ok = ok AndAlso Gl43.CheckFramebufferStatus(_fboL, FramebufferTarget.Framebuffer) = FramebufferStatus.FramebufferComplete
-        _lightOneD = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
-        _lightOneS = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
-        _fboOne = Gl43.CreateFramebuffer()
-        Gl43.FramebufferTexture(_fboOne, FramebufferAttachment.ColorAttachment0, _lightOneD, 0)
-        Gl43.FramebufferTexture(_fboOne, FramebufferAttachment.ColorAttachment1, _lightOneS, 0)
-        Gl43.FramebufferTexture(_fboOne, FramebufferAttachment.DepthStencilAttachment, _depth, 0)
-        ok = ok AndAlso Gl43.CheckFramebufferStatus(_fboOne, FramebufferTarget.Framebuffer) = FramebufferStatus.FramebufferComplete
         _fboC1 = Gl43.CreateFramebuffer()
         Gl43.FramebufferTexture(_fboC1, FramebufferAttachment.ColorAttachment0, _rt2, 0)
         Gl43.FramebufferTexture(_fboC1, FramebufferAttachment.DepthStencilAttachment, _depth, 0)
@@ -1383,7 +1350,7 @@ Friend NotInheritable Class Fo4DeferredTargets
         GL.EnableVertexAttribArray(0) : GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, False, 0, 0)
         GL.BindVertexArray(0)
         _emptyVao = GL.GenVertexArray()
-        ' Samplers: through the control's seat at each bind (BindPoint, BindShadowCompare, the composite's t8 / t9; plan 11e).
+        ' Samplers: through the control's seat at each bind (BindPoint, the composite's t8 / t9; plan 11e).
         _noAo = Texel({255, 255, 255, 255})
         _noSsr = Texel({0, 0, 0, 0})
         If Not ok Then Free() : Return False
@@ -1401,10 +1368,12 @@ Friend NotInheritable Class Fo4DeferredTargets
         GL.Viewport(0, 0, _w, _h)
         GL.ColorMask(True, True, True, True)
         GL.DepthMask(True)
-        Gl43.DrawBuffers(_fboG, GBufferTargetCount, GBufferBuffers)
+        Gl43.DrawBuffers(_fboG, GBufferBuffers.Length, GBufferBuffers)
         For i = 0 To GBufferTargetCount - 1
             Gl43.ClearFramebuffer(_fboG, ClearBuffer.Color, i, New Single() {0.0F, 0.0F, 0.0F, If(i = GlossTargetIndex, GlossClearAlpha, 0.0F)})
         Next
+        ' The facet gradient (shadows v3 E-F0-6): 0 where no triangle keeps its depth (there the depth stays 1.0 and the visibility pass has no receiver).
+        Gl43.ClearFramebuffer(_fboG, ClearBuffer.Color, AppShadowGlsl.FacetGradientBuffer, New Single() {0.0F, 0.0F, 0.0F, 0.0F})
         Gl43.ClearFramebuffer(_fboG, ClearBufferCombined.DepthStencil, 0, 1.0F, 0)
         _baseDrawn = False
         GL.Enable(EnableCap.FramebufferSrgb)
@@ -1476,7 +1445,7 @@ Friend NotInheritable Class Fo4DeferredTargets
     ''' target is incomplete: nothing bound, no base.</summary>
     Public Function BeginDecalBase(progs As Fo4DeferredPrograms) As Boolean
         _baseDrawn = _base.Begin(progs.DecalBase, _depth, ImageTarget.Texture2D, _depthCopy,
-                                 {(_albedo, False), (_normal, False), (_env, False), (_gloss, False), (_emit, False)})
+                                 {(_albedo, False), (_normal, False), (_env, False), (_gloss, False), (_emit, False)}, _facet)
         Return _baseDrawn
     End Function
 
@@ -1548,9 +1517,6 @@ Friend NotInheritable Class Fo4DeferredTargets
     ''' <summary>GATE ONLY (no UI): ShadowGate --fo4-light-law mutant. True draws the ambient in its own pass (0x20000 rec3107) after the
     ''' lights instead of fused into the first one.</summary>
     Friend Shared GateAmbientApart As Boolean = False
-    ''' <summary>GATE ONLY (ShadowGate [dos-luces]): every light of the frame through the same operations whether it casts or not (alone, its focus pass when it has one, summed; the ambient
-    ''' apart): each is a monotone rounding of its input, so more casters never lighten a channel, exactly. The route the frame takes (RunLights) differs only by rounding, [ambient-route].</summary>
-    Friend Shared GateSameLightRoute As Boolean = False
 #End If
 
     ''' <summary>gates-v6 (rev-E16): the light techniques the last RunLights could not draw (no built program,
@@ -1563,67 +1529,18 @@ Friend NotInheritable Class Fo4DeferredTargets
     Friend Shared Sub ReportSkippedLights(model As PreviewModel, skipped As IEnumerable(Of (Technique As UInteger, Light As Integer)))
         If model Is Nothing Then Return
         For Each sk In skipped
-            ' The focus technique missing leaves the light drawn without its focus shadow (RunLights: the light's own program still draws it); any other
-            ' missing technique leaves the light out.
-            Dim efecto = If(sk.Technique = Fo4DeferredLightLaw.FocusTechnique, "the light is drawn without its focus shadow", "the light is not drawn")
-            model.ReportUndrawn(If(sk.Light < 0, "rig ambient", $"rig light {sk.Light + 1}"), $"Light technique 0x{sk.Technique:X8} has no program: {efecto}", PreviewModel.FrameNoticeId.RigLightWithoutProgram)
+                model.ReportUndrawn(If(sk.Light < 0, "rig ambient", $"rig light {sk.Light + 1}"), $"Light technique 0x{sk.Technique:X8} has no program: the light is not drawn", PreviewModel.FrameNoticeId.RigLightWithoutProgram)
         Next
     End Sub
 
 #If DEBUG Then
-    ''' <summary>DEBUG ONLY (ShadowGate --sun-box-law [receiver]): each sun pass that casts, as the GL holds it before its draw (GateFo4SunLight).
+    ''' <summary>DEBUG ONLY (ShadowGate; v3 §10.4: the hook stays without the map's fields, its reader is the rebase of F5): each sun pass that casts, as the GL
+    ''' holds it before its draw (GateFo4SunLight).
     ''' Nothing = no capture.</summary>
     Friend Shared GateFo4SunLights As List(Of GateFo4SunLight) = Nothing
-    ''' <summary>DEBUG ONLY (ShadowGate --shadow-bias [sb consumers]): each focus pass (DrawFocusPass), as the GL holds it before its draw
-    ''' (GateFo4SunLight). Nothing = no capture.</summary>
-    Friend Shared GateFo4FocusLights As List(Of GateFo4SunLight) = Nothing
 #End If
 
-    ''' <summary>THE FOCUS SHADOW'S PASS over a light's targets (0x1421F6530..69E2, after the sun): technique Fo4DeferredLightLaw.FocusTechnique, rec3271 with the focus map as its t5
-    ''' and cascade 0 (SplitDistances: .y = [pass + 0x4D], .z = that + 1, 0x142247D30..56, written 0x14224828B; the pass's bytes 0x4D.. are 0, 0x1421F671C), blend mode 3 = DEST_COLOR / ZERO (0x1421F68DF, table 0x141855271: the factor multiplies the light
-    ''' the sun left), the two targets (RT 0x21, 0x22, 0x1421F661E..654). The engine bounds it with a volume (special stencil states 1 and 2, the sphere of the bound + 2000 along the
-    ''' light, 0x14226F950..9B1); in the preview all that is seen receives it (user decision 8-nov-2026): the whole screen. Its constants as the sun's, with the rig's knobs.</summary>
-    Private Sub DrawFocusPass(p As Shader_Base_Class, f As Fo4DeferredFrame, light As Fo4DeferredLight, lightIndex As Integer)
-        p.Use()
-        p.SetVector4("SplitDistances", New Vector4(0.0F, 0.0F, 1.0F, 0.0F))
-        p.SetVector4Array("ShadowMapProj", Fo4DeferredLightLaw.ShadowMapProjRows(light.FocusFit.ViewProj, f.View, f.Eye))
-        p.SetVector4Array("ShadowWorldScale", {Fo4DeferredLightLaw.ShadowWorldScale(light.FocusFit)})
-        Dim lift = f.ShadowLift, scale = 1.0F + f.ShadowRadiusGrowth, biasGrowth = f.ShadowBiasGrowth
 #If DEBUG Then
-        If Fo4GBufferConstants.GateMutantOn("rig-knobs-off") Then lift = 0.0F : scale = 1.0F : biasGrowth = 0.0F
-        If Fo4GBufferConstants.GateMutantOn("shadow-bias-off") Then biasGrowth = 0.0F
-        ' ShadowGate --fo4-rig-knobs [rig 3] (probador S3 r2 N2): the focus pass without the rig's Darkness, the sun's kept.
-        If Fo4GBufferConstants.GateMutantOn("focus-pass-lift-zero") Then lift = 0.0F
-#End If
-        p.SetVector4("ShadowSampleParam", Fo4DeferredLightLaw.ShadowSampleParam(f.ShadowMap.Size, scale))
-        p.SetFloat("AppShadowLift", lift)
-        p.SetFloat("AppShadowBiasGrowth", biasGrowth)
-        p.SetVector4("ShadowFadeParam", Fo4DeferredLightLaw.ShadowFadeParam())
-        Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, f.ShadowMap.LayerView(light.FocusLayer))
-        BindShadowCompare(f.ShadowMap.LayerView(light.FocusLayer))
-#If DEBUG Then
-        GateFo4FocusPasses += 1
-        If GateFo4FocusLights IsNot Nothing Then GateFo4FocusLights.Add(GateFo4SunLight.Capture(Fo4DeferredLightLaw.FocusTechnique, p.ProgramId, lightIndex, light.FocusLayer, f.ShadowMap.LayerView(light.FocusLayer)))
-#End If
-        GL.BlendFuncSeparate(BlendingFactorSrc.DstColor, BlendingFactorDest.Zero, BlendingFactorSrc.One, BlendingFactorDest.Zero)
-#If DEBUG Then
-        ' ShadowGate full [dos-luces]: the factor lightens by 3 % of what is there.
-        If Fo4GBufferConstants.GateMutantOn("focus-pass-gain") Then
-            GL.BlendColor(0.03F, 0.03F, 0.03F, 0.03F)
-            GL.BlendFuncSeparate(BlendingFactorSrc.DstColor, BlendingFactorDest.ConstantColor, BlendingFactorSrc.One, BlendingFactorDest.Zero)
-        End If
-#End If
-        DrawQuad(p, f)
-        GL.BlendFunc(BlendingFactor.One, BlendingFactor.One)
-        Gl43.UnbindTextureUnit(5) : GL.BindSampler(5, 0)
-    End Sub
-
-#If DEBUG Then
-    ''' <summary>GATE: the focus passes drawn since a gate reset it (ShadowGate --ray-law [focus-present]).</summary>
-    Friend Shared GateFo4FocusPasses As Integer
-    ''' <summary>GATE (ShadowGate --ray-law): each casting light's diffuse with its shadow and without (GateLightFactor). Nothing = no capture.</summary>
-    Friend Shared GateLightFactors As Dictionary(Of Integer, GateLightFactor) = Nothing
-
     ''' <summary>GATE (ShadowGate [ambient-route]): the two light accumulators (RT 0x21 / 0x22, R11G11B10_FLOAT) of the last frame, their values as stored.</summary>
     Friend Function GateReadAccumulators() As Single()()
         Dim r(1)() As Single
@@ -1638,47 +1555,16 @@ Friend NotInheritable Class Fo4DeferredTargets
         GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, prevRead)
         Return r
     End Function
-
-    Private Function GateLeerUno() As Single()
-        Dim rgb(_w * _h * 3 - 1) As Single
-        Dim prevRead = GL.GetInteger(GetPName.ReadFramebufferBinding)
-        GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _fboOne)
-        GL.ReadBuffer(ReadBufferMode.ColorAttachment0)
-        GL.PixelStore(PixelStoreParameter.PackAlignment, 1)
-        GL.ReadPixels(0, 0, _w, _h, OpenTK.Graphics.OpenGL4.PixelFormat.Rgb, PixelType.Float, rgb)
-        GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, prevRead)
-        Dim r(_w * _h - 1) As Single
-        For i = 0 To r.Length - 1 : r(i) = rgb(i * 3) + rgb(i * 3 + 1) + rgb(i * 3 + 2) : Next
-        Return r
-    End Function
 #End If
-
-    ''' <summary>A rig light's isolated targets added to the frame's (the engine has one sun, so its focus pass multiplies just its light; the rig has four: each light is drawn
-    ''' and multiplied alone, then summed, the additive state of the lights).</summary>
-    Private Sub SumLightOne(progs As Fo4DeferredPrograms)
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fboL)
-        Gl43.DrawBuffers(_fboL, 2, LightBuffers)
-        GL.Disable(EnableCap.DepthTest)
-        progs.LightSum.Use()
-        Gl43.BindTextureUnit(6, TextureTarget.Texture2D, _lightOneD) : Gl43.BindTextureUnit(7, TextureTarget.Texture2D, _lightOneS)
-        GL.BindVertexArray(_emptyVao) : GL.DrawArrays(PrimitiveType.Triangles, 0, 3) : GL.BindVertexArray(0)
-        Gl43.UnbindTextureUnit(6) : Gl43.UnbindTextureUnit(7)
-        GL.Enable(EnableCap.DepthTest)
-    End Sub
 
     ''' <summary>The light stage (DF 3, 15.5; ola 4): RT 0x21/0x22 cleared to 0, then every rig light as a directional light with the
-    ''' sun's technique of the exe's Settings (Fo4DeferredLightLaw.SunTechnique: with its shadow map when it casts), the ambient fused
-    ''' into the first one (AMBIENT, 0x1421F5E9F..ECB: the preview has no tiled lighting, no entry in the list 0x143E62198 and no
-    ''' [ssn + 0x150]) - or, with no light, alone (0x20000 rec3107, 0x1421F739E..7470) -, additive. A light that casts: t5 = the view of
-    ''' its two layers of the frame's map (ShadowMapTarget.SplitsView: cascades 0 and 1), s5 = the comparison sampler, and the
-    ''' receiver's constants of Fo4DeferredLightLaw (ShadowMapProj rows 0..5, ShadowWorldScale 0..1, ShadowSampleParam, FadeDistances,
-    ''' ShadowFadeParam) of both cascades (EngineSunBox; user decision 6-nov-2026). APP (rev-E08): the rig's Darkness (AppShadowLift) and Softness (the radius
-    ''' scale in ShadowSampleParam.z), the game's values for the default rig; the Shadow Bias (AppShadowBiasGrowth, 26-oct-2026).</summary>
+    ''' sun's technique of the exe's Settings (Fo4DeferredLightLaw.SunTechnique: the shadowed one when it casts this frame), the ambient fused
+    ''' into the first one (AMBIENT, 0x1421F5E9F..ECB: the preview has no tiled lighting, no entry in the list 0x143E62198, no [ssn + 0x150]
+    ''' and, with the app's shadow, no focus shadow: the focus count [0x143E621A8] = 0, 0x1421F5EA9..EB9; shadows v3 §2.1) - or, with no light,
+    ''' alone (0x20000 rec3107, 0x1421F739E..7470) -, additive. A light that casts reads its channel of the frame's visibility target (shadows v3
+    ''' §3.4) at <see cref="ShadowVisibilityUnit"/> through the APP pair (AppShadowChannel; POINT, CLAMP: one texel per pixel, texelFetch).</summary>
     Public Sub RunLights(progs As Fo4DeferredPrograms, f As Fo4DeferredFrame)
         SkippedLightTechniques.Clear()
-#If DEBUG Then
-        GateFo4FocusPasses = 0
-#End If
         Dim lightIndex = -1
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fboL)
         Gl43.DrawBuffers(_fboL, 2, LightBuffers)
@@ -1688,15 +1574,11 @@ Friend NotInheritable Class Fo4DeferredTargets
         LightState()
         BindGBufferInputs()
         Dim ambientDrawn = False
-        ' The ambient is fused into the first light (bit 17) only with no focus shadow in the frame ([0x142F97B44] .data 1 and the focus count [0x143E621A8], 0x1421F5EA9..EB9):
-        ' with one it goes apart after them, so the focus factor multiplies the direct light alone.
-        Dim focoEnElCuadro = f.ShadowMap IsNot Nothing AndAlso f.Lights.Any(Function(l) l.ShadowLayer >= 0 AndAlso l.FocusFit.Valid)
-        Dim hayLuz = False
         For Each light In f.Lights
-            Dim shadow = light.ShadowLayer >= 0 AndAlso f.ShadowMap IsNot Nothing
-            Dim fuse = Not ambientDrawn AndAlso Not focoEnElCuadro
+            Dim shadow = light.ShadowChannel >= 0 AndAlso f.Visibility <> 0
+            Dim fuse = Not ambientDrawn
 #If DEBUG Then
-            If GateAmbientApart OrElse GateSameLightRoute Then fuse = False
+            If GateAmbientApart Then fuse = False
 #End If
             lightIndex += 1
             Dim tech = Fo4DeferredLightLaw.SunTechnique(shadow, fuse)
@@ -1705,102 +1587,20 @@ Friend NotInheritable Class Fo4DeferredTargets
             ' F9 (r2 rev-01): a light still being built leaves the frame pending (not presented): not a skipped light, no notice
             If lightState = ProgramState.Pending Then Continue For
             If p Is Nothing Then SkippedLightTechniques.Add((tech, lightIndex)) : Continue For
-            ' The light with a focus shadow: drawn alone, multiplied, summed (DrawFocusPass, SumLightOne).
-            Dim foco As Shader_Base_Class = Nothing
-            If shadow AndAlso light.FocusFit.Valid Then
-                Dim focoState As ProgramState
-                foco = progs.LightProgram(Fo4DeferredLightLaw.FocusTechnique, focoState)
-                If focoState = ProgramState.Pending Then Continue For
-                If foco Is Nothing Then SkippedLightTechniques.Add((Fo4DeferredLightLaw.FocusTechnique, lightIndex))
-            End If
-            ' Alone only with light already in the frame's targets: the first light is alone in them (cleared, the ambient goes after), and x + 0 is x.
-            Dim aislada = foco IsNot Nothing AndAlso hayLuz
-#If DEBUG Then
-            If GateLightFactors IsNot Nothing Then aislada = foco IsNot Nothing
-            If GateSameLightRoute Then aislada = True
-#End If
-            If aislada Then
-                GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fboOne)
-                Gl43.DrawBuffers(_fboOne, 2, LightBuffers)
-                Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 0, New Single() {0, 0, 0, 0})
-                Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 1, New Single() {0, 0, 0, 0})
-            End If
-            hayLuz = True
             p.Use()
             p.SetVector4("LightVector", New Vector4(light.Dir, 0.0F))
             p.SetVector4("LightColor", New Vector4(light.Color, 0.0F))
             If fuse Then p.SetVector4Array("DirectionalAmbient", f.Ambient)
             If shadow Then
-                Dim proj = Fo4DeferredLightLaw.ShadowMapProjRows(light.ShadowFit.ViewProj, f.View, f.Eye).
-                           Concat(Fo4DeferredLightLaw.ShadowMapProjRows(light.ShadowFit1.ViewProj, f.View, f.Eye)).ToArray()
-                Dim worldScale = {Fo4DeferredLightLaw.ShadowWorldScale(light.ShadowFit), Fo4DeferredLightLaw.ShadowWorldScale(light.ShadowFit1)}
-                Dim splitEnd0 = light.SplitEnd0
-                Dim view = f.ShadowMap.SplitsView(light.ShadowLayer)
+                p.SetInt("AppShadowChannel", light.ShadowChannel)
+                Gl43.BindTextureUnit(ShadowVisibilityUnit, TextureTarget.Texture2D, f.Visibility)
+                BindPoint("fo4-shadow-visibility", ShadowVisibilityUnit, f.Visibility)
 #If DEBUG Then
-                ' ShadowGate --sun-box-law [receiver]: one cascade, as before the sun box (rows 0..2, its scale, FadeDistances of the far, the layer's view).
-                If Fo4GBufferConstants.GateMutantOn("sun-fo4-one-cascade") Then
-                    proj = proj.Take(3).ToArray() : worldScale = {worldScale(0)} : splitEnd0 = f.Far
-                    view = f.ShadowMap.LayerView(f.ShadowMap.FirstLayer(light.ShadowLayer))
-                End If
-#End If
-                p.SetVector4Array("ShadowMapProj", proj)
-                p.SetVector4Array("ShadowWorldScale", worldScale)
-                Dim lift = f.ShadowLift, scale = 1.0F + f.ShadowRadiusGrowth, biasGrowth = f.ShadowBiasGrowth
-#If DEBUG Then
-                ' ShadowGate --fo4-rig-knobs's mutant: the rig's knobs do not reach the engine receiver.
-                If Fo4GBufferConstants.GateMutantOn("rig-knobs-off") Then lift = 0.0F : scale = 1.0F : biasGrowth = 0.0F
-                ' ShadowGate --fo4-light-law / --fo4-rig-knobs: the Shadow Bias does not reach the shaders (Render's read has the same switch).
-                If Fo4GBufferConstants.GateMutantOn("shadow-bias-off") Then biasGrowth = 0.0F
-#End If
-                p.SetVector4("ShadowSampleParam", Fo4DeferredLightLaw.ShadowSampleParam(f.ShadowMap.Size, scale))
-                p.SetFloat("AppShadowLift", lift)
-                p.SetFloat("AppShadowBiasGrowth", biasGrowth)
-                p.SetVector4("FadeDistances", Fo4DeferredLightLaw.FadeDistances(f.Near, f.Far, splitEnd0))
-                p.SetVector4("ShadowFadeParam", Fo4DeferredLightLaw.ShadowFadeParam())
-                Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, view)
-                BindShadowCompare(view)
-#If DEBUG Then
-                If GateFo4SunLights IsNot Nothing Then GateFo4SunLights.Add(GateFo4SunLight.Capture(tech, p.ProgramId, lightIndex, light.ShadowLayer, view))
+                If GateFo4SunLights IsNot Nothing Then GateFo4SunLights.Add(GateFo4SunLight.Capture(tech, p.ProgramId, lightIndex, light.ShadowChannel))
 #End If
             End If
             DrawQuad(p, f)
-            If shadow Then Gl43.UnbindTextureUnit(5) : GL.BindSampler(5, 0)
-            If foco IsNot Nothing Then
-#If DEBUG Then
-                ' ShadowGate --ray-law: the same light without its shadow first (Darkness 0 on the sun's PS, no focus pass), then the frame's own.
-                If GateLightFactors IsNot Nothing Then
-                    Dim lf As New GateLightFactor
-                    Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, f.ShadowMap.SplitsView(light.ShadowLayer))
-                    BindShadowCompare(f.ShadowMap.SplitsView(light.ShadowLayer))
-                    p.Use()
-                    p.SetFloat("AppShadowLift", 1.0F)
-                    Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 0, New Single() {0, 0, 0, 0})
-                    Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 1, New Single() {0, 0, 0, 0})
-                    DrawQuad(p, f)
-                    lf.Without = GateLeerUno()
-                    p.SetFloat("AppShadowLift", f.ShadowLift)
-                    Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 0, New Single() {0, 0, 0, 0})
-                    Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 1, New Single() {0, 0, 0, 0})
-                    DrawQuad(p, f)
-                    Gl43.UnbindTextureUnit(5) : GL.BindSampler(5, 0)
-                    DrawFocusPass(foco, f, light, lightIndex)
-                    lf.WithShadow = GateLeerUno()
-                    GateLightFactors(lightIndex) = lf
-                    ' the measuring draw is not the frame's pass: neither the count nor the capture keeps it
-                    GateFo4FocusPasses -= 1
-                    If GateFo4FocusLights IsNot Nothing Then GateFo4FocusLights.RemoveAt(GateFo4FocusLights.Count - 1)
-                    Gl43.BindTextureUnit(5, TextureTarget.Texture2DArray, f.ShadowMap.SplitsView(light.ShadowLayer))
-                    BindShadowCompare(f.ShadowMap.SplitsView(light.ShadowLayer))
-                    p.Use()
-                    Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 0, New Single() {0, 0, 0, 0})
-                    Gl43.ClearFramebuffer(_fboOne, ClearBuffer.Color, 1, New Single() {0, 0, 0, 0})
-                    DrawQuad(p, f)
-                    Gl43.UnbindTextureUnit(5) : GL.BindSampler(5, 0)
-                End If
-#End If
-                DrawFocusPass(foco, f, light, lightIndex)
-            End If
-            If aislada Then SumLightOne(progs)
+            If shadow Then Gl43.UnbindTextureUnit(ShadowVisibilityUnit) : GL.BindSampler(ShadowVisibilityUnit, 0)
             ambientDrawn = ambientDrawn OrElse fuse
         Next
         If Not ambientDrawn Then
@@ -1954,16 +1754,16 @@ Friend NotInheritable Class Fo4DeferredTargets
     End Sub
 
     Public Sub Free()
-        For Each fb In {_fboG, _fboL, _fboC1, _fboOne}
+        For Each fb In {_fboG, _fboL, _fboC1}
             If fb <> 0 Then GL.DeleteFramebuffer(fb)
         Next
-        _fboG = 0 : _fboL = 0 : _fboC1 = 0 : _fboOne = 0
-        For Each t In {_albedo, _normal, _env, _gloss, _emit, _depth, _depthCopy, _lightD, _lightS, _rt2, _linZ, _noAo, _noSsr, _lightOneD, _lightOneS}
+        _fboG = 0 : _fboL = 0 : _fboC1 = 0
+        For Each t In {_albedo, _normal, _env, _gloss, _emit, _facet, _depth, _depthCopy, _lightD, _lightS, _rt2, _linZ, _noAo, _noSsr}
             If t <> 0 Then GL.DeleteTexture(t)
         Next
         _noAo = 0 : _noSsr = 0
-        _albedo = 0 : _normal = 0 : _env = 0 : _gloss = 0 : _emit = 0 : _depth = 0 : _depthCopy = 0
-        _lightD = 0 : _lightS = 0 : _rt2 = 0 : _linZ = 0 : _linZLevels = 0 : _lightOneD = 0 : _lightOneS = 0
+        _albedo = 0 : _normal = 0 : _env = 0 : _gloss = 0 : _emit = 0 : _facet = 0 : _depth = 0 : _depthCopy = 0
+        _lightD = 0 : _lightS = 0 : _rt2 = 0 : _linZ = 0 : _linZLevels = 0
         _base.Free()
         For Each v In {_quadVao, _triVao, _emptyVao}
             If v <> 0 Then GL.DeleteVertexArray(v)

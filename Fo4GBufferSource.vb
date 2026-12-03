@@ -317,13 +317,15 @@ layout(location = 1) out vec4 o1;    // RT 0x1B  R16G16_UNORM
 layout(location = 2) out vec4 o2;    // RT 0x1D  R8G8B8A8_UNORM
 layout(location = 3) out vec4 o3;    // RT 0x1E  R8G8B8A8_UNORM
 layout(location = 4) out vec4 o4;    // RT 0x1F  R8G8B8A8_UNORM_SRGB
-#if defined(ENGINE_MOTION_VECTORS) && defined(FO4_GBUF_ENTRY_O5)
+// shadows v3 F1 (E-F0-6): the facet gradient of the triangle whose depth the G-buffer keeps, into Fo4DeferredTargets' gradient target.
+" & AppShadowGlsl.FacetGradientGlsl & "#if defined(ENGINE_MOTION_VECTORS) && defined(FO4_GBUF_ENTRY_O5)
 // The record's motion vectors o5 (asm2glsl.PS_MOTION_OUT), a real output the app never compiles: location 6 has no draw buffer in the
 // G-buffer (0..4, Fo4DeferredTargets.GBufferTargetCount) nor in the decals' base (+ the coverage at 5, DecalBaseTarget.Begin).
 layout(location = 6) out vec4 engineMotionO5;
 #endif
 void main()
 {
+    appWriteFacetGradient();
     Fo4GBufIn vin = gbufFromStageInputs();
     gbufSvPosition = gl_FragCoord.xy;
     bool kill;
@@ -490,37 +492,43 @@ uniform bool bShowWeight;
 out float maskFactor;
 out vec3 weightColor;
 flat out int ZappedVert;
-" & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & "
+" & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & AppShadowGlsl.Fo4ShadowNormalFootGlsl & "
 void main()
 {
     engine_main();
     ZappedVert = (bApplyZap && appVertexMask < 0.0) ? 1 : 0;
     maskFactor = !bShowMask ? 1.0 : appMaskFactor(appVertexMask, bApplyZap);
     weightColor = bShowWeight ? colorRamp(appVertexWeight) : vec3(1.0);
+    appWriteShadowNormal();
 }
 "
-    Friend Const AppTessControlFoot As String = "// APP FOOT of the engine HS (ola 2): the edit views' varyings pass through the control points.
+    Friend Const AppTessControlFoot As String = "// APP FOOT of the engine HS (ola 2): the edit views' varyings and the shadow normal (rev-f37) pass through the control points.
 in float maskFactor[];
 in vec3 weightColor[];
 flat in int ZappedVert[];
+in vec3 appShadowNormal[];
 out float tcs_maskFactor[];
 out vec3 tcs_weightColor[];
 out int tcs_ZappedVert[];
+out vec3 tcs_appShadowNormal[];
 void main()
 {
     engine_main();
     tcs_maskFactor[gl_InvocationID] = maskFactor[gl_InvocationID];
     tcs_weightColor[gl_InvocationID] = weightColor[gl_InvocationID];
     tcs_ZappedVert[gl_InvocationID] = ZappedVert[gl_InvocationID];
+    tcs_appShadowNormal[gl_InvocationID] = appShadowNormal[gl_InvocationID];
 }
 "
-    Friend Const AppTessEvalFoot As String = "// APP FOOT of the engine DS (ola 2): the edit views' varyings at the domain point (barycentric, as the DS interpolates).
+    Friend Const AppTessEvalFoot As String = "// APP FOOT of the engine DS (ola 2): the edit views' varyings and the shadow normal (rev-f37) at the domain point (barycentric, as the DS interpolates).
 in float tcs_maskFactor[];
 in vec3 tcs_weightColor[];
 in int tcs_ZappedVert[];
+in vec3 tcs_appShadowNormal[];
 out float maskFactor;
 out vec3 weightColor;
 flat out int ZappedVert;
+out vec3 appShadowNormal;
 void main()
 {
     engine_main();
@@ -528,6 +536,7 @@ void main()
     maskFactor = b.x * tcs_maskFactor[0] + b.y * tcs_maskFactor[1] + b.z * tcs_maskFactor[2];
     weightColor = b.x * tcs_weightColor[0] + b.y * tcs_weightColor[1] + b.z * tcs_weightColor[2];
     ZappedVert = max(tcs_ZappedVert[0], max(tcs_ZappedVert[1], tcs_ZappedVert[2]));
+    appShadowNormal = b.x * tcs_appShadowNormal[0] + b.y * tcs_appShadowNormal[1] + b.z * tcs_appShadowNormal[2];
 }
 "
     Friend Const PrepassFragmentNone As String = "#version 430
@@ -1527,7 +1536,8 @@ void main() {}
     ''' <paramref name="cpuRoute"/> = True: the skinned VS's CPU-route variant (the vertex stream carries the CPU's skinning,
     ''' EngineVertexPacker.PackCpuRoute); a rigid VS has one route and ignores it. The VS and the DS carry Gl43.ClipGlsl (their
     ''' gl_Position = gl43ClipToGl(o0)); <paramref name="positionCapture"/> = True: the VS with Gl43.ClipGlslCapture instead, for the
-    ''' transform-feedback capture of the D3D clip position (Fo4DeferredPrograms.EnginePositionProgram).</summary>
+    ''' transform-feedback capture of the D3D clip position (Fo4DeferredPrograms.EnginePositionProgram). AppSkinLaw.Glsl is in every VS text once (shadows v3
+    ''' adenda 11 rev-f37: the foot's shadow normal skins with it, AppShadowGlsl.Fo4ShadowNormalFootGlsl; rule D2's VS read it too).</summary>
     Friend Function StageOf(vs As UInteger, hs As UInteger, ds As UInteger, Optional cpuRoute As Boolean = False,
                             Optional positionCapture As Boolean = False) As (Vertex As String, Control As String, Evaluation As String)
         Dim v As Fo4GBufferVertexStage = Nothing
@@ -1535,8 +1545,8 @@ void main() {}
         If v.NotTranscribed <> "" Then Throw New InvalidOperationException($"VS 0x{vs:X8} (rec{v.Record}) not transcribed: {v.NotTranscribed}")
         Dim clip = If(positionCapture, Gl43.ClipGlslCapture, Gl43.ClipGlsl)
         Dim vertex = If(EffectiveCpuLayout(vs, cpuRoute) <> Fo4CpuRouteLayout.None,
-                        Header430 & clip & D3d11SemanticsSource.Glsl & StageLiterals & If(v.CpuSkinLaw, AppSkinLaw.Glsl, "") & v.CpuResources & v.CpuFn & AppVertexFoot,
-                        Header430 & clip & D3d11SemanticsSource.Glsl & StageLiterals & If(v.SkinLaw, AppSkinLaw.Glsl, "") & v.Resources & v.Fn & AppVertexFoot)
+                        Header430 & clip & D3d11SemanticsSource.Glsl & StageLiterals & AppSkinLaw.Glsl & v.CpuResources & v.CpuFn & AppVertexFoot,
+                        Header430 & clip & D3d11SemanticsSource.Glsl & StageLiterals & AppSkinLaw.Glsl & v.Resources & v.Fn & AppVertexFoot)
         If Not Tessellates(hs) Then Return (vertex, Nothing, Nothing)
         Dim h As Fo4HullStage = Nothing
         If Not HullStages.TryGetValue(hs, h) Then Throw New InvalidOperationException($"HS 0x{hs:X8} is not in the cache: the engine keeps the HS / DS a previous draw left bound (A1, 0x142231CAB / CC4)")

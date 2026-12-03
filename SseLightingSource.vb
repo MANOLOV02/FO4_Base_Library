@@ -19,6 +19,7 @@ Friend Module SseLightingSource
 #define FO4_L_0_098                uintBitsToFloat(0x3DC8B438u)   // l(0.098000) = 0.09799999   token != float(printed) = 0x3DC8B439
 #define FO4_L_0_1                  uintBitsToFloat(0x3DCCCCCDu)   // l(0.100000) = 0.100000001
 #define FO4_L_0_11                 uintBitsToFloat(0x3DE147AEu)   // l(0.110000) = 0.109999999
+#define FO4_L_0_15                 uintBitsToFloat(0x3E19999Au)   // l(0.150000) = 0.150000006
 #define FO4_L_0_164399             uintBitsToFloat(0x3E285836u)   // l(0.164399) = 0.164398998
 #define FO4_L_0_2                  uintBitsToFloat(0x3E4CCCCCu)   // l(0.200000) = 0.199999988   token != float(printed) = 0x3E4CCCCD
 #define FO4_L_0_27                 uintBitsToFloat(0x3E8A3D70u)   // l(0.270000) = 0.269999981   token != float(printed) = 0x3E8A3D71
@@ -52,9 +53,6 @@ Friend Module SseLightingSource
 #define FO4_L_M0_95                uintBitsToFloat(0xBF733333u)   // l(-0.950000) = -0.949999988
 #define FO4_L_M0_986394            uintBitsToFloat(0xBF7C8451u)   // l(-0.986394) = -0.986393988
 #define FO4_L_M1_242465            uintBitsToFloat(0xBF9F091Cu)   // l(-1.242465) = -1.2424655   token != float(printed) = 0xBF9F0918
-#ifdef ENGINE_MOTION_VECTORS
-#define FO4_L_0_15_3E19999A        uintBitsToFloat(0x3E19999Au)   // l(0.150000) = 0.150000006
-#endif
 "
     Friend Const AppVertexFoot As String = "// APP FOOT of the engine VS (Ola SSE S1 F3.5): the transcribed main is engine_main; the edit views' per-vertex data from the app's own
 // buffers (location 14 = mask, 15 = bone weight; RenderableMesh.EngineVao).

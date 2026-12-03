@@ -203,11 +203,9 @@ Partial Public Class LightRigForm
         ' de presets como "Custom", que es exactamente lo que no significa.
         Dim sh = Config_App.Current.ActiveShadows().Sanitized()
         chkShadows.Checked = sh.Enabled
-        ' Both games draw their shadow maps in 16-bit depth always, the games' D16_UNORM (user decision 14-oct-2026, rev-E08; Skyrim SE: Ola SSE S1 F3.2, s1_re.md 4.1;
-        ' ShadowMapMath.MapDepth16): the box shows that fixed state and cannot change it; the stored setting (PreviewShadowSettings.Depth16) is left as it
-        ' is and nothing in the render reads it.
-        chkDepth16.Checked = ShadowMapMath.MapDepth16
-        PonerAyudasDeSombraPorJuego()
+        ' The render draws the maps in the stored format (PreviewShadowSettings.Depth16: D16 / D32F, shadows v3 §4.5, adenda 11 rev-f39); the box is live (v3 §10.5 #4).
+        chkDepth16.Checked = sh.Depth16
+        PonerAyudasDeSombra(sh.MapSize)
         AlinearFilaDeSombras()
         ' ESTOS TRES SALEN DEL RIG, no de ActiveShadows(): blandura, oscuridad y receptor de suelo son
         ' parte del LOOK del set de luces y viajan con el preset. Ver el bloque de PreviewLightRig.
@@ -220,7 +218,8 @@ Partial Public Class LightRigForm
         CargarCalidadSombra(sh.MapSize)
         tShadowSoft.Value = rig.ShadowSoftnessTexels
         tShadowStrength.Value = rig.ShadowDarkness
-        tShadowBias.Value = rig.ShadowBiasMultiplier()
+        tShadowBias.Value = rig.ShadowBiasSeparation
+        _avisoSoftness = ""
         ActualizarHabilitadoSombras()
         ActualizarAvisoDeSuelo()
 
@@ -308,7 +307,17 @@ Partial Public Class LightRigForm
         (ShaderDebugView.TbnError, "TBN error -- green OK, red broken, grey N/A",
          "Compares the TBN the NIF ships against one re-orthogonalized with Gram-Schmidt. Green = they agree, red = they diverge (in the normal or in the light it produces); blue carries the handedness, so mirrored pieces read differently. Model-space shapes read FLAT GREY: there is no TBN to check."),
         (ShaderDebugView.NormalMap, "Normal map -- raw texture, not decoded",
-         "The normal map exactly as sampled -- not decoded, no rebuilt Z, never run through the TBN. Fallout 4 reads OLIVE: its blue channel carries no Z and the lit render rebuilds it from red and green. Skyrim stores and uses blue, so it reads blue. Model-space maps are multicoloured; flat LILAC = the shape has no normal map.")}
+         "The normal map exactly as sampled -- not decoded, no rebuilt Z, never run through the TBN. Fallout 4 reads OLIVE: its blue channel carries no Z and the lit render rebuilds it from red and green. Skyrim stores and uses blue, so it reads blue. Model-space maps are multicoloured; flat LILAC = the shape has no normal map."),
+        (ShaderDebugView.ShadowKey, "Shadow -- key light visibility",
+         "What the material receives from the key light: white = all its light, black = none, with the rig's Darkness applied. A light that casts no shadow reads white. With shadows off the view is white. Same in both games."),
+        (ShaderDebugView.ShadowFillLeft, "Shadow -- fill left visibility",
+         "What the material receives from the left fill light: white = all its light, black = none, with the rig's Darkness applied. A light that casts no shadow reads white. With shadows off the view is white. Same in both games."),
+        (ShaderDebugView.ShadowFillRight, "Shadow -- fill right visibility",
+         "What the material receives from the right fill light: white = all its light, black = none, with the rig's Darkness applied. A light that casts no shadow reads white. With shadows off the view is white. Same in both games."),
+        (ShaderDebugView.ShadowBack, "Shadow -- back light visibility",
+         "What the material receives from the back light: white = all its light, black = none, with the rig's Darkness applied. A light that casts no shadow reads white. With shadows off the view is white. Same in both games."),
+        (ShaderDebugView.ShadowAll, "Shadow -- all four lights",
+         "Red = key, green = fill left, blue = fill right (each: full = all its light, dark = in its shadow); the back light is a grey diagonal hatch drawn where it is in shadow, stronger the deeper the shadow. White = every light reaches the surface. With shadows off the view is white. Same in both games.")}
 
     ''' <summary>Modelo -&gt; UI del combo de depuracion. El valor NO sale de <c>Config_App</c> —no se
     ''' persiste— sino de <see cref="Shader_Base_Class.DebugView"/>, que vive lo que vive el proceso: por
@@ -480,17 +489,12 @@ Partial Public Class LightRigForm
         chkResetZoom.Enabled = libre
     End Sub
 
-    ''' <summary>El receptor de suelo NO PUEDE dibujarse con la key por debajo de ~11,5 grados: ahi la
-    ''' sombra se estira al infinito y ShadowMapMath.ExpandForGroundShadow la rechaza. El preset Dungeon
-    ''' tiene la key a -22,29, o sea que la casilla estaba tildada y no pasaba nada, sin una palabra.
-    ''' Se dice en el propio texto de la casilla, que es donde el usuario esta mirando.</summary>
+    ''' <summary>El receptor de suelo NO PUEDE dibujarse con todas las luces que castean en el horizonte o por debajo (shadows v3 §4.6, el corte es el
+    ''' horizonte: AppShadowLaw.GroundLit, el mismo predicado que el render). El preset Dungeon tenia la key a -22,29, o sea que la casilla estaba tildada y
+    ''' no pasaba nada, sin una palabra. Se dice en el tooltip de la casilla, que es donde el usuario esta mirando.</summary>
     Private Sub ActualizarAvisoDeSuelo()
-        ' EL CORTE SE LEE DEL RENDER, no se transcribe. Estaba como `Const ElevacionMinima = 11.54F`
-        ' comentado "asin(0.2)", y asin(0,2) es 11,5370: redondeado PARA ARRIBA dejaba una banda muerta en
-        ' [11,5370 , 11,54) donde el motor si dibuja la sombra y la casilla estaba gris. Y el texto, con
-        ' formato "0.#", mostraba "11,5" — un valor con el que la casilla se deshabilita, o sea que el
-        ' mensaje contradecia a su propio gate. Se muestra con dos decimales por lo mismo.
-        Dim ElevacionMinima As Single = ShadowMapMath.ElevacionMinimaGrados
+        ' EL CORTE SE LEE DEL RENDER, no se transcribe: AppShadowLaw.GroundLit sobre la direccion de la luz (PreviewLight.Direction), la misma ley que decide
+        ' el pase de sombra con la direccion del cuadro.
 
         ' CON LAS LUCES SIGUIENDO A LA CAMARA, ESTE AVISO NO PUEDE PREDECIR NADA — Y NO DEBE GRISAR.
         ' El render no decide con la elevacion del RIG: decide con `_frameLights.KeyDir.Z`, que cuando
@@ -512,7 +516,7 @@ Partial Public Class LightRigForm
         If Not puede Then
             For i = 0 To PreviewShadowSettings.MaxShadowLights - 1
                 Dim l = ShadowMapMath.LuzDelRig(rigActual, i)
-                If l.CasteaDeVerdad() AndAlso l.ElevationDeg >= ElevacionMinima Then
+                If l.CasteaDeVerdad() AndAlso AppShadowLaw.GroundLit(l.Direction()) Then
                     puede = True
                     Exit For
                 End If
@@ -530,11 +534,11 @@ Partial Public Class LightRigForm
         If sigueALaCamara Then
             ToolTip1.SetToolTip(chkGroundShadow,
                 "The rig follows the camera, so each light's effective elevation depends on where you drag: " &
-                "the ground catcher stays available and simply does not draw for a light that ends up too low.")
+                "the ground shadow stays available and simply does not draw for a light that ends up at or below the horizon.")
         Else
             ToolTip1.SetToolTip(chkGroundShadow,
-                $"Draws the character's silhouette on the floor plane. Needs at least one casting light above " &
-                $"{ElevacionMinima:0.00} deg: below that the projected shadow has no finite framing.")
+                "Draws the shadow of what is shown on the floor plane, inside the floor's square (the Render tab's floor size). " &
+                "Needs at least one casting light above the horizon: a light at or below it casts nothing on the floor.")
         End If
         chkGroundShadow.Enabled = puede AndAlso chkShadows.Checked
         ' Y EL CARTEL DE VRAM SE REFRESCA ACA, que es el unico lugar donde se decide `chkGroundShadow.Enabled`
@@ -617,10 +621,16 @@ Partial Public Class LightRigForm
                                                               ' que no es una eleccion del usuario.
                                                               If Not _preventchanges Then _mapSizeFueraDeLista = 0
                                                               VolcarSombrasEnModelo()
+                                                              AcoplarSoftnessConCalidad()
                                                               ActualizarCartelDeVram()
                                                           End Sub
+        ' The 16-bit box is live (shadows v3 §10.5 #4): the render reads it (D16 / D32F) and the notice counts its bytes.
+        AddHandler chkDepth16.CheckedChanged, Sub(sender, e)
+                                                  VolcarSombrasEnModelo()
+                                                  ActualizarCartelDeVram()
+                                              End Sub
         AddHandler tShadowSoft.ValueChanged, Sub(sender, e) VolcarUIenModelo()
-        ' Darkness 0 / above 0 takes the focus map's layer out / in (ShadowMapMath.CharacterLayersPerLight): the memory notice follows it.
+        ' Darkness 0 / above 0 takes every map out / in (AppShadowLaw.ShadowMapsNeeded, ShadowReservedBytes): the memory notice follows it.
         AddHandler tShadowStrength.ValueChanged, Sub(sender, e)
                                                      VolcarUIenModelo()
                                                      ActualizarCartelDeVram()
@@ -803,7 +813,7 @@ Partial Public Class LightRigForm
             .AmbientGroundColor = RigColor.FromColor(btnAmbGround.BackColor),
             .ShadowSoftnessTexels = CSng(tShadowSoft.Value),
             .ShadowDarkness = CSng(tShadowStrength.Value),
-            .ShadowBiasDeviation = PreviewLightRig.ShadowBiasDeviationOf(CSng(tShadowBias.Value)),
+            .ShadowBiasSeparation = CSng(tShadowBias.Value),
             .ShadowOnGround = chkGroundShadow.Checked}
 
         Config_App.Current.SetActiveLights(rig)
@@ -852,37 +862,57 @@ Partial Public Class LightRigForm
         Return Config_App.Current.Game = Config_App.Game_Enum.Skyrim
     End Function
 
-    ''' <summary>The tooltips and the Softness range of the shadow controls whose meaning depends on the game (rev-E08, user decision
-    ''' 14-oct-2026): on Fallout 4, Softness and Darkness are the rig's entries over the game's own receiver
-    ''' (Fo4DeferredLightLaw.RigShadowRadiusScale, RigShadowLift; the default rig is the game), Softness cannot go below the game's
-    ''' value (PreviewLightRig.ShadowSoftnessFloor, user decision 21-oct-2026) and the 16-bit box is fixed; on Skyrim SE they drive the
-    ''' preview's PCF receiver. The ground catcher takes them as texels and darkness on both games. The knob's range is its game's
-    ''' (PreviewLightRig.WithShadowSoftnessInRange: [ShadowSoftnessFloor, PreviewShadowSettings.MaxPcfRadius]); the rig it shows is
-    ''' already in it (the config's load migrates a saved one). The Shadow Bias (user decision 26-oct-2026) multiplies the whole depth
-    ''' bias of the shadow on both games - what that bias is depends on the game, so its tooltip does; its range is
-    ''' [0, PreviewLightRig.MaxShadowBias] on both (PreviewLightRig.WithShadowBiasInRange); the knob shows the multiplier, 1 + the rig's
-    ''' stored deviation (PreviewLightRig.ShadowBiasMultiplier / ShadowBiasDeviationOf).</summary>
-    Private Sub PonerAyudasDeSombraPorJuego()
-        tShadowSoft.Minimum = PreviewLightRig.ShadowSoftnessFloor(EsSkyrim())
+    ''' <summary>THE RANGES AND THE HELPS OF THE SHADOW CONTROLS (shadows v3 §10.5; the same in both games: one visibility pass, AppShadowGlsl): Softness from the
+    ''' floor of the map side <paramref name="mapSize"/> (PreviewLightRig.ShadowSoftnessFloor, §5.3) to PreviewShadowSettings.MaxPcfRadius; Bias 0 ..
+    ''' PreviewLightRig.MaxShadowBias (§6.6); the texts in English (§5.3, §6.5, §6.6, §4.5).</summary>
+    Private Sub PonerAyudasDeSombra(mapSize As Integer)
+        tShadowSoft.Minimum = PreviewLightRig.ShadowSoftnessFloor(mapSize)
         tShadowSoft.Maximum = PreviewShadowSettings.MaxPcfRadius
         tShadowBias.Minimum = 0.0
         tShadowBias.Maximum = PreviewLightRig.MaxShadowBias
-        If EsSkyrim() Then
-            ToolTip1.SetToolTip(tShadowSoft, "Shadow softness: the radius of the shadow filter, in shadow-map texels (also on the ground catcher).")
-            ToolTip1.SetToolTip(tShadowStrength, "Shadow darkness: 1.0 is a full shadow; lower values let light through (shadow factor = 1 - Darkness x (1 - lit)).")
-            ToolTip1.SetToolTip(tShadowBias, "Shadow bias: scales the whole depth bias of the shadow - the receiver's normal offset and depth bias, also on the ground catcher. " &
-                                "1.00, every preset's value, is the preview's own bias; 0 removes it (self-shadowing acne); higher values push the shadow away from its caster.")
-        Else
-            ToolTip1.SetToolTip(tShadowSoft, "Shadow softness: scales the radius of Fallout 4's own shadow filter (16 Poisson samples within 3 texels). " &
-                                "2.0, every preset's value and the minimum, is the game's filter: the preview's shadow is never harder than the game's. " &
-                                "4.0 doubles its radius. " &
-                                "On the ground catcher it is the filter radius in texels.")
-            ToolTip1.SetToolTip(tShadowStrength, "Shadow darkness: 1.0 is the game's shadow; lower values let light through " &
-                                "(shadow = mix(1, game shadow, Darkness)). Also used by the ground catcher.")
-            ToolTip1.SetToolTip(tShadowBias, "Shadow bias: scales the whole depth bias of Fallout 4's shadow - the shadow map's raster bias (DepthBias 12, slope 6.0) " &
-                                "and the receiver's 0.275 units - and the ground catcher's. 1.00, every preset's value, is the game's bias; 0 removes it; 2.00 doubles it.")
+        ToolTip1.SetToolTip(tShadowSoft, "Width of the shadow's soft edge in game units, the same on any subject. 2.00 (default) is the edge Fallout 4 draws on a character today; " &
+                            "4.00 doubles it. The minimum is the finest edge the shadow quality can draw; low values draw a stepped edge.")
+        ToolTip1.SetToolTip(tShadowStrength, "How much of the light the shadow takes away: 1.00 = all of it; 0 = none, and no shadow map is drawn.")
+        ToolTip1.SetToolTip(tShadowBias, "0 keeps the shadow attached to what casts it; 1.00 detaches it as far as Skyrim's own sun shadow does " &
+                            $"({AppShadowLaw.BiasSeparationMax.ToString("0.##", Globalization.CultureInfo.InvariantCulture)} units along the light); no value adds self-shadowing specks.")
+        ToolTip1.SetToolTip(cmbShadowQuality, "The side of each light's shadow map, framed on what is drawn. A larger map draws a finer edge; at a low Softness every " &
+                            "quality draws a stepped edge.")
+        ToolTip1.SetToolTip(chkDepth16, "16-bit depth (on) or 32-bit float depth (off) for the shadow maps. 32-bit float holds the depth far more finely and takes twice the video memory.")
+    End Sub
+
+    ''' <summary>THE COUPLING OF SOFTNESS WITH THE QUALITY (shadows v3 §5.3 "Acople con la calidad", rev-t32): the knob's minimum follows the floor of the side the
+    ''' combo now holds; a value below it is raised to it (the knob's own clamp, which writes the rig) and the dialog says so - the finest edge the quality can
+    ''' draw (every size: user decision 30-nov on rev-f51, veredicto F0 r2 adenda 15 (A)). Raising the quality leaves the value as
+    ''' it is. The group has no free line (its height is the user's decision of 26-oct-2026, LightRigForm.Designer): the notice shows as a balloon under the
+    ''' Softness knob and stays at the head of its tooltip (<see cref="SoftnessRaiseNotice"/>) until the next change of quality.</summary>
+    Private Sub AcoplarSoftnessConCalidad()
+        If _preventchanges Then Return
+        Dim lado = Config_App.Current.ActiveShadows().Sanitized().MapSize
+        Dim antes = tShadowSoft.Value
+        PonerAyudasDeSombra(lado)
+        _avisoSoftness = ""
+        If tShadowSoft.Value > antes Then
+            Dim v = tShadowSoft.Value.ToString("0.00", Globalization.CultureInfo.InvariantCulture)
+            _avisoSoftness = $"Softness raised to {v}: the finest edge this quality can draw."
+            ToolTip1.SetToolTip(tShadowSoft, _avisoSoftness & " " & ToolTip1.GetToolTip(tShadowSoft))
+            If tShadowSoft.Visible Then ToolTip1.Show(_avisoSoftness, tShadowSoft, 0, tShadowSoft.Height, 6000)
         End If
     End Sub
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --rig-window [sizes]): the memory notice recomputed on the settings as they are now (ActualizarCartelDeVram).</summary>
+    Friend Sub GateRecargarCartel()
+        ActualizarCartelDeVram()
+    End Sub
+#End If
+
+    ''' <summary>The notice of the last coupling that raised Softness ("" = none since the load or the last change of quality): the gate --rig-window reads it.</summary>
+    Friend ReadOnly Property SoftnessRaiseNotice As String
+        Get
+            Return _avisoSoftness
+        End Get
+    End Property
+    Private _avisoSoftness As String = ""
 
     ''' <summary>THE FIRST ROW OF THE SHADOWS GROUP (user decision 26-oct-2026): its three boxes justified on the dialog's grid, from
     ''' chkShadows' left (x = 11) to the sliders' right edge (tShadowSoft.Right, x = 407) - the first at the left, the last ending at
@@ -906,7 +936,7 @@ Partial Public Class LightRigForm
         ActualizarCartelDeVram()
         lblShadowQuality.Enabled = on_
         cmbShadowQuality.Enabled = on_
-        chkDepth16.Enabled = False            ' fixed (rev-E08; Ola SSE S1 F3.2)
+        chkDepth16.Enabled = on_
         lblShadowSoft.Enabled = on_
         tShadowSoft.Enabled = on_
         lblShadowStrength.Enabled = on_
@@ -920,11 +950,9 @@ Partial Public Class LightRigForm
     ''' <summary>Dice cuantos mapas y cuanta VRAM cuesta la configuracion actual. NO es un tope: no hay
     ''' tope, las cuatro luces pueden castear. Es la alternativa honesta a un cap mudo — quien decide los
     ''' bytes es el usuario, y para decidir necesita el numero.
-    ''' <para>La cuenta es lado^2 x 4 bytes (DepthComponent24 se almacena en 32 bits en todo driver de
-    ''' escritorio) x capas, y por DOS si el receptor de suelo esta activo: desde que su array se reserva
-    ''' fijo —del mismo lado y con las mismas capas que el del personaje, que es lo que evita recrearlo al
-    ''' orbitar— prenderlo DUPLICA exactamente la reserva. ⛔ El receptor de suelo TIENE que entrar en la
-    ''' cuenta: decir la mitad de un costo es peor que no decirlo.</para></summary>
+    ''' <para>La cuenta es la de la reserva del render (AppShadowLaw.ShadowReservedBytes): lado^2 x los bytes del formato (2 en D16; 4 en D32F, adenda 11
+    ''' rev-f39) x una capa por luz que castea, y otra tanta si el receptor de suelo esta activo. ⛔ El receptor de suelo
+    ''' TIENE que entrar en la cuenta: decir la mitad de un costo es peor que no decirlo.</para></summary>
     Private Sub ActualizarCartelDeVram()
         ' CUENTA CON EL MISMO PREDICADO QUE EL RENDER, no las casillas tildadas. `SlotsDeSombra` reparte
         ' capas con `CasteaDeVerdad()`, que descarta la luz que no APORTA luz (Strength 0 o color negro):
@@ -932,10 +960,7 @@ Partial Public Class LightRigForm
         ' reserva — un error "del lado seguro", pero este cartel afirma ser LA cuenta, y una cuenta que sobra
         ' no es la cuenta.
         Dim rigActual = Config_App.Current.ActiveLights()
-        Dim n As Integer = 0
-        For i = 0 To PreviewShadowSettings.MaxShadowLights - 1
-            If ShadowMapMath.LuzDelRig(rigActual, i).CasteaDeVerdad() Then n += 1
-        Next
+        Dim n = AppShadowLaw.CastingLights(rigActual)
         ' EL NUMERO VA EN EL TITULO DEL GROUPBOX, no en una etiqueta adentro. Estuvo como `lblShadowVram`
         ' a la derecha de la fila de calidad y se PISABA con la casilla de 16 bits: la etiqueta es AutoSize
         ' y crece hacia la derecha ("128 MB" son ~50 px desde x=317) justo encima del control que arranca en
@@ -946,23 +971,44 @@ Partial Public Class LightRigForm
             Exit Sub
         End If
         Dim sh = Config_App.Current.ActiveShadows().Sanitized()
-        Dim lado As Integer = sh.MapSize
-        ' THE SAME COUNT AS THE RENDER'S RESERVATION, from the same owners: the layers of each casting light in the character's map
-        ' (ShadowMapMath.CharacterLayersPerLight: the game's sun splits and, with the rig's Darkness above 0, the focus map; a function of
-        ' the config only, user decision 10-nov-2026), one layer per light in the ground catcher's map when it is on, every texel
-        ' ShadowMapMath.MapDepthBytes (both games' fixed 16-bit depth).
+        ' THE SAME COUNT AS THE RENDER'S RESERVATION, from its one owner (AppShadowLaw.ShadowReservedBytes, shadows v3 §10.5 #8): one layer of M x M per casting
+        ' light in the selector's format, and one more per light for the ground catcher when it is on; nothing with Darkness 0.
         Dim conSuelo As Boolean = chkGroundShadow.Checked AndAlso chkGroundShadow.Enabled
-        Dim esSse = Config_App.Current.Game = Config_App.Game_Enum.Skyrim
-        Dim conFoco = ShadowMapMath.FocusReserved(rigActual.ShadowDarkness)
-        Dim capasPersonaje = ShadowMapMath.CharacterLayersPerLight(esSse, rigActual.ShadowDarkness)
-        Dim capas As Integer = n * (capasPersonaje + If(conSuelo, 1, 0))
-        Dim mb As Double = CDbl(lado) * lado * ShadowMapMath.MapDepthBytes * capas / (1024.0 * 1024.0)
+        Dim bytes = AppShadowLaw.ShadowReservedBytes(sh, rigActual, conSuelo)
+        If bytes = 0L Then
+            grpShadows.Text = "Shadows"
+            Exit Sub
+        End If
+        Dim mb As Double = bytes / (1024.0 * 1024.0)
+        ' The map's format (AppShadowLaw.FloatDepth, ShadowMapTarget.MapFormat): D16 or D32F (adenda 11 rev-f39; adenda 13 rev-f45 names it).
+        Dim formato = If(sh.Depth16, "16-bit", "32-bit float")
         grpShadows.Text = $"Shadows ({mb:0} MB)"
+        ' shadows v3 §10.5 #8: apart from the maps, the screen-sized targets of the shadow at the active view's size, when the host told it (ActiveViewSize):
+        ' the visibility target (ShadowVisibilityTarget.BytesPerPixel) and, on Skyrim SE, the AO blur's intermediate (AppAoBlurLaw.IntermediateBytesPerPixel)
+        Dim pantalla = ""
+        If Not ActiveViewSize.IsEmpty Then
+            Dim px = CLng(ActiveViewSize.Width) * CLng(ActiveViewSize.Height)
+            Dim vis = px * ShadowVisibilityTarget.BytesPerPixel / (1024.0 * 1024.0)
+            pantalla = $" At the view's {ActiveViewSize.Width}x{ActiveViewSize.Height}, apart: the shadow visibility target, {vis:0.0} MB (16-bit RGBA)" &
+                       If(EsSkyrim(), $", and the AO blur's intermediate, {px * AppAoBlurLaw.IntermediateBytesPerPixel / (1024.0 * 1024.0):0.0} MB (16-bit).", ".")
+        End If
         ToolTip1.SetToolTip(grpShadows,
-            $"{n * capasPersonaje} shadow map layer(s) of {lado}x{lado} at 16-bit depth: for each casting light, the sun's {ShadowMapMath.SunSplitLayers(esSse)} splits" &
-            If(conFoco, " and the character's focus map", "") &
-            If(conSuelo, $"; plus {n} more for the ground catcher.", "."))
+            $"{n} shadow map layer(s) of {sh.MapSize}x{sh.MapSize} at {formato} depth, one for each casting light" &
+            If(conSuelo, $"; plus {n} more for the ground catcher.", ".") & pantalla)
     End Sub
+
+    ''' <summary>The size of the host's active view (shadows v3 §10.5 #8): set by the host before ShowDialog; Size.Empty = unknown, and the memory notice's line of
+    ''' the screen-sized targets is not written.</summary>
+    Public Property ActiveViewSize As Drawing.Size
+        Get
+            Return _activeViewSize
+        End Get
+        Set(value As Drawing.Size)
+            _activeViewSize = value
+            ActualizarCartelDeVram()
+        End Set
+    End Property
+    Private _activeViewSize As Drawing.Size = Drawing.Size.Empty
 
     ''' <summary>MapSize del config cuando NO esta entre las opciones del combo (0 = esta en la lista).
     ''' Ver el comentario de la carga: sin esto, mover cualquier otra perilla de sombra lo pisaba.</summary>
@@ -972,7 +1018,8 @@ Partial Public Class LightRigForm
         If _preventchanges Then Return
         Dim sh = Config_App.Current.ActiveShadows().Sanitized()
         sh.Enabled = chkShadows.Checked
-        ' The box is fixed (rev-E08; Ola SSE S1 F3.2): the stored value is not touched.
+        ' The 16-bit box is live (shadows v3 §10.5 #4): D16 checked, D32F unchecked (AppShadowLaw.FloatDepth).
+        sh.Depth16 = chkDepth16.Checked
         If _mapSizeFueraDeLista > 0 Then
             ' El usuario tiene un tamano propio y todavia no eligio uno de la lista: se conserva.
             sh.MapSize = _mapSizeFueraDeLista

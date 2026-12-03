@@ -175,9 +175,12 @@ Friend NotInheritable Class DecalBaseTarget
     ''' surface draws write, in draw-buffer order (renderbuffer when
     ''' IsRenderbuffer; Fallout 4 adds the coverage target after them). The mark writes 0 (DEBUG: Fallout 4 under
     ''' Fo4DeferredTargets.GateDecalBaseNearest writes 1.0).
+    ''' <paramref name="facetGradient"/>: Fallout 4, the G-buffer's facet gradient (shadows v3 E-F0-6: the base takes the farthest decal's depth into the
+    ''' G-buffer, so the surface draw writes that surface's gradient, Fo4DeferredAppSource.DecalBaseSurfaceLaw), attached at AppShadowGlsl.FacetGradientBuffer
+    ''' with no draw buffer between the colours and it; 0 = none (Skyrim SE: its decals keep the frame's depth).
     ''' False when the target with those colours is incomplete (nothing is bound or drawn then).</summary>
     Public Function Begin(mark As Shader_Base_Class, srcName As Integer, srcTarget As ImageTarget, depthCopy As Integer,
-                          colours As (Name As Integer, IsRenderbuffer As Boolean)()) As Boolean
+                          colours As (Name As Integer, IsRenderbuffer As Boolean)(), Optional facetGradient As Integer = 0) As Boolean
         Dim copy = If(_deferred, depthCopy, _copy)
         GL.CopyImageSubData(srcName, srcTarget, 0, 0, 0, 0, copy, ImageTarget.Texture2D, 0, 0, 0, 0, _w, _h, 1)
         GL.CopyImageSubData(srcName, srcTarget, 0, 0, 0, 0, _aux, ImageTarget.Texture2D, 0, 0, 0, 0, _w, _h, 1)
@@ -196,12 +199,22 @@ Friend NotInheritable Class DecalBaseTarget
             Gl43.FramebufferTexture(_fbo, CType(FramebufferAttachment.ColorAttachment0 + count, FramebufferAttachment), _coverage, 0)
             count += 1
         End If
+        Dim buffers = Enumerable.Range(0, count).Select(Function(i) CType(DrawBuffersEnum.ColorAttachment0 + i, DrawBuffersEnum)).ToList()
+        If facetGradient <> 0 Then
+            If count > AppShadowGlsl.FacetGradientBuffer Then Throw New ArgumentException($"{count} colours reach the facet gradient's attachment {AppShadowGlsl.FacetGradientBuffer}", NameOf(colours))
+            For i = count To AppShadowGlsl.FacetGradientBuffer - 1
+                Gl43.FramebufferTexture(_fbo, CType(FramebufferAttachment.ColorAttachment0 + i, FramebufferAttachment), 0, 0)
+                buffers.Add(DrawBuffersEnum.None)
+            Next
+            Gl43.FramebufferTexture(_fbo, CType(FramebufferAttachment.ColorAttachment0 + AppShadowGlsl.FacetGradientBuffer, FramebufferAttachment), facetGradient, 0)
+            buffers.Add(CType(DrawBuffersEnum.ColorAttachment0 + AppShadowGlsl.FacetGradientBuffer, DrawBuffersEnum))
+            count = AppShadowGlsl.FacetGradientBuffer + 1
+        End If
         For i = count To _colourCount - 1
             Gl43.FramebufferTexture(_fbo, CType(FramebufferAttachment.ColorAttachment0 + i, FramebufferAttachment), 0, 0)
         Next
         _colourCount = count
-        Gl43.DrawBuffers(_fbo, count,
-                                       Enumerable.Range(0, count).Select(Function(i) CType(DrawBuffersEnum.ColorAttachment0 + i, DrawBuffersEnum)).ToArray())
+        Gl43.DrawBuffers(_fbo, buffers.Count, buffers.ToArray())
         If Gl43.CheckFramebufferStatus(_fbo, FramebufferTarget.Framebuffer) <> FramebufferStatus.FramebufferComplete Then Return False
         GL.DepthMask(True)
         GL.StencilMask(&HFF)

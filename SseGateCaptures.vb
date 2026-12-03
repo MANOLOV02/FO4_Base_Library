@@ -4,7 +4,7 @@ Option Explicit On
 Imports OpenTK.Mathematics
 
 #If DEBUG Then
-''' <summary>DEBUG ONLY (Ola SSE S1 F5, ShadowGate --sse-rig-passes / --sse-character-light / --sse-shadow-law / --sse-eye-fallback): one pass of a
+''' <summary>DEBUG ONLY (Ola SSE S1 F5, ShadowGate --sse-rig-passes / --sse-character-light / --sse-eye-fallback): one pass of a
 ''' Skyrim SE colour draw (PreviewModel.RenderableMesh.DrawSseEngineLit) as the GL holds it right before its draw call - read back from the GL, not
 ''' from the code that set it: the program and its technique, the rig light of the pass (P1), the colour masks of attachments 0..4, the blend of
 ''' attachment 0, the depth state, the texture at unit 14 (t14) and the mask's four channel views of that frame, and the values of the named
@@ -34,62 +34,38 @@ Friend NotInheritable Class GateSseLitPass
                                                  "NumLightNumShadowLight", "ShadowLightMaskSelect"}
 End Class
 
-''' <summary>ShadowGate --ray-law: a Fallout 4 light's diffuse, per pixel, with its shadow (sun and focus) and without any.</summary>
-Friend NotInheritable Class GateLightFactor
-    Friend WithShadow As Single()
-    Friend Without As Single()
-End Class
-
-''' <summary>DEBUG ONLY (ShadowGate --sun-box-law [receiver], --shadow-bias [sb consumers]): one Fallout 4 pass that receives a light's shadow - a sun
-''' pass that casts (Fo4DeferredTargets.RunLights; Fo4DeferredTargets.GateFo4SunLights) or a focus pass (DrawFocusPass; GateFo4FocusLights) - as the
-''' GL holds it right before its draw, read back from the GL: the technique and program it drew with, ShadowMapProj[0..5], ShadowWorldScale[0..1],
-''' FadeDistances, LightVector and AppShadowBiasGrowth of that program, and the layers of the texture view bound at unit 5
-''' (GL_TEXTURE_VIEW_NUM_LAYERS).</summary>
+''' <summary>DEBUG ONLY (ShadowGate; v3 §10.4: it stays without the map's fields, its reader is F5's rebase): one Fallout 4 sun pass that casts (Fo4DeferredTargets.RunLights;
+''' Fo4DeferredTargets.GateFo4SunLights) as the GL holds it right before its draw, read back from the GL: the technique and program it drew with, the channel of the
+''' visibility target its APP pair reads (AppShadowChannel, shadows v3 §2.1) and its LightVector.</summary>
 Friend NotInheritable Class GateFo4SunLight
     Friend LightIndex As Integer
-    ''' <summary>The technique of the pass (Fo4DeferredLightLaw.SunTechnique / FocusTechnique) and the GL program it drew with.</summary>
+    ''' <summary>The technique of the pass (Fo4DeferredLightLaw.SunTechnique) and the GL program it drew with.</summary>
     Friend Technique As UInteger
     Friend Program As Integer
-    ''' <summary>The program's AppShadowBiasGrowth (the rig's Shadow Bias deviation on the receiver); Nothing = not an active uniform.</summary>
-    Friend BiasGrowth As Single?
-    ''' <summary>The program's AppShadowLift (1 - the rig's Darkness, Fo4DeferredLightLaw.RigShadowLift; probador S3 r2 H1); Nothing = not an active uniform.</summary>
-    Friend Lift As Single?
-    Friend ShadowLayer As Integer
-    Friend ReadOnly Proj As Single()() = New Single(5)() {}
-    Friend ReadOnly WorldScale As Single()() = New Single(1)() {}
-    Friend Fade As Single()
+    ''' <summary>The channel the frame gave the light (Fo4DeferredLight.ShadowChannel) and the program's AppShadowChannel read back (Nothing = not an active uniform).</summary>
+    Friend Channel As Integer
+    Friend ChannelRead As Integer?
     Friend LightVector As Single()
-    Friend ViewLayers As Integer
 
-    Friend Shared Function Capture(technique As UInteger, program As Integer, lightIndex As Integer, layer As Integer, view As Integer) As GateFo4SunLight
-        Dim r As New GateFo4SunLight With {.Technique = technique, .Program = program, .LightIndex = lightIndex, .ShadowLayer = layer}
-        Dim leer = Function(name As String) As Single()
-                       Dim loc = OpenTK.Graphics.OpenGL4.GL.GetUniformLocation(program, name)
-                       If loc < 0 Then Return Nothing
-                       Dim v(3) As Single
-                       OpenTK.Graphics.OpenGL4.GL.GetUniform(program, loc, v)
-                       Return v
-                   End Function
-        For i = 0 To 5 : r.Proj(i) = leer($"ShadowMapProj[{i}]") : Next
-        For i = 0 To 1 : r.WorldScale(i) = leer($"ShadowWorldScale[{i}]") : Next
-        r.Fade = leer("FadeDistances")
-        r.LightVector = leer("LightVector")
-        Dim sesgo = leer("AppShadowBiasGrowth")
-        r.BiasGrowth = If(sesgo Is Nothing, CType(Nothing, Single?), sesgo(0))
-        Dim lift = leer("AppShadowLift")
-        r.Lift = If(lift Is Nothing, CType(Nothing, Single?), lift(0))
-        ' GL 4.3 core (Gl43): the view bound to its target, glGetTexParameteriv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_VIEW_NUM_LAYERS).
-        Dim n, prev As Integer
-        OpenTK.Graphics.OpenGL4.GL.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.TextureBinding2DArray, prev)
-        OpenTK.Graphics.OpenGL4.GL.BindTexture(OpenTK.Graphics.OpenGL4.TextureTarget.Texture2DArray, view)
-        OpenTK.Graphics.OpenGL4.GL.GetTexParameter(OpenTK.Graphics.OpenGL4.TextureTarget.Texture2DArray, CType(&H82DE, OpenTK.Graphics.OpenGL4.GetTextureParameter), n)
-        OpenTK.Graphics.OpenGL4.GL.BindTexture(OpenTK.Graphics.OpenGL4.TextureTarget.Texture2DArray, prev)
-        r.ViewLayers = n
+    Friend Shared Function Capture(technique As UInteger, program As Integer, lightIndex As Integer, channel As Integer) As GateFo4SunLight
+        Dim r As New GateFo4SunLight With {.Technique = technique, .Program = program, .LightIndex = lightIndex, .Channel = channel}
+        Dim loc = OpenTK.Graphics.OpenGL4.GL.GetUniformLocation(program, "LightVector")
+        If loc >= 0 Then
+            Dim v(3) As Single
+            OpenTK.Graphics.OpenGL4.GL.GetUniform(program, loc, v)
+            r.LightVector = v
+        End If
+        Dim locC = OpenTK.Graphics.OpenGL4.GL.GetUniformLocation(program, "AppShadowChannel")
+        If locC >= 0 Then
+            Dim c(0) As Integer
+            OpenTK.Graphics.OpenGL4.GL.GetUniform(program, locC, c)
+            r.ChannelRead = c(0)
+        End If
         Return r
     End Function
 End Class
 
-''' <summary>DEBUG ONLY (Ola SSE S1 F5, ShadowGate --sse-shadow-law): one caster draw of Skyrim SE's emitter (PreviewModel.RenderDepthIntoSse) - the
+''' <summary>DEBUG ONLY (Ola SSE S1 F5, ShadowGate --sse-shadow-decals): one caster draw of Skyrim SE's emitter (PreviewModel.RenderDepthIntoSse) - the
 ''' box the casters' frustum test used, and what RenderableMesh.RenderShadowMapSse drew it with (the technique, the program's scb12_eye and World read back
 ''' after its constants were set; Nothing = the shape drew nothing).</summary>
 Friend NotInheritable Class GateSseCasterDraw

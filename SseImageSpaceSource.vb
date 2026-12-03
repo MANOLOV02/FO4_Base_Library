@@ -605,8 +605,40 @@ void main()
     ''' <summary>The fragment text of PS record <paramref name="rec"/>.</summary>
     Friend Function FragmentOf(rec As UInteger) As String
         Dim p = PixelShaders(rec)
-        Return Fo4GBufferSource.Header430 & D3d11SemanticsSource.Glsl & Literals & PsGlobals & p.Fn & p.Entry
+        Dim fn = p.Fn
+#If DEBUG Then
+        ' sombras v3 F0 / F3 M-AO (§7.4): the measurement's phase of RawAO 16012, phi + GateAoPhase at L50 (SseSaoTargets.GateAoSweep sets it per
+        ' phase); only with GateAoPhaseOn, set by the gate before any program is built. Off: the text is the engine's, byte for byte.
+        If rec = 16012UI AndAlso GateAoPhaseOn Then
+            Const L50 As String = "    r0.y = r0.y * 10.0;                                                                   // 50  mul r0.y, r0.y, l(10.000000)"
+            Const Cabeza As String = "void SseIsPs_rec16012(out vec4 o0, out bool kill)"
+            If CuentaDe(fn, L50) <> 1 OrElse CuentaDe(fn, Cabeza) <> 1 Then Throw New InvalidOperationException("GateAoPhaseOn: the anchors of 16012 are not there once")
+            fn = fn.Replace(Cabeza, GateAoPhaseGlsl & vbLf & Cabeza).Replace(L50, GateAoPhaseReadGlsl)
+            ' rev-f05 (F0 review): the measurement's text is the harness's own (Gl43.GateHarnessText, rev-B13), not a program outside the manifest
+            Return Gl43.GateHarnessText("sombras v3 M-AO: RawAO 16012 with the measurement's phase", Fo4GBufferSource.Header430 & D3d11SemanticsSource.Glsl & Literals & PsGlobals & fn & p.Entry)
+        End If
+#End If
+        Return Fo4GBufferSource.Header430 & D3d11SemanticsSource.Glsl & Literals & PsGlobals & fn & p.Entry
     End Function
+
+    ''' <summary>The declaration of the M-AO phase the measurement adds to RawAO 16012 (FragmentOf under GateAoPhaseOn, Debug): a GLSL text of its own, listed in
+    ''' FaceTintCompositor.AllShaderSources (the census of uploads and the ASCII sweep read it).</summary>
+    Friend Const GateAoPhaseGlsl As String = "uniform float GateAoPhase;   // GATE M-AO (Debug)"
+    ''' <summary>The line of RawAO 16012 that reads it, in place of L50 (FragmentOf under GateAoPhaseOn), listed with it.</summary>
+    Friend Const GateAoPhaseReadGlsl As String = "    r0.y = r0.y * 10.0 + GateAoPhase;   // GATE M-AO (Debug): phi + the measurement's phase |50  mul r0.y, r0.y, l(10.000000)"
+
+#If DEBUG Then
+    ''' <summary>GATE (sombras v3 F0 / F3 M-AO): RawAO 16012 is built with the measurement's phase uniform (FragmentOf).</summary>
+    Friend GateAoPhaseOn As Boolean
+
+    Private Function CuentaDe(t As String, s As String) As Integer
+        Dim n = 0, i = t.IndexOf(s, StringComparison.Ordinal)
+        While i >= 0
+            n += 1 : i = t.IndexOf(s, i + s.Length, StringComparison.Ordinal)
+        End While
+        Return n
+    End Function
+#End If
 
     ''' <summary>The compute text of CS record <paramref name="rec"/>.</summary>
     Friend Function ComputeOf(rec As UInteger) As String

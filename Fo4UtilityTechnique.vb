@@ -47,11 +47,8 @@ Friend Module Fo4UtilityTechnique
     Friend Function ShadowMapTechnique(flags As ULong, alphaTest As Boolean) As UInteger
         Dim t = LightingBase(flags) Or TechShadowMapDirectional
         If alphaTest Then t = t Or TechAlphaTest
-#If DEBUG Then
-        ' ShadowGate --fo4-shadow-law's mutants (Fo4GBufferConstants.GateMutantOn, the one switch).
-        If Fo4GBufferConstants.GateMutantOn("utl-shadow-clamped") Then t = t And Not &H8000UI
-        If Fo4GBufferConstants.GateMutantOn("utl-shadow-alpha") Then t = t And Not TechAlphaTest
-#End If
+        ' (shadows v3 F5: the mutants utl-shadow-clamped / utl-shadow-alpha left without a gate - an emitter without its bit or its alpha test shows in the
+        ' frame's shadow, the user's rule of 29-nov: no gate where the image shows the failure)
         Return t
     End Function
 
@@ -59,24 +56,7 @@ Friend Module Fo4UtilityTechnique
     ''' state RestoreGeometry puts back, 0x142242D4D..D8C; rasterizer table 0x141856170: index 1 = D3D11_CULL_BACK, 0x141856213).</summary>
     Friend Function CullsBack(flags As ULong) As Boolean
         Dim doubleSided = Fo4GBufferTechnique.Bit(flags, 36)
-#If DEBUG Then
-        If Fo4GBufferConstants.GateMutantOn("utl-cull-none") Then Return False
-#End If
         Return Not doubleSided
-    End Function
-
-    ''' <summary>The shadow map's raster bias: SetupTechnique's index 8 (0x142240C37..C4D) -&gt; DepthBias 12, SlopeScaledDepthBias 6.0
-    ''' (Fo4RenderPassLaw.BiasOf, the table 0x141856170), clamp -100. On the D16_UNORM map (0x141822330: re.md 7 H-1) a unit of
-    ''' DepthBias is one code, 1 / (2^16 - 1) (D3D11.3 15.10); the draw applies it through Gl43.DepthBias.
-    ''' <para>APP (user decision 26-oct-2026): DepthBias and SlopeScaledDepthBias times the rig's Shadow Bias
-    ''' <paramref name="shadowBias"/> (PreviewLightRig.ShadowBiasMultiplier): 1 = the engine's index 8 bit for bit (x 1.0 is exact), 0 = no bias
-    ''' (Gl43.DepthBias turns the offset off). The clamp is not a bias: it stays.</para></summary>
-    Friend Function ShadowMapBias(shadowBias As Single) As (DepthBias As Single, Slope As Single, Clamp As Single)
-#If DEBUG Then
-        If Fo4GBufferConstants.GateMutantOn("utl-bias-zero") Then Return (0.0F, 0.0F, -100.0F)
-#End If
-        Dim b = Fo4RenderPassLaw.BiasOf(8)
-        Return (b.DepthBias * shadowBias, b.Slope * shadowBias, b.Clamp)
     End Function
 
     ''' <summary>TexcoordOffset of a utility draw: SetupTechnique writes (0, 0, 1, 1) (0x142240E99..EA3); SetupMaterial writes the
