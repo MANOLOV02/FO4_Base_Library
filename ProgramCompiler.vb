@@ -269,7 +269,8 @@ Friend NotInheritable Class ProgramCompiler
         If GateFailStagePending() Then useCache = False
         ' veredicto F0 r2 adenda 26 rev-f65: a harness's program (a stage text a harness declared, the same test as ProgramCatalog.NoteBuilt) is not the
         ' app's - it is compiled, never loaded from or stored in the program binary cache (in Release no harness text exists)
-        If Gl43.GateAnyHarnessText(hashes) Then useCache = False
+        ' (ShadowGate --program-cache [harness-not-cached], subject mutant harness-in-cache: el programa del arnes entra a la cache)
+        If Gl43.GateAnyHarnessText(hashes) AndAlso Not Fo4GBufferConstants.GateMutantOn("harness-in-cache") Then useCache = False
 #End If
         Dim key As Byte() = Nothing
         If useCache Then
@@ -340,7 +341,14 @@ Friend NotInheritable Class ProgramCompiler
     ''' census of the transcribed records: which stage of a program fails). The text is taken in its LF form (Gl43.Lf), as ProgramSpec takes every
     ''' stage's (veredicto F0 r2 adenda 26b): the stage object is the one a build of the same text uses.</summary>
     Friend Shared Function StageError(type As ShaderType, source As String) As String
+#If DEBUG Then
+        Dim crudo = source
+#End If
         source = Gl43.Lf(source)
+#If DEBUG Then
+        ' GATE (ShadowGate --program-cache [stage-error-eol], subject mutant): el texto tal como vino (sin la forma LF)
+        If Fo4GBufferConstants.GateMutantOn("stage-error-raw") Then source = crudo
+#End If
         Dim st = Current()
         Gl43.CheckShaderText(source)
         Dim s = StageOf(st, type, source, SHA256.HashData(Encoding.UTF8.GetBytes(source)))

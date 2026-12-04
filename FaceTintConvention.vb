@@ -302,8 +302,9 @@ Public Module FaceTintConvention
         ''' caia en el bucket del CANAL y eso estaba declarado como PROVISIONAL. Ahora tiene el suyo.
         ''' <para>El default es un CLON del bucket del canal ⇒ byte-inerte: separar la etapa no cambia un
         ''' byte hasta que el usuario mueva ESTE bucket. Su <c>AccumInCompositeSpace</c> tiene que seguir
-        ''' coincidiendo con el del tint o el acumulador viviria en dos espacios: lo vigila el gate de BUILD
-        ''' `accum-space` (Tools/ParityGate), que SI incluye Fold y Overlay.</para></summary>
+        ''' coincidiendo con el del tint o el acumulador viviria en dos espacios. Hoy NO lo necesita: el AccumSpace de toda
+        ''' etapa se asigna en UN lugar, desde <see cref="AccumStorageSpace"/>, que lee el bucket del CANAL y no recibe etapa
+        ''' (ningun gate vigila esa asignacion: veredicto F0 r2 adenda 26 §4; el gate `accum-space` se retiro).</para></summary>
         Public Property Fold As FaceTintBucketConvention
         ''' <summary>Bucket de los OVERLAYS de RaceMenu. Misma historia y mismo criterio que
         ''' <see cref="Fold"/>: default = clon del bucket del canal ⇒ byte-inerte.</summary>
@@ -724,9 +725,10 @@ Public Module FaceTintConvention
         Return Math.Max(0.0F, Math.Min(1.0F, intensity))
     End Function
 
-    ' EL GATE `accum-space` vive en Tools/ParityGate (LawGates.AccumSpaceConsistencyGate): es una invariante de
-    ' la LEY, sin aritmética ni SIMD, o sea que da lo mismo en toda máquina. Vigila que las 5 etapas × 3 canales
-    ' resuelvan el MISMO AccumSpace — el acumulador es UN buffer compartido y no puede vivir en dos espacios.
+    ' EL ESPACIO DEL ACUMULADOR: el acumulador es UN buffer compartido por las 5 etapas y no puede vivir en dos espacios.
+    ' AccumSpace se asigna en UN lugar (ResolveConvention), desde AccumStorageSpace(s, channel), que no recibe etapa.
+    ' Ningun gate vigila esa asignacion (veredicto F0 r2 adenda 26 §4: un gate de f(ch) contra f(ch) no prueba nada; el
+    ' gate `accum-space` de Tools/ParityGate se retiro, 3-dic-2026).
 
     ''' <summary>OutputSpace del acumulador de un canal — el espacio en el que el compose tiene que DEJAR el
     ''' resultado, y el destino del unico pase final. Mismo resolver y mismos argumentos que
@@ -758,6 +760,23 @@ Public Module FaceTintConvention
     ''' tiene por qué repetir el mapeo canal→etapa en cada sitio.</summary>
     Public Function TintStageFor(channel As FaceTintChannel) As FaceTintStage
         Return If(channel = FaceTintChannel.Diffuse, FaceTintStage.TintDiffuse, FaceTintStage.TintNormalSpecular)
+    End Function
+
+    ''' <summary>LA ETAPA EFECTIVA de una pasada de compose, escrita UNA vez para los dos compositores (el GL,
+    ''' <c>FaceTintCompositor.ComposeOntoFaceTexture</c>, y el CPU, <c>FaceTintCpuCompositor.ComposeChannelAccum</c>):
+    ''' la que pide el caller, o, si no pide ninguna (Nothing), la etapa de tint del canal. Nullable a proposito: la
+    ''' pipeline compone los TRES canales y en Normal/Specular la etapa correcta es TintNormalSpecular, asi que
+    ''' "no me lo dijeron" tiene que ser distinguible de "me dijeron TintDiffuse" (gates debiles de sombras, qnam-face).</summary>
+    Public Function EffectiveStage(channel As FaceTintChannel, stage As FaceTintStage?) As FaceTintStage
+        Return If(stage.HasValue, stage.Value, TintStageFor(channel))
+    End Function
+
+    ''' <summary>LA CONVENCION DE UNA CAPA en una etapa y un canal, escrita UNA vez para los dos compositores (GL y CPU, los
+    ''' cinco sitios que la resolvian cada uno a mano): los argumentos del resolver salen de la capa (su TextureSet y su
+    ''' BlendOp). La lee tambien ParityGate qnam-face, para comparar la cara contra el QNAM del cuerpo.</summary>
+    Public Function LayerConvention(stage As FaceTintStage, channel As FaceTintChannel,
+                                    layer As FaceTintLayerInput) As FaceTintConventionSet
+        Return ResolveConvention(stage, channel, layer.IsTextureSet, layer.BlendOp)
     End Function
 
     ''' <summary>Resuelve la convención de composición para una capa+canal según la tabla derivada.
@@ -865,15 +884,24 @@ Public Module FaceTintConvention
         ' Diffuse de SSE persistido tiene False — MEDIDO en los config del arnés, no supuesto. Hoy no se nota
         ' porque la ley SSE es all-Linear y las dos fórmulas dan Linear; el día que un espacio deje de serlo,
         ' las etapas escribirían EL MISMO buffer en dos espacios distintos y la salida sería basura sin que
-        ' falle nada. Era exactamente el escenario que el gate de BUILD `accum-space` (Tools/ParityGate)
-        ' declara vigilar.
+        ' falle nada.
         ' Con stage = la etapa de tint del canal (el caso de TODOS los callers previos) `storage` ES
         ' `bucket` ⇒ byte-idéntico. Sólo cambia para las etapas con bucket propio, que es la corrección.
-        Dim storage As FaceTintBucketConvention =
-            If(channel = FaceTintChannel.Diffuse, s.Diffuse, s.NormalSpecular)
-        c.AccumSpace = If(storage.AccumInCompositeSpace, storage.CompositeSpace, storage.OutputSpace)
+        ' AccumSpace se asigna en ESTE lugar, desde AccumStorageSpace, que no recibe etapa. Ningun gate vigila esta
+        ' asignacion (veredicto F0 r2 adenda 26 §4).
+        c.AccumSpace = AccumStorageSpace(s, channel)
 
         Return c
+    End Function
+
+    ''' <summary>El espacio del ACUMULADOR del canal: el storage, que es del CANAL y no de la etapa (el acumulador es UN
+    ''' buffer que cruza seed, region swaps y capas). Sale del bucket del canal — su flag, su CompositeSpace y su
+    ''' OutputSpace —, y la funcion no recibe etapa a proposito. La llama <see cref="ResolveConvention"/>, el unico lugar
+    ''' que asigna AccumSpace.</summary>
+    Private Function AccumStorageSpace(s As FaceTintConventionSettings, channel As FaceTintChannel) As FaceTintWorkingSpace
+        Dim storage As FaceTintBucketConvention =
+            If(channel = FaceTintChannel.Diffuse, s.Diffuse, s.NormalSpecular)
+        Return If(storage.AccumInCompositeSpace, storage.CompositeSpace, storage.OutputSpace)
     End Function
 
     ''' <summary>Mapea BlendOp numérico (0..4) al enum FaceTintBlend. Fuera de rango → Replace.</summary>

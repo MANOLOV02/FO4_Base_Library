@@ -1237,8 +1237,7 @@ void main() {
         ' LA ETAPA EFECTIVA, resuelta UNA vez. No se puede usar `stage` a secas con un default fijo: la
         ' pipeline llama a los TRES canales, y para N/S la etapa correcta es TintNormalSpecular. Nullable ⇒
         ' "no me lo dijeron" es distinguible de "me dijeron TintDiffuse".
-        Dim effStage As FaceTintConvention.FaceTintStage =
-            If(stage.HasValue, stage.Value, FaceTintConvention.TintStageFor(channel))
+        Dim effStage As FaceTintConvention.FaceTintStage = FaceTintConvention.EffectiveStage(channel, stage)
         ArgumentNullException.ThrowIfNull(state)
         If originalTexId = 0 OrElse width <= 0 OrElse height <= 0 Then Return 0
         If layers Is Nothing OrElse layers.Count = 0 Then Return 0
@@ -1441,7 +1440,7 @@ void main() {
                     Dim sEntry As PreviewModel.Texture_Loaded_Class = Nothing
                     If batchLoaded Is Nothing OrElse Not batchLoaded.TryGetValue(sKey, sEntry) _
                        OrElse sEntry Is Nothing OrElse sEntry.Texture_ID = 0 Then Continue For
-                    Dim sConv = FaceTintConvention.ResolveConvention(effStage, channel, sLayer.IsTextureSet, sLayer.BlendOp)
+                    Dim sConv = FaceTintConvention.LayerConvention(effStage, channel, sLayer)
                     stMaskTexId = sEntry.Texture_ID
                     stColR = CSng(sLayer.R) / 255.0F : stColG = CSng(sLayer.G) / 255.0F : stColB = CSng(sLayer.B) / 255.0F
                     stOpac = Math.Max(0.0F, Math.Min(1.0F, sLayer.Opacity))
@@ -1561,8 +1560,7 @@ void main() {
                 ' elige el bucket (Fold/Overlay tienen el suyo). Acá estaba fijo en la etapa de tint, así que el
                 ' parámetro `stage` de ApplyFaceTintPipeline se ACEPTABA Y SE DESCARTABA — ningún bucket que no
                 ' fuera el del canal podía llegar nunca al shader.
-                Dim conv = FaceTintConvention.ResolveConvention(
-                    effStage, channel, layer.IsTextureSet, layer.BlendOp)
+                Dim conv = FaceTintConvention.LayerConvention(effStage, channel, layer)
                 GL.Uniform1(state._uModeLoc, 0)   ' tint = additive-over-base
                 GL.Uniform1(state._uWorkingSpaceLoc, CInt(conv.WorkingSpace))
                 GL.Uniform1(state._uSrcSpaceLoc, CInt(conv.SrcSpace))

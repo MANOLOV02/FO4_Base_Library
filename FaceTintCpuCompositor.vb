@@ -1280,10 +1280,6 @@ Public Module FaceTintCpuCompositor
                $"| FUERA de [0,1]: {If(edgeDiff.Count = 0, "coinciden", String.Join(" ; ", edgeDiff))}"
     End Function
 
-    ' ⛔ EL GATE `qnam-face` (Tools/ParityGate, LawGates.QnamMatchesFaceGate) ARRASTRA UN DEFECTO CONOCIDO: su
-    ' primera comparación es VACUA —`face` y `body` se calculan con la MISMA expresión literal—, o sea que ese
-    ' tramo da un verde de mentira.
-
     ''' <summary>Arranca el cache de decode batch (llamar ANTES del loop de clones). Arranca los DOS niveles.
     ''' EL TECHO SE RESUELVE ACÁ, donde el lote SE ABRE, y no en cada llamador.
     ''' <para>Resolverlo en cada llamador es como se pierde: son CUATRO los sitios que abren el lote
@@ -1750,8 +1746,7 @@ Public Module FaceTintCpuCompositor
         ' la etapa de tint del canal (comportamiento previo, byte-idéntico); explícita = el bucket de esa etapa.
         ' SYNC: CPU/GPU compositor — si un camino pasa `stage` y el otro no, los dos compositores resuelven
         ' buckets distintos para la MISMA pasada y la paridad se rompe en silencio. Los callers van de a pares.
-        Dim effStage As FaceTintConvention.FaceTintStage =
-            If(stage.HasValue, stage.Value, FaceTintConvention.TintStageFor(channel))
+        Dim effStage As FaceTintConvention.FaceTintStage = FaceTintConvention.EffectiveStage(channel, stage)
         Dim src As DecodedTex = seed.Texture
         If seed.Kind = FaceTintSeedKind.FromTexture AndAlso src Is Nothing Then Return Nothing
         cache = ResolveDecodeCache(cache)
@@ -2025,8 +2020,7 @@ Public Module FaceTintCpuCompositor
         If layers IsNot Nothing Then
             For Each pLayer In layers
                 If pLayer Is Nothing Then Continue For
-                Dim pfw = FaceTintConvention.ResolveConvention(
-                    effStage, channel, pLayer.IsTextureSet, pLayer.BlendOp).Framework
+                Dim pfw = FaceTintConvention.LayerConvention(effStage, channel, pLayer).Framework
                 If pfw = FaceTintFramework.OverBase OrElse pfw = FaceTintFramework.AddBase Then
                     needsBase = True
                     Exit For
@@ -2063,7 +2057,7 @@ Public Module FaceTintCpuCompositor
                     If sBytes Is Nothing OrElse sBytes.Length = 0 Then Continue For
                     Dim sTex = CachedDecode(cache, sLayer.GetChannelCacheKey(channel), sBytes, w, h)
                     If sTex Is Nothing Then Continue For
-                    Dim sConv = FaceTintConvention.ResolveConvention(effStage, channel, sLayer.IsTextureSet, sLayer.BlendOp)
+                    Dim sConv = FaceTintConvention.LayerConvention(effStage, channel, sLayer)
                     stColR = sLayer.R / 255.0F : stColG = sLayer.G / 255.0F : stColB = sLayer.B / 255.0F
                     stOpac = MathF.Max(0.0F, MathF.Min(1.0F, sLayer.Opacity))
                     stMaskTex = sTex : stMc = CInt(sConv.MaskConv)
@@ -2108,8 +2102,7 @@ Public Module FaceTintCpuCompositor
 
                 ' `effStage` — espejo EXACTO del GL (ComposeOntoFaceTexture). Acá estaba cableado en la etapa
                 ' de tint del canal, igual que allá, así que ningún bucket de etapa podía llegar al compose.
-                Dim conv = FaceTintConvention.ResolveConvention(
-                    effStage, channel, layer.IsTextureSet, layer.BlendOp)
+                Dim conv = FaceTintConvention.LayerConvention(effStage, channel, layer)
                 Dim ws = CInt(conv.WorkingSpace), cs = CInt(conv.CompositeSpace)
                 Dim ss = CInt(conv.SrcSpace), os = CInt(conv.OutputSpace)
                 Dim mc = CInt(conv.MaskConv), bop = CInt(conv.Blend)

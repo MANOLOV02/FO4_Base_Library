@@ -40,6 +40,13 @@ Public Module SseFaceTintComposer
     Public Const AccumSpaceCapability As FaceTintConvention.FaceTintCpuMirrorCapability =
         FaceTintConvention.FaceTintCpuMirrorCapability.FourSpaceAccumulator
 
+    ''' <summary>LA ETAPA DEL COMPOSE DE LA CARA BASE de SSE (el facetint), UN valor para los cinco sitios que la componen: el
+    ''' bake y el render CPU (<see cref="ComposeLinearRgba"/>), el render GPU por defecto y su replica CPU de paridad
+    ''' (FO4_NPC_Manager SseFoldLayerStack), NpcFaceTintResolver y el sandbox _2b de FaceGenBuilder. Nothing = cada canal
+    ''' su etapa de tint (el contrato de <see cref="FaceTintCompositor.ApplyFaceTintPipeline"/>, Nullable a proposito).
+    ''' ParityGate qnam-face compara ESTE valor contra la etapa del pliegue del QNAM del cuerpo (gates debiles de sombras, 3-dic).</summary>
+    Public ReadOnly FaceComposeStage As FaceTintConvention.FaceTintStage? = Nothing
+
     ''' <summary>One RACE tint-layer preset: a named colour swatch the CK's tinting dropdown offers for this layer.
     ''' The NPC record selects one by its <see cref="Tirs"/> value stored in the layer's TIAS field (TIAS = TIRS →
     ''' the preset's CLFM colour; TIAS = -1 → the layer uses a custom RGB, not a preset). Verified against vanilla
@@ -153,7 +160,7 @@ Public Module SseFaceTintComposer
 
         ' Sin region swaps: el facetint de SSE es tint-only.
         Dim acc = FaceTintCpuCompositor.ComposeChannelAccum(seed, w, h, FaceTintChannel.Diffuse,
-                                                            layers, Nothing, Nothing, alphaPolicy)
+                                                            layers, Nothing, Nothing, alphaPolicy, stage:=FaceComposeStage)
         ' AoS float y NO bytes: el fold amplifica ×255/64, así que cuantizar acá es una regresión MEDIDA.
         Return FaceTintCpuCompositor.AccumToRgbaAos(acc)
     End Function
@@ -321,15 +328,29 @@ Public Module SseFaceTintComposer
             If String.IsNullOrEmpty(key) Then Continue For
             Dim mb = FilesDictionary_class.GetBytes(key)
             If mb Is Nothing Then Continue For
-            outp.Add(New FaceTintLayerInput With {
+            outp.Add(TintLayerInput(layer, cr, cg, cbb, iv, mb, key, maskCh))
+        Next
+        Return outp
+    End Function
+
+    ''' <summary>LA CAPA DE ENTRADA del compositor para UNA capa de tinte de la RACE de SSE, escrita UNA vez: su Kind, su
+    ''' BlendOp y su TextureSet (los argumentos de la convencion de la capa, FaceTintConvention.LayerConvention), su color y
+    ''' su cobertura. La usan <see cref="BuildLayerInputs"/> (las capas de la cara, CPU y GPU) y ParityGate qnam-face (la
+    ''' capa de skin-tone de la cara contra el pliegue del QNAM del cuerpo).</summary>
+    Friend Function TintLayerInput(layer As SseTintMask, cr As Double, cg As Double, cbb As Double, iv As Double,
+                                   maskBytes As Byte(), key As String, maskCh As Integer) As FaceTintLayerInput
+        Dim entrada = New FaceTintLayerInput With {
                 .Kind = FaceTintLayerKind.PaletteMask,
-                .LayerDdsBytes = mb, .LayerCacheKey = key,
+                .LayerDdsBytes = maskBytes, .LayerCacheKey = key,
                 .R = ClampByteLocal(CSng(cr * 255.0)), .G = ClampByteLocal(CSng(cg * 255.0)), .B = ClampByteLocal(CSng(cbb * 255.0)),
                 .Opacity = CSng(iv), .BlendOp = 0, .Slot = 0US, .IsTextureSet = False,
                 .PaletteMaskChannel = maskCh,
-                .DebugName = $"sse-tint idx={layer.Index}"})
-        Next
-        Return outp
+                .DebugName = $"sse-tint idx={layer.Index}"}
+#If DEBUG Then
+        ' GATE (ParityGate qnam-face, subject mutant): la capa de SKIN-TONE de la cara (TINP MaskType 6) con BlendOp Multiply
+        If Fo4GBufferConstants.GateMutantOn("qnam-skin-blendop") AndAlso layer.MaskType = 6 Then entrada.BlendOp = 1
+#End If
+        Return entrada
     End Function
 
     ''' <summary>Clamp a double a byte [0,255] con redondeo. Local (SseFaceTintComposer no comparte el de FaceGenBuilder).</summary>
@@ -414,20 +435,12 @@ Public Module SseFaceTintComposer
 
         ' Fold intensity into the colour: q = lerp(0.5, TINC, TINV) per channel. QNAM.A = 255 (no SSE alpha).
         ' El QNAM se compone con EL MISMO seed y LA MISMA ley que la cara: si salieran de números distintos, el
-        ' cuerpo y la cara se desincronizarían apenas el usuario mueva el bucket.
-        Dim qSeed = BuildSeedSpec()
-        Dim qConv = FaceTintConvention.ResolveConvention(FaceTintConvention.FaceTintStage.TintDiffuse,
-                                                         FaceTintChannel.Diffuse, isTextureSet:=False, blendOp:=0)
-        Dim sR As Single = qSeed.R, sG As Single = qSeed.G, sB As Single = qSeed.B
-        If qSeed.Kind <> FaceTintCpuCompositor.FaceTintSeedKind.Constant Then
-            ' Sin seed constante no hay un número plano del que partir (el facetint es tint-only): se usa el
-            ' default del campo, que es de donde sale el 0,5.
-            Dim k = FaceTintConvention.SeedConstantValue()
-            sR = k(0) : sG = k(1) : sB = k(2)
-        End If
-        Dim rB = FoldSkinChannel(CSng(cr), CSng(iv), sR, qConv)
-        Dim gB = FoldSkinChannel(CSng(cg), CSng(iv), sG, qConv)
-        Dim bB = FoldSkinChannel(CSng(cbb), CSng(iv), sB, qConv)
+        ' cuerpo y la cara se desincronizarían apenas el usuario mueva el bucket. Las ENTRADAS del pliegue salen de
+        ' QnamFoldInputs (ParityGate qnam-face las compara contra las de la cara).
+        Dim q = QnamFoldInputs()
+        Dim rB = FoldSkinChannel(CSng(cr), CSng(iv), q.SeedRgb(0), q.Conv)
+        Dim gB = FoldSkinChannel(CSng(cg), CSng(iv), q.SeedRgb(1), q.Conv)
+        Dim bB = FoldSkinChannel(CSng(cbb), CSng(iv), q.SeedRgb(2), q.Conv)
         If Logger.Enabled Then
             Dim skIdx = skin.Value.Index
             Dim wasAuthored = (authored IsNot Nothing)
@@ -435,6 +448,38 @@ Public Module SseFaceTintComposer
             Logger.LogLazy(Function() $"[SSE-QNAM] raceFid=0x{raceFid:X8} female={isFemale} skinLayerIdx={skIdx} authored={wasAuthored} TINC=({crL:F3},{cgL:F3},{cbL:F3}) TINV={ivL:F3} → QNAM=({rBL},{gBL},{bBL})")
         End If
         Return System.Drawing.Color.FromArgb(255, rB, gB, bB)
+    End Function
+
+    ''' <summary>LAS ENTRADAS del pliegue del QNAM del cuerpo: la etapa, el TextureSet y el BlendOp con que se resuelve su
+    ''' convencion, la convencion resuelta y el seed por canal.</summary>
+    Friend Structure QnamFold
+        Friend Stage As FaceTintConvention.FaceTintStage
+        Friend IsTextureSet As Boolean
+        Friend BlendOp As Integer
+        Friend SeedRgb As Single()
+        Friend Conv As FaceTintConvention.FaceTintConventionSet
+    End Structure
+
+    ''' <summary>LAS ENTRADAS del pliegue del QNAM, escritas UNA vez (las lee <see cref="ResolveSkinToneQnam"/> y ParityGate
+    ''' qnam-face, que las compara contra las de la cara: la etapa <see cref="FaceComposeStage"/>, la capa de
+    ''' <see cref="TintLayerInput"/> y el seed de <see cref="BuildSeedSpec"/>). El seed es el de la ley; sin seed constante
+    ''' (la cara no compone: <see cref="BuildSeedSpec"/> devuelve textura sin textura) cae al default del campo,
+    ''' <see cref="FaceTintConvention.SeedConstantValue"/>, que es de donde sale el 0,5.</summary>
+    Friend Function QnamFoldInputs() As QnamFold
+        Dim q As QnamFold
+        q.Stage = FaceTintConvention.FaceTintStage.TintDiffuse
+        q.IsTextureSet = False
+        q.BlendOp = 0
+        q.Conv = FaceTintConvention.ResolveConvention(q.Stage, FaceTintChannel.Diffuse, q.IsTextureSet, q.BlendOp)
+        Dim qSeed = BuildSeedSpec()
+        q.SeedRgb = New Single() {qSeed.R, qSeed.G, qSeed.B}
+        If qSeed.Kind <> FaceTintCpuCompositor.FaceTintSeedKind.Constant Then
+            ' Sin seed constante no hay un número plano del que partir (el facetint es tint-only): se usa el
+            ' default del campo, que es de donde sale el 0,5.
+            Dim k = FaceTintConvention.SeedConstantValue()
+            q.SeedRgb = New Single() {k(0), k(1), k(2)}
+        End If
+        Return q
     End Function
 
     ''' <summary>True iff the RACE (for this gender) has a SKIN-TONE tint layer (TINP mask type == 6). The SSE

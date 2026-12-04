@@ -126,7 +126,13 @@ Friend Module FastSkin
         Dim c11 = m22 * m33 - m23 * m32
         Dim c12 = m23 * m31 - m21 * m33
         Dim c13 = m21 * m32 - m22 * m31
-        Return m11 * c11 + m12 * c12 + m13 * c13
+        Dim d = m11 * c11 + m12 * c12 + m13 * c13
+#If DEBUG Then
+        ' GATE (ParityGate det-degenerado, subject mutant): el dueño del determinante devuelve -det; quien lo lea (el escalar
+        ' del render, MatrizDeNormales; el bake, SkinningHelper.NormalMatrixOrIdentity) lo ve, una escritura propia no.
+        If Fo4GBufferConstants.GateMutantOn("det-owner-negated") Then Return -d
+#End If
+        Return d
     End Function
 
     ''' <summary>El predicado de degeneracion, escrito UNA vez. Ver <see cref="EpsDetRel"/>.
@@ -274,7 +280,9 @@ Friend Module FastSkin
         Dim c11 = m22 * m33 - m23 * m32
         Dim c12 = m23 * m31 - m21 * m33
         Dim c13 = m21 * m32 - m22 * m31
-        Dim det = m11 * c11 + m12 * c12 + m13 * c13
+        ' El determinante del DUEÑO (DetPorPrimeraFila, el mismo que el bake: SkinningHelper.NormalMatrixOrIdentity), no una
+        ' escritura propia; misma expansion, mismas operaciones (gates debiles de sombras, P1-b).
+        Dim det = DetPorPrimeraFila(m11, m12, m13, m21, m22, m23, m31, m32, m33)
         Dim c21 = m13 * m32 - m12 * m33
         Dim c22 = m11 * m33 - m13 * m31
         Dim c23 = m12 * m31 - m11 * m32
@@ -481,7 +489,8 @@ Friend Module FastSkin
             Dim c11 = m22 * m33 - m23 * m32
             Dim c12 = m23 * m31 - m21 * m33
             Dim c13 = m21 * m32 - m22 * m31
-            Dim det = m11 * c11 + m12 * c12 + m13 * c13
+            ' El determinante del DUEÑO, como MatrizDeNormales (gates debiles de sombras, P1-b).
+            Dim det = DetPorPrimeraFila(m11, m12, m13, m21, m22, m23, m31, m32, m33)
             Dim c21 = m13 * m32 - m12 * m33
             Dim c22 = m11 * m33 - m13 * m31
             Dim c23 = m12 * m31 - m11 * m32
