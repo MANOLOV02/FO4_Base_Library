@@ -77,10 +77,37 @@ Public Module SseOverlayMaterialFactory
     ''' cada refresh).</summary>
     Private ReadOnly MissingTemplateLogged As New Concurrent.ConcurrentDictionary(Of String, Boolean)(StringComparer.OrdinalIgnoreCase)
 
+    ''' <summary>How skee64 got the NIF it picks a shape from (SkeeFirstGeometry).</summary>
+    Public Enum SkeeRead
+        ''' <summary>The model the game loaded (a layer's base): its objects as Skyrim SE's model loader left them; skee's GetFirstShaderType
+        ''' (NifUtils.cpp:901-928) over VisitGeometry (NifUtils.cpp:650-665), which asks vt+0x38 GetAsBSGeometry and skips the null
+        ''' (skee64.dll 0x1800AACCF..D5): SseLoaderLaw.GetAsBSGeometry.</summary>
+        LoadedModel
+        ''' <summary>A template read with a NiStream by hand, without the loader (NifUtils.cpp:1172-1175): the first whose vt+0x68
+        ''' GetAsNiGeometry is not null (OverlayInterface.cpp:103-136; skee64.dll 0x1800B5FFA): SseLoaderLaw.GetAsNiGeometry.</summary>
+        RawStream
+    End Enum
+
+    ''' <summary>THE SHAPE SKEE64 PICKS FROM A NIF (Ola SSE S6 3.5b, rv-43 / rv-54: one owner of skee's choice). skee walks in scene order
+    ''' (VisitObjects, NifUtils.cpp:629-647 - the order of Nifcontent_Class_Manolo.ShapesEnOrdenDeEscena) and keeps the first shape its
+    ''' read's slot accepts (<paramref name="lectura"/>: SkeeRead) for which <paramref name="acepta"/> holds (the caller's shader test;
+    ''' Nothing = any). Nothing when none. Its callers: NPC Manager's PrimeraPielPorCandidato (LoadedModel, the SkinTint shape of a
+    ''' candidate) and LoadTemplate (RawStream).</summary>
+    Public Function SkeeFirstGeometry(nif As Nifcontent_Class_Manolo, lectura As SkeeRead, acepta As Func(Of INiShape, Boolean)) As INiShape
+        If nif Is Nothing Then Return Nothing
+        For Each s In nif.ShapesEnOrdenDeEscena()
+            Dim o = TryCast(s, NiObject)
+            Dim ranura = If(lectura = SkeeRead.LoadedModel, SseLoaderLaw.GetAsBSGeometry(o, nif), SseLoaderLaw.GetAsNiGeometry(o))
+            If Not ranura Then Continue For
+            If acepta Is Nothing OrElse acepta(s) Then Return s
+        Next
+        Return Nothing
+    End Function
+
     ''' <summary>The template of a part and pool, parsed fresh (each caller may mutate it): the NIF, its FIRST
-    ''' NiGeometry in pre-order and that geometry's BSLightingShaderProperty - the only things skee64 keeps
-    ''' (OverlayInterface.cpp:103-136). Nothing when the template is not installed (skee64 installs nothing,
-    ''' OverlayInterface.cpp:104-106) or has no lighting shader.</summary>
+    ''' NiGeometry in pre-order (SkeeFirstGeometry, RawStream: the NiStream skee reads it with does not pass through the loader) and that
+    ''' geometry's BSLightingShaderProperty - the only things skee64 keeps (OverlayInterface.cpp:103-136). Nothing when the template is not
+    ''' installed (skee64 installs nothing, OverlayInterface.cpp:104-106) or has no lighting shader.</summary>
     Private Function LoadTemplate(part As String, spell As Boolean) As (Nif As Nifcontent_Class_Manolo, Shape As INiShape, Shader As BSLightingShaderProperty)?
         Dim path = TemplatePath(part, spell)
         ' LA GENERACIÓN SE LEE ANTES DE LOS BYTES (el patrón de LocalizedStrings): si el diccionario cambia en
@@ -111,7 +138,7 @@ Public Module SseOverlayMaterialFactory
         End If
         Dim nif As New Nifcontent_Class_Manolo()
         nif.Load_Manolo(bytes)
-        Dim shape = nif.ShapesEnOrdenDeEscena().FirstOrDefault()
+        Dim shape = SkeeFirstGeometry(nif, SkeeRead.RawStream, Nothing)
         If shape Is Nothing Then Return Nothing
         Dim shad = TryCast(nif.GetShader(shape), BSLightingShaderProperty)
         If shad Is Nothing Then Return Nothing

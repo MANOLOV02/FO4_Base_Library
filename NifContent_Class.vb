@@ -226,8 +226,8 @@ Public Class Nifcontent_Class_Manolo
     Public Sub PurgarTodosLosBodyTri()
         For i As Integer = Blocks.Count - 1 To 0 Step -1
             Dim sed = TryCast(Blocks(i), NiStringExtraData)
-            If sed IsNot Nothing AndAlso sed.Name IsNot Nothing AndAlso
-               String.Equals(sed.Name.String, "BODYTRI", StringComparison.Ordinal) Then
+            ' S6 audit r3 au-25: the game's name equality (folds case) - a "bodytri" left behind is the game's BODYTRI
+            If sed IsNot Nothing AndAlso MismoNombreDeExtraData(sed.Name?.String, "BODYTRI") Then
                 RemoveBlock(i)
             End If
         Next
@@ -386,7 +386,8 @@ Public Class Nifcontent_Class_Manolo
         If Not IsNothing(target.ExtraDataList) Then
             For Each ref As NiRef In target.ExtraDataList.References
                 Dim ed As NiStringExtraData = TryCast(Blocks(ref.Index), NiStringExtraData)
-                If Not IsNothing(ed) AndAlso ed.Name.String = "BODYTRI" Then
+                ' S6 audit r3 au-25: the game's name equality (folds case): an existing "BodyTri" is the one the game reads, it is replaced
+                If Not IsNothing(ed) AndAlso MismoNombreDeExtraData(ed.Name?.String, "BODYTRI") Then
                     ed.StringData.String = triPath
                     Return ref.Index
                 End If
@@ -409,26 +410,148 @@ Public Class Nifcontent_Class_Manolo
 
     ''' <summary>The shapes in the ENGINE's scene traversal order: pre-order from the root node, each node's
     ''' children in their stored order (skee64 VisitObjects, NifUtils.cpp:629-647 — what GetFirstShaderType
-    ''' :900-927 walks to pick "the first" geometry of a shader type). Not the block order of the file.</summary>
+    ''' :900-927 walks to pick "the first" geometry of a shader type). Not the block order of the file. The walk is
+    ''' ObjetosEnPreorden's (the one owner of that order) from the file's root, as a NiStream read by hand has it.</summary>
     Public Function ShapesEnOrdenDeEscena() As List(Of INiShape)
-        Dim result As New List(Of INiShape)
         Dim root = GetRootNode()
-        If root Is Nothing Then Return result
-        Dim visitados As New HashSet(Of INiObject)
-        Dim visitar As Action(Of INiObject) = Nothing
-        visitar = Sub(blk As INiObject)
-                      If blk Is Nothing OrElse Not visitados.Add(blk) Then Return
-                      Dim shp = TryCast(blk, INiShape)
-                      If shp IsNot Nothing Then result.Add(shp) : Return
-                      Dim node = TryCast(blk, NiNode)
-                      If node Is Nothing OrElse node.Children Is Nothing Then Return
-                      For Each ch In node.Children.References
-                          If ch Is Nothing OrElse ch.Index < 0 OrElse ch.Index >= Blocks.Count Then Continue For
-                          visitar(Blocks(ch.Index))
-                      Next
-                  End Sub
-        visitar(root)
-        Return result
+        If root Is Nothing Then Return New List(Of INiShape)
+        Return ObjetosEnPreorden({root}, escenaCargada:=False).OfType(Of INiShape)().ToList()
+    End Function
+
+    ''' <summary>S6 audit r3 au-24: THE LOADED SCENE'S OBJECTS IN skee64's VisitObjects ORDER (NifUtils.cpp:629-648), walked from the objects the
+    ''' model loader hangs (GameAttachLaw.LoaderRootObjects, in order: the kept root alone, or the new node's children - the new node itself,
+    ''' which the walk visits first, is no object of the file: no extra data, no chain) - a child Skyrim SE's loader took out of its node is the
+    ''' null child the walk skips (SseLoaderLaw.RemovedByLoader). The readers that take "the first object of the loaded 3D" the way skee does
+    ''' (PrimeraExtraDataDeEscenaCargada) walk this.</summary>
+    Friend Function ObjetosEnOrdenDeEscenaCargada() As IEnumerable(Of NiAVObject)
+        Return ObjetosEnPreorden(GameAttachLaw.LoaderRootObjects(Me), escenaCargada:=True)
+    End Function
+
+    ''' <summary>S6 audit r3 au-24: skee64's WALK OF THE LOADED 3D FOR AN EXTRA DATA - VisitObjects (ObjetosEnOrdenDeEscenaCargada) with a
+    ''' functor that asks each object NifUtils::GetExtraData(object, <paramref name="nombre"/>) (NifUtils.cpp:1189-1205: the object's extra
+    ''' data of that name) and ends the walk at the first object whose extra data of that name the caller's test <paramref name="acepta"/>
+    ''' takes - the functor's own test, as each skee reader writes it; an object without one, or one the test refuses, leaves the walk going
+    ''' on. <paramref name="acepta"/> Nothing = any class: FindExtraData (NifUtils.cpp:939-955) stops at the first object that has one and its
+    ''' caller ni_casts it after. An object reads its extra data only if it carries it after the load (ExtraDataAfterLoad). (Nothing, Nothing)
+    ''' when the walk ends without one. Readers:
+    ''' <list type="bullet">
+    ''' <item>NPC Manager's BODYTRI (MeshPathHelpers.ScanBodyTriAnywhere): MorphCache::ApplyMorphs (BodyMorphInterface.cpp:694-708) - a
+    ''' NiStringExtraData (ni_cast) whose TRI the cache holds after CacheFile (:701-706, :791); one whose TRI does not load leaves the walk going on;</item>
+    ''' <item>HighHeels.HhOffsetOf: SkeletonExtender.cpp:162, FindExtraData(objectRoot, "HH_OFFSET") then ni_cast to NiFloatExtraData - the
+    ''' first of any class decides.</item>
+    ''' <item>GameAttachLaw.WholeMountOf (Fallout 4's Prn: 0x140360210 visits the clone in preorder, GetExtraData on each object, the first
+    ''' object with one decides).</item>
+    ''' </list>
+    ''' Each object's extra data of that name is ExtraDataDeNombre's: the engine's GetExtraData, both games (the first of the object's list,
+    ''' names folding case).</summary>
+    Public Function PrimeraExtraDataDeEscenaCargada(nombre As String, Optional acepta As Func(Of NiExtraData, Boolean) = Nothing) As (Objeto As NiAVObject, Dato As NiExtraData)
+        If Blocks Is Nothing Then Return (Nothing, Nothing)
+        For Each o In ObjetosEnOrdenDeEscenaCargada()
+            Dim ed = ExtraDataDeNombre(Me, o, nombre)
+            If ed Is Nothing Then Continue For
+            If acepta Is Nothing OrElse acepta(ed) Then Return (o, ed)
+        Next                                                                ' the test refused the object's one: the walk goes on
+        Return (Nothing, Nothing)
+    End Function
+
+    ''' <summary>S6 audit r3 au-25: NiObjectNET::GetExtraData(name) ON ONE OBJECT AS THE GAME LOADS IT, both games - the one owner of every
+    ''' reader of an object's extra data by name (the library's laws, NPC Manager's skee and F4EE readers): the FIRST extra data of the
+    ''' object's list whose name is <paramref name="nombre"/> (MismoNombreDeExtraData). RE-Tooling docs\s6\impl\re\out:
+    ''' <list type="bullet">
+    ''' <item>Skyrim SE (au25_getextradata.txt): LinkObject 0x140EEA710 adds the links in the file's order (AddExtraData 0x140EEAD40 ->
+    ''' InsertExtraData 0x140EEB530), which keeps the array sorted by the name's pointer and DISCARDS a later one whose name is the same pointer
+    ''' (0x140EEB658 -> 0x140EEB6A5); GetExtraData 0x140EEAE90 searches it - the first of the file's list.</item>
+    ''' <item>Fallout 4 1.11.240 (au25_fo4_getextradata.txt): every extra data kept in the file's order, none discarded; GetExtraData
+    ''' 0x1416BD5D0 -> 0x1416BC3A0 searches linearly and returns the first that matches (0x1416BC3E5..41E) - the first of the file's list.</item>
+    ''' </list>
+    ''' Nothing when the object carries no extra data after the load (SseLoaderLaw.OwnChainAndExtraAfterLoad: a geometry Skyrim SE's loader
+    ''' built or took out of its node) or has none of that name; a link outside the blocks, or to a block NiflySharp reads as no NiExtraData,
+    ''' is passed. (A NULL name gets "ED%03d" from AddExtraData, 0x140EEAD40: no reader of the app asks for such a name.)</summary>
+    Public Shared Function ExtraDataDeNombre(nif As NifFile, o As NiObjectNET, nombre As String) As NiExtraData
+        If nif?.Blocks Is Nothing OrElse o?.ExtraDataList?.References Is Nothing Then Return Nothing
+        If Not SseLoaderLaw.OwnChainAndExtraAfterLoad(o, nif) Then Return Nothing
+        For Each r In o.ExtraDataList.References
+            If r Is Nothing OrElse r.Index < 0 OrElse r.Index >= nif.Blocks.Count Then Continue For
+            Dim ed = TryCast(nif.Blocks(r.Index), NiExtraData)
+            If ed IsNot Nothing AndAlso MismoNombreDeExtraData(ed.Name?.String, nombre) Then Return ed
+        Next
+        Return Nothing
+    End Function
+
+    ''' <summary>ExtraDataDeNombre on this NIF.</summary>
+    Public Function ExtraDataDeNombre(o As NiObjectNET, nombre As String) As NiExtraData
+        Return ExtraDataDeNombre(Me, o, nombre)
+    End Function
+
+    ''' <summary>S6 audit r3 au-25 (coordinator 6-dec-2026, under the user's "leer como RaceMenu/LooksMenu"): GetExtraData(name) ON THE
+    ''' LOADED MODEL'S ROOT, both games - the one owner of the readers that ask the model's root alone:
+    ''' <list type="bullet">
+    ''' <item>NPC Manager's MeshPathHelpers.ReadBodyTriPath - Fallout 4's F4EE BodyMorphProcessor::Process (BodyMorphInterface.cpp:1350-1356:
+    ''' *root then GetExtraData("BODYTRI")). F4EE replaces f4se's g_TESProcessor ([0x1430EB390], SetModelProcessor :1345-1347), whose
+    ''' Process is vt+8; the model loader 0x1417B39B0 stores the model's root in its output (0x1417B3D16..3D22) and calls that Process with
+    ''' root** = the output (0x1417B3D46..3D6A). RE-Tooling docs\s6\impl\re\out\au25_f4ee_raiz.txt.</item>
+    ''' <item>GameAttachLaw.WholeMountOf, Skyrim SE's Prn (GetExtraData on the clone's own list, 0x14021F44F).</item>
+    ''' </list>
+    ''' The root is GameAttachLaw.LoaderKeptRoot (the file's root the loader keeps); when the loader builds a new node there is nothing:
+    ''' that node is constructed with no extra data. The extra data is ExtraDataDeNombre's (the first of the root's list, names folding
+    ''' case).</summary>
+    Public Function ExtraDataDeRaizCargada(nombre As String) As NiExtraData
+        Return ExtraDataDeNombre(Me, TryCast(GameAttachLaw.LoaderKeptRoot(Me), NiObjectNET), nombre)
+    End Function
+
+    ''' <summary>S6 audit r3 au-25: THE GAME'S EQUALITY OF TWO EXTRA DATA NAMES, the one owner (readers - ExtraDataDeNombre, HasPrecombinedData's
+    ''' NiUnknown names - and the writers that look up their own extra data to replace or purge it). Both games intern the name in a
+    ''' BSFixedString pool that folds case, so names that differ only in case are ONE string (RE-Tooling docs\s6\impl\re\out\
+    ''' au25_pool_mayusculas.txt): Skyrim SE hashes each byte with a..z raised (CRC-16, 0x140EB0F90 at 0x140EB0FD0..0FE2) and compares with
+    ''' _stricmp (0x140EB2C20); Fallout 4 builds with 0x14167C1E0 in mode 0, tolower (0x14167DDB0..DDD9) and _stricmp (0x14167DAE0). The fold
+    ''' is the ASCII letters' (a..z / A..Z: the hash's range and the C locale's tolower / _stricmp); any other character compares as it is.
+    ''' A NULL name equals no name.</summary>
+    Public Shared Function MismoNombreDeExtraData(a As String, b As String) As Boolean
+        If a Is Nothing OrElse b Is Nothing OrElse a.Length <> b.Length Then Return False
+#If DEBUG Then
+        ' ParityGate whole-mount-law [wm-case] directed mutant: the extra's name compared exactly
+        If Fo4GBufferConstants.GateMutantOn("wm-case-exact") Then Return String.Equals(a, b, StringComparison.Ordinal)
+#End If
+        For i = 0 To a.Length - 1
+            Dim x = a(i), y = b(i)
+            If x >= "A"c AndAlso x <= "Z"c Then x = ChrW(AscW(x) + 32)
+            If y >= "A"c AndAlso y <= "Z"c Then y = ChrW(AscW(y) + 32)
+            If x <> y Then Return False
+        Next
+        Return True
+    End Function
+
+    ''' <summary>skee64's VisitObjects ORDER, the one owner (NifUtils.cpp:629-648): from each of <paramref name="raices"/> in order, the object,
+    ''' then - a node (GetAsNiNode) - its children in the order of their array, a null child skipped (m_children up to m_emptyRunStart,
+    ''' `if (object)`): pre-order, the node before its children. Only NiAVObjects (VisitObjects takes a NiAVObject*; nif.xml declares a
+    ''' node's Children as Ref&lt;NiAVObject&gt;): a link to another class, or outside the blocks, is a null child. Each object once: an object
+    ''' two parents list is met again later in the walk, after its first visit, and a cycle of the file's links ends there.
+    ''' <paramref name="escenaCargada"/>: the scene Skyrim SE's model loader left - a child it took out of its node (P-V-1, SetAt(i, null)
+    ''' 0x14101BB89..B94) is a null child.</summary>
+    Private Iterator Function ObjetosEnPreorden(raices As IEnumerable(Of NiObject), escenaCargada As Boolean) As IEnumerable(Of NiAVObject)
+        Dim vistos As New HashSet(Of NiObject)(System.Collections.Generic.ReferenceEqualityComparer.Instance)
+        Dim pila As New Stack(Of NiAVObject)
+        Dim apilar = Sub(lista As IList(Of NiAVObject))
+                         For i = lista.Count - 1 To 0 Step -1                          ' the stack pops them in their order
+                             pila.Push(lista(i))
+                         Next
+                     End Sub
+        apilar(raices.Select(Function(r) TryCast(r, NiAVObject)).Where(Function(r) r IsNot Nothing).ToList())
+        While pila.Count > 0
+            Dim o = pila.Pop()
+            If Not vistos.Add(o) Then Continue While
+            If escenaCargada AndAlso SseLoaderLaw.RemovedByLoader(o, Me) Then Continue While
+            Yield o
+            Dim nodo = TryCast(o, NiNode)
+            If nodo?.Children Is Nothing Then Continue While
+            Dim hijos As New List(Of NiAVObject)
+            For Each ch In nodo.Children.References
+                If ch Is Nothing OrElse ch.Index < 0 OrElse ch.Index >= Blocks.Count Then Continue For
+                Dim h = TryCast(Blocks(ch.Index), NiAVObject)
+                If h IsNot Nothing Then hijos.Add(h)
+            Next
+            apilar(hijos)
+        End While
     End Function
 
     ''' <summary>The material path the NIF declares for <paramref name="shap"/>: the Name of its BSShaderProperty, corrected
@@ -1260,8 +1383,10 @@ Public Class Nifcontent_Class_Manolo
     ''' <summary>C-PC: the shape is a precombined one - an NiExtraData named "PCD" in its extra data list, the name Fallout4.exe looks
     ''' up (0x14048F3D0 -> 0x1416BD5D0, "PCD" at 0x142915148). Its blocks are BSPackedCombined[Shared]GeomDataExtra, which NiflySharp
     ''' has no class for (NiUnknown, NifFile.cs:279): their first field is NiExtraData's name, a string index. Measured (re2/cpc): the
-    ''' 1,072,150 such shapes all name it "PCD" and all have data size 0 - the geometry lives in the .csg. The lookup's case rule is not
-    ''' traced (0x1416BC3A0): compared Ordinal, as measured.</summary>
+    ''' 1,072,150 such shapes all name it "PCD" and all have data size 0 - the geometry lives in the .csg. The lookup (S6 audit r3 au-25,
+    ''' RE-Tooling docs\s6\impl\re\out\au25_fo4_getextradata.txt): 0x1416BC3A0 searches the list linearly, names from the pool that folds
+    ''' case - MismoNombreDeExtraData, the one owner of the name equality (a NiUnknown block's name is read here, ExtraDataDeNombre sees only
+    ''' NiflySharp's NiExtraData).</summary>
     Public Function HasPrecombinedData(shape As INiShape) As Boolean
         Dim net = TryCast(shape, NiObjectNET)
         If net?.ExtraDataList Is Nothing Then Return False
@@ -1276,7 +1401,7 @@ Public Class Nifcontent_Class_Manolo
                 Dim raw = TryCast(block, NiUnknown)?.Data
                 If raw IsNot Nothing AndAlso raw.Length >= 4 Then name = Header.GetString(BitConverter.ToInt32(raw, 0))
             End If
-            If String.Equals(name, "PCD", StringComparison.Ordinal) Then Return True
+            If MismoNombreDeExtraData(name, "PCD") Then Return True
         Next
         Return False
     End Function

@@ -92,6 +92,11 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>PreviewImagingTableGen</_Parameter1>
     </AssemblyAttribute>
+    <!-- Tools/MaterialSaveGate (S6 F4, G5 M11): its directed mutant alpha-ctor-only through the one switch
+         (Fo4GBufferConstants.SetGateMutant, Friend), as PreviewImagingTableGen's. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>MaterialSaveGate</_Parameter1>
+    </AssemblyAttribute>
     <!-- Idem: ObtsRoundTripSelfTest (386 lineas) vivia en ESP/ DE ESTA LIB y no lo llamaba NINGUNA de las
          tres apps — solo esta probe. Se mudo el 2026-08-08 y llega a ParseOBTSPayload / BuildObtsPayload
          (Friend) desde afuera, que era la unica razon por la que estaba adentro. -->
@@ -110,6 +115,12 @@
          same Friend members ShadowGate reads, for v3 §8.2's NPC scene. NADA se vuelve Public por esto. -->
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>CierreEnLoteNpcGate</_Parameter1>
+    </AssemblyAttribute>
+    <!-- Tools/OclusionRenderGate (cait_crucifijo rv-67): its case asserts the frame's own view decision of a shape
+         (PreviewModel.InFrameViewForGate, Friend and Debug only), reads the load's local (EngineLoadedGeometry) for its subject control and
+         sets a gate mutant (Fo4GBufferConstants.SetGateMutant). NADA se vuelve Public por esto. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>OclusionRenderGate</_Parameter1>
     </AssemblyAttribute>
     <!-- Tools/TexCodecPerfProbe: arnes del codec de texturas. Mide (depende de la maquina: nucleos y
          ancho SIMD) y ademas es el GATE DE BYTES del encode/decode. Necesita llegar a

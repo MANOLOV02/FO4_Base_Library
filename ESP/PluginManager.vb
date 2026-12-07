@@ -314,6 +314,7 @@ Public Class PluginManager
     ''' resolve via its just-assigned slot, and master-refs resolve via earlier plugins' slots.</summary>
     Private Sub IndexAndMergePlugin(reader As PluginReader)
         _pluginIndex(reader.FileName) = Plugins.Count
+        reader.FijarIndiceDeMasters()   ' gd-12 §14.4: el índice de la MAST es parte del lector, eager, bajo el lock de escritura
         Plugins.Add(reader)
         AssignFileIdSlot(reader)
         MergeRecords(reader)
@@ -452,6 +453,7 @@ Public Class PluginManager
                     PurgeRecordsOwnedBySlot(hadLight, If(hadLight, oldLightSlot, oldFullSlot))
                 End If
 
+                reader.FijarIndiceDeMasters()   ' gd-12 §14.4: el lector nuevo trae su índice nuevo (lock de escritura)
                 Plugins(existingIdx) = reader
                 ' Re-slot ONLY when the slot SPACE changed (ESP<->ESL flip). The ESM flag does not
                 ' select a space — AssignFileIdSlot branches on IsESL alone — so an ESM-only flip
@@ -891,6 +893,61 @@ Public Class PluginManager
         End Try
     End Function
 
+    ''' <summary>LAS VERSIONES DE LOS RECORDS EN ORDEN DE CARGA, el recorrido único (gd-12 §10.2.1 y §14.4). El gestor guarda en
+    ''' <see cref="AllRecords"/> sólo la versión ganadora; cada <see cref="PluginReader"/> sigue teniendo las suyas, con su
+    ''' <c>Header.FormID</c> ya en la numeración GLOBAL (lo reescribe <see cref="MergeRecords"/>).
+    ''' <para>Recorre <see cref="Plugins"/> en orden de carga, bajo el lock de LECTURA, salteando los lectores que
+    ''' <paramref name="filtro"/> rechaza (Nothing = ninguno), y entrega cada record de cada lector. Lo usa
+    ''' <c>XEdit.XEditSession</c> para armar sus cadenas (con sus excluidos: el archivo de salida y los autores excluidos).</para>
+    ''' <para><paramref name="accion"/> tiene que ser síncrona (ver <see cref="RunUnderRecordsReadLock"/>).</para></summary>
+    Public Sub ParaCadaVersion(filtro As Func(Of PluginReader, Boolean), accion As Action(Of PluginReader, PluginRecord))
+        If accion Is Nothing Then Throw New ArgumentNullException(NameOf(accion))
+        RunUnderRecordsReadLock(
+            Function()
+#If DEBUG Then
+                ' ParityGate xedit-chain, mutante propio: el filtro de lectores no se aplica (un excluido entra a las cadenas).
+                If Fo4GBufferConstants.GateMutantOn("xedit-chain-sin-filtro") Then filtro = Nothing
+#End If
+                For Each lector In Plugins
+                    If lector Is Nothing Then Continue For
+                    If filtro IsNot Nothing AndAlso Not filtro(lector) Then Continue For
+                    For Each rec In lector.Records.Values
+                        accion(lector, rec)
+                    Next
+                Next
+                Return True
+            End Function)
+    End Sub
+
+    ''' <summary>Las versiones de UN FormID global, en orden de carga: el mismo recorrido, el mismo lock y el mismo filtro que
+    ''' <see cref="ParaCadaVersion"/>, pero sin barrer todos los records. En cada lector busca la clave LOCAL (las claves de
+    ''' <c>PluginReader.Records</c> son las del archivo) con <see cref="TryMapGlobalToFileLocal"/> y el índice de masters del lector
+    ''' (<see cref="PluginReader.IndiceDeMasters"/>), y valida que el <c>Header.FormID</c> del record hallado sea <paramref name="fid"/>.
+    ''' <para>Costo por lector: una consulta al índice de masters, una a <see cref="GetOriginatingPluginName"/> y una a
+    ''' <c>Records</c>. No arma nada.</para>
+    ''' <para>Lo usa el lector del QNAM que carga Skyrim SE (<c>SseFaceTintComposer.QnamCargadoPorElJuego</c>), con filtro Nothing: el
+    ''' juego carga todo lo que está en el orden de carga.</para></summary>
+    Public Function VersionesEnOrdenDeCarga(fid As UInteger, filtro As Func(Of PluginReader, Boolean)) As IReadOnlyList(Of (Lector As PluginReader, Record As PluginRecord))
+        Return RunUnderRecordsReadLock(
+            Function()
+                Dim res As New List(Of (Lector As PluginReader, Record As PluginRecord))
+                For Each lector In Plugins
+                    If lector Is Nothing Then Continue For
+                    If filtro IsNot Nothing AndAlso Not filtro(lector) Then Continue For
+                    If lector.IndiceDeMasters Is Nothing Then
+                        Throw New InvalidOperationException(
+                            $"VersionesEnOrdenDeCarga: the reader '{lector.FileName}' has no masters index. Only IndexAndMergePlugin and " &
+                            "MergeOverridePlugin may put a reader in Plugins (both build its index under the write lock).")
+                    End If
+                    Dim local As UInteger
+                    If TryMapGlobalToFileLocal(fid, lector.IndiceDeMasters, lector.CantidadDeMasters, lector.FileName, local) <> FileLocalMapResult.Ok Then Continue For
+                    Dim rec As PluginRecord = Nothing
+                    If lector.Records.TryGetValue(local, rec) AndAlso rec IsNot Nothing AndAlso rec.Header.FormID = fid Then res.Add((lector, rec))
+                Next
+                Return CType(res, IReadOnlyList(Of (Lector As PluginReader, Record As PluginRecord)))
+            End Function)
+    End Function
+
     ''' <summary>El <see cref="PluginReader"/> de ese nombre SIN tomar el lock. Sólo vale con el lock
     ''' de lectura ya tomado por el llamador (ver <see cref="RunUnderRecordsReadLock"/>), igual que
     ''' <see cref="GetRecordNoLock"/>. Nothing si el plugin no está cargado.</summary>
@@ -1037,10 +1094,15 @@ Public Class PluginManager
     End Function
 
     Private Sub MergeRecords(reader As PluginReader)
-        ' Regla canónica del engine FO4: el override REEMPLAZA al record entero.
-        ' Si el override no incluye un subrecord que el master sí tenía, el subrecord
-        ' queda EFECTIVAMENTE BORRADO en el record final — NO se hereda. Eso es lo que
-        ' permite a un mod tipo CBBEHeadRearFix.esp "limpiar" un TNAM que CBBE.esp puso.
+        ' El gestor guarda la versión GANADORA de cada record (el override reemplaza al record entero EN ESTE DICCIONARIO).
+        ' ⛔ Qué hace el MOTOR con un subrecord que el override no trae NO es una ley general: es POR CAMPO Y POR JUEGO
+        ' (gd-12 §10.2.1, corregido el 4-dic):
+        '   · Fallout 4, TNAM: queda EFECTIVAMENTE BORRADO, no se hereda. Eso es lo que permite a un mod tipo
+        '     CBBEHeadRearFix.esp "limpiar" un TNAM que CBBE.esp puso (medido).
+        '   · Skyrim SE, QNAM del NPC: se CONSERVA el de la versión anterior. El cargador aplica cada versión sobre el MISMO
+        '     objeto, sin reiniciarlo (0x1401C1ECC -> 0x1401B67A0 -> Load directo, 0x1401B67C1) y TESNPC::Load sólo escribe
+        '     esos bytes cuando el subrecord está (0x1403BD01A). Lo resuelve el lector de ese campo
+        '     (SseFaceTintComposer.QnamCargadoPorElJuego con VersionesEnOrdenDeCarga), no este merge.
         ' Lo que otras herramientas de edición muestran como "valor heredado" en columnas de override es display-only;
         ' el binario del override no contiene ese subrecord.
         ' ⛔ NO hacer merge a nivel de subrecord: heredaría TNAM=SkinHeadRearCBBE de CBBE.esp y

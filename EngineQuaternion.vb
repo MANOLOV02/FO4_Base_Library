@@ -111,7 +111,7 @@ Friend Module QuaternionLaw
         Dim x1 As Single = a * f(&H3E22F983UI)
         If a < 0.0F OrElse Single.IsNaN(a) Then x1 = x1 - 0.5F Else x1 = x1 + 0.5F
         Dim n As Integer
-        If Single.IsNaN(x1) OrElse x1 >= 2147483648.0F OrElse x1 < -2147483648.0F Then n = Integer.MinValue Else n = CInt(Math.Truncate(x1))
+        n = EngineX86.Cvttss2si(x1)   ' cvttss2si (truncation; out of int32 or NaN: 0x80000000), the one seat (gd-12 §9)
         Dim r As Single = a - CSng(n) * f(&H40C90FDBUI)
         Dim sg As Single = 1.0F
         If r > f(&H3FC90FDBUI) Then

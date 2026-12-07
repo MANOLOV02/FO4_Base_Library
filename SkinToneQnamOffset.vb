@@ -5,8 +5,8 @@
 ''' <para><b>Dominio CANÓNICO (no de UI):</b> los cuatro campos son deltas en el espacio del dato, NO en
 ''' bytes. R/G/B viven en [-1..1] porque el color de la capa de skin-tone es TINC/255 (FO4 y SSE por igual)
 ''' e <see cref="Intensity"/> vive en [-1..1] porque su dato es un float [0..1]: en FO4 es el alpha del QNAM
-''' (opacidad del soft-light del cuerpo, <c>NPC_TextureLightingFloats.A</c>) y en SSE es el interp TINV/100
-''' que se PLIEGA dentro del color (el QNAM de SSE no tiene alpha). La UI muestra R/G/B en bytes (×255) y la
+''' (opacidad del soft-light del cuerpo, <c>NPC_TextureLightingFloats.A</c>) y en SSE es la t de la capa (L1-L2 del CK,
+''' SseFaceTintComposer.TDeLaCapaDelCk) que se PLIEGA dentro del color (el QNAM de SSE no tiene alpha). La UI muestra R/G/B en bytes (×255) y la
 ''' intensidad en porcentaje (×100) — la conversión vive ACÁ y en ningún otro lado, así que el ±255 no queda
 ''' horneado como si fuera el dominio del campo (el QNAM en disco son FLOATS, no bytes).</para>
 '''

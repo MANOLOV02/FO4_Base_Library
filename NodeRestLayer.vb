@@ -10,7 +10,7 @@ Imports NiflySharp.Blocks
 ''' BoneMatsPose). The render reads it through its world-transform seats - SkinningHelper.ShapeGlobalTransform, SkinningHelper.NifOwnWorld / NifOwnDrawnWorld
 ''' (a NIF-own bone and the skin root), EngineWorldBound and NifSceneVisibility - so the drawn vertices, the world cache (picking, mask
 ''' brush, scene bounds, occlusion) and the culling bounds read the same position.
-''' <para>The controllers of a node: its own chain (NifContent.CadenaDeControllers on Controller), in chain order - the order of the
+''' <para>The controllers of a node: its own chain as the loaded scene has it (NifContent.LoadedOwnChain: none on a geometry Skyrim SE's loader built, au-01), in chain order - the order of the
 ''' engine's UpdateControllers walk, the same walk NifSceneVisibility.VisibleAtRest reads its NiVisControllers by; each
 ''' NiTransformController writes its valid components over the ones the earlier wrote (FO4 0x1417455BA..759, SSE 0x140F6987C..A10: the
 ''' translation, the rotation, |s|).</para>
@@ -275,7 +275,7 @@ Friend Module NodeRestLayer
         Dim ctor = False
         If Not caminoDelActor Then
             Dim raiz = TryCast(GameAttachLaw.ModelRoot(nif), NiNode)
-            Dim ctrls = If(raiz Is Nothing OrElse raiz.Controller Is Nothing OrElse raiz.Controller.IsEmpty(), New List(Of NiTimeController)(), nif.CadenaDeControllers(raiz.Controller))
+            Dim ctrls = nif.LoadedOwnChain(raiz)
             If isSse Then
                 ctor = ctrls.Count > 0 AndAlso TypeOf ctrls(0) Is NiControllerManager
             Else
@@ -383,7 +383,7 @@ Friend Module NodeRestLayer
         Dim local = If(cp IsNot Nothing, ConnectPointBaseLocal(o, nif, cp, baseChanged), BaseLocal(o, nif, origin, baseChanged))
         If local Is Nothing Then Return New System.Numerics.Vector3()
         Dim t = local.Translation
-        If o.Controller Is Nothing OrElse o.Controller.IsEmpty() Then Return t
+        If Not nif.HasLoadedOwnChain(o) Then Return t                                          ' the loaded scene's chain (au-01)
         If _trasEnCurso Is Nothing Then _trasEnCurso = New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
         If Not _trasEnCurso.Add(o) Then
             hole = "NiLookAtInterpolator: a cycle through Look Ats' translations (each read through the other's roll or axis 3) - the engine's pass reaches a fixed point or alternates, an iteration the law does not bound: not determinable"
@@ -391,7 +391,7 @@ Friend Module NodeRestLayer
         End If
         Try
             Dim motor = NifSceneVisibility.TracedEngine(nif)
-            For Each c In nif.CadenaDeControllers(o.Controller)
+            For Each c In nif.LoadedOwnChain(o)
                 Dim tc = TryCast(c, NiTransformController)
                 If tc Is Nothing Then Continue For
                 Dim h As String = Nothing
@@ -451,6 +451,11 @@ Friend Module NodeRestLayer
         Dim sh = TryCast(o, INiShape)
         If sh IsNot Nothing Then
             local = New Transform_Class(sh)
+            ' The load's local (EngineLoadedGeometry.ResetsSkinnedLocal: a Fallout 4 geometry with a skin keeps the identity from its link on).
+            If EngineLoadedGeometry.ResetsSkinnedLocal(o, nif) Then
+                changed = Not IsIdentityBits(local)
+                Return New Transform_Class()
+            End If
         Else
             Dim n = TryCast(o, NiNode)
             If n Is Nothing Then Return Nothing
@@ -531,13 +536,14 @@ Friend Module NodeRestLayer
     End Function
 
     ''' <summary>S5 F7g (re_skinbound.md 1.4): the world of a geometry Fallout 4's connect point re-skins (GameAttachLaw.Fo4ConnectPointSkin.
-    ''' Remounted): hung from R (0x141870AE4; R = the actor's root, SkinningHelper.MountParentWorld) with its local the identity
-    ''' (0x1416D5A70, 0x1416D5AB9..B09) and its own controllers' rest on top.</summary>
+    ''' Remounted): hung from R (0x141870AE4; R = the actor's root, SkinningHelper.MountParentWorld) with its local the identity and its own
+    ''' controllers' rest on top. The identity is the load's (BaseLocal -&gt; EngineLoadedGeometry.ResetsSkinnedLocal): the re-skin calls the
+    ''' same SetSkinInstance (0x141870A42 -&gt; 0x1416D5A70) the load already called, and Fo4ConnectPointSkinOf asks the same resolved skin.</summary>
     Friend Function ConnectPointRemountedWorld(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Transform_Class
         If o Is Nothing OrElse nif Is Nothing Then Return Nothing
         Dim driven = False, baseChanged = False
         Dim hole As String = Nothing, onPath As String = Nothing
-        Dim local = DrawnLocalOf(o, nif, GameAttachLaw.NifChainOrigin.Remounted, driven, hole, onPath, baseChanged, Nothing, New Transform_Class())
+        Dim local = DrawnLocalOf(o, nif, GameAttachLaw.NifChainOrigin.Remounted, driven, hole, onPath, baseChanged)
         If local Is Nothing Then Return Nothing
         Return SkinningHelper.MountParentWorld().ComposeTransforms(local)
     End Function
@@ -560,8 +566,8 @@ Friend Module NodeRestLayer
             local = BaseLocal(o, nif, origin, baseChanged)
         End If
         If local Is Nothing Then Return Nothing
-        If o.Controller Is Nothing OrElse o.Controller.IsEmpty() Then Return local
-        For Each c In nif.CadenaDeControllers(o.Controller)
+        If Not nif.HasLoadedOwnChain(o) Then Return local                                      ' the loaded scene's chain (au-01)
+        For Each c In nif.LoadedOwnChain(o)
             Dim tc = TryCast(c, NiTransformController)
             If tc Is Nothing Then Continue For
             Dim h As String = Nothing
@@ -721,7 +727,7 @@ Friend Module NodeRestLayer
         If o Is Nothing OrElse nif Is Nothing Then Return False
         Dim cur As NiAVObject = o
         While cur IsNot Nothing
-            If cur.Controller IsNot Nothing AndAlso Not cur.Controller.IsEmpty() Then Return True
+            If nif.HasLoadedOwnChain(cur) Then Return True                                       ' the loaded scene's chain (au-01)
             cur = nif.GetParentNode(cur)
         End While
         Return False
@@ -780,9 +786,15 @@ Friend Module NodeRestLayer
         Return If(DrawnGlobalOrNothing(o, nif, origin, report), FileGlobal(o, nif))
     End Function
 
-    ''' <summary>The file's world transform of <paramref name="o"/> (Transform_Class.GetGlobalTransform, by the block's kind).</summary>
-    Private Function FileGlobal(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Transform_Class
+    ''' <summary>The file's world transform of <paramref name="o"/> (Transform_Class.GetGlobalTransform, by the block's kind), with the local the
+    ''' load leaves on a geometry (EngineLoadedGeometry.ResetsSkinnedLocal: a Fallout 4 geometry with a skin is the identity under its file
+    ''' parents).</summary>
+    Friend Function FileGlobal(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Transform_Class
         Dim sh = TryCast(o, INiShape)
+        If sh IsNot Nothing AndAlso EngineLoadedGeometry.ResetsSkinnedLocal(o, nif) Then
+            Dim par = nif.GetParentNode(o)
+            Return If(par Is Nothing, New Transform_Class(), Transform_Class.GetGlobalTransform(par, nif))
+        End If
         If sh IsNot Nothing Then Return Transform_Class.GetGlobalTransform(sh, nif)
         Dim n = TryCast(o, NiNode)
         If n IsNot Nothing Then Return Transform_Class.GetGlobalTransform(n, nif)
@@ -793,7 +805,7 @@ Friend Module NodeRestLayer
     ''' controllers'), for the world-scale products of NifSceneVisibility.</summary>
     Friend Function DrawnScale(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As Single
         If o Is Nothing Then Return 1.0F
-        Dim noCtrl = o.Controller Is Nothing OrElse o.Controller.IsEmpty()
+        Dim noCtrl = Not nif.HasLoadedOwnChain(o)                                                ' the loaded scene's chain (au-01)
         If noCtrl AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot Then Return o.Scale
 #If DEBUG Then
         ' ParityGate worn-root-law [raiz-escala] directed mutant: the mounted root's scale read from the file

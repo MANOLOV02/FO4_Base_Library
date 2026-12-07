@@ -207,7 +207,7 @@ Public NotInheritable Class HkaSplineMuestreador
         Dim menosUno As Single = If(x5 < rnd, -1.0F, 0.0F)                     ' 0x1419B187A cmpltps xmm0,xmm2 ; 0x1419B187E cvtdq2ps
         Dim suma As Single = menosUno + rnd                                    ' 0x1419B1881 addps xmm1,xmm2
         Dim piso As Single = If(grande, x5, suma)                              ' 0x1419B1877 andps ; 0x1419B1884 andnps ; 0x1419B1887 orps
-        Dim fi As UInteger = U32(Cvtt(piso))                                   ' 0x1419B188A cvttps2dq xmm0,xmm4 ; 0x1419B188E movd r10d,xmm0
+        Dim fi As UInteger = U32(EngineX86.Cvttss2si(piso))                                   ' 0x1419B188A cvttps2dq xmm0,xmm4 ; 0x1419B188E movd r10d,xmm0
         Dim delta As Single = 0.0F                                             ' 0x1419B181D xorps xmm7,xmm7
         If fi > nf2 Then                                                       ' 0x1419B1893 cmp r10d,eax ; 0x1419B1896 jbe (sin signo)
             delta = 1.0F                                                       ' 0x1419B1898 movss xmm7,[0x142929458]
@@ -230,7 +230,7 @@ Public NotInheritable Class HkaSplineMuestreador
         bt = bt * _frameDur                                                    ' 0x1419B1922 mulss xmm6,[rsi+0x50]
         Dim qf As Single = bt * _blockInv                                      ' 0x1419B1927 movaps ; 0x1419B192A mulss xmm1,[rsi+0x4c]
         qf = qf * CSng(S32(mfpb1))                                             ' 0x1419B1917 movd ; 0x1419B191B cvtdq2ps ; 0x1419B192F mulss xmm1,xmm0
-        Dim qt As Integer = Cvtt(qf) And &HFF                                  ' 0x1419B1933 cvttss2si ebp,xmm1 ; movzx r8d,bpl en cada llamada
+        Dim qt As Integer = EngineX86.Cvttss2si(qf) And &HFF                                  ' 0x1419B1933 cvttss2si ebp,xmm1 ; movzx r8d,bpl en cada llamada
 
         ' 0x141A46B20 (data, blockOffsets, bloque, desplazamiento): 0x141A46B68 mov ecx,[rsi+rdi*4] ;
         ' 0x141A46B6D btr eax,0x1f ; 0x141A46B71/0x141A46B74 add. La guarda 0x141A46B35 (byte 0x143DBD2C2,
@@ -675,7 +675,7 @@ Public NotInheritable Class HkaSplineMuestreador
         Dim cf As Single = CSng(resto)                                         ' 0x141A4769E cvtsi2ss xmm0,ecx
         Dim raiz As Single = MathF.Sqrt(cf)                                    ' 0x141A476A9 sqrtps xmm0,xmm0
         raiz = If(cf <= 0.0F, 0.0F, raiz)                                      ' 0x141A476AC cmpleps xmm1,xmm13 ; 0x141A476B1 andnps xmm1,xmm0
-        Dim r As Integer = Cvtt(raiz)                                          ' 0x141A476B4 cvttps2dq ; 0x141A476B8 movd eax,xmm0
+        Dim r As Integer = EngineX86.Cvttss2si(raiz)                                          ' 0x141A476B4 cvttps2dq ; 0x141A476B8 movd eax,xmm0
         Dim rf As Single = CSng(r)                                             ' 0x141A476BC cvtsi2ss xmm3,eax
         resto = S32(CLng(resto) - CLng(S32(CLng(r) * CLng(r))))                ' 0x141A476C0 imul eax,eax ; 0x141A476CE sub ecx,eax
         Dim a As Single = KPolarR * rf                                         ' 0x141A4764E movss xmm11,[0x14271B61C] ; 0x141A476C7 mulps xmm11,xmm3
@@ -715,7 +715,7 @@ Public NotInheritable Class HkaSplineMuestreador
     ''' (máscara 0x14271B480) y `otro` a la impar.</summary>
     Private Shared Sub PolarLanes(ang As Single, ByRef sel As Single, ByRef otro As Single)
         Dim absv As Single = Sng(Bits(ang) And &H7FFFFFFFUI)                   ' 0x141A476FB movaps xmm3,[0x142629470] ; 0x141A47737 andnps xmm3,xmm11
-        Dim j As Integer = Cvtt(absv * KCuatroSobrePi)                         ' 0x141A4773E mulps xmm0,[0x1426294B0] ; 0x141A47745 cvttps2dq
+        Dim j As Integer = EngineX86.Cvttss2si(absv * KCuatroSobrePi)                         ' 0x141A4773E mulps xmm0,[0x1426294B0] ; 0x141A47745 cvttps2dq
         j = S32(CLng(j) + 1L) And Not 1                                        ' 0x141A47749 paddd xmm1,xmm10 ; 0x141A4774E pandn xmm10,xmm1
         Dim jf As Single = CSng(j)                                             ' 0x141A47753 cvtdq2ps xmm1,xmm10
         Dim signoAng As UInteger = Bits(ang) And &H80000000UI                  ' 0x141A4776A andps xmm11,[0x142629470]
@@ -782,11 +782,8 @@ Public NotInheritable Class HkaSplineMuestreador
         Return 1.0F / MathF.Sqrt(x)
     End Function
 
-    ''' <summary>`cvttps2dq` / `cvttss2si`: trunca; NaN o fuera de rango → 0x80000000.</summary>
-    Private Shared Function Cvtt(x As Single) As Integer
-        If Single.IsNaN(x) OrElse x >= 2147483648.0F OrElse x < -2147483648.0F Then Return Integer.MinValue
-        Return CInt(Math.Truncate(CDbl(x)))
-    End Function
+    ' `cvttps2dq` / `cvttss2si` (trunca; NaN o fuera de rango → 0x80000000): la sede única es `EngineX86.Cvttss2si`
+    ' (gd-12 §9, decisión del usuario del 4-dic). Los cuatro sitios de arriba la llaman con su dirección del exe.
 
     Private Shared Function U32(x As Long) As UInteger
         Return CUInt(x And &HFFFFFFFFL)

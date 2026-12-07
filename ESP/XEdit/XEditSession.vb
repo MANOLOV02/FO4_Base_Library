@@ -93,22 +93,25 @@ Namespace XEdit
                 If Not pm.Plugins(i).IsESL Then full += 1
             Next
             _PatchFullSlot = CUInt(full)
-            pm.RunUnderRecordsReadLock(
-                Function()
-                    For Each fe In _files
-                        If fe.Excluded Then Continue For
-                        For Each rec In fe.Reader.Records.Values
-                            Dim fid = rec.Header.FormID
-                            Dim chain As List(Of XEditRecord) = Nothing
-                            If Not _chains.TryGetValue(fid, chain) Then
-                                chain = New List(Of XEditRecord)(2)
-                                _chains(fid) = chain
-                            End If
-                            chain.Add(New XEditRecord(Me, rec, fe.Name, fe.Index))
-                        Next
-                    Next
-                    Return True
-                End Function)
+            ' Las cadenas salen del recorrido único de versiones del gestor (gd-12 §14.4): en orden de carga, bajo el lock de
+            ' lectura, salteando los excluidos de esta sesión (el archivo de salida y los autores excluidos) y con el
+            ' Header.FormID GLOBAL que reescribe MergeRecords. ParityGate `xedit-chain` compara estas cadenas con un lazo propio.
+            Dim porLector As New Dictionary(Of PluginReader, FileEntry)(ReferenceEqualityComparer.Instance)
+            For Each fe In _files
+                porLector(fe.Reader) = fe
+            Next
+            pm.ParaCadaVersion(
+                Function(lector) porLector.ContainsKey(lector) AndAlso Not porLector(lector).Excluded,
+                Sub(lector, rec)
+                    Dim fe = porLector(lector)
+                    Dim fid = rec.Header.FormID
+                    Dim chain As List(Of XEditRecord) = Nothing
+                    If Not _chains.TryGetValue(fid, chain) Then
+                        chain = New List(Of XEditRecord)(2)
+                        _chains(fid) = chain
+                    End If
+                    chain.Add(New XEditRecord(Me, rec, fe.Name, fe.Index))
+                End Sub)
         End Sub
 
         ' ======================================================================================== archivos

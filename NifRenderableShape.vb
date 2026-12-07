@@ -335,6 +335,9 @@ Public Class NifRenderableShape
     ''' <summary>S5 F7g (D-S5-20): see <see cref="IRenderableShape.ConnectPointMount"/>. NPC Manager writes it for a connect point's chunk;
     ''' Nothing elsewhere.</summary>
     Public Property ConnectPointMount As ConnectPointMount Implements IRenderableShape.ConnectPointMount
+    ''' <summary>Ola SSE S6 3.5b: see <see cref="IRenderableShape.EngineDynamicLoad"/>. NPC Manager writes it for a worn piece of Skyrim SE;
+    ''' Nothing elsewhere.</summary>
+    Public Property EngineDynamicLoad As Boolean? Implements IRenderableShape.EngineDynamicLoad
     ''' <summary>Ver <see cref="IRenderableShape.OccluderConDispositivo"/>. False = sin dispositivo.</summary>
     Public Property OccluderConDispositivo As Boolean = False Implements IRenderableShape.OccluderConDispositivo
     ''' <summary>Ver <see cref="IRenderableShape.OccluderSlotMask"/>. 0 = la raza no reserva ninguno.</summary>

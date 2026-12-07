@@ -21,18 +21,17 @@ Friend Module EngineVertexPacker
 
     ''' <summary>The writer's byte of a normal component (U1, H11): (sbyte)Math.Round(double) - MidpointRounding.ToEven - unchecked on
     ''' net8 x64 (FO4_Base_Library.vbproj:5, NiflySharp net8.0 build): low byte of the int32 truncation (cvttsd2si; NaN and out of range
-    ''' -> 0x80000000 -> 0).</summary>
+    ''' -> 0x80000000 -> 0). The truncation is the one seat, EngineX86.Cvttsd2si (gd-12 §9, L2).</summary>
     Friend Function NormalByte(c As Single) As Byte
         Dim d = Math.Round(CDbl((c + 1.0F) / 2.0F * 255.0F))
-        If Double.IsNaN(d) OrElse d >= 2147483648.0 OrElse d < -2147483648.0 Then Return 0
-        Return CByte(CLng(Math.Truncate(d)) And &HFFL)
+        Return CByte(EngineX86.Cvttsd2si(d) And &HFF)
     End Function
 
-    ''' <summary>The writer's colour byte: (byte)Math.Floor(v == 1 ? 255 : v * 256), same unchecked conversion.</summary>
+    ''' <summary>The writer's colour byte: (byte)Math.Floor(v == 1 ? 255 : v * 256), same unchecked conversion (EngineX86.Cvttsd2si,
+    ''' gd-12 §9, L3).</summary>
     Friend Function ColorByte(v As Single) As Byte
         Dim d = Math.Floor(CDbl(If(v = 1.0F, 255.0F, v * 256.0F)))
-        If Double.IsNaN(d) OrElse d >= 2147483648.0 OrElse d < -2147483648.0 Then Return 0
-        Return CByte(CLng(d) And &HFFL)
+        Return CByte(EngineX86.Cvttsd2si(d) And &HFF)
     End Function
 
     ''' <summary>The value a normal component has after the NIF's byte: NormalByte decoded as UNORM (D3D11.3 3.2.3.6) * 2 - 1, as the
@@ -311,19 +310,6 @@ Friend Module EngineVertexPacker
     ' 0x141017C42 / 0x141017D22, 0x141017F63 / 0x1410180D4, 0x141018290 / 0x141018370). The separate side is
     ' Tools\ShaderTranscription\sse-common\sse_v83_oracle.py (ParityGate sse-v83-pack: the corpus and the closed domain of the arguments).
 
-    ''' <summary>cvttss2si r32: truncation toward zero; NaN or out of the Int32 range gives &amp;H80000000.</summary>
-    Private Function CvttSs2Si32(v As Single) As Integer
-        If Single.IsNaN(v) OrElse v >= 2147483648.0F OrElse v < -2147483648.0F Then Return Integer.MinValue
-        Return CInt(Math.Truncate(CDbl(v)))
-    End Function
-
-    ''' <summary>cvttss2si r64 (the colour, SkyrimSE.exe 0x14101686E: f3 48 0f 2c): truncation; NaN or out of the Int64 range gives
-    ''' &amp;H8000000000000000.</summary>
-    Private Function CvttSs2Si64(v As Single) As Long
-        If Single.IsNaN(v) OrElse v >= 9.223372E+18F OrElse v < -9.223372E+18F Then Return Long.MinValue
-        Return CLng(Math.Truncate(CDbl(v)))
-    End Function
-
     ''' <summary>THE ENGINE'S BYTE of a component (Skyrim SE 0x141019090): scale = 255 / (max - min) in float (0x1410190A3..B5; 255 is
     ''' the .rdata float at 0x141B5BF6C), byte = the low byte of (int32)trunc((x - min) * scale) (subss / mulss / cvttss2si / mov byte,
     ''' 0x1410190E5..F1): truncated toward zero WITHOUT a clamp, so x = +1 gives 255, x &gt;= 1.00392 gives 256 -&gt; 0 and x &lt; -1 a
@@ -335,7 +321,7 @@ Friend Module EngineVertexPacker
         ' ParityGate sse-v83-pack mutant "v83-round": rounding to the nearest (the plan's first reading) in place of the truncation.
         If Fo4GBufferConstants.GateMutantOn("v83-round") Then v = CSng(Math.Round(CDbl(v), MidpointRounding.ToEven))
 #End If
-        Return CByte(CvttSs2Si32(v) And &HFF)
+        Return CByte(EngineX86.Cvttss2si(v) And &HFF)   ' cvttss2si r32, the one seat (gd-12 §9)
     End Function
 
     ''' <summary>The common tail of the two float -&gt; half of the packer (Skyrim SE 0x141018DB5..DEF / 0x14101BDC7..E01), on the bits
@@ -474,7 +460,8 @@ Friend Module EngineVertexPacker
                 If a.Bitangents IsNot Nothing Then dest(b0 + off(4) + 3) = EnginePackByte(a.Bitangents(3 * s + 2), MinusOne, One)
             End If
             If wr(5) Then
-                For j = 0 To 3 : dest(b0 + off(5) + j) = CByte(CvttSs2Si64(a.Colors(4 * s + j) * 255.0F) And &HFFL) : Next
+                ' the colour: cvttss2si r64 (SkyrimSE.exe 0x14101686E: f3 48 0f 2c), the one seat EngineX86.Cvttss2si64 (gd-12 §9)
+                For j = 0 To 3 : dest(b0 + off(5) + j) = CByte(EngineX86.Cvttss2si64(a.Colors(4 * s + j) * 255.0F) And &HFFL) : Next
             End If
             If wr(6) Then
                 For j = 0 To 3

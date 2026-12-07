@@ -200,7 +200,7 @@ Namespace Havok.Motor
             Dim sgn = Vector128.BitwiseAnd(x.AsInt32(), mascaraSigno)                     ' 0x14135E78C
             Dim a = Vector128.AndNot(x, mascaraSigno.AsSingle())                          ' 0x14135E788
 
-            Dim j = Vector128.ConvertToInt32(Vector128.Multiply(Vector128.Create(CuatroSobrePi), a))  ' 0x14135E794/97
+            Dim j = EngineX86.Cvttps2dq(Vector128.Multiply(Vector128.Create(CuatroSobrePi), a))     ' 0x14135E794/97 cvttps2dq (sede, gd-12 §9)
             j = Vector128.BitwiseAnd(Vector128.Add(j, Vector128.Create(1)),
                                      Vector128.OnesComplement(Vector128.Create(1)))       ' 0x14135E7A2/A7
             Dim fj = Vector128.ConvertToSingle(j)                                         ' 0x14135E7B3

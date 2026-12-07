@@ -207,12 +207,7 @@ Friend Module SseRenderPassLaw
     ''' k &gt;= n + 1 for those 126 n (n * K1 is 1 ulp above float32(n / 255)) and k &gt;= n for the other 130.</summary>
     Friend Function SubgroupRefThreshold(ref As Byte, propAlpha As Single) As Single
         Dim p As Single = CSng(ref) * propAlpha
-        Dim n As Long
-        If Single.IsNaN(p) OrElse Math.Abs(CDbl(p)) >= 9.2233720368547758E+18 Then
-            n = Long.MinValue
-        Else
-            n = CLng(Math.Truncate(CDbl(p)))
-        End If
+        Dim n As Long = EngineX86.Cvttss2si64(p)   ' cvttss2si rcx (0x141578944), the one seat (gd-12 §9, H3)
         Return AlphaRefLaw.Scaled(CSng(CUInt(n And &HFFFFFFFFL)))
     End Function
 

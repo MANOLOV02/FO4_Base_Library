@@ -275,15 +275,21 @@ Public Module MaterialFileReader
 
     ''' <summary>A colour of 3 floats as MaterialLib stores it: (byte)(c * 255) per channel (BaseMaterialFile.Color.ToUInt32), C#'s unchecked
     ''' float-to-byte conversion on .NET 8 x64 - the product truncated to a 32-bit integer and its low byte; a product that is NaN or
-    ''' outside the 32-bit range gives cvttss2si's 0x80000000, low byte 0 (measured, D:\WinTmp\rc\ola7h\r4\tmp\convu1: NaN, +-inf,
+    ''' outside the 32-bit range gives cvttss2si's 0x80000000, low byte 0 (measured by ola 7h, RE-Tooling docs\gd12\propuesta_final.md §11 (a);
+    ''' the cases fixed by ParityGate material-colour-pack: NaN, +-inf,
     ''' +-1e10 -> 0; -1 -> 1; -0.5 -> 129; 2.5 -> 125; 8.47 -> 111). Ola 7h round 4g: the checked CInt it had threw OverflowException on
     ''' such a product - an exception out of the engine's reader for a file whose colour floats are corrupt. MaterialLib's 8-bit
     ''' channel is what the editor shows; the engine's floats travel in <see cref="ColoresDelMotor"/>.</summary>
     Private Function EmpaquetarRgb(r As Single, g As Single, b As Single) As UInteger
         Dim c = Function(v As Single) As UInteger
-                    Dim x = v * 255.0F
-                    If Single.IsNaN(x) OrElse x < -2147483648.0F OrElse x >= 2147483648.0F Then Return 0UI
-                    Return CUInt(CInt(Math.Truncate(x)) And &HFF)
+                    ' cvttss2si + low byte (the one seat EngineX86, gd-12 §9): NaN / out of range give the indefinite, low byte 0
+#If DEBUG Then
+                    ' ParityGate material-colour-pack, own mutant: the packing clamps to 0..255 instead of keeping the low byte.
+                    If Fo4GBufferConstants.GateMutantOn("colour-pack-saturate") Then
+                        Return If(Single.IsNaN(v), 0UI, CUInt(Math.Clamp(EngineX86.Cvttss2si(Math.Clamp(v * 255.0F, -1.0F, 256.0F)), 0, 255)))
+                    End If
+#End If
+                    Return CUInt(EngineX86.Cvttss2si(v * 255.0F) And &HFF)
                 End Function
         Return (c(r) << 16) Or (c(g) << 8) Or c(b)
     End Function

@@ -171,6 +171,15 @@ Friend Module SseD3dx9
         Return If(dst > src, dst, src)
     End Function
 
+    ''' <summary>addps / addss dst, src (Intel SDM vol. 1 table 4-7, SSE): a NaN operand gives that NaN quieted (bit 22 set); with two NaN the
+    ''' first source - dst - quieted. A sum whose NaN payload is read names its order here (Ola SSE S6 3.5b: NiBound::ComputeFromData's
+    ''' centre, SseLoaderLaw): .NET's + may commute its operands. Without a NaN it is the sum (inf - inf the processor's default NaN).</summary>
+    Friend Function Addss(dst As Single, src As Single) As Single
+        If Single.IsNaN(dst) Then Return BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(dst) Or &H400000)
+        If Single.IsNaN(src) Then Return BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(src) Or &H400000)
+        Return dst + src
+    End Function
+
     ' ---------------------------------------------------------------------------------------------------------------------------
     ' D3DXVec3TransformNormal (slot +0x30)
     ' ---------------------------------------------------------------------------------------------------------------------------

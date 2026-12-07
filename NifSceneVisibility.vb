@@ -317,6 +317,27 @@ Public Module NifSceneVisibility
         Return ($"Fallout 4: {className}, a NiGeometry class its culling never registers",
                 $"{className}, a NiGeometry class Fallout 4's culling never registers: Fallout 4 does not draw it")
     End Function
+    ''' <summary>Ola SSE S6 3.5b (P-V-1, user decision of 4-dec-2026): a geometry Skyrim SE's model loader takes out of its node
+    ''' (SseLoaderLaw.LoadedForm.RemovedFromItsNode: a NiTriStrips that is not a NiPSysMeshEmitter's mesh, SetAt(i, null) 0x14101BB89..B94) -
+    ''' the pair of Fo4UnregisteredClass*: a class the game does not draw, named in the text.</summary>
+    Friend Function NoticeSseLoaderRemoved(className As String) As (Drawn As String, Undrawn As String)
+        Return ($"Skyrim SE: {className}, which its model loader takes out of its node",
+                $"{className}: Skyrim SE's model loader takes it out of its node - Skyrim SE does not draw it")
+    End Function
+    ''' <summary>S6 P-I3-1: the Shader Type of <paramref name="shape"/>'s BSLightingShaderProperty when the factory of <paramref name="isSse"/>'s game
+    ''' builds no material for it (the one owner of "the types a game builds", FO4UnifiedMaterial_Class.ElJuegoConstruyeElTipo: Skyrim SE
+    ''' SseLightingConstants.FactoryClass, Fallout 4 Fo4EngineMaterial.InlineFeature); Nothing for any other shape. The block's own field: both
+    ''' games' LoadBinary hands it to the factory before anything else of the block (SSE 0x1415188A7, FO4 0x142178C2E) - a Fallout 4 material file is
+    ''' applied later; the game crashes there (P-I3-1 = P-V-2, coordinator 5-dec-2026: RenderableMesh.GeometryCrashReason). Corpus: 0 such blocks in either game (C:\RE-Tooling\docs\s6\diseno2\out\s6v2_corpus_tipos.txt, s6v2r2_fo4_st7.txt).</summary>
+    Friend Function ShaderTypeWithoutMaterial(nif As Nifcontent_Class_Manolo, shape As INiShape, isSse As Boolean) As UInteger?
+        If shape?.ShaderPropertyRef Is Nothing OrElse shape.ShaderPropertyRef.IsEmpty() Then Return Nothing
+        Dim lsp = TryCast(nif.GetShader(shape), BSLightingShaderProperty)
+        If lsp Is Nothing Then Return Nothing
+        Dim t = CUInt(lsp.ShaderType_SK_FO4)
+        If FO4UnifiedMaterial_Class.ElJuegoConstruyeElTipo(t, isSse) Then Return Nothing
+        Return t
+    End Function
+
     ''' <summary>Item 2b r19b-13: a geometry class whose registration by Fallout 4's culling is not traced (Fo4GeometryClass.Untraced).</summary>
     Friend Function NoticeFo4Untraced(className As String) As (Drawn As String, Undrawn As String)
         Return ($"Fallout 4: {className}, a geometry class whose registration by the culling is not traced",
@@ -440,7 +461,8 @@ Public Module NifSceneVisibility
     Public Function Evaluate(shape As IRenderableShape) As LoadState
         If shape Is Nothing Then Return Nothing
         Return WithGameAttach(Evaluate(shape.NifContent, shape.NifShape, Nothing, GameAttachLaw.ChainOriginOf(shape), GameAttachLaw.RootLoadOf(shape),
-                                       GameAttachLaw.Fo4CullPathOf(shape), radiusCutsDrawn:=GameAttachLaw.RadiusCutsDrawnOf(shape)), OutsideAttachOf(shape))
+                                       GameAttachLaw.Fo4CullPathOf(shape), radiusCutsDrawn:=GameAttachLaw.RadiusCutsDrawnOf(shape),
+                                       sseDynamicLoad:=GameAttachLaw.SseDynamicLoadOf(shape)), OutsideAttachOf(shape))
     End Function
 
     ''' <summary>Ola 7b: the biped's skinned attach leaves <paramref name="shape"/> out of the actor (GameAttachLaw.OutsideSkinnedAttach,
@@ -463,8 +485,9 @@ Public Module NifSceneVisibility
     ''' no attach, its file's root (GameAttachLaw.RootLoadOf(GameAttachKind.Unknown) = AsFile) and BSCullingProcess with its radius-0 cuts
     ''' drawn with their notice - each from its one seat (rev-L4-4: GameAttachLaw.Fo4CullPathOf / RadiusCutsDrawnOf of a loose piece).</summary>
     Public Function Evaluate(nif As Nifcontent_Class_Manolo, shape As INiShape) As LoadState
+        ' S6 audit r1 au-05: the load byte given, not defaulted - the world's load of a loose NIF, byte [args+9] = 0 (TESBoundObject slot 71 0x140276430, 0x140276853; veredicto_V.md «cierre» 1)
         Return Evaluate(nif, shape, Nothing, GameAttachLaw.NifChainOrigin.File, GameAttachLaw.RootLoadOf(GameAttachKind.Unknown),
-                        GameAttachLaw.Fo4CullPathOf(actorPiece:=False), radiusCutsDrawn:=GameAttachLaw.RadiusCutsDrawnOf(actorPiece:=False))
+                        GameAttachLaw.Fo4CullPathOf(actorPiece:=False), sseDynamicLoad:=False, radiusCutsDrawn:=GameAttachLaw.RadiusCutsDrawnOf(actorPiece:=False))
     End Function
 
     ''' <summary>Evaluate with <paramref name="bounds"/> = the node bounds of this NIF in this frame (SceneBoundMemo.ForFrame, rev-13), or
@@ -480,9 +503,11 @@ Public Module NifSceneVisibility
     ''' BSCullingProcess for a loose piece, D-S5-19; GameAttachLaw.Fo4CullPathOf). <paramref name="radiusCutsDrawn"/> (S5 F7f, D-S5-19 Q5
     ''' and the loose piece's culling; GameAttachLaw.RadiusCutsDrawnOf): the cuts of C-NAN and pto 14 are evaluated for the notice only -
     ''' the shape is drawn, with the piece view's text as its DrawnInfo; the other cuts (a NiVisController, a hidden ancestor, the geometry
-    ''' class) stay.</summary>
+    ''' class) stay. <paramref name="sseDynamicLoad"/> (Ola SSE S6 3.5b, adenda V10; GameAttachLaw.SseDynamicLoadOf): the byte [args+9] Skyrim
+    ''' SE's model loader loads the NIF with, the load of every geometry of it (EngineLoadedGeometry); the NIF-only overloads load it as a loose
+    ''' NIF, the world's 0. <paramref name="bounds"/> holds the node bounds of that load too (SceneBoundMemo.ForFrame).</summary>
     Friend Function Evaluate(nif As Nifcontent_Class_Manolo, shape As INiShape, bounds As Dictionary(Of NiAVObject, NodeBound),
-                             origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, fo4Cull As Fo4CullPath,
+                             origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, fo4Cull As Fo4CullPath, sseDynamicLoad As Boolean?,
                              Optional cullingEngineIsSse As Boolean? = Nothing, Optional radiusCutsDrawn As Boolean = False) As LoadState
         If nif Is Nothing OrElse shape Is Nothing Then Return Nothing
         Dim chain = If(origin <> GameAttachLaw.NifChainOrigin.Remounted, ParentChain(nif, shape), New List(Of NiNode))
@@ -492,6 +517,14 @@ Public Module NifSceneVisibility
 #Else
         Dim engine As Boolean? = TracedEngine(nif)
 #End If
+        ' Ola SSE S6 3.5b (P-V-1, user decision of 4-dec-2026, "como el juego"): Skyrim SE's model loader takes a NiTriStrips that is not a
+        ' NiPSysMeshEmitter's mesh out of its node (SetAt(i, null), 0x14101BB89..B94; SseLoaderLaw.LoadedForm.RemovedFromItsNode) - the loader of
+        ' the NIF's game (P-r2-2): it is not in the scene, before any law of the walk. The class in the notice.
+        If engine.HasValue AndAlso engine.Value AndAlso SseLoaderLaw.RemovedByLoader(TryCast(shape, NiObject), nif) Then
+            Dim fuera = WithIds(NoticeSseLoaderRemoved(shape.GetType().Name), PreviewModel.FrameNoticeId.SseLoaderRemovedShown,
+                                PreviewModel.FrameNoticeId.SseLoaderRemovedNotDrawn)
+            Return New LoadState(False, fuera.Undrawn, fuera.Drawn, NodeCullCause.None, fuera.UndrawnId, fuera.DrawnId, Nothing, Nothing)
+        End If
         ' C-ANC, with pto 3a: a node whose NiVisController writes at rest takes that value instead of its load bit.
         Dim anc = AncestorLaws(nif, chain, engine, nodeOrigin, rootLoad)
         Dim hidden = anc.Hidden
@@ -510,7 +543,7 @@ Public Module NifSceneVisibility
             cull = WithIds(NoticeVisController(engine.Value), PreviewModel.FrameNoticeId.VisControllerShown, PreviewModel.FrameNoticeId.VisControllerNotDrawn)
         ElseIf culler.HasValue AndAlso Not culler.Value AndAlso fo4Cull = Fo4CullPath.ActorList Then
             ' S5 F7d (D-S5-16): Fallout 4's culling of the actor's 3D - its list (Fo4ActorListCull); C-NAN and pto 14 are not on this path.
-            Dim l = Fo4ActorListCull(nif, shape, chain, bounds, origin, rootLoad, ancestorVis, engine, rootList:=False)
+            Dim l = Fo4ActorListCull(nif, shape, chain, bounds, origin, rootLoad, ancestorVis, engine, rootList:=False, sseDynamicLoad:=sseDynamicLoad)
             cull = l.Cull : causa = l.Cause : info = (l.Info, l.InfoId)
         ElseIf culler.HasValue AndAlso Not culler.Value AndAlso fo4Cull = Fo4CullPath.CullingProcess AndAlso Fo4FileRootWalksList(chain, rootLoad) Then
             ' S5 F7f (P-7d-4, D-S5-19): BSCullingProcess over a loose piece whose root, as its file, is a BSFadeNode-family node without its
@@ -518,13 +551,13 @@ Public Module NifSceneVisibility
             ' alone; re_p7d4 2), then 0x14217CFD0's PRUEBA over the root's own list: the list's membership, the inherited bit 0, a NaN of the
             ' sphere (the plane test d &gt; -r, 0x14217D31D..349, never passes a NaN) and its bit 11 (the entry's bit 1, always registered); no
             ' node below the root is tested by its radius and no geometry by C-NAN (its OnVisible is called directly, 0x14217D35E..36D).
-            Dim nr = Fo4ListRootCut(nif, chain, engine, bounds, nodeOrigin, rootLoad, TryCast(shape, NiAVObject))
+            Dim nr = Fo4ListRootCut(nif, chain, engine, bounds, nodeOrigin, rootLoad, TryCast(shape, NiAVObject), sseDynamicLoad)
             Dim rc = nr.Cull
             If rc.Undrawn IsNot Nothing AndAlso Not radiusCutsDrawn Then
                 cull = rc : causa = nr.Cause
             Else
                 If rc.Undrawn IsNot Nothing Then info = (rc.Drawn, rc.DrawnId)
-                Dim l = Fo4ActorListCull(nif, shape, chain, bounds, origin, rootLoad, ancestorVis, engine, rootList:=True)
+                Dim l = Fo4ActorListCull(nif, shape, chain, bounds, origin, rootLoad, ancestorVis, engine, rootList:=True, sseDynamicLoad:=sseDynamicLoad)
                 cull = l.Cull : causa = l.Cause
                 If info.Text Is Nothing Then info = (l.Info, l.InfoId)
             End If
@@ -534,7 +567,7 @@ Public Module NifSceneVisibility
             If radiusCutsDrawn AndAlso engine.HasValue AndAlso chain.Any(Function(a) a.GetType() Is GetType(BSDamageStage) AndAlso DamageStageHidden(a, engine.Value)) Then
                 radiusCutsDrawn = False
             End If
-            cull = BoundCull(nif, shape, chain, origin, rootLoad)
+            cull = BoundCull(nif, shape, chain, origin, rootLoad, sseDynamicLoad)
             If radiusCutsDrawn AndAlso cull.Undrawn IsNot Nothing Then
                 info = (cull.Drawn, cull.DrawnId)
                 cull = Nothing
@@ -548,7 +581,7 @@ Public Module NifSceneVisibility
                 Dim nc = NodeCull(nif, chain, engine, bounds, nodeOrigin, rootLoad,
                                   fo4Process:=culler.HasValue AndAlso Not culler.Value AndAlso fo4Cull = Fo4CullPath.CullingProcess,
                                   shape:=TryCast(shape, NiAVObject), walkShape:=True, pastBoundCuts:=radiusCutsDrawn,
-                                  sseWalk:=culler.HasValue AndAlso culler.Value)
+                                  sseWalk:=culler.HasValue AndAlso culler.Value, sseDynamicLoad:=sseDynamicLoad)
                 cull = nc.Cull
                 causa = nc.Cause
                 If nc.Past.Undrawn IsNot Nothing AndAlso info.Text Is Nothing Then info = (nc.Past.Drawn, nc.Past.DrawnId)
@@ -602,7 +635,7 @@ Public Module NifSceneVisibility
     Private Function Fo4ActorListCull(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), bounds As Dictionary(Of NiAVObject, NodeBound),
                                       origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad,
                                       ancestorVis As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId),
-                                      engine As Boolean?, rootList As Boolean) As (Cull As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId),
+                                      engine As Boolean?, rootList As Boolean, sseDynamicLoad As Boolean?) As (Cull As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId),
                                                               Cause As NodeCullCause, Info As String, InfoId As PreviewModel.FrameNoticeId)
         Dim nada As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId) = Nothing
         Dim enLista = Fo4InActorList(nif, TryCast(shape, NiAVObject), chain, origin, rootLoad)
@@ -636,21 +669,24 @@ Public Module NifSceneVisibility
 #If DEBUG Then
         ' ParityGate fo4-actor-list-law [al-radius0] / [al-node] directed mutants: C-NAN / pto 14 back on the actor's path (the law before F7d).
         If Fo4GBufferConstants.GateMutantOn("al-radius-cut") Then
-            Dim bc = BoundCull(nif, shape, chain, origin, rootLoad)
+            Dim bc = BoundCull(nif, shape, chain, origin, rootLoad, sseDynamicLoad)
             If bc.Undrawn IsNot Nothing Then Return (bc, NodeCullCause.None, Nothing, Nothing)
         End If
         If Fo4GBufferConstants.GateMutantOn("al-node-cut") Then
-            Dim nc = NodeCull(nif, chain, engine, bounds, nodeOrigin, rootLoad)
+            Dim nc = NodeCull(nif, chain, engine, bounds, nodeOrigin, rootLoad, sseDynamicLoad:=sseDynamicLoad)
             If nc.Undrawn IsNot Nothing Then Return (nc.Cull, nc.Cause, Nothing, Nothing)
         End If
 #End If
-        Dim tri = TryCast(shape, BSTriShape)
-        If tri Is Nothing OrElse Not engine.HasValue Then Return (nada, NodeCullCause.None, Nothing, Nothing)
-        If shape.SkinInstanceRef IsNot Nothing AndAlso Not shape.SkinInstanceRef.IsEmpty() Then Return (nada, NodeCullCause.None, Nothing, Nothing)
-        If (tri.Flags_ui And &H800UI) <> 0UI Then Return (nada, NodeCullCause.None, Nothing, Nothing)        ' byte1: registered untested
-        Dim g = GeometryWorldRadius(nif, tri, WorldScale(nif, chain, 1.0F, RootAbs(chain, engine.Value, nodeOrigin, rootLoad), nodeOrigin), engine.Value, origin)
-        Dim s = LoadedSphere(tri.Bounds.Center, tri.Bounds.Radius, engine.Value)
-        Dim c = EngineWorldBound.Place(DrawnWorldOf(nif, tri, origin), New EngineWorldBound.Sphere(s.Center, 0.0F)).Center
+        ' Ola SSE S6 3.5b (rv-52, rv-58): the geometry as the NIF's game loaded it (EngineLoadedGeometry, the load rule of its sphere by
+        ' TracedEngine as before; a Fallout 4 NIF: the file's BSTriShape, Fallout 4's LoadBinary keeping its sphere - the same reading).
+        Dim vista = EngineLoadedGeometry.Of(TryCast(shape, NiAVObject), nif, sseDynamicLoad)
+        If Not vista.HasValue OrElse Not engine.HasValue Then Return (nada, NodeCullCause.None, Nothing, Nothing)
+        If vista.Value.HasSkin Then Return (nada, NodeCullCause.None, Nothing, Nothing)
+        If (vista.Value.Flags And &H800UI) <> 0UI Then Return (nada, NodeCullCause.None, Nothing, Nothing)    ' byte1: registered untested
+        If Not vista.Value.Sphere.HasValue Then Return (nada, NodeCullCause.None, Nothing, Nothing)           ' the loaded sphere undecided
+        Dim g = GeometryWorldRadius(nif, vista.Value, WorldScale(nif, chain, 1.0F, RootAbs(chain, engine.Value, nodeOrigin, rootLoad), nodeOrigin), origin)
+        Dim s = vista.Value.Sphere.Value
+        Dim c = EngineWorldBound.Place(DrawnWorldOf(nif, vista.Value.Obj, origin), New EngineWorldBound.Sphere(s.Center, 0.0F)).Center
         If Single.IsNaN(c.X) OrElse Single.IsNaN(c.Y) OrElse Single.IsNaN(c.Z) OrElse Single.IsNaN(g.Radius) Then
             Return (WithIds(NoticeFo4NaN(), PreviewModel.FrameNoticeId.BoundNaNShown, PreviewModel.FrameNoticeId.BoundNaNNotDrawn), NodeCullCause.None, Nothing, Nothing)
         End If
@@ -701,10 +737,11 @@ Public Module NifSceneVisibility
     ''' bound carries a NaN centre (FadeRootBound, BoundKind.NaN): NodeCullCause.PlaneNaN, at the top of the walk (the full mask), the text
     ''' naming <paramref name="shape"/>'s own NaN.</summary>
     Private Function Fo4ListRootCut(nif As Nifcontent_Class_Manolo, chain As List(Of NiNode), engine As Boolean?, bounds As Dictionary(Of NiAVObject, NodeBound),
-                                    origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, shape As NiAVObject) As NodeCut
+                                    origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, shape As NiAVObject, sseDynamicLoad As Boolean?) As NodeCut
         Dim raiz = chain(chain.Count - 1)
         If rootLoad <> RootLoad.LoaderFlag10 OrElse RootKindOf(raiz) <> RootKind.Wrapped Then
-            Return NodeCull(nif, New List(Of NiNode) From {raiz}, engine, bounds, origin, rootLoad, fo4Process:=True, shape:=shape, ownChain:=chain)
+            Return NodeCull(nif, New List(Of NiNode) From {raiz}, engine, bounds, origin, rootLoad, fo4Process:=True, shape:=shape, ownChain:=chain,
+                            sseDynamicLoad:=sseDynamicLoad)
         End If
 #If DEBUG Then
         If GateIgnoreBoundCull Then Return Nothing
@@ -712,7 +749,7 @@ Public Module NifSceneVisibility
         Dim mbn = TryCast(raiz, BSMultiBoundNode)
         If mbn IsNot Nothing AndAlso CullingModeAllPass(mbn) Then Return Nothing
         Dim memo = If(bounds, New Dictionary(Of NiAVObject, NodeBound)(ReferenceEqualityComparer.Instance))
-        Dim ctx As New BoundContext(False, memo, Nothing, origin, rootLoad)
+        Dim ctx As New BoundContext(False, memo, Nothing, origin, rootLoad, sseDynamicLoad)
         Dim b = FadeRootBound(nif, raiz, ctx)
         If b.Kind = BoundKind.Exact AndAlso BitConverter.SingleToInt32Bits(b.Sphere.Radius) = 0 Then Return RadiusCut(False, NodeCullCause.RootList)
         If b.Kind = BoundKind.NaN Then Return PlaneNaNCut(OwnSphereNaN(nif, shape, chain, False, origin, rootLoad, ctx), viewDependent:=False)
@@ -854,6 +891,9 @@ Public Module NifSceneVisibility
         If idx >= kids.Count Then Return (SwitchChild.PastChildren, -1)
         Dim k = kids(idx)
         If k < 0 OrElse k >= nif.Blocks.Count Then Return (SwitchChild.NoneWalked, -1)
+        ' Ola SSE S6 3.5b (P-V-1): a child Skyrim SE's model loader took out of its node is the null child it leaves (SetAt(i, null),
+        ' 0x14101BB89..B94; SseLoaderLaw.RemovedByLoader) - a NIF of Fallout 4 never has one (stream 130, outside the loader's window).
+        If SseLoaderLaw.RemovedByLoader(TryCast(nif.Blocks(k), NiObject), nif) Then Return (SwitchChild.NoneWalked, -1)
         Return (SwitchChild.Active, k)
     End Function
 
@@ -1043,10 +1083,12 @@ Public Module NifSceneVisibility
             ' Pto 14 over NPC Root's chain: NPC Root's union holds the layers under it (AttachChild at the end of its children,
             ' 0x140EE1BE7..C25) - a skinned one keeps it off the bits 0 unless its bit 13 leaves the constructor's bound (SseNodeUnion).
             Dim memo As New Dictionary(Of NiAVObject, NodeBound)(ReferenceEqualityComparer.Instance)
-            If skinnedLayerUnderRoot AndAlso SseClassOf(npcRoot).Law = SseUpdateLaw.NodeUnion AndAlso (npcRoot.Flags_ui And &H2000UI) = 0UI Then
+            If skinnedLayerUnderRoot AndAlso SseClassOf(npcRoot, skeleton).Law = SseUpdateLaw.NodeUnion AndAlso (npcRoot.Flags_ui And &H2000UI) = 0UI Then
                 memo(npcRoot) = PositiveBound()
             End If
-            cull = NodeCull(skeleton, chain, True, memo, GameAttachLaw.NifChainOrigin.File, RootLoad.AsLoaded, sseWalk:=True).Cull
+            ' S6 audit r1 au-05: the skeleton's load byte is not traced (no path of veredicto_V.md «cierre» 1 names it): undecided - it decides only
+            ' a converted geometry without skin, with vertices and no triangle (EngineLoadedGeometry), which a skeleton does not carry
+            cull = NodeCull(skeleton, chain, True, memo, GameAttachLaw.NifChainOrigin.File, RootLoad.AsLoaded, sseDynamicLoad:=Nothing, sseWalk:=True).Cull
         End If
         Return New LayerState(New LoadState(anc.Hidden, cull.Undrawn, cull.Drawn, NodeCullCause.None, cull.UndrawnId, cull.DrawnId), False)
     End Function
@@ -1130,17 +1172,15 @@ Public Module NifSceneVisibility
     ''' bit 0 of [obj+0xF4] = !value, 0x140F8A407..426): True = shown (value &lt;&gt; 0), False = hidden (value 0); Nothing when no
     ''' controller of the chain writes (ControllerRestLaw.BoolAtRest). Several: the last of the chain wins (UpdateControllers 0x1416CF440,
     ''' DEDUCED as in ControllerRestLaw). The chain is the object's own, the one its update walks (as MaterialAtRest reads the
-    ''' property's); the controller's Target field is not read.</summary>
+    ''' property's); the controller's Target field is not read. A geometry Skyrim SE's loader built has no chain after the load
+    ''' (NifContent.LoadedOwnChain, SseLoaderLaw.OwnChainAndExtraAfterLoad, V10 c): Nothing.</summary>
     Friend Function VisibleAtRest(nif As Nifcontent_Class_Manolo, obj As NiAVObject, isSse As Boolean) As Boolean?
         If obj Is Nothing Then Return Nothing
         Dim r As Boolean? = Nothing
-        For Each c In nif.CadenaDeControllers(obj.Controller)
+        For Each c In nif.LoadedOwnChain(obj)
             Dim vc = TryCast(c, NiVisController)
             If vc Is Nothing Then Continue For
-            Dim interp = nif.GetBlock(vc.Interpolator)
-            Dim bi = TryCast(interp, NiBoolInterpolator)
-            Dim data = If(bi Is Nothing, Nothing, nif.GetBlock(bi.Data))
-            Dim v = ControllerRestLaw.BoolAtRest(vc, interp, data, isSse)
+            Dim v = ControllerRestLaw.BoolAtRest(vc, nif.GetBlock(vc.Interpolator), nif, isSse)
             If v.HasValue Then r = (v.Value <> 0)
         Next
         Return r
@@ -1277,38 +1317,51 @@ Public Module NifSceneVisibility
         Return (out, unclassified)
     End Function
 
-    ''' <summary>The engine whose laws this module transcribes for <paramref name="nif"/>: True Skyrim SE, False Fallout 4, Nothing any
-    ''' other (no law is applied). Also SkinningHelper.MountedSkin's engine.</summary>
-    Friend Function TracedEngine(nif As NifFile) As Boolean?
+    ''' <summary>THE game whose laws apply to <paramref name="nif"/>, by the file (S6 F3.2, user decision P-r2-2 of 4-dec-2026, "Por archivo,
+    ''' v83 = Skyrim"; the one owner): True Skyrim SE, False Fallout 4, Nothing any other (no law is applied). Skyrim SE: bsver 100 and bsver 83
+    ''' (NiflySharp NiVersion.IsSK, 20.2.0.7 stream 83) - SkyrimSE.exe loads a NIF of stream 83 and converts its NiTriShape at the load
+    ''' (BSModelDB's reader 0x140FC86E0 -&gt; 0x1410194E0 -&gt; 0x14101B9E0; the NiStream accepts streams 72..100, 0x140EE5E3C / 0x140EE5E54);
+    ''' Fallout 4: bsver 130..139. Every law of the library that asks a NIF's game reads it here (NifSceneVisibility, GameAttachLaw,
+    ''' NodeRestLayer, SkinningHelper.MountedSkin, RenderableMesh's layer readers, MaterialData's rest law) - and NPC Manager's worn piece, whose
+    ''' load byte (IRenderableShape.EngineDynamicLoad) it decides (S6 audit r1 au-06: Public for that host).</summary>
+    Public Function TracedEngine(nif As NifFile) As Boolean?
         Dim ver = nif.Header?.Version
         If ver Is Nothing Then Return Nothing
         If ver.IsSSE() Then Return True
         If ver.IsFO4() Then Return False
+        If ver.IsSK() Then
 #If DEBUG Then
-        ' ParityGate biped-fate-law [bsver83]'s directed mutant (rev-L5a-2): a NIF of no traced game (Skyrim LE, bsver 83) taken as Fallout 4's
-        If Fo4GBufferConstants.GateMutantOn("bf-bsver83-traced") Then Return False
+            ' ParityGate biped-fate-law [bsver83]'s directed mutant (S6 F3.2, rv-18): a NIF of bsver 83 taken as Fallout 4's (the wrong law
+            ' left possible); it dies in [bsver83], which expects Skyrim SE's fate.
+            If Fo4GBufferConstants.GateMutantOn("bf-bsver83-traced") Then Return False
 #End If
+            Return True
+        End If
         Return Nothing
     End Function
 
     ''' <summary>C-NAN. <paramref name="chain"/> = padres de la forma, del padre directo a la raíz.</summary>
-    Private Function BoundCull(nif As NifFile, shape As INiShape, chain As List(Of NiNode), origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId)
+    Private Function BoundCull(nif As NifFile, shape As INiShape, chain As List(Of NiNode), origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad,
+                               sseDynamicLoad As Boolean?) As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId)
 #If DEBUG Then
         If GateIgnoreBoundCull Then Return Nothing
 #End If
         Dim engine = TracedEngine(nif)
         If Not engine.HasValue Then Return Nothing                           ' sólo los dos motores trazados
         Dim isSse = engine.Value
-        Dim tri = TryCast(shape, BSTriShape)                                ' familia BSGeometry (0x140EFC150 / 0x1416D4EA0)
-        If tri Is Nothing Then Return Nothing
+        ' Ola SSE S6 3.5b: la familia BSGeometry tras la carga del juego del NIF (EngineLoadedGeometry, con el byte [args+9] de esa carga;
+        ' 0x140EFC150 / 0x1416D4EA0): un NiTriShape que Skyrim SE convierte se corta como el BSTriShape que es, con la esfera que le calculó.
+        Dim vista = EngineLoadedGeometry.Of(TryCast(shape, NiAVObject), nif, sseDynamicLoad)
+        If Not vista.HasValue Then Return Nothing
         ' Con skin el bound de mundo sale de los huesos, no de la esfera del modelo (SSE 0x140EFC870, FO4 0x1416D5502).
-        If shape.SkinInstanceRef IsNot Nothing AndAlso Not shape.SkinInstanceRef.IsEmpty() Then Return Nothing
-        If (tri.Flags_ui And &H800UI) <> 0UI Then Return Nothing                      ' SSE 0x140FEDA9A, FO4 0x1417E1C82
+        If vista.Value.HasSkin Then Return Nothing
+        If (vista.Value.Flags And &H800UI) <> 0UI Then Return Nothing                   ' SSE 0x140FEDA9A, FO4 0x1417E1C82
+        If Not vista.Value.Sphere.HasValue Then Return Nothing                          ' la esfera cargada sin decidir (EngineLoadedGeometry)
         Dim nodeOrigin = GameAttachLaw.NodeChainOrigin(origin)
-        Dim g = GeometryWorldRadius(nif, tri, WorldScale(nif, chain, 1.0F, RootAbs(chain, isSse, nodeOrigin, rootLoad), nodeOrigin), isSse, origin)
+        Dim g = GeometryWorldRadius(nif, vista.Value, WorldScale(nif, chain, 1.0F, RootAbs(chain, isSse, nodeOrigin, rootLoad), nodeOrigin), origin)
         If BitConverter.SingleToInt32Bits(g.Radius) <> 0 Then Return Nothing           ' cmp dword ..., 0
         If g.NaNSphere Then Return WithIds(NoticeNaN(), PreviewModel.FrameNoticeId.BoundNaNShown, PreviewModel.FrameNoticeId.BoundNaNNotDrawn)
-        If BitConverter.SingleToInt32Bits(tri.Bounds.Radius) = 0 Then
+        If BitConverter.SingleToInt32Bits(vista.Value.Sphere.Value.Radius) = 0 Then
             Return WithIds(NoticeRadius0(isSse), PreviewModel.FrameNoticeId.BoundRadius0Shown, PreviewModel.FrameNoticeId.BoundRadius0NotDrawn)
         End If
         Return WithIds(NoticeScale0(isSse), PreviewModel.FrameNoticeId.ScaleZeroShown, PreviewModel.FrameNoticeId.ScaleZeroNotDrawn)
@@ -1317,16 +1370,19 @@ Public Module NifSceneVisibility
     ''' <summary>C-NAN's world radius of a BSGeometry without skin (rev-10, the one owner for BoundCull and GeometryBound): model radius x
     ''' world scale (SSE 0x140EFCFDF, FO4 0x1416D5FD0), the world scale its parent's (<paramref name="wsParent"/>) x its own; the model
     ''' sphere as its game's LoadBinary keeps it (LoadedSphere).</summary>
-    Private Function GeometryWorldRadius(nif As NifFile, tri As BSTriShape, wsParent As Single, isSse As Boolean, origin As GameAttachLaw.NifChainOrigin) As (Radius As Single, NaNSphere As Boolean)
-        Dim s = LoadedSphere(tri.Bounds.Center, tri.Bounds.Radius, isSse)
-        Return (s.Radius * (wsParent * DrawnScaleOf(nif, tri, origin)), s.NaN)
+    Private Function GeometryWorldRadius(nif As NifFile, vista As EngineLoadedGeometry.LoadedGeometry, wsParent As Single, origin As GameAttachLaw.NifChainOrigin) As (Radius As Single, NaNSphere As Boolean)
+        ' Ola SSE S6 3.5b (rv-59): the model sphere is the loaded one (EngineLoadedGeometry: the load rule applied there, LoadedNaN = its NaN);
+        ' the callers rule out a skin and an undecided sphere before.
+        Return (vista.Sphere.Value.Radius * (wsParent * DrawnScaleOf(nif, vista.Obj, origin)), vista.LoadedNaN)
     End Function
 
     ''' <summary>THE SPHERE A GEOMETRY'S LoadBinary KEEPS FROM THE FILE - the one owner of the rule (probador S3 r2 H3: it was written twice, here
     ''' and in ExactGeometrySphere): Skyrim SE's BSGeometry::LoadBinary loads a sphere with NaN in any of its four floats as centre 0 radius 0
     ''' (_fdtest = 2, 0x140EFC18B..0x140EFC21A); Fallout 4's (0x1416D4EA0) keeps the file's (<paramref name="nanToZero"/> False). NaN = the
-    ''' rule applied (the C-NAN notice).</summary>
-    Private Function LoadedSphere(c As Numerics.Vector3, radius As Single, nanToZero As Boolean) As (Center As Vector3, Radius As Single, NaN As Boolean)
+    ''' rule applied (the C-NAN notice). Ola SSE S6 3.5b (rv-59): for a BSGeometry only the view applies it (EngineLoadedGeometry, by the NIF's
+    ''' game); its other callers are other classes, each with its own load - Fallout 4's particles (Fo4ParticleBound), SseParticleLeaf and
+    ''' NiGeometryLeaf (the old geometry no loader converts).</summary>
+    Friend Function LoadedSphere(c As Numerics.Vector3, radius As Single, nanToZero As Boolean) As (Center As Vector3, Radius As Single, NaN As Boolean)
         Dim nan = nanToZero AndAlso (Single.IsNaN(c.X) OrElse Single.IsNaN(c.Y) OrElse Single.IsNaN(c.Z) OrElse Single.IsNaN(radius))
 #If DEBUG Then
         ' ParityGate sse-fade-node [nan] (probador S3 r3 R3-3 / M9): the centre's y and z not looked at.
@@ -1458,6 +1514,7 @@ Public Module NifSceneVisibility
     ''' <paramref name="chain"/> is part of it (the root alone of Fo4ListRootCut), for the shape's own sphere's world scale.</para>
     Private Function NodeCull(nif As Nifcontent_Class_Manolo, chain As List(Of NiNode), engine As Boolean?,
                               bounds As Dictionary(Of NiAVObject, NodeBound), origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad,
+                              sseDynamicLoad As Boolean?,
                               Optional fo4Process As Boolean = False, Optional shape As NiAVObject = Nothing, Optional walkShape As Boolean = False,
                               Optional pastBoundCuts As Boolean = False, Optional ownChain As List(Of NiNode) = Nothing,
                               Optional sseWalk As Boolean = False) As NodeCut
@@ -1466,7 +1523,7 @@ Public Module NifSceneVisibility
 #End If
         If Not engine.HasValue OrElse chain.Count = 0 Then Return Nothing
         Dim memo = If(bounds, New Dictionary(Of NiAVObject, NodeBound)(ReferenceEqualityComparer.Instance))
-        Dim ctx As New BoundContext(False, memo, Nothing, origin, rootLoad)
+        Dim ctx As New BoundContext(False, memo, Nothing, origin, rootLoad, sseDynamicLoad)
         Dim root = chain(chain.Count - 1)
         Dim converted = RootAbs(chain, engine.Value, origin, rootLoad)
         Dim rootConverted = ConvertedRoot(chain, engine.Value, rootLoad)
@@ -1564,7 +1621,8 @@ Public Module NifSceneVisibility
     ''' Fallout 4 it is BSCullingProcess's law (Fo4CullPath.CullingProcess, 0x1417E1C60): the actor's list cuts no node by its radius (S5 F7d).</summary>
     Friend Function GateNodeCull(nif As Nifcontent_Class_Manolo, shape As INiShape, rootLoad As RootLoad) As (Cut As Boolean, Cause As NodeCullCause)
         If nif Is Nothing OrElse shape Is Nothing Then Return (False, NodeCullCause.None)
-        Dim nc = NodeCull(nif, ParentChain(nif, shape), TracedEngine(nif), Nothing, GameAttachLaw.NifChainOrigin.File, rootLoad)
+        ' S6 audit r1 au-05: the gate's NIFs are loose ones - the world's load of a loose NIF, byte [args+9] = 0 (TESBoundObject slot 71 0x140276430, 0x140276853; veredicto_V.md «cierre» 1)
+        Dim nc = NodeCull(nif, ParentChain(nif, shape), TracedEngine(nif), Nothing, GameAttachLaw.NifChainOrigin.File, rootLoad, sseDynamicLoad:=False)
         Return (nc.Undrawn IsNot Nothing, nc.Cause)
     End Function
 
@@ -1613,7 +1671,10 @@ Public Module NifSceneVisibility
         End If
 #End If
         If tri IsNot Nothing Then
-            r = If(ctx.Frame, Fo4GeometryFrameLeaf(nif, tri, wsParent, ctx), GeometryBound(nif, tri, wsParent, isSse, ctx.Origin))
+            ' the class decides Fallout 4's law (the file's: a Fallout 4 NIF converts nothing); Ola SSE S6 3.5b: the sphere the loaded one
+            ' (EngineLoadedGeometry, by the NIF's game - a Skyrim SE NIF walked by Fallout 4's culler loads by Skyrim SE's rule, P-r2-2)
+            r = If(ctx.Frame, Fo4GeometryFrameLeaf(nif, tri, wsParent, ctx),
+                   GeometryBound(nif, EngineLoadedGeometry.Of(tri, nif, ctx.SseDynamicLoad).Value, wsParent, isSse, ctx.Origin))
         ElseIf node Is Nothing Then
             r = Fo4LeafBound(nif, obj, wsParent, ctx)
         ElseIf (flag10Root AndAlso Not wrapped) OrElse asFileListRoot Then
@@ -1765,9 +1826,7 @@ Public Module NifSceneVisibility
             For Each c In nif.CadenaDeControllers(light.Controller)
                 Dim rc = TryCast(c, NiLightRadiusController)
                 If rc Is Nothing Then Continue For
-                Dim interp = nif.GetBlock(rc.Interpolator)
-                Dim fi = TryCast(interp, NiFloatInterpolator)
-                Dim v = ControllerRestLaw.FloatAtRest(rc, interp, If(fi Is Nothing, Nothing, nif.GetBlock(fi.Data)))
+                Dim v = ControllerRestLaw.FloatAtRest(rc, nif.GetBlock(rc.Interpolator), nif)
                 If v.HasValue Then radio = v.Value
             Next
         End If
@@ -1900,7 +1959,8 @@ Public Module NifSceneVisibility
             Dim z As Single = (((c.Y * 0.0F) + (c.X * 0.0F)) + (c.Z * 1.0F)) * s + 0.0F
             g = New NodeBound(BoundKind.Exact, New EngineWorldBound.Sphere(New Vector3(x, y, z), b.Radius * s))
         Else
-            g = ExactGeometrySphere(nif, ps, b.Center, b.Radius, wsParent, nanToZero:=False, origin:=ctx.Origin)
+            Dim s = LoadedSphere(b.Center, b.Radius, nanToZero:=False)                ' its LoadBinary 0x1416D4EA0 keeps the file's
+            g = ExactGeometrySphere(nif, ps, s.Center, s.Radius, wsParent, ctx.Origin)
         End If
         Return g
     End Function
@@ -2044,7 +2104,8 @@ Public Module NifSceneVisibility
         Dim positivo = False
         For Each g In lista.Items
             Dim geo = DirectCast(nif.Blocks(g.Block), BSTriShape)
-            Dim b = GeometryBound(nif, geo, g.WsParent, False, ctx.Origin)
+            ' False: the culler that walks the list is Fallout 4's (rv-58: the literal stays here, not in the view); the load, the NIF's
+            Dim b = GeometryBound(nif, EngineLoadedGeometry.Of(geo, nif, ctx.SseDynamicLoad).Value, g.WsParent, False, ctx.Origin)
             ' D-S5-25: the comiss radius &gt; 0 (0x14217EED0..EF1) lets a NaN centre in, which MergeBound carries; a NaN radius stays out
             If b.Kind = BoundKind.NaN AndAlso b.Sphere.Radius > 0.0F Then Return New NodeBound(BoundKind.NaN, b.Sphere, NodeCullCause.RootList)
             If IsPositive(b) Then positivo = True
@@ -2056,16 +2117,21 @@ Public Module NifSceneVisibility
 
     ''' <summary>A BSGeometry's world bound: skinned - Positive (from the bones); otherwise radius = model radius x world scale (C-NAN:
     ''' 0x140EFCFDF / 0x1416D5FD0), a Skyrim SE sphere with NaN loaded as centre 0 radius 0 (0x140EFC18B..0x140EFC21A); a radius &gt; 0 is
-    ''' Positive, any other the exact sphere placed by its world (SSE 0x140EFC810 -&gt; 0x140EFCF20, FO4 0x1416D54A0 -&gt; 0x1416D5EF0).</summary>
-    Private Function GeometryBound(nif As Nifcontent_Class_Manolo, tri As BSTriShape, wsParent As Single, isSse As Boolean, origin As GameAttachLaw.NifChainOrigin) As NodeBound
-        If tri.SkinInstanceRef IsNot Nothing AndAlso Not tri.SkinInstanceRef.IsEmpty() Then Return PositiveBound()
-        Dim g = GeometryWorldRadius(nif, tri, wsParent, isSse, origin)
-        Dim b = tri.Bounds
+    ''' Positive, any other the exact sphere placed by its world (SSE 0x140EFC810 -&gt; 0x140EFCF20, FO4 0x1416D54A0 -&gt; 0x1416D5EF0).
+    ''' <para>Ola SSE S6 3.5b (rv-52, rv-58, rv-59): <paramref name="vista"/> = the geometry as the NIF's game loaded it (EngineLoadedGeometry: a
+    ''' Skyrim SE sphere with NaN already centre 0 radius 0; a converted shape's computed sphere); <paramref name="cullerIsSse"/> = the game of
+    ''' the culler that walks it (the literals False of the fade list, True of SseGeometryLeaf): it decides only how the culler reads a NaN
+    ''' sphere (Fallout 4's, Fo4CullBound, D-S5-25), not the load. An undecided loaded sphere: nothing decided.</para></summary>
+    Private Function GeometryBound(nif As Nifcontent_Class_Manolo, vista As EngineLoadedGeometry.LoadedGeometry, wsParent As Single, cullerIsSse As Boolean,
+                                   origin As GameAttachLaw.NifChainOrigin) As NodeBound
+        If vista.HasSkin Then Return PositiveBound()
+        If Not vista.Sphere.HasValue Then Return UnknownBound()
+        Dim g = GeometryWorldRadius(nif, vista, wsParent, origin)
+        Dim b = vista.Sphere.Value
         ' D-S5-25: Fallout 4's LoadBinary keeps the file's NaN (0x1416D4EA0): its culling's reading carries it (Fo4CullBound)
-        Dim fo4NaN = Not isSse AndAlso (Single.IsNaN(g.Radius) OrElse Single.IsNaN(b.Center.X) OrElse Single.IsNaN(b.Center.Y) OrElse Single.IsNaN(b.Center.Z))
+        Dim fo4NaN = Not cullerIsSse AndAlso (Single.IsNaN(g.Radius) OrElse Single.IsNaN(b.Center.X) OrElse Single.IsNaN(b.Center.Y) OrElse Single.IsNaN(b.Center.Z))
         If g.Radius > 0.0F AndAlso Not fo4NaN Then Return PositiveBound()
-        Dim c = If(g.NaNSphere, Vector3.Zero, New Vector3(b.Center.X, b.Center.Y, b.Center.Z))
-        Dim placed = EngineWorldBound.Place(DrawnWorldOf(nif, tri, origin), New EngineWorldBound.Sphere(c, 0.0F))
+        Dim placed = EngineWorldBound.Place(DrawnWorldOf(nif, vista.Obj, origin), New EngineWorldBound.Sphere(b.Center, 0.0F))
         Dim s As New EngineWorldBound.Sphere(placed.Center, g.Radius)
         If fo4NaN Then Return Fo4CullBound(s, NodeCullCause.None)
         Return New NodeBound(BoundKind.Exact, s)
@@ -2081,7 +2147,10 @@ Public Module NifSceneVisibility
             If m.HasValue Then Return New NodeBound(BoundKind.Exact, m.Value)
         End If
         If tri.SkinInstanceRef IsNot Nothing AndAlso Not tri.SkinInstanceRef.IsEmpty() Then Return UnknownBound()
-        Return ExactGeometrySphere(nif, tri, tri.Bounds.Center, tri.Bounds.Radius, wsParent, nanToZero:=False, origin:=ctx.Origin)
+        ' Ola SSE S6 3.5b: the sphere as the NIF's game loaded it (EngineLoadedGeometry; a Fallout 4 NIF keeps the file's NaN, the cross case
+        ' loads by Skyrim SE's rule, P-r2-2)
+        Dim vista = EngineLoadedGeometry.Of(tri, nif, ctx.SseDynamicLoad).Value
+        Return ExactGeometrySphere(nif, vista.Obj, vista.Sphere.Value.Center, vista.Sphere.Value.Radius, wsParent, ctx.Origin)
     End Function
 
     ''' <summary>S5 F2.3: THE FRAME'S SPHERE of a Fallout 4 object <paramref name="obj"/> (the world bound its slot 48 leaves this frame: the
@@ -2093,7 +2162,7 @@ Public Module NifSceneVisibility
     Friend Function Fo4FrameSphere(nif As Nifcontent_Class_Manolo, obj As NiAVObject, meshLeaf As Func(Of NiAVObject, EngineWorldBound.Sphere?),
                                    origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As EngineWorldBound.Sphere?
         If nif Is Nothing OrElse obj Is Nothing Then Return Nothing
-        Dim ctx As New BoundContext(True, Nothing, meshLeaf, origin, rootLoad)
+        Dim ctx As New BoundContext(True, Nothing, meshLeaf, origin, rootLoad, sseDynamicLoad:=Nothing)       ' Fallout 4: no Skyrim SE load byte (au-05)
         Dim parent = nif.GetParentNode(obj)
         Dim root As NiNode
         Dim ws As Single = 1.0F
@@ -2156,8 +2225,8 @@ Public Module NifSceneVisibility
 
     ''' <summary>S5 F2.3: the frame's sphere of <paramref name="obj"/> in the game <paramref name="isSse"/> names (SseFrameSphere / Fo4FrameSphere).</summary>
     Friend Function FrameSphere(nif As Nifcontent_Class_Manolo, obj As NiAVObject, meshLeaf As Func(Of NiAVObject, EngineWorldBound.Sphere?), isSse As Boolean,
-                                origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As EngineWorldBound.Sphere?
-        Return If(isSse, SseFrameSphere(nif, obj, meshLeaf, origin), Fo4FrameSphere(nif, obj, meshLeaf, origin, rootLoad))
+                                origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, sseDynamicLoad As Boolean?) As EngineWorldBound.Sphere?
+        Return If(isSse, SseFrameSphere(nif, obj, meshLeaf, origin, sseDynamicLoad), Fo4FrameSphere(nif, obj, meshLeaf, origin, rootLoad))
     End Function
 
     ' ================================================================= Skyrim SE: the per-frame bound of every class (Ola SSE S3 F2.3, D-S3-4)
@@ -2221,6 +2290,10 @@ Public Module NifSceneVisibility
         ''' <summary>0x140EE0B30 NiAVObject (lights, cameras): its slot 47 - lights 0x140EE1320 `ret` (the constructor's sphere), cameras
         ''' 0x140EF1950 (the centre = the world translation, the constructor's radius 0).</summary>
         AVObject
+        ''' <summary>Ola SSE S6 3.5b (P-V-1): an object Skyrim SE's model loader took out of its node (SseLoaderLaw.LoadedForm.RemovedFromItsNode,
+        ''' SetAt(i, null) 0x14101BB89..B94): no object - its parent's walks read the null child (SseNodeUnion, SwitchActiveChild); asked on its
+        ''' own, nothing is decided. Not a row of SseClassTable: SseClassOf gives it. Last of the enum so the members before it keep their values.</summary>
+        RemovedByLoader
     End Enum
 
     ''' <summary>One class of Skyrim SE's RTTI census (s3f_rtti_niavobject.txt): its slot 44 owner, its slot 47 and whether its slot 5
@@ -2271,10 +2344,22 @@ Public Module NifSceneVisibility
         Return t
     End Function
 
-    ''' <summary>The row of <paramref name="obj"/>'s class (SseClassTable); NotInCensus for a class the exe does not have.</summary>
-    Friend Function SseClassOf(obj As NiAVObject) As SseClassRow
+    ''' <summary>The row of <paramref name="obj"/>'s class (SseClassTable) AFTER SKYRIM SE'S MODEL LOADER (Ola SSE S6 3.5b, rv-45 / rv-53, adenda
+    ''' V10): a geometry the loader built (SseLoaderLaw.LoaderBuiltGeometry: a converted NiTriShape / BSLODTriShape / BSSegmentedTriShape, an
+    ''' emitter's NiTriStrips rebuilt) is a BSTriShape, a BSDynamicTriShape or a BSSubIndexTriShape - the Geometry row (V10 d); an object the
+    ''' loader took out of its node is no object (SseUpdateLaw.RemovedByLoader); any other its file's class; NotInCensus for a class the exe
+    ''' does not have. It requires <paramref name="nif"/> (rv-53: no sentinel): Nothing throws.</summary>
+    Friend Function SseClassOf(obj As NiAVObject, nif As NifFile) As SseClassRow
+        If nif Is Nothing Then Throw New ArgumentNullException(NameOf(nif))
         Dim r As SseClassRow
-        If obj IsNot Nothing AndAlso SseClassTable.TryGetValue(obj.GetType().Name, r) Then Return r
+        If obj Is Nothing Then Return New SseClassRow(SseUpdateLaw.NotInCensus, 0UL, 0UL, False)
+        Select Case SseLoaderLaw.LoadedFormOf(obj, nif)
+            Case SseLoaderLaw.LoadedForm.Converted, SseLoaderLaw.LoadedForm.EmitterMeshRebuilt, SseLoaderLaw.LoadedForm.UndefinedIndices
+                Return SseClassTable("BSTriShape")
+            Case SseLoaderLaw.LoadedForm.RemovedFromItsNode
+                Return New SseClassRow(SseUpdateLaw.RemovedByLoader, 0UL, 0UL, False)
+        End Select
+        If SseClassTable.TryGetValue(obj.GetType().Name, r) Then Return r
         Return New SseClassRow(SseUpdateLaw.NotInCensus, 0UL, 0UL, False)
     End Function
 
@@ -2284,7 +2369,11 @@ Public Module NifSceneVisibility
     ''' derive from BSFadeNode in the census' hierarchy. Readers: SkinningHelper.SseMountsSkin, the refraction's fade node of a loose NIF
     ''' and of an actor (PreviewModel.FadeNodes, D-S3-3).</summary>
     Friend Function SseAsFadeNode(obj As NiAVObject) As Boolean
-        Return SseClassOf(obj).AsFadeNode
+        ' Ola SSE S6 3.5b (rv-53): the AsFadeNode column by the file's class, not through SseClassOf - the loader converts no node
+        ' (0x14101BA44..BA81: a child whose vt+0x18 is not null is walked, never converted; V10 e), and for a geometry the rows before and
+        ' after the conversion (NiGeometry, Geometry) both have AsFadeNode False.
+        Dim r As SseClassRow
+        Return obj IsNot Nothing AndAlso SseClassTable.TryGetValue(obj.GetType().Name, r) AndAlso r.AsFadeNode
     End Function
 
     ''' <summary>What a Skyrim SE bound evaluation reads (one recursion, the leaf as the parameter): <see cref="Frame"/> = False is the
@@ -2300,13 +2389,17 @@ Public Module NifSceneVisibility
         ''' <summary>S5 F7c: how the loader left the NIF's root (RootLoadOf): Fallout 4's BoundOf converts / wraps it only with LoaderFlag10;
         ''' Skyrim SE converts no root and does not read it.</summary>
         Friend ReadOnly RootLoad As RootLoad
+        ''' <summary>Ola SSE S6 3.5b (adenda V10): the byte [args+9] Skyrim SE's model loader loaded the NIF with (GameAttachLaw.SseDynamicLoadOf;
+        ''' a loose NIF, the world's 0): the load of every geometry the walk reads through EngineLoadedGeometry.</summary>
+        Friend ReadOnly SseDynamicLoad As Boolean?
         Friend Sub New(frame As Boolean, memo As Dictionary(Of NiAVObject, NodeBound), meshLeaf As Func(Of NiAVObject, EngineWorldBound.Sphere?),
-                       origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad)
+                       origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, sseDynamicLoad As Boolean?)
             Me.Frame = frame
             Me.Memo = If(memo, New Dictionary(Of NiAVObject, NodeBound)(ReferenceEqualityComparer.Instance))
             Me.MeshLeaf = meshLeaf
             Me.Origin = origin
             Me.RootLoad = rootLoad
+            Me.SseDynamicLoad = sseDynamicLoad
         End Sub
     End Class
 
@@ -2315,9 +2408,9 @@ Public Module NifSceneVisibility
     ''' leaves; <paramref name="meshLeaf"/> = the sphere of a geometry the preview draws. Nothing when a class the law cannot decide is in
     ''' the way (a class outside the census, a skinned leaf the preview does not draw, a switch index past its children).</summary>
     Friend Function SseFrameSphere(nif As Nifcontent_Class_Manolo, root As NiAVObject, meshLeaf As Func(Of NiAVObject, EngineWorldBound.Sphere?),
-                                   origin As GameAttachLaw.NifChainOrigin) As EngineWorldBound.Sphere?
+                                   origin As GameAttachLaw.NifChainOrigin, sseDynamicLoad As Boolean?) As EngineWorldBound.Sphere?
         If nif Is Nothing OrElse root Is Nothing Then Return Nothing
-        Dim w = SseFrameWalk(nif, root, meshLeaf, origin)
+        Dim w = SseFrameWalk(nif, root, meshLeaf, origin, sseDynamicLoad)
         If w.Bound.Kind <> BoundKind.Exact Then Return Nothing
         Return w.Bound.Sphere
     End Function
@@ -2325,8 +2418,8 @@ Public Module NifSceneVisibility
     ''' <summary>THE FRAME'S WALK of <paramref name="root"/> (the one seat of SseFrameSphere and of the gates' view GateSseFrameUnknown): the
     ''' root's parent world scale (WorldScale's law), then SseBoundOf in the frame's context; the context's memo holds every object's bound.</summary>
     Private Function SseFrameWalk(nif As Nifcontent_Class_Manolo, root As NiAVObject, meshLeaf As Func(Of NiAVObject, EngineWorldBound.Sphere?),
-                                  origin As GameAttachLaw.NifChainOrigin) As (Bound As NodeBound, Ctx As BoundContext)
-        Dim ctx As New BoundContext(True, Nothing, meshLeaf, origin, RootLoad.AsLoaded)                 ' Skyrim SE converts no root
+                                  origin As GameAttachLaw.NifChainOrigin, sseDynamicLoad As Boolean?) As (Bound As NodeBound, Ctx As BoundContext)
+        Dim ctx As New BoundContext(True, Nothing, meshLeaf, origin, RootLoad.AsLoaded, sseDynamicLoad)   ' Skyrim SE converts no root
         Dim parent = nif.GetParentNode(root)
         Dim ws = If(parent Is Nothing, 1.0F, WorldScale(nif, ParentChain(nif, parent), DrawnScaleOf(nif, parent, origin), False, origin))
         Return (SseBoundOf(nif, root, ws, ctx), ctx)
@@ -2339,7 +2432,7 @@ Public Module NifSceneVisibility
     Friend Function GateSseFrameUnknown(nif As Nifcontent_Class_Manolo, root As NiAVObject, meshLeaf As Func(Of NiAVObject, EngineWorldBound.Sphere?)) As List(Of String)
         Dim r As New List(Of String)
         If nif Is Nothing OrElse root Is Nothing Then Return r
-        Dim w = SseFrameWalk(nif, root, meshLeaf, GameAttachLaw.NifChainOrigin.File)
+        Dim w = SseFrameWalk(nif, root, meshLeaf, GameAttachLaw.NifChainOrigin.File, sseDynamicLoad:=False)    ' a loose NIF of the census: the world's 0 (au-05)
         If w.Bound.Kind = BoundKind.Exact Then Return r
         Dim ctx = w.Ctx
         For Each kv In ctx.Memo
@@ -2361,7 +2454,7 @@ Public Module NifSceneVisibility
     ''' walk leaves it (SseBoundOf in a fresh context: <paramref name="frame"/> True the frame's reading, False the culling's; no drawn mesh
     ''' offered; the file's chain).</summary>
     Friend Function GateSseBounds(nif As Nifcontent_Class_Manolo, root As NiAVObject, frame As Boolean) As Dictionary(Of NiAVObject, NodeBound)
-        Dim ctx As New BoundContext(frame, Nothing, Nothing, GameAttachLaw.NifChainOrigin.File, RootLoad.AsLoaded)       ' Skyrim SE converts no root
+        Dim ctx As New BoundContext(frame, Nothing, Nothing, GameAttachLaw.NifChainOrigin.File, RootLoad.AsLoaded, sseDynamicLoad:=False)   ' Skyrim SE converts no root; a loose NIF, the world's 0 (au-05)
         Dim parent = nif.GetParentNode(root)
         Dim ws = If(parent Is Nothing, 1.0F, WorldScale(nif, ParentChain(nif, parent), DrawnScaleOf(nif, parent, ctx.Origin), False, ctx.Origin))
         SseBoundOf(nif, root, ws, ctx)
@@ -2380,7 +2473,7 @@ Public Module NifSceneVisibility
         Dim known As NodeBound
         If ctx.Memo.TryGetValue(obj, known) Then Return known
         ctx.Memo(obj) = UnknownBound()                                      ' a malformed cycle reads as unknown
-        Dim row = SseClassOf(obj)
+        Dim row = SseClassOf(obj, nif)
 #If DEBUG Then
         ' ParityGate sse-bound-table: the table of S2 (only the exact class NiNode has the union, every other object but a BSTriShape unknown, NiNode
         ' with bit 13 unknown) - the gate's comparator (GateSseOldTable) and its directed mutant.
@@ -2470,6 +2563,9 @@ Public Module NifSceneVisibility
             If k < 0 OrElse k >= nif.Blocks.Count Then Continue For             ' a null child (test rsi, rsi: 0x140EE257B / 0x140EE260B)
             Dim child = TryCast(nif.GetBlock(k), NiAVObject)
             If child Is Nothing Then Continue For
+            ' Ola SSE S6 3.5b (P-V-1): a child the model loader took out of its node is the null child it leaves (SetAt(i, null),
+            ' 0x14101BB89..B94; SseLoaderLaw.RemovedByLoader)
+            If SseLoaderLaw.RemovedByLoader(child, nif) Then Continue For
             Dim b = SseBoundOf(nif, child, wsNode, ctx)
             Dim mbn = TryCast(child, BSMultiBoundNode)
             If fadeParent AndAlso mbn IsNot Nothing AndAlso CullingModeAllPass(mbn) Then st = WithRadiusOne(st, ctx)
@@ -2788,29 +2884,35 @@ Public Module NifSceneVisibility
     ''' frame the sphere of the drawn mesh (MeshLeaf, RenderableMesh) and else the NIF's sphere placed by its drawn world (skinned without
     ''' a mesh: nothing is decided).</summary>
     Private Function SseGeometryLeaf(nif As Nifcontent_Class_Manolo, obj As NiAVObject, wsParent As Single, ctx As BoundContext) As NodeBound
-        Dim tri = TryCast(obj, BSTriShape)
+        ' Ola SSE S6 3.5b: the geometry as the loader left it (EngineLoadedGeometry: the file's BSTriShape with the load rule, or the shape the
+        ' loader converted with its computed sphere); GeometryBound's literal True is the culler's game (rv-58)
+        Dim vista = EngineLoadedGeometry.Of(obj, nif, ctx.SseDynamicLoad)
         If Not ctx.Frame Then
-            Return If(tri Is Nothing, UnknownBound(), GeometryBound(nif, tri, wsParent, True, ctx.Origin))
+            Return If(Not vista.HasValue, UnknownBound(), GeometryBound(nif, vista.Value, wsParent, True, ctx.Origin))
         End If
         If ctx.MeshLeaf IsNot Nothing Then
             Dim m = ctx.MeshLeaf(obj)
             If m.HasValue Then Return New NodeBound(BoundKind.Exact, m.Value)
         End If
-        If tri Is Nothing OrElse (tri.SkinInstanceRef IsNot Nothing AndAlso Not tri.SkinInstanceRef.IsEmpty()) Then Return UnknownBound()
-        Return ExactGeometrySphere(nif, obj, tri.Bounds.Center, tri.Bounds.Radius, wsParent, nanToZero:=True, origin:=ctx.Origin)
+        If Not vista.HasValue OrElse vista.Value.HasSkin OrElse Not vista.Value.Sphere.HasValue Then Return UnknownBound()
+        Dim s = vista.Value.Sphere.Value
+#If DEBUG Then
+        ' ParityGate sse-fade-node [nan] (probador S3 r2 V1b): this seat without the load rule, the file's sphere as it is.
+        If Fo4GBufferConstants.GateMutantOn("sse-nan-sphere-exact-raw") AndAlso vista.Value.FromFile Then
+            Dim fb = DirectCast(obj, BSTriShape).Bounds
+            s = New EngineWorldBound.Sphere(New Vector3(fb.Center.X, fb.Center.Y, fb.Center.Z), fb.Radius)
+        End If
+#End If
+        Return ExactGeometrySphere(nif, vista.Value.Obj, s.Center, s.Radius, wsParent, ctx.Origin)
     End Function
 
-    ''' <summary>A NIF sphere placed by <paramref name="obj"/>'s drawn world: centre placed (0x140EFCF20), radius x the world scale; the sphere
-    ''' as LoadBinary keeps it (LoadedSphere, with <paramref name="nanToZero"/>: BSGeometry::LoadBinary's rule).</summary>
-    Private Function ExactGeometrySphere(nif As Nifcontent_Class_Manolo, obj As NiAVObject, c As Numerics.Vector3, radius As Single, wsParent As Single, nanToZero As Boolean,
+    ''' <summary>A model sphere placed by <paramref name="obj"/>'s drawn world: centre placed (0x140EFCF20), radius x the world scale. Ola SSE S6
+    ''' 3.5b (rv-59): the sphere comes loaded (<paramref name="c"/>, <paramref name="radius"/>) - for a BSGeometry the view's
+    ''' (EngineLoadedGeometry), for the other classes each caller's own load (LoadedSphere with its rule).</summary>
+    Private Function ExactGeometrySphere(nif As Nifcontent_Class_Manolo, obj As NiAVObject, c As Vector3, radius As Single, wsParent As Single,
                                          origin As GameAttachLaw.NifChainOrigin) As NodeBound
-        Dim s = LoadedSphere(c, radius, nanToZero)
-#If DEBUG Then
-        ' ParityGate sse-fade-node [nan] (probador S3 r2 V1b): this seat without the rule, the file's sphere as it is.
-        If Fo4GBufferConstants.GateMutantOn("sse-nan-sphere-exact-raw") Then s = (New Vector3(c.X, c.Y, c.Z), radius, False)
-#End If
-        Dim r As Single = s.Radius * (wsParent * DrawnScaleOf(nif, obj, origin))
-        Dim placed = EngineWorldBound.Place(DrawnWorldOf(nif, obj, origin), New EngineWorldBound.Sphere(s.Center, 0.0F))
+        Dim r As Single = radius * (wsParent * DrawnScaleOf(nif, obj, origin))
+        Dim placed = EngineWorldBound.Place(DrawnWorldOf(nif, obj, origin), New EngineWorldBound.Sphere(c, 0.0F))
         Return New NodeBound(BoundKind.Exact, New EngineWorldBound.Sphere(placed.Center, r))
     End Function
 
@@ -2835,7 +2937,8 @@ Public Module NifSceneVisibility
         Dim skin = TryCast(ParticleSkinField.GetValue(ps), INiRef)
         If skin IsNot Nothing AndAlso Not skin.IsEmpty() Then Return If(ctx.Frame, UnknownBound(), PositiveBound())
         Dim b = DirectCast(ParticleBoundField.GetValue(ps), NiflySharp.Structs.NiBound)
-        Dim g = ExactGeometrySphere(nif, obj, b.Center, b.Radius, wsParent, nanToZero:=True, origin:=ctx.Origin)
+        Dim s = LoadedSphere(b.Center, b.Radius, nanToZero:=True)                     ' BSGeometry::LoadBinary's rule (0x140EFC18B..21A)
+        Dim g = ExactGeometrySphere(nif, obj, s.Center, s.Radius, wsParent, ctx.Origin)
         If Not ctx.Frame AndAlso g.Sphere.Radius > 0.0F Then Return PositiveBound()
         Return g
     End Function
@@ -2866,7 +2969,8 @@ Public Module NifSceneVisibility
         Dim data = nif.GetBlock(g.DataRef)
         If data Is Nothing Then Return UnknownBound()
         Dim b = data.Bounds
-        Dim r = ExactGeometrySphere(nif, g, b.Center, b.Radius, wsParent, nanToZero:=False, origin:=ctx.Origin)
+        Dim s = LoadedSphere(b.Center, b.Radius, nanToZero:=False)                   ' NiGeometryData's load keeps the file's (0x1416D2E2E..2E35)
+        Dim r = ExactGeometrySphere(nif, g, s.Center, s.Radius, wsParent, ctx.Origin)
         If Not ctx.Frame AndAlso fo4 Then Return Fo4CullBound(r.Sphere, NodeCullCause.None)
         If Not ctx.Frame AndAlso r.Sphere.Radius > 0.0F Then Return PositiveBound()
         Return r
@@ -2878,16 +2982,19 @@ Public Module NifSceneVisibility
     ''' (RootLoad): a root converted or as loaded has another bound.</summary>
     Friend NotInheritable Class SceneBoundMemo
         Private _serial As Integer = Integer.MinValue
-        Private ReadOnly _porNif As New Dictionary(Of NifFile, Dictionary(Of (Origin As GameAttachLaw.NifChainOrigin, Load As RootLoad), Dictionary(Of NiAVObject, NodeBound)))(ReferenceEqualityComparer.Instance)
+        Private ReadOnly _porNif As New Dictionary(Of NifFile, Dictionary(Of (Origin As GameAttachLaw.NifChainOrigin, Load As RootLoad, Dyn As Boolean?), Dictionary(Of NiAVObject, NodeBound)))(ReferenceEqualityComparer.Instance)
 
-        Friend Function ForFrame(serial As Integer, nif As NifFile, origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As Dictionary(Of NiAVObject, NodeBound)
+        ''' <summary>Ola SSE S6 3.5b: one map per Skyrim SE dynamic load too (<paramref name="sseDynamicLoad"/>, GameAttachLaw.SseDynamicLoadOf): a
+        ''' converted geometry's sphere may differ between the two loads (EngineLoadedGeometry).</summary>
+        Friend Function ForFrame(serial As Integer, nif As NifFile, origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad,
+                                 sseDynamicLoad As Boolean?) As Dictionary(Of NiAVObject, NodeBound)
             If serial <> _serial Then
                 _porNif.Clear()
                 _serial = serial
             End If
-            Dim porOrigen As Dictionary(Of (Origin As GameAttachLaw.NifChainOrigin, Load As RootLoad), Dictionary(Of NiAVObject, NodeBound)) = Nothing
+            Dim porOrigen As Dictionary(Of (Origin As GameAttachLaw.NifChainOrigin, Load As RootLoad, Dyn As Boolean?), Dictionary(Of NiAVObject, NodeBound)) = Nothing
             If Not _porNif.TryGetValue(nif, porOrigen) Then
-                porOrigen = New Dictionary(Of (Origin As GameAttachLaw.NifChainOrigin, Load As RootLoad), Dictionary(Of NiAVObject, NodeBound))()
+                porOrigen = New Dictionary(Of (Origin As GameAttachLaw.NifChainOrigin, Load As RootLoad, Dyn As Boolean?), Dictionary(Of NiAVObject, NodeBound))()
                 _porNif(nif) = porOrigen
             End If
             Dim carga = rootLoad
@@ -2895,7 +3002,7 @@ Public Module NifSceneVisibility
             ' ParityGate root-load-law [rl-memo] directed mutant: the memo keyed without the root load (one map for both loads of a NIF).
             If Fo4GBufferConstants.GateMutantOn("root-load-memo-key") Then carga = RootLoad.AsLoaded
 #End If
-            Dim key = (GameAttachLaw.NodeChainOrigin(origin), carga)
+            Dim key = (GameAttachLaw.NodeChainOrigin(origin), carga, sseDynamicLoad)
             Dim m As Dictionary(Of NiAVObject, NodeBound) = Nothing
             If Not porOrigen.TryGetValue(key, m) Then
                 m = New Dictionary(Of NiAVObject, NodeBound)(ReferenceEqualityComparer.Instance)

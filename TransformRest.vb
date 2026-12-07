@@ -229,8 +229,11 @@ Friend Module TransformRestLaw
     ''' 0x140F60100). No Look At: nothing (FO4 0x14175DBDB..DC0C). The position: the translation child's value (vt+0x150 / vt+0x138; a failed
     ''' child leaves nothing, FO4 0x14175DC92..CA0) or the object's local translation, into the parent's world (LookAtLocalRotation). The roll
     ''' child and the scale child likewise (FO4 0x14175E219 / 0x14175DF45). Valid when any of the cache's three is not -FLT_MAX
-    ''' (FO4 0x14175E37C..3CF). A child of a class not transcribed (NiBlendFloat / NiBlendPoint3 with a count, NiBSpline*: open, re_lookat 1.4)
-    ''' is a hole; any other class not a NiFloatInterpolator / NiPoint3Interpolator is the base's Update, False (FO4 0x14174B2D0 / 0x14174B2B0).</summary>
+    ''' (FO4 0x14175E37C..3CF). S6 F2.6 (coordinator decision P-v2-2, 2-dic-2026): each child is its interpolator's value slot at the slots the
+    ''' Look At calls (FO4 vt+0x150 / vt+0x160, SSE vt+0x138 / vt+0x148; re_lookat 1.4) - ControllerRestLaw.Point3ValueAt / FloatValueAt, the
+    ''' one seat of the Update of every class (NiPoint3 / NiFloat, NiBlend*, NiBSpline*); a child of any other class is the base's Update, False
+    ''' (FO4 0x14174B2D0 / 0x14174B2B0). The validity test stays the Look At's (Valid). A child the seat cannot determine is a hole with its
+    ''' reason.</summary>
     Friend Function LookAtAtRest(li As NiLookAtInterpolator, t As Single, inp As LookAtInputs, ByRef hole As String) As (T As Vector3, R As EngineQuat, S As Single)?
         If Not inp.LookT.HasValue AndAlso Not inp.LookIsSelf Then Return Nothing
         Dim nif = inp.Nif
@@ -241,22 +244,14 @@ Friend Module TransformRestLaw
                        If r Is Nothing OrElse r.Index < 0 OrElse nif Is Nothing Then Return Nothing
                        Return nif.GetBlock(Of NiInterpolator)(r.Index)
                    End Function
-        Dim noTranscrito = Function(x As NiInterpolator) TypeOf x Is NiBlendFloatInterpolator OrElse TypeOf x Is NiBlendPoint3Interpolator OrElse
-                                                         x.GetType().Name.StartsWith("NiBSpline", StringComparison.Ordinal)
         ' --- the position (2.2)
         Dim p As Vector3
         Dim ti = hijo(li.Interpolator_Translation)
         If ti IsNot Nothing Then
-            Dim v As Vector3? = Nothing
-            Dim pi = TryCast(ti, NiPoint3Interpolator)
-            If pi IsNot Nothing Then
-                v = ControllerRestLaw.Point3InterpolatorAt(pi, nif.GetBlock(pi.Data), t)
-                If Not v.HasValue Then hole = "Look At translation: past its last key or of an unknown type: not determinable" : Return Nothing
-                If Not Valid(v.Value.X) Then v = Nothing
-            ElseIf noTranscrito(ti) Then
-                hole = $"Look At translation interpolator {ti.GetType().Name}: its Update is not transcribed (re_lookat 1.4, open)"
-                Return Nothing
-            End If
+            Dim h As String = Nothing
+            Dim v = ControllerRestLaw.Point3ValueAt(ti, t, nif, h)
+            If h IsNot Nothing Then hole = $"Look At translation {ti.GetType().Name}: {h}" : Return Nothing
+            If v.HasValue AndAlso Not Valid(v.Value.X) Then v = Nothing
             If Not v.HasValue Then Return Nothing                                   ' 0x14175DC92..CA0: the cache invalid, nothing written
             p = v.Value : cT = p
         Else
@@ -268,15 +263,11 @@ Friend Module TransformRestLaw
         Dim leerRoll As Func(Of (Fail As Boolean, Roll As Single?)) = Nothing
         If ri IsNot Nothing Then
             leerRoll = Function()
-                           Dim fi = TryCast(ri, NiFloatInterpolator)
-                           If fi IsNot Nothing Then
-                               Dim v = ControllerRestLaw.FloatInterpolatorAt(fi, nif.GetBlock(fi.Data), t)
-                               If Not v.HasValue Then holaRoll = "Look At roll: a key of type 0 (the caller's stack): not determinable" : Return (True, Nothing)
-                               If Not Valid(v.Value) Then Return (True, Nothing)
-                               Return (False, v)
-                           End If
-                           If noTranscrito(ri) Then holaRoll = $"Look At roll interpolator {ri.GetType().Name}: its Update is not transcribed (re_lookat 1.4, open)"
-                           Return (True, Nothing)
+                           Dim h As String = Nothing
+                           Dim v = ControllerRestLaw.FloatValueAt(ri, t, nif, h)
+                           If h IsNot Nothing Then holaRoll = $"Look At roll {ri.GetType().Name}: {h}" : Return (True, Nothing)
+                           If Not v.HasValue OrElse Not Valid(v.Value) Then Return (True, Nothing)
+                           Return (False, v)
                        End Function
         End If
         Dim q = LookAtLocalRotation(CUShort(li.Flags), If(inp.LookT, New Vector3()), inp.LookIsSelf, inp.Parent, p, leerRoll, inp.IsSse, hole)
@@ -286,16 +277,10 @@ Friend Module TransformRestLaw
         ' --- the scale
         Dim si = hijo(li.Interpolator_Scale)
         If si IsNot Nothing Then
-            Dim v As Single? = Nothing
-            Dim fi = TryCast(si, NiFloatInterpolator)
-            If fi IsNot Nothing Then
-                v = ControllerRestLaw.FloatInterpolatorAt(fi, nif.GetBlock(fi.Data), t)
-                If Not v.HasValue Then hole = "Look At scale: a key of type 0 (the caller's stack): not determinable" : Return Nothing
-                If Not Valid(v.Value) Then v = Nothing
-            ElseIf noTranscrito(si) Then
-                hole = $"Look At scale interpolator {si.GetType().Name}: its Update is not transcribed (re_lookat 1.4, open)"
-                Return Nothing
-            End If
+            Dim h As String = Nothing
+            Dim v = ControllerRestLaw.FloatValueAt(si, t, nif, h)
+            If h IsNot Nothing Then hole = $"Look At scale {si.GetType().Name}: {h}" : Return Nothing
+            If v.HasValue AndAlso Not Valid(v.Value) Then v = Nothing
             If Not v.HasValue Then Return Nothing
             cS = v.Value
         End If

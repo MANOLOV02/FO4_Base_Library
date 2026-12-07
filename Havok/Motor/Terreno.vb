@@ -388,8 +388,8 @@ Namespace Havok.Motor
                 ' bits bajos — `0` — y sigue. Disparador real: una lane del dominio con `ext = 0`
                 ' hace `rcp(0) = +inf`, `0·inf = NaN`, y TODAS las entradas de esa lane salen `NaN`.
                 ' El motor las trata como «todo solapa en ese eje»; el `CInt` reventaba.
-                Dim ql = Simd.ATruncado(Vector128.GetElement(a, k))     ' 0x141A1518B cvttss2si
-                Dim qh = Simd.ATruncado(Vector128.GetElement(b, k))
+                Dim ql = EngineX86.Cvttss2si(Vector128.GetElement(a, k))   ' 0x141A1518B cvttss2si (sede, gd-12 §9)
+                Dim qh = EngineX86.Cvttss2si(Vector128.GetElement(b, k))
                 l((q.Eje + k) Mod 3) = ql And &HFFFF                    ' mov word ptr
                 h((q.Eje + k) Mod 3) = (qh + 1) And &HFFFF              ' inc ax, conservador
             Next
@@ -665,7 +665,7 @@ Namespace Havok.Motor
             Dim v = Math.Max(x, PisoDelExponente)                  ' 0x141A1591E maxss
             Dim m As Single = CSng(v * EscalaDeExp)                ' 0x141A15925 mulss  — UN redondeo
             Dim s As Single = CSng(m + SesgoDeExp)                 ' 0x141A1592D addss  — OTRO
-            Return BitConverter.Int32BitsToSingle(Simd.ATruncado(s))   ' 0x141A15935 cvttss2si
+            Return BitConverter.Int32BitsToSingle(EngineX86.Cvttss2si(s))   ' 0x141A15935 cvttss2si (sede, gd-12 §9)
         End Function
 
         ' -----------------------------------------------------------------------------------------

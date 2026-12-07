@@ -63,25 +63,16 @@ Public NotInheritable Class HighHeels
         Return False
     End Function
 
-    ''' <summary>HH_OFFSET tal como lo resuelve skee: el PRIMERO del recorrido (la raíz antes que los hijos), NO
-    ''' el máximo. 0 si el NIF no lo trae.</summary>
+    ''' <summary>HH_OFFSET tal como lo resuelve skee al enganchar la pieza: SkeletonExtender.cpp:162, FindExtraData(objectRoot, "HH_OFFSET")
+    ''' (NifUtils.cpp:939-955: el PRIMER objeto del recorrido en preorden de la escena cargada que trae una extra data con ese nombre, de
+    ''' cualquier clase) y después ni_cast a NiFloatExtraData - si esa primera no es float, no hay offset. NO el máximo. 0 si el NIF no lo trae.
+    ''' El recorrido es el único dueño, Nifcontent_Class_Manolo.PrimeraExtraDataDeEscenaCargada (auditoría r3 de S6; au-16, decisión del
+    ''' usuario del 5-dic-2026 «como el juego»): saltea lo que el cargador de Skyrim SE deja sin extra data (ExtraDataAfterLoad).</summary>
     Public Shared Function HhOffsetOf(nif As Nifcontent_Class_Manolo) As Double
         If IsNothing(nif) Then Return 0
         Try
-            Dim root = nif.GetRootNode()
-            If Not IsNothing(root) AndAlso Not IsNothing(root.ExtraDataList) Then
-                For Each edr In root.ExtraDataList.References
-                    Dim ed = TryCast(nif.Blocks(edr.Index), NiFloatExtraData)
-                    If Not IsNothing(ed) AndAlso Not IsNothing(ed.Name) AndAlso ed.Name.String = "HH_OFFSET" Then Return CDbl(ed.FloatData)
-                Next
-            End If
-            For Each shap In nif.GetShapes
-                If IsNothing(shap) OrElse IsNothing(shap.ExtraDataList) Then Continue For
-                For Each edr In shap.ExtraDataList.References
-                    Dim ed = TryCast(nif.Blocks(edr.Index), NiFloatExtraData)
-                    If Not IsNothing(ed) AndAlso Not IsNothing(ed.Name) AndAlso ed.Name.String = "HH_OFFSET" Then Return CDbl(ed.FloatData)
-                Next
-            Next
+            Dim ed = TryCast(nif.PrimeraExtraDataDeEscenaCargada("HH_OFFSET").Dato, NiFloatExtraData)
+            If Not IsNothing(ed) Then Return CDbl(ed.FloatData)
         Catch
         End Try
         Return 0

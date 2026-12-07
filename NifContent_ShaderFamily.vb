@@ -124,6 +124,30 @@ Partial Public Class Nifcontent_Class_Manolo
         Return cadena
     End Function
 
+    ''' <summary>S6 audit r1 au-01: <paramref name="o"/>'s OWN controller chain as the loaded scene has it - its file chain (CadenaDeControllers),
+    ''' empty for a geometry Skyrim SE's loader built, whose new object carries no chain (SseLoaderLaw.OwnChainAndExtraAfterLoad, V10 c). The one
+    ''' read of an object's own chain by the laws of the loaded scene (VisitarPorTarget, NifSceneVisibility.VisibleAtRest, NodeRestLayer).</summary>
+    Public Function LoadedOwnChain(o As NiObjectNET) As List(Of NiTimeController)
+        If Not HasLoadedOwnChain(o) Then Return New List(Of NiTimeController)
+        Return CadenaDeControllers(o.Controller)
+    End Function
+
+    ''' <summary>S6 audit r2 au-15 (user decision of 5-dec-2026, "leer como RaceMenu"): DOES <paramref name="o"/> CARRY ITS FILE'S EXTRA DATA IN
+    ''' THE LOADED SCENE - SseLoaderLaw.OwnChainAndExtraAfterLoad, the one owner (a geometry Skyrim SE's loader built, or an object it took out
+    ''' of its node, has none: V10 c, P-V-1). The readers of the loaded 3D's extra data that live outside the library (NPC Manager's skee
+    ''' MASKT and BODYTRI readers: skee reads them from the loaded object, TintMaskInterface.cpp:180-185, BodyMorphInterface.cpp:694-698)
+    ''' ask it; False for Nothing.</summary>
+    Public Function ExtraDataAfterLoad(o As NiObjectNET) As Boolean
+        If o Is Nothing Then Return False
+        Return SseLoaderLaw.OwnChainAndExtraAfterLoad(o, Me)
+    End Function
+
+    ''' <summary>LoadedOwnChain is not empty's cheap test (no allocation): the file's link and the loader's owner.</summary>
+    Public Function HasLoadedOwnChain(o As NiObjectNET) As Boolean
+        If o Is Nothing OrElse o.Controller Is Nothing OrElse o.Controller.IsEmpty() Then Return False
+        Return SseLoaderLaw.OwnChainAndExtraAfterLoad(o, Me)
+    End Function
+
     ''' <summary>Las TRES cadenas de controllers que pueden animar a una shape: la de la shape misma, la de su
     ''' shader y la de su NiAlphaProperty.</summary>
     Public Function CadenasDeShape(shape As INiShape) As (DeShape As List(Of NiTimeController), DeShader As List(Of NiTimeController), DeAlpha As List(Of NiTimeController))
@@ -148,82 +172,308 @@ Partial Public Class Nifcontent_Class_Manolo
         Return If(alp Is Nothing, New List(Of NiTimeController), CadenaDeControllers(alp.Controller))
     End Function
 
-    ''' <summary>C10: the shape's material at rest - what its active controllers write at the game clock's origin (ControllerRestLaw),
-    ''' from <paramref name="shaderChain"/> = CadenasDeShape(shape).DeShader (the engine's UpdateControllers of the property,
-    ''' 0x1416CF440) and <paramref name="alphaChain"/> = CadenasDeShape(shape).DeAlpha (its NiAlphaProperty's; ola 0c pto 13) -
-    ''' MaterialData.ShaderChain walks them once per frame, rev-07 - in chain order (a later controller on the same variable wins,
-    ''' DEDUCED). Alpha (lighting 12, effect 5) enters as RestVariable.Alpha (ola 0c pto 19, user decision 12-oct-2026). Lighting vars
-    ''' 3..7 and 16..19 (FO4 feature-gated; census: all manager-controlled, they write nothing) are not mapped. Friend: MaterialRest is
-    ''' the library's.</summary>
-    Friend Function MaterialAtRest(shaderChain As List(Of NiTimeController), isFo4 As Boolean, alphaChain As List(Of NiTimeController)) As MaterialRest
-        Dim sinShader = shaderChain Is Nothing OrElse shaderChain.Count = 0
-        Dim sinAlpha = alphaChain Is Nothing OrElse alphaChain.Count = 0
+    ''' <summary>S6 F3.1 (D5; the two games, ronda 2 rv-01): THE SEAT of the Target law - every controller the frame runs, grouped by the
+    ''' block it writes, its Target ([ctl+0x38] = the file's, NiTimeController::LinkObject SSE 0x140EF7F80 at 0x140EF7FC8..FD0, FO4 0x1416CAB10
+    ''' at 0x1416CAB60; no type test), each list in the frame's order: from the objects the model loader hangs (GameAttachLaw.LoaderRootObjects: the
+    ''' root the loader takes, audit r1 au-01) the object's own chain (as the loaded scene has it, LoadedOwnChain), then a node's children in the order of its array (NiNode::UpdateDownwardPass SSE 0x140EE24D0:
+    ''' 0x140EE24E8..2516, then 0x140EE2570..258C; FO4 0x1416BEFE0: 0x1416BEFE6..F036; lot V3), and in a geometry its own chain (NiAVObject
+    ''' SSE 0x140EE0B30 / FO4 0x1416C8830) then its shader property's and then its NiAlphaProperty's (BSGeometry SSE 0x140EFC6E0 -&gt;
+    ''' 0x140EFC7A0: [geo+0x128] 0x140EFC7BD..7D3, then [geo+0x120] 0x140EFC7D9..7F2; FO4 0x1416D52E0 -&gt; 0x1416D5430: [geo+0x138]
+    ''' 0x1416D544F..5465, then [geo+0x130] 0x1416D546B..5484). The properties run whenever they have controllers: their bit (SSE 18 of [+0xF4],
+    ''' FO4 46 of [+0x108]) is set by PostLinkObject on every geometry loaded from the file whose property has controllers (SSE BSGeometry
+    ''' 0x140EFCB91 / BAE, NiGeometry 0x140F0B9E1 / 9FE; FO4 BSGeometry 0x1416D5990 / 59AA and NiGeometry 0x1416E95FB / 9615, lot V5). A
+    ''' controller that runs more than once in a frame (a property two geometries share) is kept at its last run: the value the frame ends
+    ''' with is the last write of each variable. Depends only on the NIF's blocks: the PreviewModel keeps it per NIF and frame
+    ''' (FrameControllersByTarget); a caller with no frame (RestDump, the gates) calls it directly.</summary>
+    Public Function ControladoresPorTarget() As Dictionary(Of NiObject, List(Of NiTimeController))
+        Dim porTarget As New Dictionary(Of NiObject, List(Of NiTimeController))(System.Collections.Generic.ReferenceEqualityComparer.Instance)
+        If Blocks Is Nothing OrElse Blocks.Count = 0 Then Return porTarget
+        Dim enCamino As New HashSet(Of NiObject)(System.Collections.Generic.ReferenceEqualityComparer.Instance)
+        For Each raiz In GameAttachLaw.LoaderRootObjects(Me)
+            VisitarPorTarget(raiz, porTarget, enCamino)
+        Next
+        Return porTarget
+    End Function
+
+    ''' <summary>ControladoresPorTarget's walk of one object (its own chain, a geometry's properties, a node's children); <paramref name="enCamino"/>
+    ''' guards a cycle of the file's links, not a second parent (the engine updates an object from each parent that has it).</summary>
+    Private Sub VisitarPorTarget(o As NiObject, porTarget As Dictionary(Of NiObject, List(Of NiTimeController)), enCamino As HashSet(Of NiObject))
+        Dim net = TryCast(o, NiObjectNET)
+        If net Is Nothing Then Return
+        ' audit r2 au-17: a child Skyrim SE's loader took out of its node (P-V-1, SetAt(i, null) 0x14101BB89..B94) is a null child - neither its
+        ' own chain nor its properties' run (as the walks of NifSceneVisibility skip it, SseUpdateLaw.RemovedByLoader)
+        If SseLoaderLaw.RemovedByLoader(o, Me) OrElse Not enCamino.Add(o) Then Return
+        If HasLoadedOwnChain(net) Then CorrerCadenaPorTarget(net, porTarget)                  ' a geometry the SSE loader built: no own chain (au-01)
+        Dim shp = TryCast(o, INiShape)
+        If shp IsNot Nothing Then
+            Dim sh = TryCast(GetShader(shp), NiObjectNET)
+            If sh IsNot Nothing Then CorrerCadenaPorTarget(sh, porTarget)
+            Dim alp = GetBlock(Of NiAlphaProperty)(shp.AlphaPropertyRef)
+            If alp IsNot Nothing Then CorrerCadenaPorTarget(alp, porTarget)
+        End If
+        Dim nd = TryCast(o, NiNode)
+        If nd?.Children IsNot Nothing Then
+            For Each r In nd.Children.References
+                VisitarPorTarget(GetBlock(Of NiObject)(r), porTarget, enCamino)
+            Next
+        End If
+        enCamino.Remove(o)
+    End Sub
+
+    ''' <summary>One chain run: each controller to its Target's list, at the end (a controller already there moves to the end: its last run).</summary>
+    Private Sub CorrerCadenaPorTarget(duenio As NiObjectNET, porTarget As Dictionary(Of NiObject, List(Of NiTimeController)))
+        If duenio.Controller Is Nothing OrElse duenio.Controller.Index < 0 Then Return      ' no chain (most objects): nothing to walk
+        For Each c In CadenaDeControllers(duenio.Controller)
+            Dim t = GetBlock(Of NiObject)(c.Target)
+            If t Is Nothing Then Continue For
+            Dim l As List(Of NiTimeController) = Nothing
+            If Not porTarget.TryGetValue(t, l) Then
+                l = New List(Of NiTimeController)
+                porTarget(t) = l
+            End If
+            l.RemoveAll(Function(x) x Is c)
+            l.Add(c)
+        Next
+    End Sub
+
+    ''' <summary>S6 F3.1: the two lists of the rest law of <paramref name="shape"/> from the seat - the controllers whose Target is its shader
+    ''' property and those whose Target is its NiAlphaProperty (empty without the block or without such controllers).</summary>
+    Public Function ListasDeReposo(shape As INiShape, porTarget As Dictionary(Of NiObject, List(Of NiTimeController))) As (DeShader As List(Of NiTimeController), DeAlpha As List(Of NiTimeController))
+        Dim vacia = Function() New List(Of NiTimeController)
+        Dim sh = TryCast(GetShader(shape), NiObject)
+        Dim alp = GetBlock(Of NiAlphaProperty)(shape.AlphaPropertyRef)
+        Dim ls As List(Of NiTimeController) = Nothing, la As List(Of NiTimeController) = Nothing
+        If sh Is Nothing OrElse porTarget Is Nothing OrElse Not porTarget.TryGetValue(sh, ls) Then ls = vacia()
+        If alp Is Nothing OrElse porTarget Is Nothing OrElse Not porTarget.TryGetValue(alp, la) Then la = vacia()
+        Return (ls, la)
+    End Function
+
+    ''' <summary>S6 F3.1: the seat of one frame, one map per NIF (the PreviewModel's FrameControllersByTarget, as SceneBoundMemo keeps the
+    ''' node bounds): a new frame serial clears it, so the app's edits between frames are read on the next one.</summary>
+    Friend NotInheritable Class ControladoresPorTargetMemo
+        Private _serial As Integer = Integer.MinValue
+        Private ReadOnly _porNif As New Dictionary(Of Nifcontent_Class_Manolo, Dictionary(Of NiObject, List(Of NiTimeController)))(System.Collections.Generic.ReferenceEqualityComparer.Instance)
+        Friend Function ForFrame(serial As Integer, nif As Nifcontent_Class_Manolo) As Dictionary(Of NiObject, List(Of NiTimeController))
+            If serial <> _serial Then
+                _porNif.Clear()
+                _serial = serial
+            End If
+            Dim m As Dictionary(Of NiObject, List(Of NiTimeController)) = Nothing
+            If Not _porNif.TryGetValue(nif, m) Then
+                m = nif.ControladoresPorTarget()
+                _porNif(nif) = m
+            End If
+            Return m
+        End Function
+    End Class
+
+    ''' <summary>C10, S6 F3.2 (the one contract of the two games, ronda 2 rv-01): THE MATERIAL AT REST - what the controllers whose Target is
+    ''' the shape's shader property (<paramref name="shaderControllers"/>) and its NiAlphaProperty (<paramref name="alphaControllers"/>) write at
+    ''' the clock's origin (ControllerRestLaw), in the frame's order (ControladoresPorTarget: the shader property's run first, 0x140EFC7BD /
+    ''' 0x1416D544F), each component's last write winning. <paramref name="target"/>: the shader property's class and its material's
+    ''' (RestTarget.ForShader); <paramref name="isSse"/>: the game of the law, the NIF's (NifSceneVisibility.TracedEngine, user decision P-r2-2).
+    ''' <list type="bullet">
+    ''' <item>A controller writes only when its interpolator gives a value (the Updates' `test al, al`: SSE 0x14157BF94, 0x14157C615,
+    ''' 0x14157ACE0, 0x14157B95D, 0x14157CB02; FO4 0x14224BAF4, 0x14224C15D, 0x14224A884, 0x14224B4ED, 0x14224C69F).</item>
+    ''' <item>BSNiAlphaPropertyTestRefController (SSE 0x14157CA50 -&gt; [Target+0x32], FO4 0x14224C5C0 -&gt; [Target+0x2A], no type test, lot
+    ''' V8): on its NiAlphaProperty the threshold (TestRefAtRest); on any other class not applied, with its notice (user decision P-r2-1).</item>
+    ''' <item>THE MATRIX of the law's game (ShaderControllerMatrix.SseRow / Fo4Row, generated from each exe by s6d_matrix.py): the fields of
+    ''' the row, or outside a field - not applied, with its notice (user decision P-S6-1), or (Fallout 4) nothing at all - the lighting float
+    ''' Update's class gate (vfunc +0x28 of the material, 0x14224A8D9..912: var 3 only with class 7, 4..7 with 0xB, 8 with 1, 16..19 with 0xA,
+    ''' which no class returns; S6 F3-FO4.2, its one seat - MaterialData.RestWrites has no gate). D1: effect var 5 on an effect is SetAlpha,
+    ''' maxss(v, 0) (Skyrim SE 0x14152ADF7, Fallout 4 0x142178957): -0 and negatives give +0; on lighting the raw value (SSE 0x14151D560 /
+    ''' 0x14217C784). cosf only on effect vars 1 / 2 (0x14157BFEF..BFF5 / 0x14224BB4F..5F). Fallout 4's effect colour: each component +0 unless
+    ''' &gt;= 0 (comiss / jae 0x14224C165..19D: a NaN too). The lighting ushort controller writes nothing (0x14157B3C0 / 0x14224AF70 = ret 0).
+    ''' A Target of any other class (another property or none: RestTargetKind.Other, P-I2-1 / P-I2-2) gives no row, is not written and is told
+    ''' with its class; a lighting block whose Shader Type the factory
+    ''' builds no class for gives no row either: the factory gives no material (Skyrim SE SseLightingConstants.FactoryClass, 0x141524848; Fallout 4 0x1421CEE71)
+    ''' and LoadBinary reads through the null (Skyrim SE 0x14151894E, Fallout 4 0x142178CD6): no Update ever runs on it (the shape is not drawn, user decision P-I3-1).</item>
+    ''' </list> Friend: MaterialRest is the library's.</summary>
+    Friend Function MaterialAtRest(shaderControllers As List(Of NiTimeController), alphaControllers As List(Of NiTimeController),
+                                   target As RestTarget, isSse As Boolean) As MaterialRest
+        Dim sinShader = shaderControllers Is Nothing OrElse shaderControllers.Count = 0
+        Dim sinAlpha = alphaControllers Is Nothing OrElse alphaControllers.Count = 0
         If sinShader AndAlso sinAlpha Then Return MaterialRest.None
         Dim r As New MaterialRest()
-        Dim fdata = Function(i As NiInterpolator) If(TypeOf i Is NiFloatInterpolator, GetBlock(DirectCast(i, NiFloatInterpolator).Data), Nothing)
-        Dim pdata = Function(i As NiInterpolator) If(TypeOf i Is NiPoint3Interpolator, GetBlock(DirectCast(i, NiPoint3Interpolator).Data), Nothing)
-        ' Ola 0c pto 13: BSNiAlphaPropertyTestRefController (FO4 0x14224C5C0, vt 0x142919CF8 slot 42; SSE 0x14157CA50, vt 0x141B4DB20
-        ' slot 39): its float interpolator's value (FO4 vt+0x160 / SSE vt+0x148) into the threshold byte (ControllerRestLaw.TestRefAtRest).
-        For Each c In If(alphaChain, New List(Of NiTimeController))
-            Dim tr = TryCast(c, BSNiAlphaPropertyTestRefController)
-            If tr Is Nothing Then Continue For
-            Dim trInterp = GetBlock(tr.Interpolator)
-            Dim tv = ControllerRestLaw.FloatAtRest(tr, trInterp, fdata(trInterp))
-            If Not tv.HasValue Then Continue For
-            r.SetValue(RestVariable.AlphaTestRef, ControllerRestLaw.TestRefAtRest(tv.Value))
-        Next
-        For Each c In If(shaderChain, New List(Of NiTimeController))
-            Dim sc = TryCast(c, NiSingleInterpController)
-            If sc Is Nothing Then Continue For
-            Dim interp = GetBlock(sc.Interpolator)
-            If TypeOf c Is BSEffectShaderPropertyFloatController OrElse TypeOf c Is BSLightingShaderPropertyFloatController Then
-                Dim v = ControllerRestLaw.FloatAtRest(sc, interp, fdata(interp))
-                If Not v.HasValue Then Continue For
-                Dim x = v.Value
-                If TypeOf c Is BSEffectShaderPropertyFloatController Then
-                    Select Case CInt(DirectCast(c, BSEffectShaderPropertyFloatController).ControlledVariable)
-                        Case 0 : r.SetValue(RestVariable.EffectEmissiveMultiple, x)
-                        Case 1 : r.SetValue(RestVariable.FalloffStartAngle, ControllerRestLaw.FalloffCos(x))
-                        Case 2 : r.SetValue(RestVariable.FalloffStopAngle, ControllerRestLaw.FalloffCos(x))
-                        Case 3 : r.SetValue(RestVariable.FalloffStartOpacity, x)
-                        Case 4 : r.SetValue(RestVariable.FalloffStopOpacity, x)
-                        Case 5 : r.SetValue(RestVariable.Alpha, x)
-                        Case 6 : r.SetValue(RestVariable.UOffset, x)
-                        Case 7 : r.SetValue(RestVariable.UScale, x)
-                        Case 8 : r.SetValue(RestVariable.VOffset, x)
-                        Case 9 : r.SetValue(RestVariable.VScale, x)
-                    End Select
-                Else
-                    Select Case CInt(DirectCast(c, BSLightingShaderPropertyFloatController).ControlledVariable)
-                        Case 0 : r.SetValue(RestVariable.Refraction, x)
-                        Case 8 : r.SetValue(RestVariable.EnvMapScale, x)
-                        Case 9 : r.SetValue(RestVariable.Glossiness, x)
-                        Case 10 : r.SetValue(RestVariable.SpecularStrength, x)
-                        Case 11 : r.SetValue(RestVariable.LightingEmissiveMultiple, x)
-                        Case 12 : r.SetValue(RestVariable.Alpha, x)
-                        Case 20 : r.SetValue(RestVariable.UOffset, x)
-                        Case 21 : r.SetValue(RestVariable.UScale, x)
-                        Case 22 : r.SetValue(RestVariable.VOffset, x)
-                        Case 23 : r.SetValue(RestVariable.VScale, x)
-                    End Select
-                End If
-            ElseIf TypeOf c Is BSEffectShaderPropertyColorController OrElse TypeOf c Is BSLightingShaderPropertyColorController Then
-                Dim v = ControllerRestLaw.Point3AtRest(sc, interp, pdata(interp))
-                If Not v.HasValue Then Continue For
-                Dim col As New OpenTK.Mathematics.Vector3(v.Value.X, v.Value.Y, v.Value.Z)
-                If TypeOf c Is BSEffectShaderPropertyColorController Then
-                    ' FO4 clamps each component below 0 to 0 (0x14224C165..19D); SSE writes it raw (0x14157C619).
-                    If isFo4 Then col = New OpenTK.Mathematics.Vector3(Math.Max(col.X, 0.0F), Math.Max(col.Y, 0.0F), Math.Max(col.Z, 0.0F))
-                    r.SetColour(RestVariable.EffectEmissiveColor, col)
-                Else
-                    Select Case CInt(DirectCast(c, BSLightingShaderPropertyColorController).ControlledColor)
-                        Case 0 : r.SetColour(RestVariable.SpecularColor, col)
-                        Case 1 : r.SetColour(RestVariable.LightingEmissiveColor, col)
-                    End Select
-                End If
+        If Not sinShader Then
+            For Each c In shaderControllers : ReposoDeUnControlador(r, c, target, isSse) : Next
+        End If
+        If Not sinAlpha Then
+            Dim alfa As New RestTarget(RestTargetKind.AlphaProperty, NameOf(NiAlphaProperty), -1)
+            For Each c In alphaControllers : ReposoDeUnControlador(r, c, alfa, isSse) : Next
+        End If
+        Return r
+    End Function
+
+    ''' <summary>MaterialAtRest's law for one controller <paramref name="c"/> whose Target is <paramref name="target"/>.</summary>
+    Private Sub ReposoDeUnControlador(r As MaterialRest, c As NiTimeController, target As RestTarget, isSse As Boolean)
+        Dim tr = TryCast(c, BSNiAlphaPropertyTestRefController)
+        If tr IsNot Nothing Then
+            Dim tv = ControllerRestLaw.FloatAtRest(tr, GetBlock(tr.Interpolator), Me)
+            If Not tv.HasValue Then Return
+            If target.Kind = RestTargetKind.AlphaProperty Then
+                r.SetValue(RestVariable.AlphaTestRef, ControllerRestLaw.TestRefAtRest(tv.Value))
+            Else
+                r.NoteOutside(New RestOutsideWrite(NameOf(BSNiAlphaPropertyTestRefController), Nothing, NombreDeTarget(target, isSse), Nothing))
             End If
+            Return
+        End If
+        Dim sc = TryCast(c, NiSingleInterpController)
+        If sc Is Nothing Then Return
+        Dim ctl As ShaderControllerMatrix.MatrixController, variable As UInteger, esColor As Boolean
+        Select Case True
+            Case TypeOf c Is BSEffectShaderPropertyFloatController
+                ctl = ShaderControllerMatrix.MatrixController.EffectFloat : variable = CUInt(DirectCast(c, BSEffectShaderPropertyFloatController).ControlledVariable)
+            Case TypeOf c Is BSEffectShaderPropertyColorController
+                ctl = ShaderControllerMatrix.MatrixController.EffectColor : variable = CUInt(DirectCast(c, BSEffectShaderPropertyColorController).ControlledColor) : esColor = True
+            Case TypeOf c Is BSLightingShaderPropertyFloatController
+                ctl = ShaderControllerMatrix.MatrixController.LightingFloat : variable = CUInt(DirectCast(c, BSLightingShaderPropertyFloatController).ControlledVariable)
+            Case TypeOf c Is BSLightingShaderPropertyColorController
+                ctl = ShaderControllerMatrix.MatrixController.LightingColor : variable = CUInt(DirectCast(c, BSLightingShaderPropertyColorController).ControlledColor) : esColor = True
+            Case Else
+                Return                                                      ' the ushort controller (ret 0) and any other: no material write
+        End Select
+        Dim interp = GetBlock(sc.Interpolator)
+        Dim valores As Single()
+        If esColor Then
+            Dim p = ControllerRestLaw.Point3AtRest(sc, interp, Me)
+            If Not p.HasValue Then Return
+            valores = {p.Value.X, p.Value.Y, p.Value.Z}
+        Else
+            Dim f = ControllerRestLaw.FloatAtRest(sc, interp, Me)
+            If Not f.HasValue Then Return
+            valores = {f.Value}
+        End If
+        ' the row's target: 0 the effect property, 1..13 the lighting property by its material's class, the last one the NiAlphaProperty
+        Dim fila As Integer
+        Select Case target.Kind
+            Case RestTargetKind.EffectProperty : fila = 0
+            Case RestTargetKind.LightingProperty
+                ' no material: LoadBinary reads through the null (Skyrim SE FactoryClass, 0x14151894E; Fallout 4 0x1421CEE71 -&gt; 0x142178CD6)
+                If target.MaterialClass < 0 Then Return
+                fila = If(isSse, 1 + target.MaterialClass, ShaderControllerMatrix.Fo4TargetOfClass(target.MaterialClass))
+                If fila < 1 Then Return                                     ' a class value no material of Fallout4.exe returns (vfunc +0x28)
+            Case RestTargetKind.AlphaProperty : fila = ShaderControllerMatrix.TargetCount - 1
+            Case Else
+                ' S6 (user decisions P-I2-1 / P-I2-2 of 5-dec-2026): a Target that is not a lighting or effect shader property - another
+                ' property class (sky, water...) or no property (a node, a NiExtraData, a BSShaderTextureSet): no row; not written, told with
+                ' its class
+                r.NoteOutside(New RestOutsideWrite(c.GetType().Name, variable, NombreDeTarget(target, isSse), Nothing))
+                Return
+        End Select
+        Dim row = If(isSse, ShaderControllerMatrix.SseRow(ctl, variable, fila), ShaderControllerMatrix.Fo4Row(ctl, variable, fila))
+        If row.Outside IsNot Nothing AndAlso (row.Writes Is Nothing OrElse row.Writes.Length = 0) Then
+#If DEBUG Then
+            ' ShadowGate --outside-field-notice [outside-field]'s directed mutant (S6 G3): the row outside a field written as before S6 (the
+            ' variable by the controller's class) and not told.
+            If Fo4GBufferConstants.GateMutantOn("outside-field-written") Then PorClaseDelControlador(r, ctl, variable, valores, target) : Return
+#End If
+            r.NoteOutside(New RestOutsideWrite(c.GetType().Name, variable, NombreDeTarget(target, isSse), row.Outside))
+            Return
+        End If
+        ' Fallout 4's class gate (S6 F3-FO4.2, 0x14224A8E2..912): the engine writes nothing, and nothing is told
+        If row.Writes Is Nothing Then Return
+        For Each w In row.Writes
+            Dim x = ValorDeFila(row.Transform, valores(If(valores.Length = 1, 0, w.Dword)))
+            ' a dword written in part (P-S6-1): the byte of the value's bits the field holds
+            If w.ByteIndex >= 0 Then x = CSng((BitConverter.SingleToInt32Bits(x) >> (8 * w.ByteIndex)) And &HFF)
+            r.SetComponent(w.Variable, w.Component, x)
+        Next
+        ' the rest of a dword written in part lies in padding: not written, told (P-S6-1)
+        If row.Outside IsNot Nothing Then r.NoteOutside(New RestOutsideWrite(c.GetType().Name, variable, NombreDeTarget(target, isSse), row.Outside))
+    End Sub
+
+    ''' <summary>S6 (user decisions P-I2-1 and P-I2-2 of 5-dec-2026): the controllers of the frame (<paramref name="porTarget"/>, the seat
+    ''' ControladoresPorTarget) whose Target is not a lighting or effect shader property nor a NiAlphaProperty - no shape's material law reads
+    ''' them (ListasDeReposo takes the lists of a shape's two properties): another property class (a sky or water shader property, whose shape
+    ''' the loader does not take) or no property at all (a node, a NiExtraData, a BSShaderTextureSet; NiTimeController::LinkObject does not test
+    ''' the Target's type, SSE 0x140EF7FC8..FD0, FO4 0x1416CAB60). Each one through the same law as a shape's (ReposoDeUnControlador with
+    ''' RestTargetKind.Other and the Target's class): it is told only when the engine would write - its interpolator gives a value (the Updates'
+    ''' `test al, al`, MaterialAtRest) - and is never applied. Block = the controller's block; Text = RestOutsideWrite.Text. The frame lists
+    ''' them under the NIF and the block (PreviewModel.ReportControllersOutsideShapes, FrameNoticeId.ControllerWritesOutsideMaterial).</summary>
+    Friend Function ControladoresFueraDeSusProperties(porTarget As Dictionary(Of NiObject, List(Of NiTimeController)), isSse As Boolean) As List(Of (Block As Integer, Text As String))
+        Dim r As New List(Of (Block As Integer, Text As String))
+        If porTarget Is Nothing Then Return r
+        For Each kv In porTarget
+            Dim t = kv.Key
+            If TypeOf t Is BSLightingShaderProperty OrElse TypeOf t Is BSEffectShaderProperty OrElse TypeOf t Is NiAlphaProperty Then Continue For
+            Dim objetivo As New RestTarget(RestTargetKind.Other, t.GetType().Name, -1)
+            For Each c In kv.Value
+                Dim m As New MaterialRest()
+                ReposoDeUnControlador(m, c, objetivo, isSse)
+                If m.OutsideWrites.Count = 0 Then Continue For
+                Dim bloque = -1
+                GetBlockIndex(c, bloque)
+                For Each w In m.OutsideWrites : r.Add((bloque, w.Text(isSse))) : Next
+            Next
         Next
         Return r
+    End Function
+
+    ''' <summary>THE value a matrix row writes for the controller's value <paramref name="x"/> (its MatrixTransform): raw; cosf (effect float
+    ''' 1 / 2, ControllerRestLaw.FalloffCos); maxss(v, 0) (SetAlpha of the effect, Skyrim SE 0x14152ADF7 / Fallout 4 0x142178957: the second
+    ''' operand unless v &gt; 0, so -0 and NaN give +0); NegativeToZero (Fallout 4's effect colour, comiss xmm, 0 / jae 0x14224C16B..195: kept
+    ''' unless below 0 or unordered - a NaN sets CF and gives +0, -0 is kept; a Point3 pose with one NaN component reaches it, F2.1).</summary>
+    Private Shared Function ValorDeFila(t As ShaderControllerMatrix.MatrixTransform, x As Single) As Single
+        Select Case t
+            Case ShaderControllerMatrix.MatrixTransform.Cos : Return ControllerRestLaw.FalloffCos(x)
+            Case ShaderControllerMatrix.MatrixTransform.MaxZero : Return If(x > 0.0F, x, 0.0F)
+            Case ShaderControllerMatrix.MatrixTransform.NegativeToZero : Return If(x >= 0.0F, x, 0.0F)
+        End Select
+        Return x
+    End Function
+
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY - the law before S6 (C10's map: the variable by the controller's class, raw), kept as the directed mutant
+    ''' outside-field-written of ShadowGate --outside-field-notice (S6 G3): what the app wrote before the matrix.</summary>
+    Private Shared Sub PorClaseDelControlador(r As MaterialRest, ctl As ShaderControllerMatrix.MatrixController, variable As UInteger, valores As Single(),
+                                              target As RestTarget)
+        Dim x0 = valores(0)
+        Select Case ctl
+            Case ShaderControllerMatrix.MatrixController.EffectFloat
+                Select Case variable
+                    Case 0UI : r.SetValue(RestVariable.EffectEmissiveMultiple, x0)
+                    Case 1UI : r.SetValue(RestVariable.FalloffStartAngle, ControllerRestLaw.FalloffCos(x0))
+                    Case 2UI : r.SetValue(RestVariable.FalloffStopAngle, ControllerRestLaw.FalloffCos(x0))
+                    Case 3UI : r.SetValue(RestVariable.FalloffStartOpacity, x0)
+                    Case 4UI : r.SetValue(RestVariable.FalloffStopOpacity, x0)
+                    Case 5UI : r.SetValue(RestVariable.Alpha, x0)
+                    Case 6UI : r.SetValue(RestVariable.UOffset, x0)
+                    Case 7UI : r.SetValue(RestVariable.UScale, x0)
+                    Case 8UI : r.SetValue(RestVariable.VOffset, x0)
+                    Case 9UI : r.SetValue(RestVariable.VScale, x0)
+                End Select
+            Case ShaderControllerMatrix.MatrixController.LightingFloat
+                Select Case variable
+                    Case 0UI : r.SetValue(RestVariable.Refraction, x0)
+                    Case 8UI
+                        ' only on an Envmap material: the class of vfunc +0x28 (0x14224A8D9) must be 1 (0x14224A8FB..904)
+                        If target.MaterialClass = 1 Then r.SetValue(RestVariable.EnvMapScale, x0)
+                    Case 9UI : r.SetValue(RestVariable.Glossiness, x0)
+                    Case 10UI : r.SetValue(RestVariable.SpecularStrength, x0)
+                    Case 11UI : r.SetValue(RestVariable.LightingEmissiveMultiple, x0)
+                    Case 12UI : r.SetValue(RestVariable.Alpha, x0)
+                    Case 20UI : r.SetValue(RestVariable.UOffset, x0)
+                    Case 21UI : r.SetValue(RestVariable.UScale, x0)
+                    Case 22UI : r.SetValue(RestVariable.VOffset, x0)
+                    Case 23UI : r.SetValue(RestVariable.VScale, x0)
+                End Select
+            Case ShaderControllerMatrix.MatrixController.EffectColor
+                If variable = 0UI Then r.SetColour(RestVariable.EffectEmissiveColor, New OpenTK.Mathematics.Vector3(valores(0), valores(1), valores(2)))
+            Case ShaderControllerMatrix.MatrixController.LightingColor
+                Dim col As New OpenTK.Mathematics.Vector3(valores(0), valores(1), valores(2))
+                If variable = 0UI Then r.SetColour(RestVariable.SpecularColor, col)
+                If variable = 1UI Then r.SetColour(RestVariable.LightingEmissiveColor, col)
+        End Select
+    End Sub
+#End If
+
+    ''' <summary>The Target's name in the notice: the property's class, a lighting one with its material's class.</summary>
+    Private Shared Function NombreDeTarget(target As RestTarget, isSse As Boolean) As String
+        If target.Kind = RestTargetKind.LightingProperty AndAlso isSse AndAlso target.MaterialClass >= 0 Then
+            Return $"{target.ClassName} ({CType(target.MaterialClass, SseLightingConstants.SseMaterialClass)} material)"
+        End If
+        Return target.ClassName
     End Function
 
     ''' <summary>A que cadena pertenece un ControlledBlock que anima a la shape.</summary>
@@ -510,7 +760,7 @@ Partial Public Class Nifcontent_Class_Manolo
 
     ''' <summary>⛔ SEDE UNICA del material convertido para una shape: <see cref="FO4UnifiedMaterial_Class.ConvertidoA"/>
     ''' hacia la otra familia (vocabulario del bloque). El alpha se conserva siempre: un bloque que haga falta crear nace como el
-    ''' constructor del motor (<see cref="FO4UnifiedMaterial_Class.NewFo4AlphaProperty"/>) y el escritor le pone el estado del
+    ''' constructor del motor del juego del NIF (<see cref="EngineAlphaProperty.NewBlockFor"/>, S6 F4) y el escritor le pone el estado del
     ''' material (decision del usuario 12-oct-2026; antes, 3-oct, se descartaba en las celdas sin base medida).
     ''' <para>Precondicion: el material es de la familia del shader (lo garantiza el predicado antes de llamar).</para></summary>
     Public Function MaterialConvertidoPara(shape As INiShape, mat As FO4UnifiedMaterial_Class) As FO4UnifiedMaterial_Class
@@ -653,7 +903,7 @@ Partial Public Class Nifcontent_Class_Manolo
             ReapuntarPunterosDeClausura(copia, idxViejo, idxCopia)
             shape.AlphaPropertyRef = New NiBlockRef(Of NiAlphaProperty) With {.Index = idxCopia}
         ElseIf plan.SePreCrea Then
-            Dim nuevoAlp = FO4UnifiedMaterial_Class.NewFo4AlphaProperty()
+            Dim nuevoAlp = EngineAlphaProperty.NewBlockFor(Me)
             shape.AlphaPropertyRef = New NiBlockRef(Of NiAlphaProperty) With {.Index = AddBlock(nuevoAlp)}
         End If
 

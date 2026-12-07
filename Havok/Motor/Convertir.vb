@@ -307,7 +307,7 @@ Namespace Havok.Motor
                                 ' bajos del entero, sin comprobar nada: con −2 el `cvttss2si` da
                                 ' −65534 y lo que queda en la palabra es +2. Un `CShort` ahí
                                 ' revienta por desbordamiento, que es una ley que el motor NO tiene.
-                                Dim q = ATruncado(m.GetElement(k) * EscalaShort)
+                                Dim q = EngineX86.Cvttss2si(m.GetElement(k) * EscalaShort)   ' 0x14195ECC0/CCC/CD9 cvttss2si
                                 dst(d + k * 2) = CByte(q And &HFF)
                                 dst(d + k * 2 + 1) = CByte((q >> 8) And &HFF)
                             Next
@@ -325,16 +325,9 @@ Namespace Havok.Motor
         ' Las tres piezas de aritmética propias
         ' -----------------------------------------------------------------------------------------
 
-        ''' <summary>
-        ''' `cvttss2si` — trunca hacia cero, y si no entra en 32 bits devuelve el «entero
-        ''' indefinido» `0x80000000`, que es lo que el x86 pone. Sitios: `0x14195ECC0`, `0x14195ECCC`
-        ''' y `0x14195ECD9`, los tres del `VC_SHORT3` de salida.
-        ''' </summary>
-        Private Function ATruncado(x As Single) As Integer
-            ' ⭐ LA LEY VIVE EN `Simd.ATruncado`: el mismo `cvttss2si` lo usan el `exp` del terreno
-            ' (`0x141A15935`) y la cuantización de la broadphase (`0x141A1518B`).
-            Return Simd.ATruncado(x)
-        End Function
+        ' ⭐ El `cvttss2si` de los tres sitios del `VC_SHORT3` de salida (`0x14195ECC0`, `0x14195ECCC`, `0x14195ECD9`) es
+        ' `EngineX86.Cvttss2si`, la sede única (gd-12 §9): el mismo que usan el `exp` del terreno (`0x141A15935`) y la
+        ' cuantización de la broadphase (`0x141A1518B`).
 
         ''' <summary>
         ''' `float → uint32` SATURADA, la de MSVC — `0x14195ED10`-`0x14195ED56`, tal cual.
@@ -356,7 +349,7 @@ Namespace Havok.Motor
             Dim alto = Vector128.ShiftLeft(m31.AsInt32(), 31)             ' 0x14195ED40
             x = Vector128.Subtract(x, Vector128.BitwiseAnd(m31, dosA31))  ' 0x14195ED45/48
             x = Vector128.Max(x, Vector128(Of Single).Zero)               ' 0x14195ED4B
-            Dim r = Vector128.Add(Vector128.ConvertToInt32(x), alto)      ' 0x14195ED4E/52
+            Dim r = Vector128.Add(EngineX86.Cvttps2dq(x), alto)           ' 0x14195ED4E/52 cvttps2dq (la sede por carril, gd-12 §9)
             Return Vector128.BitwiseOr(r, m32.AsInt32()).AsUInt32()       ' 0x14195ED56
         End Function
 

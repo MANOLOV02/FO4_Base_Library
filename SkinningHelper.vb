@@ -1383,9 +1383,9 @@ Public Class SkinningHelper
     ''' (AsTriShape, 0x14021D504..511) under a NIF root that does not derive from BSFadeNode (the dispatcher's test, 0x14021CE73..EAB) -
     ''' the one test of Skyrim SE's fade-node classes, NifSceneVisibility.SseAsFadeNode (Ola SSE S3, rev-06).</summary>
     Private Shared Function SseMountsSkin(nif As Nifcontent_Class_Manolo, ns As INiShape) As Boolean
-        ' S5 F2 P1: the one classification of Skyrim SE's GetAsBSGeometry (GameAttachLaw.SseGetAsBSGeometry, vt+0x38), shared with the
-        ' dispatcher's predicate and the attach's walk.
-        If Not GameAttachLaw.SseGetAsBSGeometry(TryCast(ns, NiObject)) Then Return False
+        ' S5 F2 P1: the one classification of Skyrim SE's GetAsBSGeometry (vt+0x38), shared with the dispatcher's predicate and the attach's
+        ' walk; Ola SSE S6 3.5b: on the model the loader left (SseLoaderLaw.GetAsBSGeometry, a converted NiTriShape is a BSTriShape).
+        If Not SseLoaderLaw.GetAsBSGeometry(TryCast(ns, NiObject), nif) Then Return False
         Dim root = nif.GetRootNode()
 #If DEBUG Then
         ' ParityGate fo4-attach-law [raiz-nula] directed mutant: the BSFadeNode root mounted like any other (S5 F2 P2: this test now decides only
@@ -1413,11 +1413,13 @@ Public Class SkinningHelper
     ''' [0x1429248D0] [0x142924750] [0x142924A50] = identity, T [0x143448450..458] = 0, S 1.0) - either way parent x the geometry's own
     ''' local, which the attach does not touch (AttachParent 0x1416C9080) and which keeps its controller chain. The local is the one the
     ''' preview's rule for the shape's own NIF chain gives (NodeRestLayer's Remounted origin when <paramref name="ownDrawn"/>, the one
-    ''' seat of that world: NodeRestLayer.DrawnGlobal(.., GameAttachLaw.NifChainOrigin.Remounted); else the file's local) - the file's chain
-    ''' above the geometry (the NIF root and any node) is not in the game's world.</summary>
+    ''' seat of that world: NodeRestLayer.DrawnGlobal(.., GameAttachLaw.NifChainOrigin.Remounted); else the local the load leaves:
+    ''' EngineLoadedGeometry.ResetsSkinnedLocal, the identity in Fallout 4, the file's in Skyrim SE) - the file's chain above the geometry
+    ''' (the NIF root and any node) is not in the game's world.</summary>
     Friend Shared Function MountedShapeWorld(ns As INiShape, nif As Nifcontent_Class_Manolo, ownDrawn As Boolean) As Transform_Class
         Dim o = TryCast(ns, NiAVObject)
         If ownDrawn AndAlso o IsNot Nothing Then Return NodeRestLayer.DrawnGlobal(o, nif, GameAttachLaw.NifChainOrigin.Remounted)
+        If EngineLoadedGeometry.ResetsSkinnedLocal(o, nif) Then Return MountParentWorld()
         Return MountParentWorld().ComposeTransforms(New Transform_Class(ns))
     End Function
 

@@ -125,6 +125,12 @@ Public Interface IRenderableShape
     ''' robot's or a weapon's chunk; Nothing (the default) everywhere else. Read only by EngineWorldBound.WorldBound for a skinned geometry
     ''' the mount leaves under its point (GameAttachLaw.Fo4ConnectPointSkin.UnderPoint).</summary>
     Property ConnectPointMount As ConnectPointMount
+    ''' <summary>Ola SSE S6 3.5b (adenda del paso V, V10): the byte [args+9] Skyrim SE's model loader loads this shape's NIF with when the biped
+    ''' puts it on the actor (0x140218E50: bit 0 of the slot model's byte +0x23 - 0 for every ARMA - OR the piece is the default object 0x161
+    ''' "Verlet Cape"; GameAttachLaw.SseWornDynamicLoad), written by the host that resolves the ARMA - NPC Manager for a worn piece of Skyrim SE;
+    ''' Nothing (the default) outside a worn piece. Read only through GameAttachLaw.SseDynamicLoadOf, by EngineLoadedGeometry (it decides the
+    ''' model sphere of a converted shape without skin that has vertices and no triangle).</summary>
+    Property EngineDynamicLoad As Boolean?
     ''' <summary>Estado del slot <b>occluder</b> de este actor, que el resolver <c>0x14035E3B0</c> calcula
     ''' una sola vez y NO saca de <see cref="CoveredSlotsMask"/>: arranca en 0
     ''' (<c>0x14035E418 xor bpl,bpl</c>) y se enciende sólo si <c>table[D]+0x28 ≠ table[D]+0x10</c>

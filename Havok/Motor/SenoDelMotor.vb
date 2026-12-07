@@ -113,13 +113,10 @@ Namespace Havok.Motor
             Return BitConverter.ToUInt32(BitConverter.GetBytes(CInt(r)), 0)
         End Function
 
-        ''' <summary>`cvttpd2dq`: trunca; fuera de rango o NaN = 0x80000000.</summary>
+        ''' <summary>`cvttpd2dq` (0x1422C0167 / 0x1422C0280): trunca; fuera de int32 o NaN = 0x80000000. La ley es la sede única
+        ''' `EngineX86.Cvttsd2si` (gd-12 §9, L1); acá sólo se pasan sus bits a UInteger, que es lo que usa `SinCos`.</summary>
         Private Function Cvttpd2dq(v As Double) As UInteger
-            If Double.IsNaN(v) Then Return &H80000000UI
-            Dim r = Math.Truncate(v)
-            ' el entero indefinido del x86 fuera de int32 — `cvttpd2dq` de 0x1422C0167 / 0x1422C0280
-            If r >= 2147483648.0R OrElse r < -2147483648.0R Then Return &H80000000UI
-            Return BitConverter.ToUInt32(BitConverter.GetBytes(CInt(r)), 0)
+            Return BitConverter.ToUInt32(BitConverter.GetBytes(EngineX86.Cvttsd2si(v)), 0)
         End Function
 
         ''' <summary>`cvtdq2ps`: el entero de 32 bits CON SIGNO a float.</summary>

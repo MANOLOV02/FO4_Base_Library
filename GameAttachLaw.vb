@@ -139,6 +139,13 @@ Public Module GameAttachLaw
         ''' 0x14021F7C3) and its caller's AttachChild (0x140219CA4) runs only with the byte 0. Recorded by the host that mounts the actor
         ''' (MountWhole); BipedAttach.CauseShape = the Prn's text, Nothing without one.</summary>
         SseWholeWithoutTarget
+        ''' <summary>S6 (parada A of group 5, coordinator 5-dec-2026 applying P-V-2): the dispatcher's loop (0x14021D000..D03B) walks the CLONE's
+        ''' children array up to its count word [+0x122] and passes each entry to 0x14021D170 with no null test (0x14021D01E -&gt; 0x14021D025), whose
+        ''' first call 0x14021FC10 (0x14021D1FF) compacts that entry's children (0x14021FA20 reads [child+0x110+0x14]): a null entry crashes the
+        ''' game. The clone keeps a null entry when a child follows it (SseCloneChildSlots). Its notice is the geometry crash's
+        ''' (FrameNoticeId.SseGeometryCrashesTheGame, RenderableMesh.GeometryCrashReason): every shape of the model, not drawn in any view.
+        ''' Last of the enum so the members before it keep their values.</summary>
+        SseFadeChildNull
     End Enum
 
     ''' <summary>S5 F2 P2 (L2): which branch of the biped put a model on whole (BipedAttach.WholePath), the input of WholeMountOf's fallback.</summary>
@@ -177,13 +184,75 @@ Public Module GameAttachLaw
         End Sub
     End Structure
 
-    ''' <summary>The NIF's root object as the format declares it: the first root of the footer (NiHeader.RootBlockIds), or block 0 when
-    ''' the footer lists none (NiflySharp writes block 0 as the only root then, NiHeader.WriteFooter). The model the biped clones.</summary>
+    ''' <summary>S6 audit r2 au-18: THE ONE OWNER OF THE LOADED MODEL'S ROOT - what the model loader does with the stream's roots (the footer's,
+    ''' NiHeader.RootBlockIds; block 0 when the footer lists none, as NiflySharp writes it, NiHeader.WriteFooter). ModelRoot and
+    ''' LoaderRootObjects read it; nothing else reads the footer. RE-Tooling docs\s6\impl\re\out\au01_re.txt, au01_slots.txt,
+    ''' au01_fo4_fade_re.txt:
+    ''' <list type="bullet">
+    ''' <item>Skyrim SE (BSModelDB's reader 0x140FC86E0): with at least one root and root 0 a node (vt+0x18, 0x140FC8874..8898) root 0 alone -
+    ''' the other roots are not in the model; otherwise a new NiNode (0x128 bytes, ctor 0x140EE1940) whose children are, in order, the roots
+    ''' that are a node, a BSGeometry or a NiGeometry (vt+0x18 / +0x38 / +0x68, 0x140FC88B1..895F; SetAt vt+0x1E0 = 0x140EE2100) - a node with
+    ''' no chain of its own: its children are what the walk visits. The root (kept or new) is the one handed to the shader manager's walk
+    ''' (0x140FC89DC..89DF: rdx = rdi, vfunc +0x60 -&gt; 0x1410194E0).</item>
+    ''' <item>Fallout 4 (0x1417B39B0): with EXACTLY one root and it a node (0x1417B3B75 cmp 1; vt+0x20) that root; otherwise a new node with
+    ''' each root that is a node or a BSGeometry (vt+0x20 / +0x40 / +0x70; SetAt vt+0x208 = 0x1416BEC20), the nulls compacted. The BSFadeNode
+    ''' Fallout 4 builds from a single node root under [args+8] bit 0x10 (0x14217C970) is outside S6 (user decision of 5-dec-2026): here
+    ''' that root is the file's.</item>
+    ''' </list>
+    ''' Kept = the file's root the loader keeps as the model's root; Nothing when it builds the new node, whose children are Hung. FileRoot =
+    ''' the first root of the stream (Nothing for an index outside the blocks). Another game (TracedEngine Nothing): FileRoot kept.</summary>
+    Private Function LoaderRoot(nif As NifFile) As (FileRoot As NiObject, Kept As NiObject, Hung As List(Of NiObject))
+        Dim hung As New List(Of NiObject)
+        If nif Is Nothing OrElse nif.Blocks.Count = 0 Then Return (Nothing, Nothing, hung)
+        Dim ids = nif.Header?.RootBlockIds
+        Dim roots As New List(Of NiObject)
+        If ids IsNot Nothing AndAlso ids.Count > 0 Then
+            For Each i In ids
+                roots.Add(If(CInt(i) >= 0 AndAlso CInt(i) < nif.Blocks.Count, TryCast(nif.Blocks(CInt(i)), NiObject), Nothing))
+            Next
+        Else
+            roots.Add(TryCast(nif.Blocks(0), NiObject))
+        End If
+        Dim fileRoot = roots(0)
+        Dim juego = NifSceneVisibility.TracedEngine(nif)
+        If Not juego.HasValue Then Return (fileRoot, fileRoot, hung)
+        If TypeOf fileRoot Is NiNode AndAlso (juego.Value OrElse roots.Count = 1) Then Return (fileRoot, fileRoot, hung)
+        For Each o In roots
+            If o Is Nothing Then Continue For
+            ' the wrapper's classes: Skyrim SE a node, a BSGeometry (BSTriShape and NiParticles families) or a NiGeometry; Fallout 4 a node or a
+            ' BSGeometry (its vt+0x70 null in every class au01_slots.txt reads)
+            Dim entra = TypeOf o Is NiNode OrElse TypeOf o Is BSTriShape OrElse
+                        If(juego.Value, TypeOf o Is NiGeometry, TypeOf o Is NiParticles)
+            If entra Then hung.Add(o)
+        Next
+        Return (fileRoot, Nothing, hung)
+    End Function
+
+    ''' <summary>THE LOADED MODEL'S ROOT as one object (LoaderRoot, its one owner): the file's root the loader keeps - in the corpus every
+    ''' NIF of both games (one root and it a node: out\au01_raices_sse.txt 28.969, au01_raices_fo4.txt 225.145), so the readers that need
+    ''' the root as an object (the biped's clone, the mounted root, the rest layer's root local, the scene's name) read the loader's root.
+    ''' When the loader builds a new node (several roots, or root 0 not a node; LoaderRootObjects lists what it hangs) this gives the
+    ''' stream's first root: the new node is not modelled by those readers (0 NIFs in either corpus; audit r2 au-18, raised to the
+    ''' coordinator with the reader list) - the walks of the loaded scene read LoaderRootObjects, which has it.</summary>
     Friend Function ModelRoot(nif As NifFile) As NiObject
-        If nif Is Nothing OrElse nif.Blocks.Count = 0 Then Return Nothing
-        Dim roots = nif.Header?.RootBlockIds
-        Dim i = If(roots IsNot Nothing AndAlso roots.Count > 0, roots(0), 0)
-        Return If(i >= 0 AndAlso i < nif.Blocks.Count, nif.Blocks(i), Nothing)
+        Dim r = LoaderRoot(nif)
+        Return If(r.Kept, r.FileRoot)
+    End Function
+
+    ''' <summary>S6 audit r3 au-25: THE LOADED MODEL'S ROOT WHEN IT IS ONE OF THE FILE'S (LoaderRoot.Kept, its one owner); Nothing when the
+    ''' loader builds the new node (several roots, or root 0 not a node), a node it constructs with no extra data. The extra data on the
+    ''' loaded root is read by its one owner, Nifcontent_Class_Manolo.ExtraDataDeRaizCargada.</summary>
+    Friend Function LoaderKeptRoot(nif As NifFile) As NiObject
+        Return LoaderRoot(nif).Kept
+    End Function
+
+    ''' <summary>S6 audit r1 au-01 (the hole of impl\AVANCE.md:158): THE OBJECTS THE MODEL LOADER HANGS FROM THE STREAM'S ROOTS, in order
+    ''' (LoaderRoot, its one owner): the kept root alone, or the children of the new node - the walks of the loaded scene start here
+    ''' (NifContent.ControladoresPorTarget, SseLoaderLaw.EmitterMeshes). Another game (TracedEngine Nothing): ModelRoot.</summary>
+    Friend Function LoaderRootObjects(nif As NifFile) As List(Of NiObject)
+        Dim r = LoaderRoot(nif)
+        If r.Kept IsNot Nothing Then Return New List(Of NiObject) From {r.Kept}
+        Return r.Hung
     End Function
 
     ''' <summary>THE BIPED'S ATTACH of <paramref name="shape"/>, both games (S5 F2 P1, propuesta_raiz.md 5.1): the one evaluation
@@ -277,8 +346,8 @@ Public Module GameAttachLaw
         End If
         If NifSceneVisibility.SseAsFadeNode(root) Then Return SseFadeFate(nif, ns, root)
         Dim direct = nif.GetParentNode(ns) Is root
-        Dim geom = SseGetAsBSGeometry(ns)
-        Dim anyKept = DirectChildren(nif, root).Any(Function(c) SseGetAsBSGeometry(c) AndAlso HasSkin(nif, DirectCast(c, INiShape)))
+        Dim geom = SseLoaderLaw.GetAsBSGeometry(TryCast(ns, NiObject), nif)
+        Dim anyKept = DirectChildren(nif, root).Any(Function(c) SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso HasSkin(nif, DirectCast(c, INiShape)))
         If Not anyKept Then
 #If DEBUG Then
             ' ParityGate biped-fate-law directed mutant: S6b as Fallout 4's (the skinned tree released: every shape outside)
@@ -306,7 +375,7 @@ Public Module GameAttachLaw
     ''' +0x110 / +0x118, data at +0x120, propuesta_raiz.md 15 Traza 2) 0x14021D170 also reads as a node's; 0 in ARMA and ShapeData.</summary>
     Private Function SseFadeFate(nif As Nifcontent_Class_Manolo, ns As INiShape, root As NiNode) As BipedAttach
         Dim kids = DirectChildren(nif, root)
-        Dim crash = SseFadeCrash(nif, kids)
+        Dim crash = SseFadeCrash(nif, root)
         If crash.Cause <> NotMountedCause.None Then Return New BipedAttach(BipedAttachFate.NotMounted, True, crash.Cause, crash.Shape)
         ' S6e runs in EACH 0x14021D170(child, 0) of the dispatcher (0x14021D26B..28F), whatever the last child returns: S6d-1 carries it too
         ' (rev-L1-1 of the S5 closing: BipedAttach is the one seat of S6e, which the S6f seat reads through WholeOrigin)
@@ -326,28 +395,64 @@ Public Module GameAttachLaw
             chain.Add(p)
             p = nif.GetParentNode(p)
         End While
-        Dim inRemoved = chain.Count >= 2 AndAlso Not SseGetAsBSGeometry(chain(chain.Count - 2))
+        Dim inRemoved = chain.Count >= 2 AndAlso Not SseLoaderLaw.GetAsBSGeometry(chain(chain.Count - 2), nif)
         Return New BipedAttach(If(inRemoved, BipedAttachFate.Outside, BipedAttachFate.Whole), True, rootChildrenTranslationZero:=tZero,
                                wholeBranch:=WholePath.SseFadeLastZero)
     End Function
 
-    ''' <summary>S6d-x: the first direct child of a BSFadeNode root, in the children's order, that crashes the game - a GetAsBSGeometry
+    ''' <summary>S6d-x: the first direct child of a BSFadeNode root, in the order of the clone's children array (SseCloneChildSlots), that
+    ''' crashes the game - a null entry (S6, parada A of group 5: NotMountedCause.SseFadeChildNull; Shape = its index and why), a GetAsBSGeometry
     ''' child with an alpha property (0x14021D1FF) before a child with the extra "DVPG" (0x14021D354..369); NotMountedCause.None when
     ''' none does. The one test SseFadeFate and the S6f seat (MovedBoneWorlds) read.</summary>
-    Private Function SseFadeCrash(nif As Nifcontent_Class_Manolo, kids As List(Of NiAVObject)) As (Cause As NotMountedCause, Shape As String)
+    Private Function SseFadeCrash(nif As Nifcontent_Class_Manolo, root As NiNode) As (Cause As NotMountedCause, Shape As String)
+        Dim leeHijos = True
 #If DEBUG Then
         ' ParityGate biped-fate-law [s6d-x]'s directed mutant (rev-L5a-2): neither the alpha property nor the DVPG extra read
-        If Fo4GBufferConstants.GateMutantOn("bf-sse-fade-alpha-ignored") Then Return (NotMountedCause.None, Nothing)
+        If Fo4GBufferConstants.GateMutantOn("bf-sse-fade-alpha-ignored") Then leeHijos = False
 #End If
-        For Each c In kids
+        Dim slots = SseCloneChildSlots(nif, root)
+        For i = 0 To slots.Count - 1
+            ' S6 (parada A of group 5): a null entry of the clone's array, in the loop's order (NotMountedCause.SseFadeChildNull)
+            ' the loader's NiTriStrips and a -1 link of the file (LinkObject 0x140EE15FC; coordinator 5-dec-2026, second round): the same null
+            If slots(i).Obj Is Nothing Then Return (NotMountedCause.SseFadeChildNull, $"{i} ({slots(i).Why})")
+            Dim c = TryCast(slots(i).Obj, NiAVObject)
+            If c Is Nothing OrElse Not leeHijos Then Continue For
             Dim g = TryCast(c, INiShape)
-            If SseGetAsBSGeometry(c) AndAlso g IsNot Nothing AndAlso g.AlphaPropertyRef IsNot Nothing AndAlso Not g.AlphaPropertyRef.IsEmpty() AndAlso
+            If SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso g IsNot Nothing AndAlso g.AlphaPropertyRef IsNot Nothing AndAlso Not g.AlphaPropertyRef.IsEmpty() AndAlso
                nif.GetBlock(g.AlphaPropertyRef) IsNot Nothing Then
                 Return (NotMountedCause.SseFadeChildAlpha, If(c.Name?.String, ""))
             End If
-            If HasExtraNamed(nif, c, "DVPG") Then Return (NotMountedCause.SseFadeChildDvpg, If(c.Name?.String, ""))
+            If Nifcontent_Class_Manolo.ExtraDataDeNombre(nif, c, "DVPG") IsNot Nothing Then Return (NotMountedCause.SseFadeChildDvpg, If(c.Name?.String, ""))
         Next
         Return (NotMountedCause.None, Nothing)
+    End Function
+
+    ''' <summary>S6 (parada A of group 5; C:\RE-Tooling\docs\s6\impl\re\out\g6_clon_*.txt): THE CHILDREN ARRAY OF THE CLONE the biped walks
+    ''' (0x140218E50 clones the model's root, NiObject::Clone 0x140EDC920 = CreateClone vt+0xB8 then ProcessClone vt+0xE8, 0x140219914 / 92E / 96A;
+    ''' the dispatcher reads that clone, 0x140219B02). The loaded node's array: NiNode::LinkObject 0x140EE15A0 SetAt's each of the file's links at its
+    ''' index (0x140EE15FC; a -1 link a null), the loader SetAt's null over the child it takes out (0x14101BB89..B94, SseLoaderLaw.RemovedByLoader),
+    ''' and the array's SetAt 0x140EE3840 raises the count to index + 1 and never lowers it. The clone (BSFadeNode 0x1414E57E0 -&gt; NiNode::CopyMembers
+    ''' 0x140EE14A0; NiNode 0x140EE1330) reserves the source's count (0x1402D6180 sets the capacity only) and SetAt's the clone of each non-null
+    ''' child at the SAME index, skipping a null (0x140EE14FB..4FE): its count is the last non-null child's index + 1 - a null before it stays, the
+    ''' trailing ones drop. Nothing between the clone and the loop compacts the root's array (g6_clon_j: no path to the compactor 0x14021FA20 or its
+    ''' callers). Obj Nothing = a null entry, Why says which.</summary>
+    Private Function SseCloneChildSlots(nif As NifFile, node As NiNode) As List(Of (Obj As NiObject, Why As String))
+        Dim slots As New List(Of (Obj As NiObject, Why As String))
+        If node?.Children Is Nothing Then Return slots
+        For Each ref In node.Children.References
+            Dim o = TryCast(nif.GetBlock(ref), NiObject)
+            If o Is Nothing Then
+                slots.Add((Nothing, "an empty link of the file"))
+            ElseIf SseLoaderLaw.RemovedByLoader(o, nif) Then
+                slots.Add((Nothing, $"'{If(TryCast(o, NiAVObject)?.Name?.String, "")}', a {o.GetType().Name} its loader takes out of the node"))
+            Else
+                slots.Add((o, Nothing))
+            End If
+        Next
+        While slots.Count > 0 AndAlso slots(slots.Count - 1).Obj Is Nothing
+            slots.RemoveAt(slots.Count - 1)
+        End While
+        Return slots
     End Function
 
     ''' <summary>S6d-1: the dispatcher returns what the LAST direct child returned (0x14021D02A) - a shape when that child is a node with a
@@ -360,21 +465,7 @@ Public Module GameAttachLaw
 #End If
         Dim deciderNode = TryCast(decider, NiNode)
         Return deciderNode IsNot Nothing AndAlso
-               DirectChildren(nif, deciderNode).Any(Function(c) SseGetAsBSGeometry(c) AndAlso HasSkin(nif, DirectCast(c, INiShape)))
-    End Function
-
-    ''' <summary>Skyrim SE's GetAsBSGeometry (vt+0x38): not null - 0x14026D4A0, mov rax, rcx - for BSGeometry, BSTriShape,
-    ''' BSDynamicTriShape, BSSubIndexTriShape, BSMeshLODTriShape (vtable 0x141B4B4B8, measured 19-nov, out\s5f2\r2\vt38_bsmeshlod.txt),
-    ''' BSMultiStreamInstanceTriShape, BSInstanceTriShape, NiParticles, NiParticleSystem, BSStripParticleSystem and NiMeshParticleSystem;
-    ''' null - 0x1401B4CB0, xor eax, eax - for NiTriShape, NiTriStrips, BSLODTriShape and BSSegmentedTriShape (diseno_raiz\re\vt.py). In
-    ''' NiflySharp's classes: BSTriShape and its subclasses, and NiParticles and its subclasses. The one classification of the dispatcher's
-    ''' predicate (0x14021CD70), the attach's walk (0x14021D504..55B) and SkinningHelper.SseMountsSkin.</summary>
-    Friend Function SseGetAsBSGeometry(o As NiObject) As Boolean
-#If DEBUG Then
-        ' ParityGate biped-fate-law directed mutant: the NiGeometry family counted as BSGeometry
-        If Fo4GBufferConstants.GateMutantOn("bf-sse-nitri-counts") AndAlso TypeOf o Is NiGeometry Then Return True
-#End If
-        Return TypeOf o Is BSTriShape OrElse TypeOf o Is NiParticles
+               DirectChildren(nif, deciderNode).Any(Function(c) SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso HasSkin(nif, DirectCast(c, INiShape)))
     End Function
 
     ''' <summary>0x14021CD70: <paramref name="node"/>'s tree (children by GetAsNiNode vt+0x18, [+0x118] / [+0x122]) holds a GetAsBSGeometry
@@ -382,33 +473,24 @@ Public Module GameAttachLaw
     Private Function SseTreeHasGeometrySkin(nif As NifFile, node As NiNode, seen As HashSet(Of INiObject)) As Boolean
         If node Is Nothing OrElse Not seen.Add(node) Then Return False
         For Each c In DirectChildren(nif, node)
-            If SseGetAsBSGeometry(c) AndAlso HasSkin(nif, DirectCast(c, INiShape)) Then Return True
+            If SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso HasSkin(nif, DirectCast(c, INiShape)) Then Return True
             Dim n = TryCast(c, NiNode)
             If n IsNot Nothing AndAlso SseTreeHasGeometrySkin(nif, n, seen) Then Return True
         Next
         Return False
     End Function
 
-    ''' <summary>The children of <paramref name="node"/> in the order of its children array (null references skipped).</summary>
+    ''' <summary>The children of <paramref name="node"/> in the order of its children array (null references skipped). Ola SSE S6 3.5b (P-V-1):
+    ''' a child Skyrim SE's model loader took out of its node is the null child it leaves (SetAt(i, null), 0x14101BB89..B94;
+    ''' SseLoaderLaw.RemovedByLoader) - skipped as a null reference.</summary>
     Private Function DirectChildren(nif As NifFile, node As NiNode) As List(Of NiAVObject)
         Dim r As New List(Of NiAVObject)
         If node?.Children Is Nothing Then Return r
         For Each ref In node.Children.References
             Dim c = TryCast(nif.GetBlock(ref), NiAVObject)
-            If c IsNot Nothing Then r.Add(c)
+            If c IsNot Nothing AndAlso Not SseLoaderLaw.RemovedByLoader(c, nif) Then r.Add(c)
         Next
         Return r
-    End Function
-
-    ''' <summary>An extra data of <paramref name="o"/>'s own list named <paramref name="name"/>: the lookup by a BSFixedString of the
-    ''' case-folding pool (propuesta_raiz.md 2.4 S7b: hash over a..z - 0x20, _stricmp).</summary>
-    Private Function HasExtraNamed(nif As NifFile, o As NiAVObject, name As String) As Boolean
-        If o?.ExtraDataList Is Nothing Then Return False
-        For Each ref In o.ExtraDataList.References
-            Dim ed = TryCast(nif.GetBlock(ref), NiExtraData)
-            If ed IsNot Nothing AndAlso String.Equals(ed.Name?.String, name, StringComparison.OrdinalIgnoreCase) Then Return True
-        Next
-        Return False
     End Function
 
     ''' <summary>S5 F2 P1 (L1, propuesta_raiz.md 5.1): where the drawn chain of a shape's NIF starts (NodeRestLayer's origin).</summary>
@@ -552,6 +634,14 @@ Public Module GameAttachLaw
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
         If nif Is Nothing OrElse ns?.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return Fo4ConnectPointSkin.None
+        ' the skin the link resolves (SkinningHelper.MountedSkin's test): a link to nothing leaves [geo+0x140] null (LinkObject 0x1416D4F10 ->
+        ' SetSkinInstance 0x1416D5A70) and 0x1418708C0 re-skins only a geometry with a skin
+        Dim skinResuelto = nif.GetBlock(ns.SkinInstanceRef) IsNot Nothing
+#If DEBUG Then
+        ' ParityGate cp-skin-bound [cp-skin-resolved] directed mutant: the link's index read, not its block (the law before cait_crucifijo rv-69)
+        If Fo4GBufferConstants.GateMutantOn("cp-skin-ref-only") Then skinResuelto = True
+#End If
+        If Not skinResuelto Then Return Fo4ConnectPointSkin.None
         Dim engine = NifSceneVisibility.TracedEngine(nif)
         If Not engine.HasValue OrElse engine.Value Then Return Fo4ConnectPointSkin.None                              ' Fallout4.exe only
         If shape.GameAttach <> GameAttachKind.ConnectPoint OrElse Not IsActorPiece(shape) Then Return Fo4ConnectPointSkin.None
@@ -675,7 +765,6 @@ Public Module GameAttachLaw
         Dim a = BipedAttachFateOf(shape)
         If a.Fate <> BipedAttachFate.Whole Then Return New WholeMount(False, Nothing, WholeMountFallback.BipedRoot, NifChainOrigin.File, a.IsSse)
         Dim nif = shape.NifContent
-        Dim root = TryCast(ModelRoot(nif), NiNode)
         Dim rootOnly = a.IsSse
 #If DEBUG Then
         ' ParityGate whole-mount-law [wm-target] / [wm-target-sse] directed mutants: Fallout 4 reading only the root's list; Skyrim SE
@@ -683,7 +772,10 @@ Public Module GameAttachLaw
         If Not a.IsSse AndAlso Fo4GBufferConstants.GateMutantOn("wm-prn-root-only") Then rootOnly = True
         If a.IsSse AndAlso Fo4GBufferConstants.GateMutantOn("wm-sse-preorder") Then rootOnly = False
 #End If
-        Dim prn = If(rootOnly, ExtraNamed(nif, root, "Prn"), FirstPrnInPreorder(nif, root, New HashSet(Of INiObject)(ReferenceEqualityComparer.Instance)))
+        ' the lookups by name are the one owner's (S6 audit r3 au-25): GetExtraData on the loaded model's root, Nifcontent_Class_Manolo.ExtraDataDeRaizCargada
+        ' (a new node the loader builds carries none); Fallout 4's preorder (0x140360210, the first object with one decides) is
+        ' PrimeraExtraDataDeEscenaCargada with no test
+        Dim prn = If(rootOnly, nif.ExtraDataDeRaizCargada("Prn"), nif.PrimeraExtraDataDeEscenaCargada("Prn").Dato)
         Dim target = TryCast(prn, NiStringExtraData)?.StringData?.String
         Dim fallback = If(a.WholeBranch = WholePath.SseNoKeptChild OrElse a.WholeBranch = WholePath.SseFadeLastZero,
                           WholeMountFallback.NotMounted, WholeMountFallback.BipedRoot)
@@ -694,37 +786,6 @@ Public Module GameAttachLaw
         End If
 #End If
         Return New WholeMount(True, target, fallback, WholeOrigin(a), a.IsSse)
-    End Function
-
-    ''' <summary>0x140360210: the first object of <paramref name="o"/>'s preorder (the object, then each child of a node in its children
-    ''' array's order) whose own extra list holds an extra named Prn - that extra; Nothing when none does.</summary>
-    Private Function FirstPrnInPreorder(nif As NifFile, o As NiAVObject, seen As HashSet(Of INiObject)) As NiExtraData
-        If o Is Nothing OrElse Not seen.Add(o) Then Return Nothing
-        Dim own = ExtraNamed(nif, o, "Prn")
-        If own IsNot Nothing Then Return own
-        Dim n = TryCast(o, NiNode)
-        If n Is Nothing Then Return Nothing
-        For Each c In DirectChildren(nif, n)
-            Dim r = FirstPrnInPreorder(nif, c, seen)
-            If r IsNot Nothing Then Return r
-        Next
-        Return Nothing
-    End Function
-
-    ''' <summary>The extra data of <paramref name="o"/>'s own list named <paramref name="name"/> (the pool folds case: Fallout 4 0x14167DDB8,
-    ''' Skyrim SE S7b), the first in the list; Nothing when none is.</summary>
-    Private Function ExtraNamed(nif As NifFile, o As NiAVObject, name As String) As NiExtraData
-        If o?.ExtraDataList Is Nothing Then Return Nothing
-        Dim cmp = StringComparison.OrdinalIgnoreCase
-#If DEBUG Then
-        ' ParityGate whole-mount-law [wm-case] directed mutant: the extra's name compared exactly
-        If Fo4GBufferConstants.GateMutantOn("wm-case-exact") Then cmp = StringComparison.Ordinal
-#End If
-        For Each ref In o.ExtraDataList.References
-            Dim ed = TryCast(nif.GetBlock(ref), NiExtraData)
-            If ed IsNot Nothing AndAlso String.Equals(ed.Name?.String, name, cmp) Then Return ed
-        Next
-        Return Nothing
     End Function
 
     ''' <summary>L2: THE host's one call to hang a whole model (NPC Manager, NpcMountingResolver.ApplyWholeMount, for the actor it builds;
@@ -863,6 +924,8 @@ Public Module GameAttachLaw
                     Case NotMountedCause.SseFadeChildDvpg
                         Dim t = FadeChildCrashNotice(a.CauseShape, "carries a DVPG extra data")
                         Return New AttachNotice(t, t, PreviewModel.FrameNoticeId.SseFadeDvpgChildNotDrawn, PreviewModel.FrameNoticeId.SseFadeDvpgChildShown, False)
+                    Case NotMountedCause.SseFadeChildNull
+                        Return Nothing                  ' S6 (parada A of group 5): its notice is the geometry crash's (SseWornModelCrash)
                     Case NotMountedCause.SseWholeWithoutTarget
                         Dim c = WholeWithoutTargetCause(a.CauseShape)
                         Return New AttachNotice(NotAttachedNotice(g, c), NotAttachedShownNotice(g, c),
@@ -871,6 +934,19 @@ Public Module GameAttachLaw
         End Select
         Return Nothing
     End Function
+
+    ''' <summary>S6 (parada A of group 5, coordinator 5-dec-2026 applying P-V-2): the null entry of the clone's children array that crashes the game
+    ''' when <paramref name="shape"/>'s model is put on (NotMountedCause.SseFadeChildNull: its index and why), Nothing when none - read by
+    ''' RenderableMesh.GeometryCrashReason, the one producer of the geometry crash's notice.</summary>
+    Friend Function SseWornModelCrash(shape As IRenderableShape) As String
+        If shape Is Nothing OrElse Not IsActorPiece(shape) OrElse shape.GameAttach <> GameAttachKind.BipedWorn Then Return Nothing
+        ' p7b-01: what a load fixes, evaluated once per shape (the draw gates read it every frame)
+        Return _sseWornCrash.GetValue(shape, Function(s)
+                                                 Dim a = BipedAttachFateOf(s)
+                                                 Return New System.Runtime.CompilerServices.StrongBox(Of String)(If(a.Fate = BipedAttachFate.NotMounted AndAlso a.Cause = NotMountedCause.SseFadeChildNull, a.CauseShape, Nothing))
+                                             End Function).Value
+    End Function
+    Private ReadOnly _sseWornCrash As New System.Runtime.CompilerServices.ConditionalWeakTable(Of IRenderableShape, System.Runtime.CompilerServices.StrongBox(Of String))
 
     ''' <summary>S5 F7f (user decision D-S5-19 of 23-nov-2026, Q1: "WM dibuja las formas que el bipedo dejaria fuera + aviso"; P-1 of 14-nov-2026: a
     ''' loose view draws everything with the notice of what the game would hide): a loose piece (not IsActorPiece) is drawn as its file; when
@@ -1234,13 +1310,13 @@ Public Module GameAttachLaw
             ElseIf Not SseTreeHasGeometrySkin(p.Nif, root, New HashSet(Of INiObject)(ReferenceEqualityComparer.Instance)) Then
                 hangs = True                                                                               ' S6a
             ElseIf NifSceneVisibility.SseAsFadeNode(root) Then
-                If SseFadeCrash(p.Nif, kids).Cause <> NotMountedCause.None Then Continue For            ' S6d-x: the game crashes
+                If SseFadeCrash(p.Nif, root).Cause <> NotMountedCause.None Then Continue For            ' S6d-x: the game crashes
                 pieza.Origin = WholeOrigin(p.Fate)                                                          ' S6e: its one seat (rev-L1-1)
                 For Each c In kids
                     Dim d = TryCast(c, NiNode)
                     If d Is Nothing Then Continue For
                     For Each gc In DirectChildren(p.Nif, d)
-                        If SseGetAsBSGeometry(gc) Then
+                        If SseLoaderLaw.GetAsBSGeometry(gc, p.Nif) Then
                             If HasSkin(p.Nif, DirectCast(gc, INiShape)) Then binders.Add(DirectCast(gc, INiShape))
                         Else
                             pieza.Unlinked.Add(gc)                                                         ' 0x14021D504..561
@@ -1250,7 +1326,7 @@ Public Module GameAttachLaw
                 hangs = Not SseFadeLastChildSkinned(p.Nif, kids)                                          ' S6d-0; S6d-1 binds, hangs nothing
             Else
                 For Each c In kids
-                    If Not SseGetAsBSGeometry(c) Then
+                    If Not SseLoaderLaw.GetAsBSGeometry(c, p.Nif) Then
                         pieza.Unlinked.Add(c)                                                              ' 0x14021D504..55B
                     ElseIf HasSkin(p.Nif, DirectCast(c, INiShape)) Then
                         binders.Add(DirectCast(c, INiShape))                                               ' S6c
@@ -1567,6 +1643,72 @@ Public Module GameAttachLaw
 #End If
         If Not actorPiece Then Return NifSceneVisibility.RootLoad.AsFile
         Return RootLoadOf(shape.GameAttach)
+    End Function
+
+    ''' <summary>Ola SSE S6 3.5b (adenda del paso V, V10; RE-Tooling docs\s6\impl\verif\veredicto_V.md «V10 (b) y (a) - cierre» 1): THE BYTE
+    ''' [args+9] SKYRIM SE'S MODEL LOADER LOADS <paramref name="shape"/>'s NIF WITH - the dynamic load the converter reads: the reader
+    ''' 0x140FC86E0 passes byte [r13+9] (0x140FC89D7..89DF) to BSShaderResourceManager vfunc +0x60 (0x141582290 -&gt; 0x1410194E0), the walk's
+    ''' fifth argument (0x1410195D5) and the converter's dl (0x14101BA87). The one seat EngineLoadedGeometry reads it from. By the load
+    ''' (out\c_args9.txt, c_args9_hp.txt, c_args9_otras.txt):
+    ''' <list type="bullet">
+    ''' <item>the FaceGen head and a head part (HeadPart): 1 - dword +8 = &amp;H01000100 at 0x1403C2F9A / 0x1403C2FE7 (preload QueuedHead
+    ''' 0x1401981EE); a head part's static args .data 0x1420B07D0 (00000000 03000000 00 01 01 01, no writer);</item>
+    ''' <item>a piece worn on the actor (BipedWorn, 0x140218E50): the host's IRenderableShape.EngineDynamicLoad (SseWornDynamicLoad);</item>
+    ''' <item>a loose NIF: the app loads it as the world's (TESBoundObject slot 71 0x140276430, dword +8 = &amp;H01010001 at 0x140276853): 0.</item>
+    ''' </list>
+    ''' Nothing: a worn piece whose host did not give it, or a path Skyrim SE does not have (ConnectPoint, FaceBonesInput are Fallout 4's).</summary>
+    Friend Function SseDynamicLoadOf(shape As IRenderableShape) As Boolean?
+        If shape Is Nothing OrElse Not IsActorPiece(shape) Then Return False
+        Select Case shape.GameAttach
+            Case GameAttachKind.HeadPart : Return True
+            Case GameAttachKind.BipedWorn : Return shape.EngineDynamicLoad
+            Case Else : Return Nothing
+        End Select
+    End Function
+
+    ''' <summary>Ola SSE S6 3.5b (adenda V10): the byte [args+9] of a piece the biped puts on the actor - 0x140218E50 (called at 0x1403C5332,
+    ''' 0x1403C552D) writes bl OR al (0x1402194C4..4FF; the _0 / _1 at 0x140219768..78E):
+    ''' <list type="bullet">
+    ''' <item>bl = bit 0 of byte [slot model + 0x23] (0x1402194BE; the model [biped + 0x78 i + 0x20], an ARMA's world model, TESModelTextureSwap
+    ''' [arma+0x50] male / [arma+0x88] female). That byte's only writer is TESModel's subrecord reader 0x1401EADE0 on MODD / MOSD
+    ''' (0x1401EAE17..E27 -&gt; 0x1401EAEC6..EADC); TESObjectARMA::Load 0x14027C210 never hands it one - MOD2..MOD5 go to 0x1401CDD10 and
+    ''' vt+0x28, MO2T..MO5T to 0x1401EAF00, MO2S / MO3S / MO4S / MO5S to 0x1401ECF20, whose branch to 0x1401EADE0 those tags never reach, and
+    ''' any other tag is skipped (0x14027CA18) - so the byte keeps the ctor's: TESModel 0x1401EA8E0 writes dword [+0x20] = 0 (0x1401EA971),
+    ''' built for the four models by the ARMA ctor 0x14027BB90 through 0x1401ECCE0 (RE-Tooling docs\s6\impl\re\out\g5_arma_load.txt,
+    ''' g5_tesmodel_ctor.txt). bl = 0 for every ARMA.</item>
+    ''' <item>al = 0x14021CB60: the slot's item [+0x10] is the default object 0x161 "Verlet Cape" (GetDefaultObject 0x140154440 over the
+    ''' DOBJ singleton .data 0x14219D180, FormID 0x31 - its ctor 0x14031B830 sets it through 0x1401E6BD0; out\c_defobj.txt,
+    ''' re\out\g5_dobj3.txt). DOBJ's Load 0x14031B8B0 reads each DNAM entry (u32 Use, u32 FormID; size / 8 entries), finds the index whose
+    ''' key [0x14207BF4C + 0x18 i] is Use (0x174 entries, 0x14031B9A9..9F2), remaps the FormID by the file's masters (0x1401E6D00) and
+    ''' writes it (0x14031BA0A); Verlet Cape's key is 0x43564941 (table entry 0x14207E058). The loader applies every version of the record in
+    ''' load order over the same form without clearing it (0x1401C1ECC -&gt; 0x1401B67A0 -&gt; Load at 0x1401B67C1; SseFaceTintComposer's QNAM),
+    ''' so an entry keeps the last version that names it (re\out\g5_dobj2.txt).</item>
+    ''' </list>
+    ''' <paramref name="itemFormID"/> = the worn ARMO's load-order FormID (NPC Manager's MeshCandidate.SourceFormID).</summary>
+    Public Function SseWornDynamicLoad(pm As PluginManager, itemFormID As UInteger) As Boolean
+        If pm Is Nothing Then Throw New ArgumentNullException(NameOf(pm))
+        Const ModelByte23Bit0 As Boolean = False                                    ' bl: the ARMA model's ctor byte (above)
+        Dim verletCape = SseDefaultObjectFormID(pm, SseVerletCapeUse)
+        Return ModelByte23Bit0 OrElse (verletCape.HasValue AndAlso itemFormID <> 0UI AndAlso verletCape.Value = itemFormID)
+    End Function
+
+    ''' <summary>The key of Skyrim SE's default object 0x161 "Verlet Cape" (the table 0x14207BF40, entry 0x14207E058: u32 at +0xC).</summary>
+    Private Const SseVerletCapeUse As UInteger = &H43564941UI
+
+    ''' <summary>The FormID the DOBJ singleton (FormID 0x31) holds for the key <paramref name="use"/> after the load (SseWornDynamicLoad's DOBJ
+    ''' law): the last version in load order whose DNAM names it, remapped by its file's masters; Nothing when no version names it.</summary>
+    Private Function SseDefaultObjectFormID(pm As PluginManager, use As UInteger) As UInteger?
+        Dim r As UInteger? = Nothing
+        For Each v In pm.VersionesEnOrdenDeCarga(&H31UI, Nothing)
+            Dim d = v.Record.GetSubrecord("DNAM")
+            If Not d.HasValue OrElse d.Value.Data Is Nothing Then Continue For
+            Dim bytes = d.Value.Data
+            For k = 0 To (bytes.Length \ 8) - 1
+                If BitConverter.ToUInt32(bytes, 8 * k) <> use Then Continue For
+                r = pm.ResolveFormID(BitConverter.ToUInt32(bytes, 8 * k + 4), v.Lector)
+            Next
+        Next
+        Return r
     End Function
 
     ''' <summary>S5 F7f (user decision D-S5-19 of 23-nov-2026): the culling of Fallout 4 that walks <paramref name="shape"/> - an actor's piece the actor's

@@ -35,6 +35,36 @@ Public Class PluginReader
     Public Property Author As String = ""
     Public Property Records As New Dictionary(Of UInteger, PluginRecord)
 
+    ''' <summary>Índice nombre→posición de la MAST de ESTE archivo (<see cref="PluginManager.BuildMasterIndex"/>) y su cantidad de
+    ''' entradas (el «self index»), los dos argumentos de <see cref="PluginManager.TryMapGlobalToFileLocal"/> para traducir un FormID
+    ''' global a la numeración de este archivo.
+    ''' <para>⛔ Es PARTE del lector, no un caché (gd-12 §14.4, gd12-26): lo arma <see cref="PluginManager"/> UNA vez, eager, en los
+    ''' dos únicos sitios que meten un lector en <c>Plugins</c> (<c>IndexAndMergePlugin</c> y la rama de reemplazo de
+    ''' <c>MergeOverridePlugin</c>), los dos bajo el lock de ESCRITURA; nadie lo escribe después. Así los hilos del bake que lo leen
+    ''' bajo el lock de LECTURA nunca ven un diccionario a medio llenar, y un lector nuevo trae su índice nuevo. Nothing = este lector
+    ''' no pasó por esos sitios (alguien mutó <c>Plugins</c> desde afuera): <see cref="PluginManager.VersionesEnOrdenDeCarga"/> tira.</para></summary>
+    Friend ReadOnly Property IndiceDeMasters As Dictionary(Of String, Integer)
+        Get
+            Return _indiceDeMasters
+        End Get
+    End Property
+
+    ''' <summary>Cantidad de entradas de la MAST cuando se armó <see cref="IndiceDeMasters"/>.</summary>
+    Friend ReadOnly Property CantidadDeMasters As Integer
+        Get
+            Return _cantidadDeMasters
+        End Get
+    End Property
+
+    Private _indiceDeMasters As Dictionary(Of String, Integer)
+    Private _cantidadDeMasters As Integer
+
+    ''' <summary>Lo llama SÓLO <see cref="PluginManager"/>, bajo su lock de escritura, al meter este lector en <c>Plugins</c>.</summary>
+    Friend Sub FijarIndiceDeMasters()
+        _cantidadDeMasters = Masters.Count
+        _indiceDeMasters = PluginManager.BuildMasterIndex(Masters)
+    End Sub
+
     Private ReadOnly _sigFilter As HashSet(Of String)
 
     ' Byte-progress plumbing for LoadAllPlugins' rich progress bar. Invokes a SYNCHRONOUS callback with the

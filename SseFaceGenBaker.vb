@@ -10,7 +10,8 @@ Imports System.Numerics
 '''  (2) the FaceGeom <c>.nif</c> head texture set (complexion FTST slots + facetint slot) — see the NIF bake.
 '''
 ''' ENGINE-VERIFIED (re_sseck disasm of the CK SSE bake builder @0x1915DD0 + DXBC of the tint pixel shader):
-'''  - The facetint _d is TINT-ONLY: base 0.5 + per-layer uniform lerp(acc, TINC, maskR×TINV/100), RACE order.
+'''  - The facetint _d is TINT-ONLY: base 0.5 + per-layer uniform lerp(acc, TINC, maskR×t), t = int8(TINV low byte)×0.01f (L1-L2,
+'''    SseFaceTintComposer.TDeLaCapaDelCk), RACE order.
 '''    It does NOT include the complexion — proven: FaceGeom NIF slot[6]=facetint, while the complexion (FTST
 '''    TX00/01/03/04/07) is written to head slots [0,1,2,3,7] and combined at RENDER, not in the _d.
 '''  - So the bake has TWO products (as FO4): the _d overlay AND the NIF whose head texture set references the

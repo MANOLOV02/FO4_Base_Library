@@ -921,9 +921,10 @@ Public Module SseOverlayCompositor
     ''' controller son: <c>typeOfControlledVariable = 5</c> (=<b>Alpha</b>), <c>target</c> = el
     ''' <c>BSLightingShaderProperty</c>, <c>flags = 0x4A</c> = <b>ACTIVE + CYCLE_REVERSE</b>, <c>frequency = 8</c>,
     ''' <c>startTime = 0</c>, <c>stopTime = 10</c>, y 2 keys LINEALES <c>(t=0, v=0) → (t=10, v=1)</c>.
-    ''' <para>⇒ La OPACIDAD del pool magic la maneja el motor: <b>pulsa 0↔1</b> mientras el controller corre. NO
-    ''' "arranca apagada" (leer eso de la primera key es una inferencia falsa), y nuestro <c>KEY_ALPHA</c> autorado
-    ''' lo pisa el controller mientras anima.</para>
+    ''' <para>S6 D14: The magic template's BSEffectShaderPropertyFloatController (var 5) would write the lighting material's alpha
+    ''' (+0x80, 0x14151D560) only when it runs, and on a skee layer it never runs: the layer is a new BSTriShape without the bit 18
+    ''' that PostLinkObject sets (0x140EFCB70), and 0x140EFC7A0 updates no property without it. So a magic layer shows at its RaceMenu
+    ''' alpha, fixed, exactly like a normal one (in game, 21-ago-2026), and the preview draws both pools in every view.</para>
     ''' Y la GEOMETRÍA no sale del NIF en ninguno de los dos: <c>InstallOverlay</c> descarta la shape del archivo
     ''' y crea una BSTriShape nueva copiando <c>vertexDesc</c>, los vértices dinámicos, <c>m_localTransform</c> y
     ''' <c>m_spSkinInstance</c> DE LA PIEL del actor (OverlayInterface.cpp:137-186); del NIF sólo sobreviven el
@@ -931,10 +932,7 @@ Public Module SseOverlayCompositor
     ''' reescriben alpha flags y fuerzan el flag Decal en AMBOS.</para>
     '''
     ''' <para>⇒ Dibujar un spell overlay con el MISMO decal coplanar alpha-over que uno normal es FIEL en
-    ''' geometría, UV, skinning, blend y decal. Lo único que no se replica es el controller — y es un valor que
-    ''' depende del TIEMPO, o sea que ningún cuadro estático puede mostrarlo "bien": el preview lo muestra a su
-    ''' alpha autorada = el PICO del ciclo, que es lo que el autor necesita ver. Que la opacidad real sea un pulso y
-    ''' no un estado es justamente por qué el preview PRINCIPAL no los dibuja.</para></summary>
+    ''' geometría, UV, skinning, blend, decal y alfa (D14: el controller de la plantilla no corre en la capa).</para></summary>
     Public Function IsSpellOverlayNodeName(nodeName As String) As Boolean
         If String.IsNullOrEmpty(nodeName) Then Return False
         ' El corchete es lo que distingue: "[SOvl" vs "[Ovl". Buscar "[SOvl" y no "SOvl" a secas evita que un
@@ -963,8 +961,8 @@ Public Module SseOverlayCompositor
     ''' <summary>LA MEMBRESÍA DEL FOLD: overlay de cara que el pliegue (render Y bake) se queda.
     ''' <para>Es <see cref="IsFaceOverlay"/> MENOS el pool magic, y la razón es de MECANISMO, no de gusto: plegar
     ''' es escribir el overlay DENTRO del diffuse de la cabeza, o sea volverlo permanente e incondicional. Un
-    ''' <c>Face [SOvl{n}]</c> es la capa que un magic effect prende y apaga en runtime (su plantilla trae un
-    ''' controller que PULSA su alpha 0↔1; ver <see cref="IsSpellOverlayNodeName"/>): horneada, quedaría prendida para siempre y el
+    ''' <c>Face [SOvl{n}]</c> es la capa que un magic effect prende y apaga en runtime (el controller de alpha de su plantilla
+    ''' no corre en la capa, S6 D14; ver <see cref="IsSpellOverlayNodeName"/>): horneada, quedaría prendida para siempre y el
     ''' efecto del mod la volvería a pintar ENCIMA. Por eso la ley es UNA y sin solape:</para>
     ''' <para>  cara NO-magic ⇒ SÓLO fold (nunca decal vivo) · cara magic ⇒ SÓLO decal vivo (nunca fold).</para>
     ''' <para>Vive acá, en el mismo archivo que los gates y los dos composers, para que ninguno pueda discrepar:

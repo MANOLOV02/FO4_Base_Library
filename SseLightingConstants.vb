@@ -558,6 +558,215 @@ Friend Module SseLightingConstants
     ' through the jump table 0x1415494E4 (type - 1, 0x141548900..916).
     ' =============================================================================================================================
 
+    ''' <summary>S6 F3.2 / F3.3c: the material classes BSLightingShaderProperty::LoadBinary (0x141518860) builds by the file's Shader Type,
+    ''' through the factory 0x141524370 (0x1415188A7): their vtables 0x1418D7BA8, 0x141B3FE60, 0x141B3FF50, 0x141B3FFC8, 0x141B400B8,
+    ''' 0x141B40130, 0x141B401A8, 0x141B40040, 0x141B40220, 0x141B40298, 0x141B40310, 0x141B40388, 0x141B3FED8 (lot V7 of the verifier;
+    ''' this order is ShaderControllerMatrix's targets 1..13).</summary>
+    Friend Enum SseMaterialClass
+        Base
+        Envmap
+        Glowmap
+        Parallax
+        Facegen
+        FacegenTint
+        HairTint
+        ParallaxOcc
+        Landscape
+        LODLandscape
+        Snow
+        MultiLayerParallax
+        Eye
+    End Enum
+
+    ''' <summary>S6 F3.2 / F3.3c: THE class the factory 0x141524370 builds for <paramref name="shaderType"/> (its jump table 0x14152485C, 20
+    ''' cases, `cmp ecx, 0x13`): 0 base, 1 Envmap, 2 Glowmap, 3 Parallax, 4 Facegen, 5 FacegenTint, 6 HairTint, 7 ParallaxOcc, 8 / 19
+    ''' Landscape, 9 / 18 LODLandscape, 10 / 14 Snow, 11 MultiLayerParallax, 16 Eye; 12, 13, 15, 17 and every value above 0x13: no material
+    ''' (0x141524848, `xor eax, eax`; LoadBinary dereferences it, 0x14151894E - the game cannot load the block). The one owner of "what class
+    ''' Skyrim SE's factory builds": the matrix's target (RestTarget), FO4UnifiedMaterial_Class.TiposQueConstruyeSkyrimSE and the technique x
+    ''' class law read it.</summary>
+    Friend Function FactoryClass(shaderType As UInteger) As SseMaterialClass?
+        Select Case shaderType
+            Case 0UI : Return SseMaterialClass.Base
+            Case 1UI : Return SseMaterialClass.Envmap
+            Case 2UI : Return SseMaterialClass.Glowmap
+            Case 3UI : Return SseMaterialClass.Parallax
+            Case 4UI : Return SseMaterialClass.Facegen
+            Case 5UI : Return SseMaterialClass.FacegenTint
+            Case 6UI : Return SseMaterialClass.HairTint
+            Case 7UI : Return SseMaterialClass.ParallaxOcc
+            Case 8UI, 19UI : Return SseMaterialClass.Landscape
+            Case 9UI, 18UI : Return SseMaterialClass.LODLandscape
+            Case 10UI, 14UI : Return SseMaterialClass.Snow
+            Case 11UI : Return SseMaterialClass.MultiLayerParallax
+            Case 16UI : Return SseMaterialClass.Eye
+        End Select
+        Return Nothing
+    End Function
+
+    ''' <summary>S6 F3.3c: the size of <paramref name="c"/> - the allocation of its Create (slot 1 of each class's vtable, the `mov edx, size`
+    ''' before the allocator; C:\RE-Tooling\docs\s6\impl\re\out\s6d_matrix.txt, confirmed by lot V7 of the verifier): base 0xA0 (0x1415248F1),
+    ''' Envmap 0xB8 (0x141524BB1), Glowmap 0xA8 (0x141525971), Parallax 0xA8 (0x141525DF1), Facegen 0xB8 (0x1415268F1), FacegenTint 0xB0
+    ''' (0x141526EC1), HairTint 0xB0 (0x1415270D1), ParallaxOcc 0xB0 (0x141526271), Landscape 0x158 (0x14152758F), LODLandscape 0xC8
+    ''' (0x141527C31), Snow 0xB0 (0x141528031; the factory's own case 0x1415247F2), MultiLayerParallax 0xD0 (0x14152835F), Eye 0xD0 (0x14152529F).
+    ''' A read of SetupMaterial whose bytes end past it reads past the material (TechniqueReadsOwnClass).</summary>
+    Friend Function FactoryClassSize(c As SseMaterialClass) As Integer
+        Select Case c
+            Case SseMaterialClass.Base : Return &HA0
+            Case SseMaterialClass.Envmap, SseMaterialClass.Facegen : Return &HB8
+            Case SseMaterialClass.Glowmap, SseMaterialClass.Parallax : Return &HA8
+            Case SseMaterialClass.FacegenTint, SseMaterialClass.HairTint, SseMaterialClass.ParallaxOcc, SseMaterialClass.Snow : Return &HB0
+            Case SseMaterialClass.Landscape : Return &H158
+            Case SseMaterialClass.LODLandscape : Return &HC8
+            Case SseMaterialClass.MultiLayerParallax, SseMaterialClass.Eye : Return &HD0
+        End Select
+        Throw New ArgumentOutOfRangeException(NameOf(c))
+    End Function
+
+    ''' <summary>S6 F3.3c: the readers of SetupMaterial 0x141548820 bound by the technique type that read the material past its base class
+    ''' (+0xA0 and up) - the closed census of the function (one .pdata fragment, from 0x141548820 for 0xD10 bytes; C:\RE-Tooling\docs\s6\diseno2\out\
+    ''' s6v2r2_sse_setupmat.txt and lot V9, C:\RE-Tooling\docs\s6\impl\verif\out\v9_censo.txt: 61 reads, 39 of the constants below, 2 of
+    ''' technique 7 - SetupTechnique turns it into 0, SseRenderPassLaw.LitSetupTechnique -, 20 of textures: the 5 texture rows below and
+    ''' the landscape's, which the preview does not bind, no world: their technique's constants tell its cross). Nine constant rows and
+    ''' five texture rows.</summary>
+    Friend Enum SseTechniqueReader
+        ''' <summary>EnvmapData of types 1 / 0x10: cmp qword [+0xA8], 0 (0x1415489BB), [+0xB0] (0x1415489D8).</summary>
+        EnvmapData
+        ''' <summary>EnvmapData of type 0xB: cmp qword [+0xB0], 0 (0x141548F6D), [+0xC8] (0x141548F8A).</summary>
+        EnvmapDataMultiLayer
+        ''' <summary>LeftEyeCenter / RightEyeCenter of type 0x10: +0xB4..+0xBC (0x141548972 / 966 / 95E), +0xC0..+0xC8 (0x1415489A6 / 99A / 992).</summary>
+        EyeCenters
+        ''' <summary>TintColor of types 5 / 6: +0xA0..+0xA8 (0x141548AAC / AA4 / A9C).</summary>
+        TintColor
+        ''' <summary>LODTexParams of types 8 / 0x13: +0x148 (0x141548ACE), +0x14C (0x141548AE7), +0x150 (0x141548ADF).</summary>
+        LodTexParamsLandscape
+        ''' <summary>LODTexParams of types 9 / 0x12: +0xB8 (0x141548E11), +0xBC (0x141548E28), +0xC0 (0x141548E20).</summary>
+        LodTexParamsLodLandscape
+        ''' <summary>The four Landscape constants of types 8 / 0x13: +0x130..+0x144 (0x141548CE7..D35) and, with technique bit 21, +0x118..+0x12C
+        ''' (0x141548D68..DCE).</summary>
+        Landscape
+        ''' <summary>MultiLayerParallaxData of type 0xB: +0xB8..+0xC4 (0x141548F30 / F28 / F1C / F14).</summary>
+        MultiLayerParallaxData
+        ''' <summary>SparkleParams of type 0xE: +0xA0..+0xAC (0x141548EDE / ED6 / ECE / EC6).</summary>
+        SparkleParams
+        ''' <summary>t4 (cube) +0xA0 and t5 (envmap mask) +0xA8 of types 1 (0x1415489E3, 0x1415489F2) / 0x10 (0x141548931, 0x141548940).</summary>
+        TexturesEnvmap
+        ''' <summary>t6 (glow) +0xA0 of type 2 (0x141548918).</summary>
+        TexturesGlow
+        ''' <summary>t3 (height) +0xA0 of type 3 (0x141548A07).</summary>
+        TexturesParallax
+        ''' <summary>t3 (tint) +0xA0, t4 (detail) +0xA8, t12 (subsurface) +0xB0 of type 4 (0x141548A52, 0x141548A66, 0x141548A7A).</summary>
+        TexturesFacegen
+        ''' <summary>t8 (inner layer) +0xA0, t4 (cube) +0xA8, t5 (envmap mask) +0xB0 of type 0xB (0x141548EF5, 0x141548F4E, 0x141548F5A).</summary>
+        TexturesMultiLayer
+    End Enum
+
+    ''' <summary>What a reader of SetupMaterial reads on a material class (TechniqueReadsOwnClass).</summary>
+    Friend Enum SseTechniqueRead
+        ''' <summary>The reader does not read with this technique type.</summary>
+        NotRead
+        ''' <summary>An owner class: its ctor or its load writes the fields the reader reads, with that meaning - bound (user decision of 4-dec-2026).</summary>
+        Own
+        ''' <summary>A read ends past the class's size (FactoryClassSize) - not bound, told (user decision of 4-dec-2026, "No atar y avisar").</summary>
+        PastTheMaterial
+        ''' <summary>Every read is inside the class, in another field of it or in bytes without a writer - not bound, told.</summary>
+        AnotherField
+        ''' <summary>A Shader Type the factory builds no class for (12, 13, 15, 17, above 0x13: 0x141524848, xor eax, eax; LoadBinary dereferences
+        ''' it, 0x14151894E - the game cannot load the block): the cross law has no column for it (S6 group 3: stopped, to the coordinator).</summary>
+        NoMaterial
+    End Enum
+
+    ''' <summary>One row of the readers' table: its technique types, its reads (offset, bytes) and its owner classes.</summary>
+    Private Structure SseTechniqueReaderRow
+        Friend ReadOnly Types As Integer()
+        Friend ReadOnly Reads As (Offset As Integer, Bytes As Integer)()
+        Friend ReadOnly Owners As SseMaterialClass()
+        Friend ReadOnly Name As String
+        Friend Sub New(types As Integer(), reads As (Offset As Integer, Bytes As Integer)(), owners As SseMaterialClass(), name As String)
+            Me.Types = types : Me.Reads = reads : Me.Owners = owners : Me.Name = name
+        End Sub
+    End Structure
+
+    ''' <summary>S6 F3.3c: THE ONE TABLE of the readers bound by the technique type (SseTechniqueReader's order; its summaries cite each read).
+    ''' Owners: the classes whose ctor or load writes those fields with that meaning (lot V7: Envmap and Eye both hold the envmap mask at +0xA8
+    ''' and the scale at +0xB0, FacegenTint and HairTint both the tint at +0xA0..+0xA8). Type 9 is in its row because SetupMaterial serves it;
+    ''' the selector never gives it (it comes only from type 0x12 with [0x1420D681F] = 0, SseRenderPassLaw.LitSetupTechnique).</summary>
+    Private ReadOnly TechniqueReaderRows As SseTechniqueReaderRow() = {
+        New SseTechniqueReaderRow({1, &H10}, {(&HA8, 8), (&HB0, 4)}, {SseMaterialClass.Envmap, SseMaterialClass.Eye}, "EnvmapData"),
+        New SseTechniqueReaderRow({&HB}, {(&HB0, 8), (&HC8, 4)}, {SseMaterialClass.MultiLayerParallax}, "EnvmapData"),
+        New SseTechniqueReaderRow({&H10}, {(&HB4, 4), (&HB8, 4), (&HBC, 4), (&HC0, 4), (&HC4, 4), (&HC8, 4)}, {SseMaterialClass.Eye}, "LeftEyeCenter, RightEyeCenter"),
+        New SseTechniqueReaderRow({5, 6}, {(&HA0, 4), (&HA4, 4), (&HA8, 4)}, {SseMaterialClass.FacegenTint, SseMaterialClass.HairTint}, "TintColor"),
+        New SseTechniqueReaderRow({8, &H13}, {(&H148, 4), (&H14C, 4), (&H150, 4)}, {SseMaterialClass.Landscape}, "LODTexParams"),
+        New SseTechniqueReaderRow({9, &H12}, {(&HB8, 4), (&HBC, 4), (&HC0, 4)}, {SseMaterialClass.LODLandscape}, "LODTexParams"),
+        New SseTechniqueReaderRow({8, &H13}, {(&H118, 4), (&H11C, 4), (&H120, 4), (&H124, 4), (&H128, 4), (&H12C, 4), (&H130, 4), (&H134, 4), (&H138, 4),
+                                              (&H13C, 4), (&H140, 4), (&H144, 4)}, {SseMaterialClass.Landscape}, "LandscapeTexture1to4IsSpecPower, LandscapeTexture5to6IsSpecPower, LandscapeTexture1to4IsSnow, LandscapeTexture5to6IsSnow"),
+        New SseTechniqueReaderRow({&HB}, {(&HB8, 4), (&HBC, 4), (&HC0, 4), (&HC4, 4)}, {SseMaterialClass.MultiLayerParallax}, "MultiLayerParallaxData"),
+        New SseTechniqueReaderRow({&HE}, {(&HA0, 4), (&HA4, 4), (&HA8, 4), (&HAC, 4)}, {SseMaterialClass.Snow}, "SparkleParams"),
+        New SseTechniqueReaderRow({1, &H10}, {(&HA0, 8), (&HA8, 8)}, {SseMaterialClass.Envmap, SseMaterialClass.Eye}, "t4 (cube), t5 (envmap mask)"),
+        New SseTechniqueReaderRow({2}, {(&HA0, 8)}, {SseMaterialClass.Glowmap}, "t6 (glow)"),
+        New SseTechniqueReaderRow({3}, {(&HA0, 8)}, {SseMaterialClass.Parallax}, "t3 (height)"),
+        New SseTechniqueReaderRow({4}, {(&HA0, 8), (&HA8, 8), (&HB0, 8)}, {SseMaterialClass.Facegen}, "t3 (tint), t4 (detail), t12 (subsurface)"),
+        New SseTechniqueReaderRow({&HB}, {(&HA0, 8), (&HA8, 8), (&HB0, 8)}, {SseMaterialClass.MultiLayerParallax}, "t8 (inner layer), t4 (cube), t5 (envmap mask)")}
+
+    ''' <summary>S6 F3.3c (user decision of 4-dec-2026, "No atar y avisar", as D-S5-5): THE LAW of a reader of SetupMaterial bound by the
+    ''' technique type on a material class. The technique type comes from the property's flags (SseRenderPassLaw.LitTechniqueType, selector
+    ''' 0x14151AB5E..ADB5) and the class from the file's Shader Type (FactoryClass, the factory 0x141524370): nothing in the engine ties them
+    ''' (BSLightingShaderProperty::LoadBinary 0x141518860 reads the Shader Type, builds the class 0x1415188A7 and never touches the flags), so with
+    ''' the flags of one technique and another Shader Type SetupMaterial reads that technique's offsets in a material of another class.
+    ''' <paramref name="litType"/> = SetupMaterial's own type, (technique &gt;&gt; 24) AND 0x3F (0x1415488DA..8FD).</summary>
+    Friend Function TechniqueReadsOwnClass(reader As SseTechniqueReader, litType As Integer, cls As SseMaterialClass?) As SseTechniqueRead
+        Dim row = TechniqueReaderRows(CInt(reader))
+        If Not row.Types.Contains(litType) Then Return SseTechniqueRead.NotRead
+        If Not cls.HasValue Then Return SseTechniqueRead.NoMaterial
+        If row.Owners.Contains(cls.Value) Then Return SseTechniqueRead.Own
+        Dim size = FactoryClassSize(cls.Value)
+        If row.Reads.Any(Function(r) r.Offset + r.Bytes > size) Then Return SseTechniqueRead.PastTheMaterial
+        Return SseTechniqueRead.AnotherField
+    End Function
+
+    ''' <summary>The constants (their uniform names) or texture units of <paramref name="reader"/>, as the frame's notice names them (UI in English).</summary>
+    Friend Function TechniqueReaderName(reader As SseTechniqueReader) As String()
+        Return TechniqueReaderRows(CInt(reader)).Name.Split({", "}, StringSplitOptions.None)
+    End Function
+
+    ''' <summary>S6 F3.3c: the constants or units of <paramref name="reader"/> SetupMaterial reads with <paramref name="technique"/> - all of them
+    ''' (TechniqueReaderName) but: the Landscape IsSnow pair, read only with technique bit 21 (0x141548D4D); t12 of type 4, which technique bit
+    ''' 10 or 11 binds again from +0x60 after the type's case (0x141548A8E jumps to the common tail; 0x14154911B..149, 0x141549195..1C3), so
+    ''' the +0xB0 read does not reach the draw.</summary>
+    Friend Function TechniqueReaderNames(reader As SseTechniqueReader, technique As UInteger) As String()
+        Dim names = TechniqueReaderName(reader)
+        If reader = SseTechniqueReader.Landscape AndAlso (technique And &H200000UI) = 0UI Then Return names.Where(Function(n) Not n.EndsWith("IsSnow", StringComparison.Ordinal)).ToArray()
+        If reader = SseTechniqueReader.TexturesFacegen AndAlso (technique And &HC00UI) <> 0UI Then Return names.Where(Function(n) Not n.StartsWith("t12 ", StringComparison.Ordinal)).ToArray()
+        Return names
+    End Function
+
+    ''' <summary>S6 F3.3c: the decision of every reader of the table for one draw - the readers that read with <paramref name="litType"/> and what
+    ''' they read on <paramref name="cls"/> (TechniqueReadsOwnClass); the draw's binders (RenderableMesh.BindSseLitPass / BindSseLitTextures) and
+    ''' the frame's notice read it. A closed domain (64 types x 13 classes and none): computed once (TechniqueCrossTable), read-only.</summary>
+    Friend Function TechniqueCross(litType As Integer, cls As SseMaterialClass?) As IReadOnlyDictionary(Of SseTechniqueReader, SseTechniqueRead)
+        Return TechniqueCrossTable.Value(litType And &H3F, If(cls.HasValue, CInt(cls.Value), ClassCount))
+    End Function
+
+    ''' <summary>The number of SseMaterialClass members: the last column of TechniqueCrossTable is the factory's "no class".</summary>
+    Private ReadOnly ClassCount As Integer = [Enum].GetValues(Of SseMaterialClass)().Length
+
+    ''' <summary>TechniqueCross for every (type 0..0x3F, class or none), built once from the one law (TechniqueReadsOwnClass).</summary>
+    Private ReadOnly TechniqueCrossTable As New Lazy(Of IReadOnlyDictionary(Of SseTechniqueReader, SseTechniqueRead)(,))(
+        Function()
+            Dim t(&H3F, ClassCount) As IReadOnlyDictionary(Of SseTechniqueReader, SseTechniqueRead)
+            For ty = 0 To &H3F
+                For c = 0 To ClassCount
+                    Dim cls As SseMaterialClass? = If(c = ClassCount, CType(Nothing, SseMaterialClass?), CType(c, SseMaterialClass))
+                    Dim r As New Dictionary(Of SseTechniqueReader, SseTechniqueRead)
+                    For Each reader In [Enum].GetValues(Of SseTechniqueReader)()
+                        Dim x = TechniqueReadsOwnClass(reader, ty, cls)
+                        If x <> SseTechniqueRead.NotRead Then r(reader) = x
+                    Next
+                    t(ty, c) = r
+                Next
+            Next
+            Return t
+        End Function)
+
     ''' <summary>The lighting technique type: bits 24..29 (shr 0x18 / and 0x3F, 0x1415488F7..8FD and 0x1415496C2..6C7).</summary>
     Friend Function LitType(technique As UInteger) As Integer
         Return CInt((technique >> 24) And &H3FUI)
@@ -588,6 +797,17 @@ Friend Module SseLightingConstants
 
     ''' <summary>[0x1420D681E]: .data 1, no RIP writer in .text (ripx --writes): LODTexParams .z = 1.0 (0x141548ABD..ACB / E00..E0E).</summary>
     Friend Const LodTexParamsFlag As Byte = 1
+
+    ''' <summary>S6 F3.3b: the Landscape material's fields LODTexParams reads (types 8 / 0x13), as its ctor 0x141527270 leaves them - no load
+    ''' writes them (the class's slot 13 is the base's): +0x148 / +0x14C = the qword 0 (r14d = 0 at 0x1415272A3, stored at 0x141527316) and
+    ''' +0x150 = 0 (0x14152731D) (C:\RE-Tooling\docs\s6\diseno2\out\s6v2_sse_binders_re.txt). No controller writes them (ShaderControllerMatrix).</summary>
+    Friend ReadOnly LandscapeCtorLodTexXY As Vector2 = Vector2.Zero
+    Friend Const LandscapeCtorLodTexW As Single = 0.0F
+
+    ''' <summary>S6 F3.3b: the Landscape material's spec powers +0x130..+0x144, 30.0 each in its ctor (0x41F00000, 0x141527377..3B7), and its
+    ''' IsSnow +0x118..+0x12F, 0 (the qwords r14 = 0 at 0x141527370, 0x14152738B, 0x1415273A6); no load writes them, no controller either.</summary>
+    Friend ReadOnly LandscapeCtorSpecPower As Single = BitConverter.UInt32BitsToSingle(&H41F00000UI)
+    Friend Const LandscapeCtorIsSnow As Single = 0.0F
 
     ''' <summary>LODTexParams (PS cb1): the landscape material (types 8 / 19, 0x141548ABD..AFE) = (material +0x148, +0x14C,
     ''' [0x1420D681E] ? 1.0 : 0, +0x150); the LOD landscape material (types 9 / 18, 0x141548E00..E3F) = (material +0xB8, +0xBC, the

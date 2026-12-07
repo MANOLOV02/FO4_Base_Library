@@ -724,7 +724,7 @@ Public Class PreviewControl
     ''' GateDecalRasterLog left out.</summary>
     Friend Shared Function GateFrameLogs() As System.Collections.IList()
         Dim r As System.Collections.IList() = {PreviewModel.GateDrawLog, PreviewModel.GateDrawPlacementLog, GateSoftCopyColourDraws, PreviewModel.GatePrepassVaoLog,
-                            PreviewModel.GateSseLitPasses, PreviewModel.GateSseEffectUniforms, PreviewModel.GateSseEffectTextures,
+                            PreviewModel.GateSseLitPasses, PreviewModel.GateSseLitUniforms, PreviewModel.GateSseEffectUniforms, PreviewModel.GateSseEffectTextures,
                             PreviewModel.GateSseRefractionDraws, PreviewModel.GateSsePrepassDrawn, PreviewModel.GateSseViewCuts,
                             PreviewModel.GateSseCasterDraws, PreviewModel.GateDecalRasterLog, Fo4DeferredTargets.GateFo4SunLights}
         If Fo4GBufferConstants.GateMutantOn("gate-frame-logs-census-short") Then r = r.Where(Function(l) l Is Nothing OrElse l IsNot PreviewModel.GateDecalRasterLog).ToArray()
@@ -764,6 +764,7 @@ Public Class PreviewControl
         {"GateTally", "the program cache's outcomes per operation: a lifecycle, not a frame's"},
         {"GateOutsideManifestLog", "the programs built outside the installed manifest: a pending frame's builds are real builds"},
         {"GateGlReleaseLog", "what each mesh's Clean left of its GL names ([gl-release]): a lifecycle, not a frame's"},
+        {"GateSseLitPoisonUnits", "S6 G2: the units of the cross law's texture rows, a constant table: not a frame's"},
         {"GateFrameLogsLeftOut", "this census's own table"}}
 
     ''' <summary>GATE: the lengths of GateFrameLogs now (-1 for a log that is off).</summary>
@@ -5696,6 +5697,17 @@ Public Class PreviewModel
     ''' the texture, the sampler and the sampler's wrap S / T, mag filter and LOD range (RenderableMesh.GateReadUnits).</summary>
     Friend Shared GateSseEffectTextures As List(Of (Mesh As RenderableMesh, Technique As UInteger, Units As Dictionary(Of Integer, GateUnitState))) = Nothing
 
+    ''' <summary>DEBUG / GATE (S6 G2, ShadowGate --controller-rest-wiring --sse: [rest-wiring lighting-readers], [rest-wiring cross]): when not
+    ''' Nothing, every pass of a Skyrim SE lighting colour draw (DrawSseEngineLit) adds its mesh, its technique, every active uniform of its program
+    ''' and the units of the cross law's texture rows (GateSseLitPoisonUnits) as the GL holds them right before the draw call. While it is on, the
+    ''' draw first puts the gate's own textures on those units (RenderableMesh.GateBindPoison) and the sentinel in every constant of the cross law's
+    ''' rows (GateSentinelSseLitConstants), so a reader the binder leaves unbound still holds them at the draw.</summary>
+    Friend Shared GateSseLitUniforms As List(Of (Mesh As RenderableMesh, Technique As UInteger, Values As Dictionary(Of String, Single()), Units As Dictionary(Of Integer, GateUnitState))) = Nothing
+    ''' <summary>S6 G2: the units of the cross law's texture rows (SseLightingConstants.SseTechniqueReader.Textures*: t3, t4, t5, t6, t8, t12).</summary>
+    Friend Shared ReadOnly GateSseLitPoisonUnits As Integer() = {3, 4, 5, 6, 8, 12}
+    ''' <summary>S6 G2: the value of the sentinel in each component of the cross law's constants (exact in binary32).</summary>
+    Friend Const GateSseLitSentinel As Single = -77.25F
+
     ''' <summary>DEBUG (ShadowGate --sse-refraction-normals, Ola SSE S3): when not Nothing, every Skyrim SE refraction-normals draw
     ''' (RenderableMesh.RenderRefractionNormalsSse) adds its technique, its fade, its program's uniforms and the units 0 / 1 right after the bind.</summary>
     Friend Shared GateSseRefractionDraws As List(Of (Mesh As RenderableMesh, Technique As UInteger, Fade As Single, Values As Dictionary(Of String, Single()), Units As Dictionary(Of Integer, GateUnitState))) = Nothing
@@ -5704,6 +5716,8 @@ Public Class PreviewModel
     Friend Structure GateUnitState
         Public Tex As Integer, Sampler As Integer, WrapS As Integer, WrapT As Integer, Mag As Integer
         Public MinLod As Single, MaxLod As Single
+        ''' <summary>S6 G2: the unit's cube-map binding (TEXTURE_BINDING_CUBE_MAP; Tex is the 2D one).</summary>
+        Public TexCube As Integer
     End Structure
 
     ''' <summary>DEBUG (ShadowGate --sse-prepass-law [prepass-effect-missing]): the Skyrim SE z-prepass draws made this frame (DrawSseEnginePrepass,
@@ -6611,32 +6625,95 @@ Public Class PreviewModel
             ''' to the clone's - and the applicator never writes [prop+0x18], so they animate the LAYER's material (its target's [+0x58],
             ''' 0x14224A8D2). None for the shader property F4EE replaces (OverlayReplacesHostShaderProperty); the alpha property the
             ''' applicator detaches (0x142171908..910) takes its chain with it, which TestRefReachesDraw reads from the layer's own engine
-            ''' alpha. Skyrim SE's layers: none (skee's not traced).</para> Nothing without a NIF shape.</summary>
+            ''' alpha.</para>
+            ''' <para>S6 D13: Skyrim SE's layers: none - skee gives the layer a NEW BSTriShape (CreateBSTriShape 0x140EF2130 /
+            ''' CreateBSDynamicTriShape 0x140EFD470, OverlayInterface.cpp:140-149) that shares the template's shader property and its chain
+            ''' (:132-135, :159-160); the engine updates a geometry's property controllers only with [geo+0xF4] bit 18 (0x140EFC7A0,
+            ''' 0x140EFC7AA..7BB), which only PostLinkObject sets on a streamed geometry (0x140EFCB70, 0x140EFCB91 / BAE), so the template's
+            ''' controllers never run on the layer (in game: the magic layer shows at once and fixed, 21-ago-2026).</para> Nothing without a NIF
+            ''' shape.</summary>
             Private Function ShaderChain() As List(Of NiflySharp.Blocks.NiTimeController)
                 Dim shp = ParentMeshData.Shape
                 If shp?.NifContent Is Nothing OrElse shp.NifShape Is Nothing Then Return Nothing
-                If OverrideRelatedMaterial IsNot Nothing AndAlso FrameSse() Then Return Nothing
+                ' Skyrim SE's skee layers have no chain (s6_re 4.4: skee's geometry never gets bit 18; D13), by the law's game (P-r2-2)
+                If OverrideRelatedMaterial IsNot Nothing AndAlso RestGame() = True Then Return Nothing
 #If DEBUG Then
                 ' Ola 7h tester round 4 (ShadowGate --ola7h-r4t R): the layer's chain back to none.
                 If OverrideRelatedMaterial IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("p7h-layer-rest-none") Then Return Nothing
 #End If
-                Dim frame = If(ParentMeshData.ParentMesh?.ParentModel Is Nothing, -2, ParentMeshData.ParentMesh.ParentModel.FrameSerial)
+                Dim pm = ParentMeshData.ParentMesh?.ParentModel
+                Dim frame = If(pm Is Nothing, -2, pm.FrameSerial)
                 If frame >= 0 AndAlso frame = _ctlFrame AndAlso _ctlChain IsNot Nothing Then Return _ctlChain
-                _ctlChain = If(OverlayReplacesHostShaderProperty(), New List(Of NiflySharp.Blocks.NiTimeController), shp.NifContent.CadenaDeShader(shp.NifShape))
-                _ctlAlphaChain = shp.NifContent.CadenaDeAlpha(shp.NifShape)
+                ' S6 F3.1: the Target law - the controllers whose Target is this shape's shader property / NiAlphaProperty, in the frame's order,
+                ' from the seat (Nifcontent_Class_Manolo.ControladoresPorTarget), kept by the PreviewModel per NIF and frame.
+                Dim porTarget = If(pm Is Nothing OrElse frame < 0, shp.NifContent.ControladoresPorTarget(), pm.FrameControllersByTarget.ForFrame(frame, shp.NifContent))
+                Dim listas = shp.NifContent.ListasDeReposo(shp.NifShape, porTarget)
+                _ctlChain = If(OverlayReplacesHostShaderProperty(), New List(Of NiflySharp.Blocks.NiTimeController), listas.DeShader)
+                _ctlAlphaChain = listas.DeAlpha
                 _rest = Nothing
                 _ctlFrame = frame
                 Return _ctlChain
             End Function
 
-            ''' <summary>C10: the material at rest (NifContent.MaterialAtRest on ShaderChain and the NiAlphaProperty's chain), once per
-            ''' frame. An overlay layer's: its host's chains (ShaderChain, re24 addendum 3) - the same ControllerRest law, its values read by
-            ''' RestValue / RestWrites over the LAYER's material.</summary>
+            ''' <summary>C10, S6 F3.2: the material at rest (NifContent.MaterialAtRest on ShaderChain's two lists, the shader property's Target
+            ''' (RestTarget) and the law's game, RestGame), once per frame. An overlay layer's: its host's lists (ShaderChain, re24 addendum 3) -
+            ''' the same law, its values read by RestValue / RestWrites over the LAYER's material. A NIF of no traced game: none.</summary>
             Friend Function Rest() As MaterialRest
                 Dim chain = ShaderChain()
                 If chain Is Nothing Then Return MaterialRest.None
-                If _rest Is Nothing Then _rest = ParentMeshData.Shape.NifContent.MaterialAtRest(chain, isFo4:=Not FrameSse(), alphaChain:=_ctlAlphaChain)
+                Dim game = RestGame()
+                If Not game.HasValue Then Return MaterialRest.None
+                ' S6 P-I4-1 (coordinator 5-dec-2026, the A22 rule, option C): the Target's class not determinable - no rest, said in the notice
+                If RestNotDeterminable(game.Value) Then Return MaterialRest.None
+                If _rest Is Nothing Then _rest = ParentMeshData.Shape.NifContent.MaterialAtRest(chain, _ctlAlphaChain, RestTargetOfDraw(game.Value), game.Value)
                 Return _rest
+            End Function
+
+            ''' <summary>S6 P-I4-1 (coordinator 5-dec-2026, the A22 rule, option C): a Fallout 4 lighting draw whose engine state the app could not
+            ''' build (Fo4EngineStateError: Fo4GBufferTechnique.EngineState threw - the engine always builds it, so it is a failure of the app):
+            ''' the material class of the game's material, which is the Target's class and the matrix's row and class gate (RestTargetOfDraw), is
+            ''' not determinable - its rest is not determined (Rest = None) and the shape's notice says so (RestNotDeterminableClause, read by
+            ''' BuildFo4GBufferPass's gap).</summary>
+            Private Function RestNotDeterminable(isSse As Boolean) As Boolean
+                Return Not isSse AndAlso TypeOf ParentMeshData.Shape?.NifShader Is NiflySharp.Blocks.BSLightingShaderProperty AndAlso Fo4EngineStateError() IsNot Nothing
+            End Function
+
+            ''' <summary>S6 P-I4-1: the clause the state-error gap carries when the shape has controllers whose rest that error leaves undetermined
+            ''' (ShaderChain's two lists, the Target law); empty without them.</summary>
+            Private Function RestNotDeterminableClause() As String
+                Dim chain = ShaderChain()
+                If chain Is Nothing Then Return ""
+                If chain.Count = 0 AndAlso (_ctlAlphaChain Is Nothing OrElse _ctlAlphaChain.Count = 0) Then Return ""
+                Return "; the rest of its controllers is not determinable"
+            End Function
+
+            ''' <summary>S6 F3.2 (user decision P-r2-2 of 4-dec-2026, "Por archivo, v83 = Skyrim"): THE game of the rest law - the NIF's
+            ''' (NifSceneVisibility.TracedEngine, its one owner), not the frame's: True Skyrim SE (bsver 100 and 83), False Fallout 4, Nothing a NIF
+            ''' of no traced game (MaterialRest.None, as VisibleAtRest). FrameSse stays for what is the draw's (BONE_TINTING, the pass rule).</summary>
+            Friend Function RestGame() As Boolean?
+                Dim nif = ParentMeshData.Shape?.NifContent
+                Return If(nif Is Nothing, CType(Nothing, Boolean?), NifSceneVisibility.TracedEngine(nif))
+            End Function
+
+            ''' <summary>S6 F3.2: the Target of this shape's shader controllers (RestTarget.ForShader): Skyrim SE's material class by the factory,
+            ''' Fallout 4's the game's material's (Fo4EngineState().Material.Feature, the file's material applied or LoadBinary's by the Shader Type).</summary>
+            Private Function RestTargetOfDraw(isSse As Boolean) As RestTarget
+                Dim sh = TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty)
+                Dim feature = -1
+                If Not isSse AndAlso TypeOf sh Is NiflySharp.Blocks.BSLightingShaderProperty Then
+                    Dim st = Fo4EngineState()
+                    If st.HasValue Then feature = CInt(st.Value.Material.Feature)
+                End If
+                Return RestTarget.ForShader(sh, isSse, feature)
+            End Function
+
+            ''' <summary>S6 F3.3c: the class Skyrim SE's factory builds for this draw's lighting property - the Target's class of the matrix
+            ''' (RestTarget.ForShader, the one reading of SseLightingConstants.FactoryClass by the block's Shader Type); Nothing = not a lighting
+            ''' property, or a Shader Type the factory builds no class for. The block is the one SseInputs reads its flags from.</summary>
+            Friend Function SseFactoryClass() As SseLightingConstants.SseMaterialClass?
+                Dim tg = RestTarget.ForShader(TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty), True, -1)
+                If tg.Kind <> RestTargetKind.LightingProperty OrElse tg.MaterialClass < 0 Then Return Nothing
+                Return CType(tg.MaterialClass, SseLightingConstants.SseMaterialClass)
             End Function
 
             ''' <summary>The game this frame draws (PreviewModel.FrameIsSse); a material outside any model: Fallout 4.</summary>
@@ -6645,32 +6722,40 @@ Public Class PreviewModel
                 Return pm IsNot Nothing AndAlso pm.FrameIsSse
             End Function
 
-            ''' <summary>C10: does a shader controller of this shape write <paramref name="v"/> at rest? Rest() has it and the engine's update
-            ''' writes it - Fallout 4's lighting var 8 (EnvMapScale) only on an Envmap material (feature 1, 0x14224A8FB..904, the feature
-            ''' from vfunc +0x28 at 0x14224A8D9; Fo4EngineState, the file's material); Skyrim SE writes every variable without asking the
-            ''' feature (0x14157ACE4..0x14157AD41). It reads Fo4EngineState: the rest values are applied to the draw's copy (CR-7), never
-            ''' inside Fo4EngineState (RestWrites -&gt; Fo4EngineState would recurse).</summary>
+            ''' <summary>C10: does a shader controller of this shape write <paramref name="v"/> at rest? Rest() has it (the matrix decides every
+            ''' class gate, S6 F3.2: Fallout 4's var 8 on Envmap only included) and, for the threshold, the NIF's NiAlphaProperty reaches the draw.
+            ''' The rest values are applied to the draw's copy (CR-7), never inside Fo4EngineState.</summary>
             Friend Function RestWrites(v As RestVariable) As Boolean
                 If Not Rest().Has(v) Then Return False
                 If v = RestVariable.AlphaTestRef Then Return TestRefReachesDraw()
-                If v <> RestVariable.EnvMapScale OrElse FrameSse() Then Return True
-                Dim st = Fo4EngineState()
-                Return st.HasValue AndAlso st.Value.Material.Feature = 1
+                Return True
             End Function
 
             ''' <summary>C10 rev-07: THE value the draws use for a float variable a shader controller can move - its rest value when one
             ''' writes it (RestWrites), else <paramref name="own"/> when given (the caller's value: the FO4 .bgsm refraction clamp, the FO4
-            ''' G-buffer's engine material fields), else the material's field (MaterialRest.MaterialValue). Every draw-side reader of a
-            ''' RestVariable float goes through here.</summary>
+            ''' G-buffer's engine material fields), else the material's field (MaterialRest.MaterialValue, with the law's game, RestGame; a NIF of
+            ''' no traced game reads the frame's game's field, as before S6). Every draw-side reader of a RestVariable float goes through here.</summary>
             Friend Function RestValue(v As RestVariable, Optional own As Single? = Nothing) As Single
-                Dim mat = If(own.HasValue, own.Value, MaterialRest.MaterialValue(MaterialBase, v, FrameSse()))
+                Dim mat = If(own.HasValue, own.Value, MaterialRest.MaterialValue(MaterialBase, v, If(RestGame(), FrameSse()),
+                                                                                  TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty)))
                 Return If(RestWrites(v), Rest().Value(v, mat), mat)
             End Function
 
-            ''' <summary>C10: THE colour the draws use for a colour variable a shader controller can move - its rest value (0..1 floats, as
-            ''' the engine stores it) when one writes it (RestWrites), else Nothing (the caller keeps the material's, through its colour law).</summary>
-            Friend Function RestColourAt(v As RestVariable) As OpenTK.Mathematics.Vector3?
-                Return If(RestWrites(v), Rest().Colour(v), CType(Nothing, OpenTK.Mathematics.Vector3?))
+            ''' <summary>C10, S6 F3.2 (the contract by component): THE colour the draws use for a colour variable a shader controller can move -
+            ''' each component a controller writes at rest (0..1 floats, as the engine stores them) over <paramref name="materialColour"/>, the
+            ''' caller's colour of the material (MaterialRest.ColourAt); <paramref name="materialColour"/> itself when none writes it.</summary>
+            Friend Function RestColourAt(v As RestVariable, materialColour As OpenTK.Mathematics.Vector3) As OpenTK.Mathematics.Vector3
+                Return If(RestWrites(v), Rest().ColourAt(v, materialColour), materialColour)
+            End Function
+
+            ''' <summary>S6 F3.2 (user decisions P-S6-1 and P-r2-1): this shape's controllers whose write at rest is not applied - the engine writes
+            ''' outside the material's fields, or a TestRef whose Target is not a NiAlphaProperty - one line each (RestOutsideWrite.Text, the law's
+            ''' game named). Read by RenderableMesh.ReportUndrawn (FrameNoticeId.ControllerWritesOutsideMaterial).</summary>
+            Friend Function RestOutsideNotices() As IEnumerable(Of String)
+                Dim r = Rest()
+                If r.OutsideWrites.Count = 0 Then Return Array.Empty(Of String)()
+                Dim sse = RestGame().GetValueOrDefault()
+                Return r.OutsideWrites.Select(Function(w) w.Text(sse))
             End Function
 
             ''' <summary>Ola 0c pto 13: the NiAlphaProperty a BSNiAlphaPropertyTestRefController writes (the NIF's) is the one the geometry draws
@@ -6699,6 +6784,18 @@ Public Class PreviewModel
                 Return ea
             End Function
 
+            ''' <summary>S6 F3-FO4.2: THE soft depth Fallout 4's effect draw reads (SoftMaterialVSParams.x and LightingInfluence.y, the effect
+            ''' material's +0x80: ctor 100.0 0x1422243BF, load 0x14217705C) - its value at rest (lighting var 12 on an effect writes it,
+            ''' MaterialAtRest), else the material's. The one seat of the two readers.</summary>
+            Friend Function Fo4EffectSoftDepth() As Single
+#If DEBUG Then
+                ' ShadowGate --controller-rest-wiring [rest-gbuffer soft-depth]: G2's directed mutant lighting-field-raw (the lighting readers
+                ' read the material's field) reaches the effect's soft depth too.
+                If Fo4GBufferConstants.GateMutantOn("lighting-field-raw") Then Return MaterialBase.SoftDepth
+#End If
+                Return RestValue(RestVariable.EffectSoftDepth)
+            End Function
+
             ''' <summary>The UV transform the draws use (RestValue of the four UV variables, C10).</summary>
             Friend Function RestUv() As (Offset As Vector2, Scale As Vector2)
                 Return (New Vector2(RestValue(RestVariable.UOffset), RestValue(RestVariable.VOffset)),
@@ -6715,10 +6812,12 @@ Public Class PreviewModel
                 Dim sse = FrameSse()
                 Dim names As List(Of String) = Nothing
                 If Not Rest().IsEmpty Then
+                    ' S6 F3.2 (P-r2-2): the names of the law's game (Rest is empty for a NIF of no traced game)
+                    Dim ley = RestGame().GetValueOrDefault()
                     For Each v In RestVariables
                         If Not RestWrites(v) Then Continue For
                         If names Is Nothing Then names = New List(Of String)
-                        names.Add(MaterialRest.DisplayName(v, sse))
+                        names.Add(MaterialRest.DisplayName(v, ley))
                     Next
                 End If
                 ' Fallout 4's BONE_TINTING clock, drawn at its rest value 0 (user decision 10-nov-2026: the same notice as the controllers).
@@ -6808,6 +6907,10 @@ Public Class PreviewModel
                 Dim geo = ParentMeshData.Shape?.NifShape
                 Try
                     Dim raw As ULong = CULng(CUInt(lsh.ShaderFlags_F4SPF1)) Or (CULng(CUInt(lsh.ShaderFlags_F4SPF2)) << 32)
+#If DEBUG Then
+                    ' S6 P-I4-1's gate row (ShadowGate --controller-rest-wiring [rest-state-error]): this material's engine state thrown in memory
+                    If GateFo4StateThrows IsNot Nothing AndAlso GateFo4StateThrows Is Me Then Throw New InvalidOperationException("gate: the engine state thrown in memory")
+#End If
                     _fo4State = Fo4GBufferTechnique.EngineState(raw, mb, EngineGeometryHasSkin(geo), VertexDescValue(geo), lsh)
                     _fo4StateError = Nothing
                 Catch ex As Exception
@@ -6820,6 +6923,11 @@ Public Class PreviewModel
             End Function
 
             Private _fo4StateError As String
+
+#If DEBUG Then
+            ''' <summary>GATE ONLY (no UI): S6 P-I4-1's row - the MaterialData whose Fo4EngineState throws (ShadowGate --controller-rest-wiring).</summary>
+            Friend Shared GateFo4StateThrows As MaterialData
+#End If
 
             ''' <summary>Why Fo4EngineState is Nothing for a lighting shape (its build threw), else Nothing.</summary>
             Friend Function Fo4EngineStateError() As String
@@ -6839,17 +6947,13 @@ Public Class PreviewModel
                 Return (Shader_Base_Class.Vector_to_Linear(ScaledTintSrgb(mb.ColorDelMotor(FO4UnifiedMaterial_Class.ColorDelArchivo.SkinTint), mb.TintColorScale)), mb.SkinTintAlpha, True)
             End Function
 
-            ''' <summary>The geometry's extra data named "BTED" (0x142507510), Nothing without one.</summary>
+            ''' <summary>The geometry's extra data named "BTED" (0x142507510), Nothing without one: the engine's GetExtraData, the one owner
+            ''' (Nifcontent_Class_Manolo.ExtraDataDeNombre, S6 audit r3 au-25: the first of the list, names folding case).</summary>
             Private Function BtedExtraData() As NiflySharp.Blocks.NiExtraData
                 Dim obj = TryCast(ParentMeshData.Shape?.NifShape, NiflySharp.Blocks.NiObjectNET)
                 Dim nif = ParentMeshData.Shape?.NifContent
-                If obj Is Nothing OrElse nif Is Nothing OrElse obj.ExtraDataList Is Nothing Then Return Nothing
-                For Each r In obj.ExtraDataList.References
-                    If r Is Nothing OrElse r.Index < 0 OrElse r.Index >= nif.Blocks.Count Then Continue For
-                    Dim ed = TryCast(nif.Blocks(r.Index), NiflySharp.Blocks.NiExtraData)
-                    If ed IsNot Nothing AndAlso String.Equals(ed.Name?.String, "BTED", StringComparison.Ordinal) Then Return ed
-                Next
-                Return Nothing
+                If obj Is Nothing OrElse nif Is Nothing Then Return Nothing
+                Return nif.ExtraDataDeNombre(obj, "BTED")
             End Function
 
             ''' <summary>The geometry carries an extra data named "BTED" (0x142507510, read by GetRenderPasses 0x14217A802).</summary>
@@ -7485,7 +7589,7 @@ Public Class PreviewModel
                 Dim mb = MaterialBase
                 If mb Is Nothing OrElse mb.IsBGEM() OrElse programs Is Nothing Then Return Nothing
                 Dim stateError = Fo4EngineStateError()
-                If stateError IsNot Nothing Then Return New Fo4GBufferDraw With {.Gap = stateError}
+                If stateError IsNot Nothing Then Return New Fo4GBufferDraw With {.Gap = stateError & RestNotDeterminableClause()}   ' S6 P-I4-1
                 ' No BSLightingShaderProperty (e.g. a helper shape shown by "Render hidden shapes"): there is no engine lighting
                 ' material, so there is no G-buffer pass - not a crash on the Nothing state below.
                 If Not Fo4EngineState().HasValue Then Return Nothing
@@ -7504,13 +7608,15 @@ Public Class PreviewModel
                 em.Alpha = PreviewAlpha()
                 ' C10: the controllers write the engine material at rest (lighting float/colour tables 0x14224A940 /
                 ' 0x14224B550), after load and fixer: the draw's copy, as the alpha above; Fo4EngineState keeps the file's.
-                ' RestValue / RestColourAt on the engine's fields (RestWrites: var 8 only on feature 1, 0x14224A8FB..904).
+                ' RestValue / RestColourAt on the engine's fields (the matrix and its class gate, 0x14224A8E2..912: MaterialAtRest). S6
+                ' F3-FO4.2: the rolloff +0xAC (lighting var 1) and the specular by component (effect float 1 / 2 / 3 on lighting).
                 em.Smoothness = RestValue(RestVariable.Glossiness, em.Smoothness)
+                em.Rolloff = RestValue(RestVariable.LightingEffect1, em.Rolloff)
                 em.SpecularMult = RestValue(RestVariable.SpecularStrength, em.SpecularMult)
-                em.SpecularColor = If(RestColourAt(RestVariable.SpecularColor), em.SpecularColor)
+                em.SpecularColor = RestColourAt(RestVariable.SpecularColor, em.SpecularColor)
                 em.MaterialD0 = RestValue(RestVariable.EnvMapScale, em.MaterialD0)
                 em.EmissiveMult = RestValue(RestVariable.LightingEmissiveMultiple, em.EmissiveMult)
-                em.EmissiveColor = If(RestColourAt(RestVariable.LightingEmissiveColor), em.EmissiveColor)
+                em.EmissiveColor = RestColourAt(RestVariable.LightingEmissiveColor, em.EmissiveColor)
                 Dim d As New Fo4GBufferDraw With {.Technique = t.Value, .Flags = f, .Group = group, .Gap = Fo4GBufferSource.Records(psId).Gap,
                                                   .Material = em}
                 If d.Gap = "" Then
@@ -7680,7 +7786,9 @@ Public Class PreviewModel
                 Dim lsp = TryCast(sh, NiflySharp.Blocks.BSLightingShaderProperty)
                 Dim esp = TryCast(sh, NiflySharp.Blocks.BSEffectShaderProperty)
                 If lsp IsNot Nothing Then clamp = CInt(lsp.TextureClampMode) And 3
-                If esp IsNot Nothing Then clamp = CInt(esp.TextureClampMode) And 3
+                ' S6 F3.3: an effect's clamp is its byte +0x80 (the load 0x141529520) - at rest when a controller writes it (lighting float 12 on an
+                ' effect writes the dword +0x80: its byte 0, ShaderControllerMatrix), raw: the same mask as the file's byte.
+                If esp IsNot Nothing Then clamp = CInt(RestValue(RestVariable.EffectTextureClampByte, own:=CSng(esp.TextureClampMode))) And 3
                 ' A layer whose property F4EE replaced (OverlayReplacesHostShaderProperty) has no NIF block of its own: its material's clamp,
                 ' the applied file's tile flags or the default effect material's +0xB4 = 3 (0x142224415; Fo4EngineDefaultEffectMaterial).
                 If Not isSse AndAlso (mb.ArchivoFo4Aplicado() OrElse OverlayReplacesHostShaderProperty()) Then clamp = If(mb.TileU, 2, 0) + If(mb.TileV, 1, 0)
@@ -8444,6 +8552,8 @@ Public Class PreviewModel
             ChainOrigin = GameAttachLaw.ChainOriginOf(data.Shape)
             ' S5 F7c (D-S5-10 / D-S5-11 / D-S5-14): how the model loader left its NIF's root, from the same declared load.
             RootLoad = GameAttachLaw.RootLoadOf(data.Shape)
+            ' Ola SSE S6 3.5b (adenda V10): the byte [args+9] Skyrim SE's model loader loads its NIF with, from the same declared load.
+            SseDynamicLoad = GameAttachLaw.SseDynamicLoadOf(data.Shape)
             ' S5 F7f (D-S5-19): the culling that walks it (an actor's piece the actor's list; a loose piece BSCullingProcess, its radius-0
             ' cuts drawn with their notice), from the same assembly.
             Fo4Cull = GameAttachLaw.Fo4CullPathOf(data.Shape)
@@ -9019,6 +9129,12 @@ Public Class PreviewModel
                                      .Normals = If(cpu, _layerRawNrm, vboNormal)}
         End Function
 
+        ''' <summary>The skin of the app's normal by vertex of a draw of <paramref name="layer"/> (BindAppSurfaceNormal, and the n_s gate's reference): AppSkinOf on the
+        ''' GPU when the app skins on the GPU and the three skin buffers are built (SkinningHelper.ExtractSkinnedGeometry builds them together).</summary>
+        Private Function AppSurfaceSkin(layer As OverlayMaterialLayer) As AppSkin
+            Return AppSkinOf(layer, ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning AndAlso vboBoneIndices > 0 AndAlso vboBoneWeights > 0)
+        End Function
+
         ''' <summary>THE APP'S NORMAL BY VERTEX of a draw of <paramref name="p"/> (AppSkinLaw.SurfaceNormalGlsl: the foot of Skyrim SE's effect decals' base surface,
         ''' Ola SSE S2 F3.8, and the shadow normal n_s of the engine feet that write the facet gradient, shadows v3 adenda 11 rev-f37): the draw's skin (AppSkinOf, S5 F2
         ''' tramo l34 C1 / C2: the shape's, or a layer's palette over the raw buffers) on the GPU route when the app skins on the GPU and the three skin buffers are
@@ -9029,12 +9145,6 @@ Public Class PreviewModel
         ''' (AppShadowGlsl.ShadowNormalVertexGlsl), off again with the buffers by <see cref="EndAppShadowNormal"/> after the draw (the program is shared with every
         ''' other draw of its technique, as bEnginePosition); <paramref name="cpuStream"/>: its engine VS takes the CPU route (the stage's EffectiveCpuLayout), so
         ''' the shadow normal is N' of the CPU stream that VS reads (engineCpuVbo at SSBO 18, uAppShadowCpuStream).</summary>
-        ''' <summary>The skin of the app's normal by vertex of a draw of <paramref name="layer"/> (BindAppSurfaceNormal, and the n_s gate's reference): AppSkinOf on the
-        ''' GPU when the app skins on the GPU and the three skin buffers are built (SkinningHelper.ExtractSkinnedGeometry builds them together).</summary>
-        Private Function AppSurfaceSkin(layer As OverlayMaterialLayer) As AppSkin
-            Return AppSkinOf(layer, ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning AndAlso vboBoneIndices > 0 AndAlso vboBoneWeights > 0)
-        End Function
-
         Private Sub BindAppSurfaceNormal(p As Shader_Base_Class, layer As OverlayMaterialLayer, shadowNormal As Boolean, Optional cpuStream As Boolean = False)
             Dim sk = AppSurfaceSkin(layer)
             p.SetBool("bGPUSkinning", sk.Gpu)
@@ -9176,15 +9286,35 @@ Public Class PreviewModel
         ''' (PreviewControl.gatePoison2D / Cube / Array, each on its own target) before this colour draw binds its material
         ''' (ApplyMaterial and the record / view binders after it); <paramref name="kind"/> names the draw for the report.</summary>
         Private Sub GatePoisonUnits(kind As String)
+            GateBindPoison(Enumerable.Range(0, 32))
+            _gateUnitsPoisoned = kind
+        End Sub
+
+        ''' <summary>DEBUG ONLY: the control's poison textures (PreviewControl.gatePoison2D / Cube / Array, each on its own target) on
+        ''' <paramref name="units"/> - [unit-binds]' 0..31 (GatePoisonUnits) and S6 G2's texture rows of the cross law (DrawSseEngineLit).</summary>
+        Private Sub GateBindPoison(units As IEnumerable(Of Integer))
             Dim pc = Me.ParentModel.ParentControl
-            For u = 0 To 31
+            For Each u In units
                 GL.ActiveTexture(TextureUnit.Texture0 + u)
                 GL.BindTexture(TextureTarget.Texture2D, pc.gatePoison2D)
                 GL.BindTexture(TextureTarget.TextureCubeMap, pc.gatePoisonCube)
                 GL.BindTexture(TextureTarget.Texture2DArray, pc.gatePoisonArray)
             Next
             GL.ActiveTexture(TextureUnit.Texture0)
-            _gateUnitsPoisoned = kind
+        End Sub
+
+        ''' <summary>DEBUG ONLY (S6 G2, PreviewModel.GateSseLitUniforms): the sentinel PreviewModel.GateSseLitSentinel in every component of every
+        ''' constant of the cross law's rows (SseLightingConstants.TechniqueReaderName of the nine constant readers), on program <paramref name="p"/>
+        ''' before BindSseLitPass: a constant the binder leaves unbound holds it at the draw.</summary>
+        Private Shared Sub GateSentinelSseLitConstants(p As Shader_Base_Class)
+            Dim v As New Vector4(PreviewModel.GateSseLitSentinel)
+            For Each r In {SseLightingConstants.SseTechniqueReader.EnvmapData, SseLightingConstants.SseTechniqueReader.EyeCenters, SseLightingConstants.SseTechniqueReader.TintColor,
+                           SseLightingConstants.SseTechniqueReader.LodTexParamsLandscape, SseLightingConstants.SseTechniqueReader.Landscape,
+                           SseLightingConstants.SseTechniqueReader.MultiLayerParallaxData, SseLightingConstants.SseTechniqueReader.SparkleParams}
+                For Each n In SseLightingConstants.TechniqueReaderName(r)
+                    p.SetVector4(n, v)
+                Next
+            Next
         End Sub
 
         ''' <summary>DEBUG ONLY (ShadowGate's transform-feedback captures of Skyrim SE's colour VS: Fo4CpuRouteGate.Capture's binder, --sse-cpu-route,
@@ -9337,6 +9467,7 @@ Public Class PreviewModel
                 Dim st As New PreviewModel.GateUnitState
                 GL.ActiveTexture(TextureUnit.Texture0 + u)
                 GL.GetInteger(GetPName.TextureBinding2D, st.Tex)
+                GL.GetInteger(GetPName.TextureBindingCubeMap, st.TexCube)
                 GL.GetInteger(GetPName.SamplerBinding, st.Sampler)
                 If st.Sampler <> 0 Then
                     GL.GetSamplerParameter(st.Sampler, SamplerParameterName.TextureWrapS, st.WrapS)
@@ -9352,10 +9483,13 @@ Public Class PreviewModel
         End Function
 
         Friend Function GateBindSseLitStage(p As Shader_Base_Class, t As UInteger, k As Integer, cpuRoute As Boolean) As Integer
+            ' S6 audit r1 au-03: the harness binds only a shape some view draws (a shape the game crashes on, or whose loaded triangles are undefined,
+            ' is drawn in none: GeometryLoadNotDrawn)
+            If GeometryLoadNotDrawn(MeshData.Shape) Then Throw New ArgumentException($"GateBindSseLitStage: '{MeshData.ShapeName}' is drawn in no view (GeometryLoadNotDrawn): the harness must not bind it")
             Dim material = MeshData.Material
             Dim s = material.SseInputs()
             Dim ids = SseLitTextures(material)
-            BindSseLitPass(p, material, s, t, k, SseLitDrawContext(material, s, SseRenderPassLaw.Classify(s), cpuRoute, ids, 0, Nothing))
+            BindSseLitPass(p, material, s, t, k, SseLitDrawContext(material, s, SseRenderPassLaw.Classify(s), cpuRoute, ids, 0, Nothing, t))
             Return SseLitVaoFor(cpuRoute, SseLightingTechnique.VertexShaderKey(t))
         End Function
 
@@ -11238,6 +11372,10 @@ Public Class PreviewModel
         ''' IRenderableShape.GameAttach: no shape the app draws is loaded with flag 0x10). Fixed when the mesh is built, as ChainOrigin; the
         ''' cull, the frame's bounds, the ordered groups' spheres and the refraction fade list read it.</summary>
         Friend ReadOnly RootLoad As NifSceneVisibility.RootLoad
+        ''' <summary>Ola SSE S6 3.5b (adenda V10): the byte [args+9] Skyrim SE's model loader loads this mesh's NIF with
+        ''' (GameAttachLaw.SseDynamicLoadOf of its declared load), fixed when the mesh is built as RootLoad; the cull, the frame's bounds and
+        ''' the frame spheres read it (EngineLoadedGeometry).</summary>
+        Friend ReadOnly SseDynamicLoad As Boolean?
         ''' <summary>S5 F7f (D-S5-19): GameAttachLaw.Fo4CullPathOf / RadiusCutsDrawnOf of its shape, fixed when the mesh is built.</summary>
         Friend ReadOnly Fo4Cull As NifSceneVisibility.Fo4CullPath
         Friend ReadOnly RadiusCutsDrawn As Boolean
@@ -11255,10 +11393,12 @@ Public Class PreviewModel
             ' (Fo4Cull, RadiusCutsDrawn), and no actor's root cuts it.
             Dim ev As NifSceneVisibility.LoadState
             If shp?.NifContent Is Nothing OrElse ParentModel Is Nothing OrElse frame < 0 Then
-                ev = NifSceneVisibility.Evaluate(shp?.NifContent, shp?.NifShape, Nothing, ChainOrigin, RootLoad, Fo4Cull, radiusCutsDrawn:=RadiusCutsDrawn)
+                ev = NifSceneVisibility.Evaluate(shp?.NifContent, shp?.NifShape, Nothing, ChainOrigin, RootLoad, Fo4Cull, radiusCutsDrawn:=RadiusCutsDrawn,
+                                                 sseDynamicLoad:=SseDynamicLoad)
             Else
-                ev = NifSceneVisibility.Evaluate(shp.NifContent, shp.NifShape, ParentModel.FrameSceneBounds.ForFrame(frame, shp.NifContent, ChainOrigin, RootLoad),
-                                                 ChainOrigin, RootLoad, Fo4Cull, cullingEngineIsSse:=ParentModel.FrameIsSse, radiusCutsDrawn:=RadiusCutsDrawn)
+                ev = NifSceneVisibility.Evaluate(shp.NifContent, shp.NifShape, ParentModel.FrameSceneBounds.ForFrame(frame, shp.NifContent, ChainOrigin, RootLoad, SseDynamicLoad),
+                                                 ChainOrigin, RootLoad, Fo4Cull, cullingEngineIsSse:=ParentModel.FrameIsSse, radiusCutsDrawn:=RadiusCutsDrawn,
+                                                 sseDynamicLoad:=SseDynamicLoad)
                 If Fo4Cull = NifSceneVisibility.Fo4CullPath.ActorList AndAlso Not ParentModel.FrameIsSse AndAlso ParentModel.Fo4ActorBoundOf(Me).Cut Then
                     ev = NifSceneVisibility.Fo4ActorBoundCut(ev)
                 End If
@@ -11426,7 +11566,7 @@ Public Class PreviewModel
         Friend Function IsLayerDrawable() As Boolean
             Dim shp = MeshData?.Shape
             If shp Is Nothing OrElse shp.RenderHide Then Return False
-            If MaterialCrashesTheGame(shp.ShapeMaterial) Then Return False
+            If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) Then Return False
             Return HelperShapeGate.IsLayerDrawable(shp, LayerVisibility(), DrawEngineSkippedForEditing())
         End Function
 
@@ -11471,7 +11611,7 @@ Public Class PreviewModel
         Friend Function IsDrawable() As Boolean
             Dim shp = MeshData?.Shape
             If shp Is Nothing OrElse shp.RenderHide Then Return False
-            If MaterialCrashesTheGame(shp.ShapeMaterial) Then Return False
+            If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) Then Return False
             If SkinnedWithoutSkinWeights(MeshData.Material) Then Return False
             Return HelperShapeGate.IsShapeDrawable(shp, SceneVisibility(), DrawEngineSkippedForEditing())
         End Function
@@ -11550,6 +11690,9 @@ Public Class PreviewModel
         ''' camera - before S5 F2 tramo g the NaN view of such a scene let IsAABBInFrustum answer "inside" for any box.</summary>
         Friend Function HasNoVertexBox() As Boolean
             If IsPrecombinedWithoutGeometry() Then Return True
+            ' S6 3.5b (P-V-2) and audit r1 au-07: a geometry the game crashes on, or whose loaded triangles are undefined, is placed by no view
+            ' (GeometryLoadNotDrawn): the census lists it without a frustum test
+            If GeometryLoadNotDrawn(MeshData.Shape) Then Return True
             Dim g = MeshData.Meshgeometry
             If g.Vertices Is Nothing OrElse g.Vertices.Length = 0 Then Return False
             Return NoVertexBox(CType(g.Minv, Vector3), CType(g.Maxv, Vector3))
@@ -11635,6 +11778,16 @@ Public Class PreviewModel
             Dim shp = MeshData.Shape
             If shp Is Nothing OrElse shp.Wireframe OrElse shp.NifShape Is Nothing Then Exit Sub
             If HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then ReportMaterialFileNotices(NoticeName(Nothing), shp.ShapeMaterial)
+            ' S6 3.5b (P-V-2): the geometry the game crashes on, from the same producer and with the same visibility as its material's
+            Dim choque = GeometryCrashReason(shp)
+            If choque IsNot Nothing AndAlso HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then
+                ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(choque), FrameNoticeId.SseGeometryCrashesTheGame)
+            End If
+            ' S6 audit r1 au-07 (user decision of 5-dec-2026): the geometry whose loaded triangles are undefined, from the same producer
+            Dim indefinida = GeometryUndefinedReason(shp)
+            If indefinida IsNot Nothing AndAlso HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then
+                ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(indefinida), FrameNoticeId.SseGeometryUndefinedIndices)
+            End If
             ' S5 F2.2: a layer's material file with the layer's own visibility (LayerVisibility).
             If shp.OverlayLayers Is Nothing OrElse Not HelperShapeGate.IsLayerShown(shp, LayerVisibility()) Then Exit Sub
             For Each l In shp.OverlayLayers
@@ -11657,6 +11810,98 @@ Public Class PreviewModel
             Next
         End Sub
 
+        ''' <summary>S6 3.5b (P-V-2, user decision of 4-dec-2026, "como los materiales que tiran el juego"): Skyrim SE's model loader converts a
+        ''' NiTriShape / BSLODTriShape without a NiTriShapeData and reads [data+0x28] with data = 0 (mov rdi, [rsi+0x28], 0x14101B1A1..1A8): the
+        ''' game crashes loading the model (SseLoaderLaw.LoadedForm.CrashesTheGame, the loader of the NIF's game, TracedEngine). Not drawn in any
+        ''' view, as MaterialCrashesTheGame: IsDrawable, IsLayerDrawable and the overlay layers (PreviewModel.CollectOverlayItems); its notice
+        ''' from ReportMaterialFileCrash. skee's templates, read by a NiStream, do not pass the loader (SseOverlayMaterialFactory).</summary>
+        Friend Shared Function GeometryCrashesTheGame(shp As IRenderableShape) As Boolean
+            Return GeometryCrashReason(shp) IsNot Nothing
+        End Function
+
+        ''' <summary>S6 audit r1 au-07 (user decision of 5-dec-2026): the shape is not drawn in any view because of what the game's model
+        ''' loader does with it - it crashes the game (GeometryCrashesTheGame), its loaded triangles are undefined (GeometryUndefinedReason) or
+        ''' (audit r2 au-13 (2), user decision of 5-dec-2026, "no se dibuja (vacía)", no notice) the loader builds it with no triangle while its
+        ''' file data has some (GeometryLoadedEmpty). The one test of IsDrawable, IsLayerDrawable, HasNoVertexBox, ReportUndrawn and the overlay
+        ''' layers (PreviewModel.CollectOverlayItems).</summary>
+        Friend Shared Function GeometryLoadNotDrawn(shp As IRenderableShape) As Boolean
+            Return GeometryCrashesTheGame(shp) OrElse GeometryUndefinedReason(shp) IsNot Nothing OrElse GeometryLoadedEmpty(shp)
+        End Function
+
+        ''' <summary>S6 audit r2 au-13 (2): Skyrim SE's converter builds this shape with no triangle (SseLoaderLaw.LoadedWithoutTriangles, with
+        ''' the load's byte GameAttachLaw.SseDynamicLoadOf; the loader of the NIF's game, TracedEngine) - nothing to draw, no notice.</summary>
+        Friend Shared Function GeometryLoadedEmpty(shp As IRenderableShape) As Boolean
+            Dim nif = shp?.NifContent
+            Dim o = TryCast(shp?.NifShape, NiflySharp.NiObject)
+            If nif Is Nothing OrElse o Is Nothing Then Return False
+            Dim juego = NifSceneVisibility.TracedEngine(nif)
+            If Not juego.HasValue OrElse Not juego.Value Then Return False
+            Return SseLoaderLaw.LoadedWithoutTriangles(o, nif, GameAttachLaw.SseDynamicLoadOf(shp)) = True
+        End Function
+
+        ''' <summary>S6 audit r1 au-07 (user decision of 5-dec-2026, "no se dibuja en ninguna vista y lleva el aviso"): Skyrim SE's converter
+        ''' builds this shape's triangles from a data block that is not a NiTriShapeData (SseLoaderLaw.LoadedForm.UndefinedIndices: the loader
+        ''' of the NIF's game, TracedEngine) - the text of SseGeometryUndefinedIndices, the class in it; Nothing otherwise.</summary>
+        Friend Shared Function GeometryUndefinedReason(shp As IRenderableShape) As String
+            Dim nif = shp?.NifContent
+            Dim o = TryCast(shp?.NifShape, NiflySharp.NiObject)
+            If nif Is Nothing OrElse o Is Nothing Then Return Nothing
+            Dim juego = NifSceneVisibility.TracedEngine(nif)
+            If Not juego.HasValue OrElse Not juego.Value Then Return Nothing
+            If SseLoaderLaw.LoadedFormOf(o, nif) <> SseLoaderLaw.LoadedForm.UndefinedIndices Then Return Nothing
+            ' audit r2 au-13 (2): no vertex and the static load - an empty BSTriShape, not undefined (GeometryLoadedEmpty)
+            If SseLoaderLaw.LoadedWithoutTriangles(o, nif, GameAttachLaw.SseDynamicLoadOf(shp)) = True Then Return Nothing
+            Dim g = TryCast(o, NiflySharp.Blocks.NiGeometry)
+            Dim dato = If(g?.DataRef Is Nothing OrElse g.DataRef.IsEmpty() OrElse g.DataRef.Index >= nif.Blocks.Count, Nothing, nif.Blocks(g.DataRef.Index))
+            Return $"Skyrim SE reads this shape's triangles from a {If(dato?.GetType().Name, "block")}: the result is undefined"
+        End Function
+
+        ''' <summary>S6 3.5b (P-V-2) and the paradas A / B of group 5 (coordinator 5-dec-2026 applying P-V-2; one notice, the geometry's id): WHY
+        ''' Skyrim SE crashes on this shape's model, Nothing when it does not (the loader of the NIF's game, TracedEngine):
+        ''' <list type="bullet">
+        ''' <item>its loader converts a NiTriShape / BSLODTriShape without a NiTriShapeData (SseLoaderLaw.LoadedForm.CrashesTheGame, 0x14101B1A8);</item>
+        ''' <item>(B) its NiGeometryData counts vertices without the array and the loader's branch reads the null array
+        ''' (SseLoaderLaw.VertexCountWithoutArrayCrashes, with the load's byte GameAttachLaw.SseDynamicLoadOf);</item>
+        ''' <item>(A) put on, the biped's dispatcher reads a null entry of its BSFadeNode root's cloned children (GameAttachLaw.SseWornModelCrash):
+        ''' every shape of the model;</item>
+        ''' <item>(P-I3-1, both games) its lighting property's Shader Type builds no material (NifSceneVisibility.ShaderTypeWithoutMaterial).</item>
+        ''' </list></summary>
+        Friend Shared Function GeometryCrashReason(shp As IRenderableShape) As String
+            Dim nif = shp?.NifContent
+            Dim o = TryCast(shp?.NifShape, NiflySharp.NiObject)
+            If nif Is Nothing OrElse o Is Nothing Then Return Nothing
+            Dim juego = NifSceneVisibility.TracedEngine(nif)
+            If Not juego.HasValue Then Return Nothing
+            ' P-I3-1 = P-V-2 (coordinator 5-dec-2026, second round), both games: the lighting property's factory gives no material and LoadBinary
+            ' reads through it (Skyrim SE 0x141524848 -> 0x14151894E, Fallout 4 0x1421CEE71 -> 0x142178CD6) - a block of the MODEL's stream, so the
+            ' model's crash (this id), not a material file's (MaterialFileWrongType: the .bgsm / .json reader's abort, its line "Fallout 4 crashes
+            ' loading this material: <path>")
+            Dim tipo = NifSceneVisibility.ShaderTypeWithoutMaterial(nif, shp.NifShape, juego.Value)
+            If tipo.HasValue Then
+                Return $"{If(juego.Value, "Skyrim SE", "Fallout 4")} crashes loading this model: a BSLightingShaderProperty of Shader Type {tipo.Value}, which its material factory builds no material for"
+            End If
+            If Not juego.Value Then Return Nothing
+            Dim clase = o.GetType().Name
+            If SseLoaderLaw.LoadedFormOf(o, nif) = SseLoaderLaw.LoadedForm.CrashesTheGame Then
+                ' audit r2 au-13 (4): -1, or a link to no block of the file (as -1, user decision of 5-dec-2026)
+                Dim g = TryCast(o, NiflySharp.Blocks.NiGeometry)
+                If g?.DataRef IsNot Nothing AndAlso Not g.DataRef.IsEmpty() Then Return $"Skyrim SE crashes loading this model: a {clase} whose Data link names no block of the file"
+                Return $"Skyrim SE crashes loading this model: a {clase} without a NiTriShapeData"
+            End If
+            If SseLoaderLaw.VertexCountWithoutArrayCrashes(o, nif, GameAttachLaw.SseDynamicLoadOf(shp)) = True Then
+                Return $"Skyrim SE crashes loading this model: a {clase} whose data counts vertices with no vertex array"
+            End If
+            Dim hijo = GameAttachLaw.SseWornModelCrash(shp)
+            If hijo IsNot Nothing Then Return $"Skyrim SE crashes equipping this model: child {hijo} of its BSFadeNode root is null where the biped reads it"
+            Return Nothing
+        End Function
+
+        ''' <summary>S6 3.5b (P-V-2): the text of SseGeometryCrashesTheGame, the game and the cause in it (GeometryCrashReason; the sibling of the
+        ''' SSE attach's crash notices). Since P-I3-1 it is the model crash's id of both games (its name from 3.5b).</summary>
+        Friend Shared Function GeometryCrashNotice(reason As String) As String
+            Return $"{reason} - not drawn"
+        End Function
+
         ''' <summary>User decision 27-oct-2026: a material file Fallout 4 closes loading (FO4UnifiedMaterial_Class.CierreDelJuego) is not
         ''' drawn - the shape's own (IsDrawable) and an overlay layer's (PreviewModel.CollectOverlayItems).</summary>
         Friend Shared Function MaterialCrashesTheGame(rm As Nifcontent_Class_Manolo.RelatedMaterial_Class) As Boolean
@@ -11678,6 +11923,10 @@ Public Class PreviewModel
         Friend Sub ReportUndrawn(layer As OverlayMaterialLayer)
             Dim shp = MeshData.Shape
             If shp Is Nothing OrElse shp.Wireframe OrElse shp.NifShape Is Nothing Then Exit Sub
+            ' S6 (P-V-2 and its cases, second round of group 6): a model the game crashes on is drawn in no view - its one line is the crash's
+            ' (ReportMaterialFileCrash); no line of a drawn shape ("Drawn by the preview, ...") nor any other cut follows for it or its layers.
+            ' Audit r1 au-07: the same for a geometry whose loaded triangles are undefined (its line SseGeometryUndefinedIndices)
+            If GeometryLoadNotDrawn(shp) Then Exit Sub
             Dim vis = SceneVisibility()
             Dim sinPesos = SkinnedWithoutSkinWeights(If(layer Is Nothing, MeshData.Material, OverlayMaterialData(layer)))
             If layer IsNot Nothing Then
@@ -11784,6 +12033,10 @@ Public Class PreviewModel
             If Not shp.IsHelperShape Then
                 Dim driven = md.RestDrivenNotice()
                 If driven IsNot Nothing Then pm.ReportUndrawn(name, driven, FrameNoticeId.ValueDrivenAtRest)
+                ' S6 F3.2 (P-S6-1 / P-r2-1): the controllers whose write at rest is not applied, one line each
+                For Each outside In md.RestOutsideNotices()
+                    pm.ReportUndrawn(name, outside, FrameNoticeId.ControllerWritesOutsideMaterial)
+                Next
             End If
             If layer Is Nothing AndAlso Not shp.IsHelperShape Then
                 ' Ola 0c parte 2 (user decision 12-oct-2026, option 1): the blocks whose transform this shape is drawn with comes from a
@@ -12409,8 +12662,14 @@ Public Class PreviewModel
             End If
 
             Dim ids = SseLitTextures(material)
-            BindSseLitTextures(ids, material)
-            Dim ctx = SseLitDrawContext(material, s, pass, cpu, ids, coverageMode, layer)
+            Dim ctx = SseLitDrawContext(material, s, pass, cpu, ids, coverageMode, layer, techs(0))
+#If DEBUG Then
+            ' S6 G2 (ShadowGate --controller-rest-wiring --sse [rest-wiring cross]): the gate's own textures at the units of the cross law's texture
+            ' rows before the binder, so a unit the binder leaves unbound still holds them at the draw (PreviewModel.GateSseLitUniforms).
+            If PreviewModel.GateSseLitUniforms IsNot Nothing Then GateBindPoison(PreviewModel.GateSseLitPoisonUnits)
+#End If
+            BindSseLitTextures(ids, material, ctx)
+            ReportSseTechniqueCross(ctx, layer)
             Dim faceMode = ResolveDrawFaceMode(material)
             Dim vcOff = s.VertexColorsFlag AndAlso Not material.UseVertexColor
 
@@ -12420,6 +12679,10 @@ Public Class PreviewModel
                                Dim p = progs(k)
                                If p Is Nothing Then Continue For
                                p.Use()
+#If DEBUG Then
+                               ' S6 G2: the gate's sentinel in every constant of the cross law's rows before the binder (PreviewModel.GateSseLitUniforms).
+                               If PreviewModel.GateSseLitUniforms IsNot Nothing Then GateSentinelSseLitConstants(p)
+#End If
                                BindSseLitPass(p, material, s, techs(k), k, ctx)
                                If k = 0 Then
                                    If depthState.Test Then GL.DepthFunc(depthState.Func)
@@ -12461,6 +12724,7 @@ Public Class PreviewModel
                                EnsureZapIndexBuffer()
 #If DEBUG Then
                                If PreviewModel.GateSseLitPasses IsNot Nothing Then GateCaptureSseLitPass(p, material, k, techs(k), writes)
+                               If PreviewModel.GateSseLitUniforms IsNot Nothing Then PreviewModel.GateSseLitUniforms.Add((Me, techs(k), GateReadUniforms(p), GateReadUnits(PreviewModel.GateSseLitPoisonUnits)))
                                GateNoteDecalRaster(GateDecalDraw.Colour, material)
 #End If
                                GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
@@ -12733,7 +12997,11 @@ Public Class PreviewModel
             Dim bcs = SseEffectConstants.BaseColorScale(t, scale)
             If bcs.HasValue Then p.SetVector4("BaseColorScale", bcs.Value)
             Dim nf = pc.FrameNearFar
-            p.SetVector4("LightingInfluence", SseEffectConstants.LightingInfluence(t, SseEffectConstants.InfluenceByte(influence), nf.X, nf.Y, softDepth))
+            ' S6 F3.3: the byte +0x81 at rest - a lighting float 12 on the effect writes the dword +0x80, whose byte 1 is the lighting influence
+            ' (ShaderControllerMatrix), raw (the load's 0 -> 0xFF of InfluenceByte is the load's, 0x14152952D, not the controller's Update);
+            ' else the live material's byte.
+            Dim influenceByte = CInt(material.RestValue(RestVariable.EffectLightingInfluenceByte, own:=CSng(SseEffectConstants.InfluenceByte(influence))))
+            p.SetVector4("LightingInfluence", SseEffectConstants.LightingInfluence(t, influenceByte, nf.X, nf.Y, softDepth))
 
             ' ---- PS, SetupTechnique and the frame (VPOSOffset and FilteringParam are written by the engine but read by no g5 record:
             ' sse_record_law.py eff UNREAD; the programs do not declare them, nothing to upload) ----
@@ -12786,7 +13054,7 @@ Public Class PreviewModel
             Dim f As New FO4UnifiedMaterial_Class()
             f.Create_From_Shader(sh.NifContent, sh.NifShape, shad)
             Dim sse = Me.ParentModel.FrameIsSse
-            Dim mv = Function(v As RestVariable) MaterialRest.MaterialValue(f, v, sse)
+            Dim mv = Function(v As RestVariable) MaterialRest.MaterialValue(f, v, sse, shad)          ' the block given (au-05)
             uv = (New Vector2(mv(RestVariable.UOffset), mv(RestVariable.VOffset)), New Vector2(mv(RestVariable.UScale), mv(RestVariable.VScale)))
             falloff = (mv(RestVariable.FalloffStartAngle), mv(RestVariable.FalloffStopAngle), mv(RestVariable.FalloffStartOpacity), mv(RestVariable.FalloffStopOpacity))
             softDepth = f.SoftDepth
@@ -12953,31 +13221,88 @@ Public Class PreviewModel
         ''' the record); t9 +0x68 (0x141549232..25B, bit 12); t12 +0x60 (bits 10 / 11) or the facegen's +0xB0; by type (jump table 0x1415494E4): 1 t4 cube +0xA0, t5 +0xA8 (0x1415489E3..A00); 2 t6 +0xA0
         ''' (0x141548918); 3 t3 +0xA0 (0x141548A07); 4 t3 +0xA0, t4 +0xA8, t12 +0xB0 (0x141548A52..A89); 11 t8 +0xA0, t4 cube +0xA8, t5 +0xB0 (0x141548EF5..F68); 16 t4 cube +0xA0, t5 +0xA8 (0x141548931..94E). The
         ''' types 7, 8, 9, 13, 14, 15, 17, 18, 19 have no shape in the corpus (sse_lit_shapes.pkl: 0, 1, 2, 3, 4, 5, 6, 11, 12, 16) and the preview no world for their slots (landscape, LOD atlases): t0 and t1 with
-        ''' their laws. Their samplers: SamplerLaw.SseLitSlots.</summary>
-        Private Sub BindSseLitTextures(ids As SseLitTextureIds, material As MaterialData)
+        ''' their laws. Their samplers: SamplerLaw.SseLitSlots.
+        ''' <para>S6 F3.3c (user decision of 4-dec-2026, "No atar y avisar"): the units bound by the technique type follow the cross law
+        ''' (<paramref name="c"/>.Cross, SseLightingConstants.TechniqueReadsOwnClass): the type's owner class binds them as above; another class
+        ''' does not (each unit keeps what it held) and the frame's notice says so (ReportSseTechniqueCross). t12 of type 4: its case binds the
+        ''' material's +0xB0 (0x141548A7A..A89) and jumps to the common tail (0x141548A8E), where technique bit 10 or 11 binds the slot again from
+        ''' +0x60 (0x14154911B..149, 0x141549195..1C3) - so with either bit t12 is the +0x60 texture whatever the class.</para></summary>
+        Private Sub BindSseLitTextures(ids As SseLitTextureIds, material As MaterialData, c As SseLitDraw)
             Dim bind2D = Sub(slot As Integer, id As UInteger) Gl43.BindTextureUnit(slot, TextureTarget.Texture2D, CInt(id))
+            Dim binds = Function(r As SseLightingConstants.SseTechniqueReader) SseLitBinds(c.Cross, r)
             bind2D(0, ids.Diffuse)
             bind2D(1, ids.Normal)
             bind2D(2, ids.Slot7)
             bind2D(9, ids.Slot7)
-            bind2D(12, ids.Lightmask)
-            Dim ty = material.SseLitTechniqueType()
+            Dim ty = c.SetupType
+            If ty <> 4 OrElse binds(SseLightingConstants.SseTechniqueReader.TexturesFacegen) OrElse (c.Technique And &HC00UI) <> 0UI Then bind2D(12, ids.Lightmask)
             Select Case ty
                 Case 1, &H10
-                    Gl43.BindTextureUnit(4, TextureTarget.TextureCubeMap, CInt(ids.Cube))
-                    bind2D(5, ids.EnvMask)
-                Case 2 : bind2D(6, ids.Glow)
-                Case 3 : bind2D(3, ids.Height)
+                    If binds(SseLightingConstants.SseTechniqueReader.TexturesEnvmap) Then
+                        Gl43.BindTextureUnit(4, TextureTarget.TextureCubeMap, CInt(ids.Cube))
+                        bind2D(5, ids.EnvMask)
+                    End If
+                Case 2 : If binds(SseLightingConstants.SseTechniqueReader.TexturesGlow) Then bind2D(6, ids.Glow)
+                Case 3 : If binds(SseLightingConstants.SseTechniqueReader.TexturesParallax) Then bind2D(3, ids.Height)
                 Case 4
-                    bind2D(3, ids.Tint)
-                    bind2D(4, ids.Detail)
+                    If binds(SseLightingConstants.SseTechniqueReader.TexturesFacegen) Then
+                        bind2D(3, ids.Tint)
+                        bind2D(4, ids.Detail)
+                    End If
                 Case &HB
-                    bind2D(8, ids.InnerLayer)
-                    Gl43.BindTextureUnit(4, TextureTarget.TextureCubeMap, CInt(ids.Cube))
-                    bind2D(5, ids.EnvMask)
+                    If binds(SseLightingConstants.SseTechniqueReader.TexturesMultiLayer) Then
+                        bind2D(8, ids.InnerLayer)
+                        Gl43.BindTextureUnit(4, TextureTarget.TextureCubeMap, CInt(ids.Cube))
+                        bind2D(5, ids.EnvMask)
+                    End If
             End Select
             Gl43.BindTextureUnit(11, TextureTarget.Texture2D, Me.ParentModel.ParentControl.SseCharacterLight.Texture)
             BindEngineSlotSamplers(SamplerLaw.SseLitSlots(material.SamplerInputs(True)))
+        End Sub
+
+        ''' <summary>S6 F3.3c: does the draw bind <paramref name="reader"/> (<paramref name="cross"/> = SseLitDraw.Cross)? Its owner class: yes. Another
+        ''' class (past the material, another field of it): no (user decision of 4-dec-2026). NoMaterial - a Shader Type the factory builds no class
+        ''' for (12, 13, 15, 17 and above 0x13): the game crashes loading the block (0x141524848, 0x14151894E), so no game draw exists and the cross
+        ''' law has no column. Since P-I3-1 = P-V-2 (coordinator 5-dec-2026) such a shape is drawn in no view (RenderableMesh.GeometryCrashReason in
+        ''' IsDrawable / IsLayerDrawable): no draw reaches it - it binds nothing, as PastTheMaterial and AnotherField (S6 audit r1 au-03: no second
+        ''' table of the readers bound before S6), and a Debug build stops when a caller reaches it (the gates' harness passes the binder no shape
+        ''' GeometryLoadNotDrawn excludes, GateBindSseLitStage).</summary>
+        Private Shared Function SseLitBinds(cross As IReadOnlyDictionary(Of SseLightingConstants.SseTechniqueReader, SseLightingConstants.SseTechniqueRead),
+                                            reader As SseLightingConstants.SseTechniqueReader) As Boolean
+            Dim x As SseLightingConstants.SseTechniqueRead
+            If cross Is Nothing OrElse Not cross.TryGetValue(reader, x) Then Return False
+            If x = SseLightingConstants.SseTechniqueRead.Own Then Return True
+#If DEBUG Then
+            If x = SseLightingConstants.SseTechniqueRead.NoMaterial Then
+                Throw New InvalidOperationException($"SseLitBinds: {reader} of a Shader Type the factory builds no material for - a shape the game crashes loading reached the lighting binder (GeometryCrashReason excludes it from every draw)")
+            End If
+#End If
+            Return False
+        End Function
+
+        ''' <summary>S6 F3.3c (user decision of 4-dec-2026, "No atar y avisar"; the pair of Fo4LodLandscapeOutsideMaterial, D-S5-5): THE PRODUCER of
+        ''' the frame's notice SseTechniqueReadsOutsideMaterial - one line per shape (or overlay layer) and frame naming every reader of the draw the
+        ''' cross law leaves unbound (<paramref name="c"/>.Cross), grouped by what Skyrim SE reads there: "&lt;readers&gt; of technique &lt;type&gt; on a
+        ''' &lt;class&gt; material: Skyrim SE reads past the material here - not bound" and "... another field of it here - not bound", joined by "; ".
+        ''' Each reader names what the technique reads (SseLightingConstants.TechniqueReaderNames: the IsSnow pair only with bit 21, t12 of type 4
+        ''' left out when bit 10 or 11 binds the slot again from +0x60, BindSseLitTextures).</summary>
+        Private Sub ReportSseTechniqueCross(c As SseLitDraw, layer As OverlayMaterialLayer)
+            If c.Cross Is Nothing Then Exit Sub
+            Dim past As New List(Of String), other As New List(Of String)
+            For Each kv In c.Cross
+                If kv.Value <> SseLightingConstants.SseTechniqueRead.PastTheMaterial AndAlso kv.Value <> SseLightingConstants.SseTechniqueRead.AnotherField Then Continue For
+                Dim names = SseLightingConstants.TechniqueReaderNames(kv.Key, c.Technique)
+                If kv.Value = SseLightingConstants.SseTechniqueRead.PastTheMaterial Then past.AddRange(names) Else other.AddRange(names)
+            Next
+            If past.Count = 0 AndAlso other.Count = 0 Then Exit Sub
+            Dim clsName = If(c.MaterialClass.HasValue, c.MaterialClass.Value.ToString(), "")
+            Dim article = If(clsName.Length > 0 AndAlso "AEIOU".Contains(clsName(0)), "an", "a")
+            Dim ty = If(c.SetupType < 10, c.SetupType.ToString(Globalization.CultureInfo.InvariantCulture), $"0x{c.SetupType:X}")
+            Dim clause = Function(readers As List(Of String), what As String) $"{String.Join(", ", readers)} of technique {ty} on {article} {clsName} material: Skyrim SE reads {what} here - not bound"
+            Dim parts As New List(Of String)
+            If past.Count > 0 Then parts.Add(clause(past, "past the material"))
+            If other.Count > 0 Then parts.Add(clause(other, "another field of it"))
+            Me.ParentModel.ReportUndrawn(NoticeName(layer), String.Join("; ", parts), FrameNoticeId.SseTechniqueReadsOutsideMaterial)
         End Sub
 
         ''' <summary>The engine's sampler of each slot of a draw that binds its textures at the slot's own unit (no remap) - Skyrim SE's
@@ -13019,16 +13344,31 @@ Public Class PreviewModel
             Public LegacyDisplay As Boolean
             ''' <summary>S5 F2 tramo l34: the overlay layer of the draw (Nothing = the shape): BindSseLitPass's cb10 (BindEnginePalette).</summary>
             Public Layer As OverlayMaterialLayer
+            ''' <summary>S6 F3.3c: the key pass's technique. Its type (bits 24..29) and its bits 10 / 11 are every pass's: the passes differ only in
+            ''' the light count (bits 3..8) and the shadow bits 13 / 14 (SseLightingTechnique.Technique per rig light).</summary>
+            Public Technique As UInteger
+            ''' <summary>S6 F3.3c: SetupMaterial's own technique type, (technique &gt;&gt; 24) AND 0x3F (0x1415488DA..8FD) - after SetupTechnique's
+            ''' rewrite (SseRenderPassLaw.LitSetupTechnique) - the type the readers of the cross law are bound by.</summary>
+            Public SetupType As Integer
+            ''' <summary>S6 F3.3c: the decision of the cross law for this draw, once (SseLightingConstants.TechniqueCross on SetupType and the
+            ''' material's class, MaterialData.SseFactoryClass): read by BindSseLitPass, BindSseLitTextures and the frame's notice
+            ''' (ReportSseTechniqueCross).</summary>
+            Public Cross As IReadOnlyDictionary(Of SseLightingConstants.SseTechniqueReader, SseLightingConstants.SseTechniqueRead)
+            ''' <summary>S6 F3.3c: the class of the draw's material the cross law was decided on (MaterialData.SseFactoryClass; Nothing = no class).</summary>
+            Public MaterialClass As SseLightingConstants.SseMaterialClass?
         End Structure
 
         Private Function SseLitDrawContext(material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, pass As SseRenderPassLaw.SsePass, cpu As Boolean, ids As SseLitTextureIds, coverageMode As Integer,
-                                           layer As OverlayMaterialLayer) As SseLitDraw
+                                           layer As OverlayMaterialLayer, technique As UInteger) As SseLitDraw
             Dim pm = Me.ParentModel
             Dim ty = SseRenderPassLaw.LitTechniqueType(s)
+            Dim setupType = SseLightingConstants.LitType(technique)
             Dim r = New SseLitDraw With {.Pass = pass, .CpuRoute = cpu, .World = EngineNiWorld(layer), .Layer = layer, .Route = SseD3dx9.MachineRoute(), .Eye = SseLightingConstants.Cb12Eye(pm.FrameEngineRows).Xyz,
                 .ModelSpace = SseLightingConstants.LitModelSpace(s.LitSkinned, ty), .LitType = ty, .Flat = MeshData.Shape IsNot Nothing AndAlso Not MeshData.Shape.ShowTexture,
                 .CoverageMode = coverageMode, .HasEnvMask = ids.HasEnvMask,
-                .LegacyDisplay = Not pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage}
+                .LegacyDisplay = Not pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage,
+                .Technique = technique, .SetupType = setupType, .MaterialClass = material.SseFactoryClass()}
+            r.Cross = SseLightingConstants.TechniqueCross(setupType, r.MaterialClass)
 #If DEBUG Then
             ' ShadowGate --layer-placement-sse [lps-lit] directed mutant: the Lighting passes of a layer at its base's world (the law before l34).
             If layer IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("lps-lit-host") Then r.World = EngineNiWorld(Nothing)
@@ -13046,6 +13386,21 @@ Public Class PreviewModel
             Dim fr = pm.FrameEngineRows
             Dim lights = pm.FrameLights
             Dim ty = c.LitType
+            Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+            ' S6 F3.3: THE value every reader of this pass takes for a variable a shader controller can move - its value at rest (MaterialData.RestValue
+            ' / RestColourAt: the controller's write over the material's field, ShaderControllerMatrix), the material's field when none writes it.
+            Dim rest As Func(Of RestVariable, Single) = Function(v As RestVariable) material.RestValue(v)
+            Dim colourAtRest As Func(Of RestVariable, Vector3, Vector3) = Function(v As RestVariable, field As Vector3) material.RestColourAt(v, field)
+#If DEBUG Then
+            ' ShadowGate --controller-rest-wiring --sse [rest-wiring lighting-readers]'s directed mutant (S6 F5, G2): the lighting readers read the
+            ' material's field, not the value at rest.
+            If Fo4GBufferConstants.GateMutantOn("lighting-field-raw") Then
+                rest = Function(v As RestVariable) MaterialRest.MaterialValue(mb, v, True, lsh)
+                colourAtRest = Function(v As RestVariable, field As Vector3) field
+            End If
+#End If
+            ' S6 F3.3c: the readers bound by the technique type, each by the cross law decided once for the draw (c.Cross, SseLitBinds).
+            Dim binds = Function(r As SseLightingConstants.SseTechniqueReader) SseLitBinds(c.Cross, r)
 
             ' ---- VS ----
             If SseLightingConstants.LitWorldWritten(t) Then p.SetVector4Array("World", SseLightingConstants.World(c.World, c.Eye))
@@ -13067,12 +13422,15 @@ Public Class PreviewModel
             Dim proj = SseLightingConstants.TextureProj(t, Nothing, c.World, c.Eye, c.Route)
             If proj IsNot Nothing Then p.SetVector4Array("TextureProj", proj)
             If ty = &H10 Then
-                Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
-                If lsh IsNot Nothing AndAlso lsh.IsTypeEyeEnvironmentMap Then
-                    Dim ec = SseLightingConstants.EyeCenters(ty, New Vector3(lsh.LeftEyeReflectionCenter.X, lsh.LeftEyeReflectionCenter.Y, lsh.LeftEyeReflectionCenter.Z),
-                                                            New Vector3(lsh.RightEyeReflectionCenter.X, lsh.RightEyeReflectionCenter.Y, lsh.RightEyeReflectionCenter.Z))
-                    p.SetVector4("LeftEyeCenter", ec.Value.Left)
-                    p.SetVector4("RightEyeCenter", ec.Value.Right)
+                ' S6 F3.3 / F3.3c: the Eye class's centres (its load 0x1415257F0 reads them as NiPoint3 at +0xB4 and +0xC0), lighting vars 4..7 at rest
+                ' over +0xB8..+0xC4 (ShaderControllerMatrix); +0xB4 and +0xC8 no controller writes. Another class: the cross law.
+                If lsh IsNot Nothing AndAlso binds(SseLightingConstants.SseTechniqueReader.EyeCenters) Then
+                    Dim ec = SseLightingConstants.EyeCenters(ty, New Vector3(lsh.LeftEyeReflectionCenter.X, rest(RestVariable.LeftEyeCentreY), rest(RestVariable.LeftEyeCentreZ)),
+                                                            New Vector3(rest(RestVariable.RightEyeCentreX), rest(RestVariable.RightEyeCentreY), lsh.RightEyeReflectionCenter.Z))
+                    If ec.HasValue Then
+                        p.SetVector4("LeftEyeCenter", ec.Value.Left)
+                        p.SetVector4("RightEyeCenter", ec.Value.Right)
+                    End If
                 End If
                 ' Q-ojo (b): the layout without eye data (the frame's SseEyeWithoutEyeData notice): the app's branch of the foot until the trace P4.
                 Dim ramaApp = Not _sseEyeHasCentres
@@ -13092,8 +13450,8 @@ Public Class PreviewModel
             p.SetVector4("DirLightColor", SseLightingConstants.DirLightColor(lights.DifusoDeLuz(k), SseLightingConstants.NiLightCtorDimmer, 1.0F))
             p.SetVector4("DirLightDirection", SseLightingConstants.DirLightDirection(-lightDir, c.ModelSpace, c.World, c.Route))
             p.SetVector4Array("DirectionalAmbient", SseLightingConstants.DirectionalAmbient(lights.AmbientSky, lights.AmbientGround, c.ModelSpace, c.World.Rotation, k))
-            Dim emissive = RestColour(material.RestColourAt(RestVariable.LightingEmissiveColor), mb.ColorDelMotor(FO4UnifiedMaterial_Class.ColorDelArchivo.Emittance), True)
-            p.SetVector4("EmitColor", SseLightingConstants.EmitColor(mb.EmitEnabled, emissive, material.RestValue(RestVariable.LightingEmissiveMultiple), k))
+            Dim emissive = RestColour(colourAtRest(RestVariable.LightingEmissiveColor, mb.ColorDelMotor(FO4UnifiedMaterial_Class.ColorDelArchivo.Emittance)), True)
+            p.SetVector4("EmitColor", SseLightingConstants.EmitColor(mb.EmitEnabled, emissive, rest(RestVariable.LightingEmissiveMultiple), k))
             ' +0x104 / +0x100 at the ctor's 1.0 (0x141518E67 / 0x141518E71): Skyrim SE's slot 42 rewrites them with the LOD fades every build
             ' (SseLightingConstants.LodFades), which the preview does not apply - user decision D-S5-1 (15-nov-2026): the image keeps 1.0 here.
             p.SetVector4("MaterialData", SseLightingConstants.MaterialData(t, 1.0F, 1.0F, material.PreviewAlpha(), False, 1.0F).Value)
@@ -13115,22 +13473,62 @@ Public Class PreviewModel
             p.SetVector4("CharacterLightParams", SseLightingConstants.CharacterLightParams(pm.FrameIsHdr, k))
             p.SetVector4("IBLParams", SseLightingConstants.IBLParams())
             p.SetVector4("SnowRimLightParameters", SseLightingConstants.SnowRimLightParameters())
-            Dim specColour = RestColour(material.RestColourAt(RestVariable.SpecularColor), mb.ColorDelMotor(FO4UnifiedMaterial_Class.ColorDelArchivo.Specular), True)
-            Dim sc = SseLightingConstants.SpecularColor(t, specColour, If(c.Flat, 0.0F, material.RestValue(RestVariable.SpecularStrength)), material.RestValue(RestVariable.Glossiness))
+            Dim specColour = RestColour(colourAtRest(RestVariable.SpecularColor, mb.ColorDelMotor(FO4UnifiedMaterial_Class.ColorDelArchivo.Specular)), True)
+            Dim sc = SseLightingConstants.SpecularColor(t, specColour, If(c.Flat, 0.0F, rest(RestVariable.SpecularStrength)), rest(RestVariable.Glossiness))
             If sc.HasValue Then p.SetVector4("SpecularColor", sc.Value)
-            Dim lep = SseLightingConstants.LightingEffectParams(t, mb.SubsurfaceLightingRolloff, mb.RimPower)
+            ' S6 F3.3: Lighting Effect 1 / 2 at rest (lighting vars 1 / 2, +0x90 / +0x94 of every class; technique bit 10 or 11, no type: no cross).
+            Dim lep = SseLightingConstants.LightingEffectParams(t, rest(RestVariable.LightingEffect1), rest(RestVariable.LightingEffect2))
             If lep.HasValue Then p.SetVector4("LightingEffectParams", lep.Value)
-            Dim mlp = If(ty = &HB, TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty), Nothing)
-            Dim envScale = If(mlp IsNot Nothing, mlp.ParallaxEnvmapStrength, material.RestValue(RestVariable.EnvMapScale))
-            Dim env = SseLightingConstants.EnvmapData(ty, If(c.Flat, 0.0F, envScale), c.HasEnvMask)
-            If env.HasValue Then p.SetVector4("EnvmapData", env.Value)
-            If mlp IsNot Nothing Then
-                p.SetVector4("MultiLayerParallaxData", SseLightingConstants.MultiLayerParallaxData(ty, New Vector4(mlp.ParallaxInnerLayerThickness, mlp.ParallaxRefractionScale,
-                                                                                                                  mlp.ParallaxInnerLayerTextureScale.U, mlp.ParallaxInnerLayerTextureScale.V)).Value)
+            ' S6 F3.3c: EnvmapData - types 1 / 0x10 the Envmap and Eye classes' scale +0xB0 at rest (lighting var 8); type 0xB the MultiLayerParallax
+            ' class's envmap strength +0xC8 (its load 0x141528A00; no controller writes it).
+            Dim envRow = If(ty = &HB, SseLightingConstants.SseTechniqueReader.EnvmapDataMultiLayer, SseLightingConstants.SseTechniqueReader.EnvmapData)
+            If binds(envRow) Then
+                Dim envScale = If(ty = &HB, If(lsh Is Nothing, 0.0F, lsh.ParallaxEnvmapStrength), rest(RestVariable.EnvMapScale))
+                Dim env = SseLightingConstants.EnvmapData(ty, If(c.Flat, 0.0F, envScale), c.HasEnvMask)
+                If env.HasValue Then p.SetVector4("EnvmapData", env.Value)
             End If
-            If ty = 5 OrElse ty = 6 Then
-                Dim tint = mb.ColorDelMotor(If(mb.SkinTint, FO4UnifiedMaterial_Class.ColorDelArchivo.SkinTint, FO4UnifiedMaterial_Class.ColorDelArchivo.HairTint))
-                p.SetVector4("TintColor", SseLightingConstants.TintColor(ty, ScaledTintSrgb(tint, mb.TintColorScale)).Value)
+            ' S6 F3.3 / F3.3c: MultiLayerParallaxData, the class's +0xB8..+0xC4 at rest (lighting vars 4..7; its load 0x141528A00).
+            If binds(SseLightingConstants.SseTechniqueReader.MultiLayerParallaxData) Then
+                Dim mlpd = SseLightingConstants.MultiLayerParallaxData(ty, New Vector4(rest(RestVariable.InnerLayerThickness), rest(RestVariable.RefractionScale),
+                                                                                       rest(RestVariable.InnerTextureScaleU), rest(RestVariable.InnerTextureScaleV)))
+                If mlpd.HasValue Then p.SetVector4("MultiLayerParallaxData", mlpd.Value)
+            End If
+            ' S6 F3.3 / F3.3c: TintColor, the class's tint +0xA0..+0xA8 (FacegenTint: the type-5 block's Skin Tint Color, load 0x141527025; HairTint:
+            ' the type-6 block's Hair Tint Color, load 0x141527245; mb.SkinTint = the block is of type 5) with lighting vars 16..18 at rest by
+            ' component (ShaderControllerMatrix), then the app's scale (ScaledTintSrgb) as before.
+            If binds(SseLightingConstants.SseTechniqueReader.TintColor) Then
+                Dim tint = colourAtRest(RestVariable.TintColor, mb.ColorDelMotor(If(mb.SkinTint, FO4UnifiedMaterial_Class.ColorDelArchivo.SkinTint, FO4UnifiedMaterial_Class.ColorDelArchivo.HairTint)))
+                Dim tc = SseLightingConstants.TintColor(ty, ScaledTintSrgb(tint, mb.TintColorScale))
+                If tc.HasValue Then p.SetVector4("TintColor", tc.Value)
+            End If
+            ' S6 F3.3b (user decision P-v2-1, 2-dec-2026) / F3.3c: SparkleParams, the Snow class's +0xA0..+0xAC (its ctor 1, 1, 1, 1 [0x1420CEED0],
+            ' 0x141524823..82A; its load, a NiColorA, 0x141528175..189: the type-14 block's Sparkle Parameters - type 10's 16 bytes NiflySharp does
+            ' not declare, user decision P-v2-8: the ctor's, MaterialRest.MaterialValue) with lighting vars 16..19 / 3 at rest.
+            If binds(SseLightingConstants.SseTechniqueReader.SparkleParams) Then
+                Dim sp = SseLightingConstants.SparkleParams(ty, New Vector4(rest(RestVariable.SparkleX), rest(RestVariable.SparkleY), rest(RestVariable.SparkleZ), rest(RestVariable.SparkleW)))
+                If sp.HasValue Then p.SetVector4("SparkleParams", sp.Value)
+            End If
+            ' S6 F3.3b / F3.3c: LODTexParams - types 8 / 0x13 the Landscape class's +0x148 / +0x14C / +0x150 (its ctor's 0, no load, no controller);
+            ' types 9 / 0x12 the LODLandscape class's +0xB8 / +0xBC / +0xC0 (its ctor 0x141527A90's 0, 0x141527ABF..AC6, no load) with lighting vars
+            ' 4 / 5 / 6 at rest.
+            If binds(SseLightingConstants.SseTechniqueReader.LodTexParamsLandscape) Then
+                Dim lt = SseLightingConstants.LodTexParams(ty, SseLightingConstants.LandscapeCtorLodTexXY, SseLightingConstants.LandscapeCtorLodTexW)
+                If lt.HasValue Then p.SetVector4("LODTexParams", lt.Value)
+            ElseIf binds(SseLightingConstants.SseTechniqueReader.LodTexParamsLodLandscape) Then
+                Dim lt = SseLightingConstants.LodTexParams(ty, New Vector2(rest(RestVariable.LodTexParamX), rest(RestVariable.LodTexParamY)), rest(RestVariable.LodTexParamW))
+                If lt.HasValue Then p.SetVector4("LODTexParams", lt.Value)
+            End If
+            ' S6 F3.3b / F3.3c: the four Landscape constants of types 8 / 0x13 - the Landscape class's spec powers (its ctor's 30.0) and IsSnow (its
+            ' ctor's 0); no load and no controller writes them. The IsSnow pair only with technique bit 21 (SseLightingConstants.Landscape).
+            If binds(SseLightingConstants.SseTechniqueReader.Landscape) Then
+                Dim spw = SseLightingConstants.LandscapeCtorSpecPower, sno = SseLightingConstants.LandscapeCtorIsSnow
+                Dim land = SseLightingConstants.Landscape(ty, t, New Vector4(spw), New Vector2(spw), New Vector4(sno), New Vector2(sno))
+                If land.HasValue Then
+                    p.SetVector4("LandscapeTexture1to4IsSpecPower", land.Value.SpecPower1to4)
+                    p.SetVector4("LandscapeTexture5to6IsSpecPower", land.Value.SpecPower5to6)
+                    If land.Value.Snow1to4.HasValue Then p.SetVector4("LandscapeTexture1to4IsSnow", land.Value.Snow1to4.Value)
+                    If land.Value.Snow5to6.HasValue Then p.SetVector4("LandscapeTexture5to6IsSnow", land.Value.Snow5to6.Value)
+                End If
             End If
 
             ' ---- PS, SetupTechnique and the frame ----
@@ -14282,18 +14680,17 @@ Public Class PreviewModel
 
         ''' <param name="gbuf">Fallout 4's G-buffer draw of a lighting shape (ColourDrawProgram): its record's program draws, and
         ''' ApplyFo4GBufferDraw sets its write mode, blend and constants after the shared material state.</param>
-        ''' <summary>C10: a material colour as the shader gets it - the controller's rest colour (floats, as the engine stores it), else
-        ''' the material's (FO4UnifiedMaterial_Class.ColorDelMotor: the file's floats, or the 8-bit channel / 255) - through the game's
-        ''' colour law (FO4 powf 2.2, SSE raw: Shader_Base_Class.MaterialColor's, on the floats).</summary>
-        Private Shared Function RestColour(rest As OpenTK.Mathematics.Vector3?, materialColour As OpenTK.Mathematics.Vector3, isSse As Boolean) As OpenTK.Mathematics.Vector3
-            Dim v = If(rest.HasValue, rest.Value, materialColour)
-            Return If(isSse, v, Shader_Base_Class.Vector_to_Linear(v))
+        ''' <summary>C10: a material colour as the shader gets it - <paramref name="atRest"/>, the material's colour (FO4UnifiedMaterial_Class.
+        ''' ColorDelMotor: the file's floats, or the 8-bit channel / 255) with each component a controller writes at rest (MaterialData.RestColourAt,
+        ''' S6 F3.2: by component) - through the game's colour law (FO4 powf 2.2, SSE raw: Shader_Base_Class.MaterialColor's, on the floats).</summary>
+        Private Shared Function RestColour(atRest As OpenTK.Mathematics.Vector3, isSse As Boolean) As OpenTK.Mathematics.Vector3
+            Return If(isSse, atRest, Shader_Base_Class.Vector_to_Linear(atRest))
         End Function
 
-        ''' <summary>C10: the effect's base colour as the engine stores it (+0x48..0x50, floats): the colour controller's rest value, else
-        ''' the material's (FO4UnifiedMaterial_Class.ColorDelMotor: the file's floats, or the 8-bit colour / 255).</summary>
+        ''' <summary>C10: the effect's base colour as the engine stores it (+0x48..0x50, floats): the material's (FO4UnifiedMaterial_Class.
+        ''' ColorDelMotor: the file's floats, or the 8-bit colour / 255) with each component the colour controller writes at rest (S6 F3.2).</summary>
         Private Shared Function RestBase(material As PreviewModel.RenderableMesh.MaterialData) As OpenTK.Mathematics.Vector3
-            Return If(material.RestColourAt(RestVariable.EffectEmissiveColor), material.MaterialBase.ColorDelMotor(FO4UnifiedMaterial_Class.ColorDelArchivo.Base))
+            Return material.RestColourAt(RestVariable.EffectEmissiveColor, material.MaterialBase.ColorDelMotor(FO4UnifiedMaterial_Class.ColorDelArchivo.Base))
         End Function
 
         ''' <summary>A material texture at its app unit (SamplerLaw.AppUnit) with no uniform name: the programs that read it sample the unit
@@ -14980,7 +15377,7 @@ Public Class PreviewModel
             If palette Then shader.SetVector4("BaseColorScale", Fo4EffectConstants.BaseColorScale(scale))
             Dim soft = (t And Fo4EffectTechnique.TechSoft) <> 0UI
             Dim nf = pm.ParentControl.FrameNearFar
-            shader.SetVector4("LightingInfluence", Fo4EffectConstants.LightingInfluence(k.InfluenceByte, soft, nf.X, nf.Y, mb.SoftDepth))
+            shader.SetVector4("LightingInfluence", Fo4EffectConstants.LightingInfluence(k.InfluenceByte, soft, nf.X, nf.Y, material.Fo4EffectSoftDepth()))
             If soft Then
                 shader.SetVector4("CameraData", Fo4EffectConstants.CameraData(nf.X, nf.Y))
                 GL.ActiveTexture(TextureUnit.Texture9)
@@ -15032,7 +15429,7 @@ Public Class PreviewModel
                 p.SetVector4("FalloffData", Fo4EffectConstants.FalloffData(material.RestValue(RestVariable.FalloffStartAngle), material.RestValue(RestVariable.FalloffStopAngle),
                                                                           material.RestValue(RestVariable.FalloffStartOpacity), material.RestValue(RestVariable.FalloffStopOpacity)))
             End If
-            If (technique And Fo4EffectTechnique.TechSoft) <> 0UI Then p.SetVector4("SoftMaterialVSParams", Fo4EffectConstants.SoftMaterialVSParams(mb.SoftDepth))
+            If (technique And Fo4EffectTechnique.TechSoft) <> 0UI Then p.SetVector4("SoftMaterialVSParams", Fo4EffectConstants.SoftMaterialVSParams(material.Fo4EffectSoftDepth()))
             If (technique And Fo4EffectTechnique.TechTexture) <> 0UI Then
                 Dim uv = material.RestUv()
 #If DEBUG Then
@@ -15273,6 +15670,10 @@ Public Class PreviewModel
         ' S5 X16: and of each NIF the host built them from (a NIF that gives no shape - a Skyrim SE sky NIF - says why too).
         Dim nifs = lista.Select(Function(s) s.NifContent)
         If sourceNifs IsNot Nothing Then nifs = nifs.Concat(sourceNifs)
+        For Each s In lista
+            Dim ruta = TryCast(s, NifRenderableShape)?.SourcePath
+            If s?.NifContent IsNot Nothing AndAlso Not String.IsNullOrEmpty(ruta) AndAlso Not _nifPaths.ContainsKey(s.NifContent) Then _nifPaths(s.NifContent) = ruta
+        Next
         For Each nif In nifs.Where(Function(n) n IsNot Nothing)
             If Not _untakenNifs.Add(nif) Then Continue For
             For Each u In NifRenderableShape.UntakenShapesOf(nif)
@@ -15287,6 +15688,9 @@ Public Class PreviewModel
     ''' one place they leave).</summary>
     Private ReadOnly _untakenNifs As New HashSet(Of Nifcontent_Class_Manolo)(ReferenceEqualityComparer.Instance)
     Private ReadOnly _untakenNotices As New List(Of (Shape As String, Reason As String, Id As FrameNoticeId))
+    ''' <summary>S6 (P-I2-1): the file each loaded NIF came from (NifRenderableShape.SourcePath of its shapes), filled with _untakenNifs and emptied
+    ''' with it; the NIF-level notice names the NIF by it (ReportControllersOutsideShapes).</summary>
+    Private ReadOnly _nifPaths As New Dictionary(Of Nifcontent_Class_Manolo, String)(ReferenceEqualityComparer.Instance)
 
     ''' <summary>The reason line of FrameNoticeId.WaterShaderNotSupported (the user's wording, 20-oct-2026).</summary>
     Friend Const WaterShaderNotice As String = "Water shader not supported"
@@ -16009,6 +16413,7 @@ Public Class PreviewModel
         OlvidarEncuadresDeSuelo()
         meshes.Clear()
         _untakenNifs.Clear()
+        _nifPaths.Clear()
 #If DEBUG Then
         ' Ola 7e tester (ShadowGate --notice-classes c4): the untaken shapes' notices kept across Clean.
         If Not Fo4GBufferConstants.GateMutantOn("untaken-not-cleared") Then _untakenNotices.Clear()
@@ -16360,6 +16765,15 @@ Public Class PreviewModel
     ''' <summary>S5 F7f (P-7d-2): Fallout 4's camera planes of this frame (EngineCameraLaw.Fo4CameraPlanes; Nothing in a Skyrim SE frame).</summary>
     Private _frameEnginePlanes As Vector4()
 
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY (OclusionRenderGate --cait, cait_crucifijo rv-67): the frame's own view decision of <paramref name="mesh"/>
+    ''' (InFrameView with its vertex box and no layer, the test of the frame's passes), read after a frame by a harness that asserts what the
+    ''' colour pass keeps in view.</summary>
+    Friend Function InFrameViewForGate(mesh As RenderableMesh) As Boolean
+        Return InFrameView(mesh, Nothing, mesh.BoundsMin, mesh.BoundsMax)
+    End Function
+#End If
+
     ''' <summary>S5 F7f (P-7d-2, out\s5f7f\re_p7d2\re_p7d2.md 4.3): THE ONE VIEW TEST of the frame's passes (the alpha list, the ordered groups,
     ''' the refraction, DrawSequence, the depth pre-pass, the frame's notice and the overlay layers' collection). A Fallout 4 actor's piece
     ''' (NPC Manager; GameAttachLaw.IsActorPiece, the one trigger, user decision D-S5-19) is tested as its game tests the actor's 3D
@@ -16486,7 +16900,6 @@ Public Class PreviewModel
         End Get
     End Property
 
-    ''' <summary>The frame's eye the maps of this frame were skinned with (E-F0-2). The harness reads it.</summary>
 #If DEBUG Then
     ''' <summary>GATE (ShadowGate --emitter-eye-same): the casters of this frame's maps, as RenderShadowPass drew them (RenderableMesh.ShadowCasterCut).</summary>
     Friend ReadOnly Property GateShadowCasters As IReadOnlyList(Of RenderableMesh)
@@ -16495,6 +16908,7 @@ Public Class PreviewModel
         End Get
     End Property
 #End If
+    ''' <summary>The frame's eye the maps of this frame were skinned with (E-F0-2). The harness reads it.</summary>
     Friend ReadOnly Property ShadowEye As Vector3
         Get
             Return _shadowEye
@@ -17504,6 +17918,33 @@ Public Class PreviewModel
         SwitchInactiveNotDrawn
         ''' <summary>D-S5-25 / D-S5-26: the same drawn by a piece view.</summary>
         SwitchInactiveShown
+        ''' <summary>S6 F3.2 (user decisions P-S6-1 of 14-nov-2026 and P-r2-1 of 4-dec-2026): a shader controller whose write at rest the engine
+        ''' makes outside the material's fields (half of a pointer, padding, past the object, outside the table: ShaderControllerMatrix), or a
+        ''' BSNiAlphaPropertyTestRefController whose Target is not a NiAlphaProperty - not applied (MaterialData.RestOutsideNotices; its producers
+        ''' RenderableMesh.ReportUndrawn and, for a controller whose Target is no shape's property - P-I2-1 / P-I2-2 of 5-dec-2026 -,
+        ''' PreviewModel.ReportControllersOutsideShapes, under the NIF and the block). The pair of Fo4LodLandscapeOutsideMaterial (D-S5-5). Last of the enum so the members
+        ''' before it keep their values.</summary>
+        ControllerWritesOutsideMaterial
+        ''' <summary>S6 F3.3c (user decision of 4-dec-2026, "No atar y avisar", as D-S5-5): a Skyrim SE lighting draw whose technique type reads,
+        ''' in SetupMaterial 0x141548820, fields of a material class that is not the type's owner - past the material or another field of it
+        ''' (SseLightingConstants.TechniqueReadsOwnClass) - for a constant or a texture unit: not bound (RenderableMesh.ReportSseTechniqueCross, the
+        ''' one producer). The pair of Fo4LodLandscapeOutsideMaterial. Last of the enum so the members before it keep their values.</summary>
+        SseTechniqueReadsOutsideMaterial
+        ''' <summary>S6 3.5b (P-V-1, user decision of 4-dec-2026): a geometry Skyrim SE's model loader takes out of its node - a NiTriStrips that is
+        ''' not a NiPSysMeshEmitter's mesh (SetAt(i, null) 0x14101BB89..B94; NifSceneVisibility.NoticeSseLoaderRemoved, the class in the text).
+        ''' The pair of Fo4UnregisteredClassNotDrawn / Shown. Last of the enum so the members before it keep their values.</summary>
+        SseLoaderRemovedNotDrawn
+        ''' <summary>S6 3.5b (P-V-1): the same drawn by a piece view.</summary>
+        SseLoaderRemovedShown
+        ''' <summary>S6 3.5b (P-V-2, user decision of 4-dec-2026): a NiTriShape / BSLODTriShape Skyrim SE's model loader converts without a
+        ''' NiTriShapeData - the game crashes loading the model (0x14101B1A1..1A8); not drawn in any view, as a material the game crashes on
+        ''' (RenderableMesh.GeometryCrashesTheGame, the one producer ReportMaterialFileCrash).</summary>
+        SseGeometryCrashesTheGame
+        ''' <summary>S6 audit r1 au-07 (user decision of 5-dec-2026): a NiTriShape / BSLODTriShape whose Data is not a NiTriShapeData (a
+        ''' NiTriStripsData without skin with triangles, any other class): Skyrim SE's converter copies its triangles from the wrong fields - the
+        ''' result is undefined (SseLoaderLaw.LoadedForm.UndefinedIndices); not drawn in any view (RenderableMesh.GeometryUndefinedReason, the
+        ''' one producer ReportMaterialFileCrash). Last of the enum.</summary>
+        SseGeometryUndefinedIndices
     End Enum
 
     ''' <summary>THE classification of the frame's notices (ola 7e, the one owner): the kind (map and line label) and the class of
@@ -17538,13 +17979,14 @@ Public Class PreviewModel
                  FrameNoticeId.PipboyScreenNotDrawn, FrameNoticeId.ShapeLoadFailed
                 Return (FrameNoticeKind.PreviewGap, E)                              ' what the preview cannot draw
             Case FrameNoticeId.ShadowMapWithoutEngineProgram, FrameNoticeId.RefractionNormalsWithoutEngineProgram, FrameNoticeId.EngineDrawsNoPass,
-                 FrameNoticeId.Fo4UnregisteredClassNotDrawn
-                Return (FrameNoticeKind.EngineUndrawn, E)                           ' no program, no pass, no technique for its class
+                 FrameNoticeId.Fo4UnregisteredClassNotDrawn, FrameNoticeId.SseLoaderRemovedNotDrawn
+                Return (FrameNoticeKind.EngineUndrawn, E)                           ' no program, no pass, no technique for its class; S6 3.5b
+                                                                                    ' P-V-1: a class Skyrim SE's loader takes out of its node
             Case FrameNoticeId.AlphaNaNNotDrawn, FrameNoticeId.BoundNaNNotDrawn, FrameNoticeId.OutsideSkinnedAttachNotDrawn,
                  FrameNoticeId.LayerSkinBoundNotDrawn, FrameNoticeId.LayerWithoutNpcRootNotDrawn, FrameNoticeId.RootNotNodeNotDrawn,
                  FrameNoticeId.SseFadeLastChildSkinnedNotDrawn, FrameNoticeId.SseFadeAlphaChildNotDrawn, FrameNoticeId.SseFadeDvpgChildNotDrawn,
                  FrameNoticeId.SseWholeWithoutTargetNotDrawn,
-                 FrameNoticeId.SkinnedWithoutSkinWeightsNotDrawn
+                 FrameNoticeId.SkinnedWithoutSkinWeightsNotDrawn, FrameNoticeId.SseGeometryCrashesTheGame, FrameNoticeId.SseGeometryUndefinedIndices
                 Return (FrameNoticeKind.EngineUndrawn, E)                           ' wrong data (NaN, a layer's skin bound, a skeleton without
                                                                                     ' NPC Root), a piece worn outside the attach or not put on
             Case FrameNoticeId.Fo4UntracedClassNotDrawn
@@ -17560,7 +18002,7 @@ Public Class PreviewModel
                  FrameNoticeId.Fo4UnregisteredClassShown, FrameNoticeId.Fo4UntracedClassShown, FrameNoticeId.OutsideSkinnedAttachShown,
                  FrameNoticeId.LayerSkinBoundShown, FrameNoticeId.LayerWithoutNpcRootShown, FrameNoticeId.RootNotNodeShown,
                  FrameNoticeId.SseFadeLastChildSkinnedShown, FrameNoticeId.SseFadeAlphaChildShown, FrameNoticeId.SseFadeDvpgChildShown,
-                 FrameNoticeId.SseWholeWithoutTargetShown
+                 FrameNoticeId.SseWholeWithoutTargetShown, FrameNoticeId.SseLoaderRemovedShown
                 Return (FrameNoticeKind.DrawnForEditing, E)                         ' the class of its cause
             Case FrameNoticeId.AlphaZeroShown, FrameNoticeId.ScaleZeroShown, FrameNoticeId.BoundRadius0Shown, FrameNoticeId.NodeRadius0Shown,
                  FrameNoticeId.VisControllerShown, FrameNoticeId.FaceBonesInput, FrameNoticeId.Fo4OutsideSegmentsShown,
@@ -17584,9 +18026,12 @@ Public Class PreviewModel
                 Return (FrameNoticeKind.DrawnDifferently, E)                        ' what the preview cannot draw as the game does
             Case FrameNoticeId.TextureReadInconsistently, FrameNoticeId.RecolorWithoutBase, FrameNoticeId.ParallaxUndefinedView,
                  FrameNoticeId.SseEyeWithoutEyeData, FrameNoticeId.TexturePathOverflowsBuffer, FrameNoticeId.PaletteOfPreviousDraw,
-                 FrameNoticeId.Fo4LodLandscapeOutsideMaterial
+                 FrameNoticeId.Fo4LodLandscapeOutsideMaterial, FrameNoticeId.ControllerWritesOutsideMaterial,
+                 FrameNoticeId.SseTechniqueReadsOutsideMaterial
                 Return (FrameNoticeKind.UndefinedInGame, W)                         ' what the game leaves undefined (a stack overrun: user decision 27-oct-2026;
-                                                                                    ' S5 F6.2: textures read from outside the material, D-S5-5)
+                                                                                    ' S5 F6.2: textures read from outside the material, D-S5-5;
+                                                                                    ' S6 F3.2: a controller writing outside the material, P-S6-1;
+                                                                                    ' S6 F3.3c: a technique reading outside its material, 4-dec-2026)
             Case FrameNoticeId.MissingTexture : Return (FrameNoticeKind.MissingTexture, E)
             Case FrameNoticeId.OverlayMaterialNotFound : Return (FrameNoticeKind.MissingOverlayMaterial, W)   ' user decision 22-oct-2026
             Case FrameNoticeId.OverlayMaterialUnreadable : Return (FrameNoticeKind.UnreadableOverlayMaterial, W)   ' coordinator 22-oct-2026, re27 1
@@ -17629,6 +18074,10 @@ Public Class PreviewModel
 
     ''' <summary>Rev-13 (ola 0c pto 14): the node bounds of this frame, one map per NIF (NifSceneVisibility.SceneBoundMemo).</summary>
     Friend ReadOnly FrameSceneBounds As New NifSceneVisibility.SceneBoundMemo()
+
+    ''' <summary>S6 F3.1: the seat of the Target law of this frame, one map per NIF (Nifcontent_Class_Manolo.ControladoresPorTarget, read by
+    ''' MaterialData.ShaderChain).</summary>
+    Friend ReadOnly FrameControllersByTarget As New Nifcontent_Class_Manolo.ControladoresPorTargetMemo()
 
     ''' <summary>The map of <paramref name="kind"/> (FrameNoticeKind).</summary>
     Private Function NoticeMap(kind As FrameNoticeKind) As SortedDictionary(Of String, SortedSet(Of String))
@@ -17826,7 +18275,10 @@ Public Class PreviewModel
 #If DEBUG Then
             If GateNoUndrawnCensus Then censoVacio = False
 #End If
-            If censoVacio Then ReportUntakenShapes()
+            If censoVacio Then
+                ReportUntakenShapes()
+                ReportControllersOutsideShapes()
+            End If
             Exit Sub
         End If
 
@@ -18075,6 +18527,8 @@ Public Class PreviewModel
         Public Origin As GameAttachLaw.NifChainOrigin
         ''' <summary>S5 F7c: the root load of its NIF (RenderableMesh.RootLoad of its meshes).</summary>
         Public RootLoad As NifSceneVisibility.RootLoad
+        ''' <summary>Ola SSE S6 3.5b: Skyrim SE's dynamic load of its NIF (RenderableMesh.SseDynamicLoad of its meshes).</summary>
+        Public SseDynamicLoad As Boolean?
         Public Key As Single
         Public ReadOnly Members As New List(Of MeshDepth)
     End Class
@@ -18125,7 +18579,7 @@ Public Class PreviewModel
             Dim g As AlphaGroup = Nothing
             If Not porNodo.TryGetValue(m.OrderedGroupNode, g) Then
                 g = New AlphaGroup With {.Node = m.OrderedGroupNode, .Nif = m.MeshData.Shape.NifContent, .Visit = m.OrderedGroupVisit,
-                                         .Origin = GameAttachLaw.NodeChainOrigin(m.ChainOrigin), .RootLoad = m.RootLoad}
+                                         .Origin = GameAttachLaw.NodeChainOrigin(m.ChainOrigin), .RootLoad = m.RootLoad, .SseDynamicLoad = m.SseDynamicLoad}
                 porNodo.Add(m.OrderedGroupNode, g)
             End If
             Dim alfa = blended.Contains(m) AndAlso (todos OrElse RouteBucket(m.MeshData.Material, False) = RenderBucket.Blended)
@@ -18140,7 +18594,7 @@ Public Class PreviewModel
                 hoja = FrameLeafOf(g.Nif)
                 hojas(g.Nif) = hoja
             End If
-            Dim sph = NifSceneVisibility.FrameSphere(g.Nif, g.Node, hoja, isSse, g.Origin, g.RootLoad)
+            Dim sph = NifSceneVisibility.FrameSphere(g.Nif, g.Node, hoja, isSse, g.Origin, g.RootLoad, g.SseDynamicLoad)
             If Not sph.HasValue Then
                 For Each mb In g.Members
                     ReportUndrawn(mb.Mesh.NoticeName(Nothing), RenderableMesh.OrderedNodeBoundMissingNotice, FrameNoticeId.PlacedWithoutEngineBound)
@@ -18488,7 +18942,8 @@ Public Class PreviewModel
 #End If
         Dim centro As Vector3? = Nothing
         If esFade Then
-            Dim sph = NifSceneVisibility.SseFrameSphere(nif, nifRoot, FrameLeafOf(nif, group), GameAttachLaw.NodeChainOrigin(group(0).ChainOrigin))
+            Dim sph = NifSceneVisibility.SseFrameSphere(nif, nifRoot, FrameLeafOf(nif, group), GameAttachLaw.NodeChainOrigin(group(0).ChainOrigin),
+                                                        group(0).SseDynamicLoad)
             If sph.HasValue Then centro = sph.Value.Center
 #If DEBUG Then
             ' ShadowGate --sse-fade-node directed mutants: the flat union of the group's spheres in registration order, and the shape's own centre.
@@ -19499,7 +19954,7 @@ Public Class PreviewModel
     ''' (CollectOverlayItems: their shape in the view) asks RenderableMesh.ReportUndrawn once - the preview's gaps, the shapes the
     ''' game does not draw and the ones it does not draw while the preview does, each with its reason. Runs before the frame draws:
     ''' the notice does not depend on which pass reaches the shape. A shape no view can place - a precombined shape without vertices, or
-    ''' vertex positions that are not finite (RenderableMesh.HasNoVertexBox, S5 F2 tramo h) - is listed without a frustum test, whatever
+    ''' vertex positions that are not finite (RenderableMesh.HasNoVertexBox, S5 F2 tramo h), or (S6 3.5b, P-V-2) a geometry the game crashes on - is listed without a frustum test, whatever
     ''' its box. ShadowGate --fo4-undrawn-notice (7a-bypass) proves it in a scene with a finite bound (the
     ''' precombined NIF with the musket): finite planes, the empty-geometry box outside them, every precombined mesh still listed.</summary>
     Private Sub ReportUndrawnShapes()
@@ -19514,6 +19969,7 @@ Public Class PreviewModel
             it.Mesh.ReportUndrawn(it.Layer)
         Next
         ReportUntakenShapes()
+        ReportControllersOutsideShapes()
         ' Ola 1, editor rule: exactly the shapes that lowered this frame's near (NearShapes, one owner).
         For Each mesh In FrameCloserThanNear
             ReportUndrawn(mesh.NoticeName(Nothing), CloserThanGameNearReason, FrameNoticeId.CloserThanGameNear)
@@ -19526,6 +19982,30 @@ Public Class PreviewModel
     Private Sub ReportUntakenShapes()
         For Each u In _untakenNotices
             ReportUndrawn(u.Shape, u.Reason, u.Id)
+        Next
+    End Sub
+
+    ''' <summary>S6 (user decisions P-I2-1 and P-I2-2 of 5-dec-2026): the controllers of each NIF of the frame (the loaded shapes' and the
+    ''' host's source NIFs, _untakenNifs) whose Target is no shape's property - a node, a NiExtraData, a BSShaderTextureSet, or a property of
+    ''' another class (sky, water...) - and that the engine would write at rest (Nifcontent_Class_Manolo.ControladoresFueraDeSusProperties, the
+    ''' frame's seat FrameControllersByTarget, the law's game TracedEngine): not applied, listed under the NIF (its file, _nifPaths; else its root's name) and the
+    ''' controller's block, with the Target's class (FrameNoticeId.ControllerWritesOutsideMaterial, the shape's producer's id). No frustum test:
+    ''' no shape of the frame carries them.</summary>
+    Private Sub ReportControllersOutsideShapes()
+        For Each nif In _untakenNifs
+            Dim juego = NifSceneVisibility.TracedEngine(nif)
+            If Not juego.HasValue Then Continue For
+            Dim fuera = nif.ControladoresFueraDeSusProperties(FrameControllersByTarget.ForFrame(FrameSerial, nif), juego.Value)
+            If fuera.Count = 0 Then Continue For
+            ' the NIF by its file (the path the host built its shapes with, NifRenderableShape.SourcePath); a source NIF with no shape of the frame
+            ' has none - then its root's name
+            Dim nombre As String = Nothing
+            If Not _nifPaths.TryGetValue(nif, nombre) OrElse String.IsNullOrEmpty(nombre) Then
+                nombre = If(TryCast(GameAttachLaw.ModelRoot(nif), NiflySharp.Blocks.NiObjectNET)?.Name?.String, "")
+            End If
+            For Each c In fuera
+                ReportUndrawn($"{nombre} (block {c.Block})", c.Text, FrameNoticeId.ControllerWritesOutsideMaterial)
+            Next
         Next
     End Sub
 
@@ -19595,7 +20075,7 @@ Public Class PreviewModel
                     mesh.FrustumBoxOf(layer, fMin, fMax)
                     If Not InFrameView(mesh, layer, fMin, fMax) Then Continue For
                 End If
-                If RenderableMesh.MaterialCrashesTheGame(layer.Material) Then Continue For
+                If RenderableMesh.MaterialCrashesTheGame(layer.Material) OrElse RenderableMesh.GeometryLoadNotDrawn(mesh.MeshData.Shape) Then Continue For
                 Dim md = mesh.OverlayMaterialData(layer)
                 ' S5 F2 fh: a layer whose skinned technique has no skin weights draws nothing (its base lists the notice).
                 If mesh.SkinnedWithoutSkinWeights(md) Then Continue For

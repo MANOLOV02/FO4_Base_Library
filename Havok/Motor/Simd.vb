@@ -185,27 +185,12 @@ Namespace Havok.Motor
             Return Vector128.Add(Vector128.Shuffle(s, Vector128.Create(1, 0, 3, 2)), s)
         End Function
 
-        ''' <summary>
-        ''' `cvttss2si` — trunca hacia cero, y si no entra en 32 bits devuelve el «entero
-        ''' indefinido» `0x80000000`, que es lo que el x86 pone.
-        ''' <para>⭐ **UNA ley, UN lugar.** Sitios: el `VC_SHORT3` de salida de `Convertir`
-        ''' (`0x14195ECC0`, `0x14195ECCC`, `0x14195ECD9`), el `exp` por bits del terreno
-        ''' (`0x141A15935`) y la cuantización de la broadphase (`0x141A1518B`).</para>
-        ''' <para>⛔⛔ Y no es un detalle de estilo: `CInt(Double)` en VB compila a `conv.ovf.i4` y
-        ''' **lanza** `OverflowException` con `NaN` o fuera de rango, justo donde el motor escribe
-        ''' `0x80000000` y sigue. Ya mordió dos veces en este árbol.</para>
-        ''' </summary>
-        <MethodImpl(MethodImplOptions.AggressiveInlining)>
-        Friend Function ATruncado(x As Single) As Integer
-            ' ⛔ NO ES UN UMBRAL: es el RANGO del `cvttss2si` (`0x141A15935`, `0x141A1518B`).
-            ' Fuera de [-2^31, 2^31) la instruccion devuelve el indefinido entero `0x80000000`,
-            ' que es `Integer.MinValue`. La cita va aca pegada y no solo en la cabecera, para que
-            ' una auditoria de umbrales inventados no lo tenga que adivinar.
-            If Single.IsNaN(x) OrElse x >= 2147483648.0F OrElse x < -2147483648.0F Then
-                Return Integer.MinValue
-            End If
-            Return CInt(Math.Truncate(CDbl(x)))
-        End Function
+        ' ⭐ El `cvttss2si` (trunca hacia cero; fuera de 32 bits o NaN, el «entero indefinido» `0x80000000`) vivía acá como
+        ' `ATruncado`. Desde gd-12 (§9, decisión del usuario del 4-dic: una sola sede para todas las copias) vive en
+        ' `EngineX86.Cvttss2si`, en la raíz de la biblioteca, con el mismo cuerpo y el mismo aviso (`CInt(Double)` es
+        ' `conv.ovf.i4` y tira donde el motor escribe el indefinido). Sitios del motor que la usan: el `VC_SHORT3` de
+        ' salida de `Convertir` (`0x14195ECC0`, `0x14195ECCC`, `0x14195ECD9`), el `exp` por bits del terreno (`0x141A15935`)
+        ' y la cuantización de la broadphase (`0x141A1518B`).
 
         ''' <summary>
         ''' `FLT_EPSILON` = 1,1920929e-07. En el motor aparece en varias direcciones con el MISMO

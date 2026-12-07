@@ -167,12 +167,7 @@ Friend NotInheritable Class SseImageSpaceLaw
     ''' <summary>The bloom's radius index r = clamp(cvttss2si(BloomBlurRadius ISM+0xCC) - 1, 0, 6) (0x14153D617..62D: dec, cmovg 6,
     ''' cmovs 0); the effect drawn is ISM id 0x17 + r (0x14153D682) whose radius [eff+0x90] = r + 1.</summary>
     Friend Shared Function BloomRadiusIndex(bloomBlurRadius As Single) As Integer
-        Dim v As Integer
-        If Single.IsNaN(bloomBlurRadius) OrElse bloomBlurRadius >= 2147483648.0F OrElse bloomBlurRadius < -2147483648.0F Then
-            v = Integer.MinValue                                ' cvttss2si's integer indefinite (0x80000000)
-        Else
-            v = CInt(Math.Truncate(bloomBlurRadius))
-        End If
+        Dim v As Integer = EngineX86.Cvttss2si(bloomBlurRadius)   ' cvttss2si, indefinite 0x80000000 (the one seat, gd-12 §9)
         v = If(v = Integer.MinValue, Integer.MaxValue, v - 1)   ' dec wraps 0x80000000 to 0x7FFFFFFF
 #If DEBUG Then
         ' ParityGate sse-post-law [bloom-radius]: the radius taken without the - 1.

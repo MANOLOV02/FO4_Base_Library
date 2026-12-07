@@ -282,15 +282,12 @@ Public Class NiTriShapeGeometry
         Return r
     End Function
 
-    ''' <summary>Does Skyrim SE convert this geometry into a BSTriShape when it loads the NIF (P3, re_vertices.md 3)? A NIF loads with a
-    ''' stream version in 72..100 (SkyrimSE.exe 0x140EE5E3C / 0x140EE5E54); the converter 0x14101B070 takes the object only when its
-    ''' vtable slot 15 returns it (0x14101B09E..0A7): NiTriShape, BSLODTriShape and BSSegmentedTriShape do, NiTriStrips returns 0 and is not
-    ''' converted; it reads the NiTriShapeData (0x14101B1A1: [geom+0x120]).</summary>
+    ''' <summary>Does Skyrim SE convert this geometry into a BSTriShape when it loads the NIF (P3, re_vertices.md 3)? The law of the converter
+    ''' 0x14101B070, one owner since Ola SSE S6 3.5b: SseLoaderLaw.Converts (the loader's window 72..100, the class its slot 15 takes, a
+    ''' NiTriShapeData - or, audit r2 au-13, a NiTriStripsData with skin, whose triangles are its partitions', or with no triangle). Its
+    ''' readers here and the packer of v83 shapes (EngineVertexPacker, PackV83) keep this signature.</summary>
     Friend Function EngineConvertsToBSTriShape() As Boolean
-        If TypeOf _shape IsNot NiTriShape AndAlso TypeOf _shape IsNot BSLODTriShape Then Return False
-        Dim bsver = _nif.Header?.Version?.StreamVersion
-        If Not bsver.HasValue OrElse bsver.Value < 72UI OrElse bsver.Value > 100UI Then Return False
-        Return TypeOf GetData() Is NiTriShapeData
+        Return SseLoaderLaw.Converts(TryCast(_shape, NiObject), _nif)
     End Function
 
     ''' <summary>The NiAdditionalGeometryData's first block buffer in the engine's reading order (LoadBinary SkyrimSE.exe 0x140F1B910: Num
@@ -386,6 +383,9 @@ Public Class NiTriShapeGeometry
     ''' when the converter does not take the shape or a partition cannot be read (see EngineV83Skin).</summary>
     Friend Function EngineV83Indices() As UShort()
         If Not EngineConvertsToBSTriShape() Then Return Nothing
+        ' audit r2 au-13 (2): a converted NiTriStripsData without skin has no triangle (SseLoaderLaw: only T = 0 is Converted) - every branch
+        ' copies 3T = 0 entries, whatever its strips hold
+        If Not _shape.IsSkinned AndAlso TypeOf GetData() Is NiTriStripsData Then Return Array.Empty(Of UShort)()
         If Not _shape.IsSkinned Then
             Dim r As New List(Of UShort)
             For Each t In GetTriangles() : r.Add(t.V1) : r.Add(t.V2) : r.Add(t.V3) : Next
@@ -1071,7 +1071,10 @@ Public Class NiTriShapeGeometry
         StripPointsField.SetValue(stripData, flatPoints)
         StripLengthsField.SetValue(stripData, lengths)
         StripNumStripsField.SetValue(stripData, CUShort(strips.Count))
-        StripHasPointsField.SetValue(stripData, CType(flatPoints.Count > 0, Boolean?))
+        ' S6 audit r2 (coordinator 5-dec-2026): the field is NiflySharp's NiBool (_hasPoints, nif.xml "Has Points"); a Boolean? threw
+        ' ArgumentException in FieldInfo.SetValue, so every SetTriangles on a NiTriStripsData failed (WM's build / merge / split and NPC
+        ' Manager's scene export reach it through SkinningHelper.InjectToTrishape / ApplyShapeGeometry).
+        StripHasPointsField.SetValue(stripData, New NiBool(flatPoints.Count > 0))
     End Sub
 
     ' ─────────────── BSSegmentedTriShape Segments reflection helpers ───────────────

@@ -624,10 +624,20 @@ Public Class FO4UnifiedMaterial_Class
     ''' vtable RTTI 0x141B3E868, LoadBinary slot 24 0x141518860: lee el campo, 0x14151886D..0x1415188A3, y llama al switch 0x141524370,
     ''' 0x1415188A7). Tabla 0x14152485C, 0x14 casos: 0-11, 14 (Snow, como el 10), 16 (Eye), 18 (como el 9) y 19 (como el 8) construyen
     ''' una clase; 12, 13, 15, 17 y todo valor &gt; 0x13 caen en 0x141524848 (xor eax, eax: ningun material) y LoadBinary lo desreferencia
-    ''' igual (0x14151894E mov rax, [r14]): el juego no puede cargar ese bloque.</summary>
+    ''' igual (0x14151894E mov rax, [r14]): el juego no puede cargar ese bloque. S6 F3.3c: derivada de la tabla unica de la fabrica,
+    ''' SseLightingConstants.FactoryClass (los tipos 0..0x13 con clase; los mismos 16 valores).</summary>
     Private Shared ReadOnly TiposQueConstruyeSkyrimSE As NiflySharp.Enums.BSLightingShaderType() =
-        {0UI, 1UI, 2UI, 3UI, 4UI, 5UI, 6UI, 7UI, 8UI, 9UI, 10UI, 11UI, 14UI, 16UI, 18UI, 19UI}.
-        Select(Function(v) CType(v, NiflySharp.Enums.BSLightingShaderType)).ToArray()
+        Enumerable.Range(0, &H14).Where(Function(t) SseLightingConstants.FactoryClass(CUInt(t)).HasValue).
+        Select(Function(v) CType(CUInt(v), NiflySharp.Enums.BSLightingShaderType)).ToArray()
+
+    ''' <summary>S6 P-I3-1: el mismo dueño en forma escalar - ¿la fábrica del juego construye una clase para <paramref name="shaderType"/>?
+    ''' Skyrim SE <see cref="SseLightingConstants.FactoryClass"/> (0x141524370), Fallout 4 <see cref="Fo4EngineMaterial.InlineFeature"/>
+    ''' (0x1421CEB20): las dos leyes de las que se derivan los arreglos de <see cref="TiposQueConstruyeElJuego"/>. Lo lee el corte de
+    ''' NifSceneVisibility.Evaluate (una vez por forma y evaluación: sin arreglos).</summary>
+    Friend Shared Function ElJuegoConstruyeElTipo(shaderType As UInteger, skyrim As Boolean) As Boolean
+        If skyrim Then Return SseLightingConstants.FactoryClass(shaderType).HasValue
+        Return shaderType <= CUInt(Integer.MaxValue) AndAlso Fo4EngineMaterial.InlineFeature(CInt(shaderType)) >= 0
+    End Function
 
     ''' <summary>⛔ DUEÑO UNICO de "tipos validos por juego": los Shader Types para los que el LoadBinary del juego del bloque construye una
     ''' clase de material. Fallout 4 = los que <see cref="Fo4EngineMaterial.InlineFeature"/> (el switch 0x1421CEB20, tabla 0x1421CEE7C)
@@ -648,7 +658,7 @@ Public Class FO4UnifiedMaterial_Class
 #End If
         If skyrim Then Return TiposQueConstruyeSkyrimSE
         Return [Enum].GetValues(Of NiflySharp.Enums.BSLightingShaderType)().
-            Where(Function(t) Fo4EngineMaterial.InlineFeature(CInt(t)) >= 0).ToArray()
+            Where(Function(t) ElJuegoConstruyeElTipo(CUInt(t), False)).ToArray()
     End Function
 
     ''' <summary>¿El juego de esta forma construye su Shader Type? Con archivo FO4 aplicado siempre (la cascada solo da clases); sin
@@ -4069,9 +4079,11 @@ Public Class FO4UnifiedMaterial_Class
 
     ''' <summary>THE LIGHTING-INFLUENCE BYTE, the one seat of both games: the material's float to the byte the engine keeps, (int)trunc(LI x 255)
     ''' stored in a byte (Fallout 4 0x142171806; Skyrim SE's material +0x81 the same byte, SseEffectConstants.InfluenceByte adds its loader's
-    ''' 0 -&gt; 255, 0x14152952D).</summary>
+    ''' 0 -&gt; 255, 0x14152952D). Fallout4.exe: 0x142171806 mulss [255.0] -&gt; 0x142171825 cvttss2si -&gt; 0x142171839 mov byte: NaN or
+    ''' out of range keep the low byte of the integer indefinite, 0 (gd-12 §9, J: this copy had no guard and threw OverflowException
+    ''' there; the one seat EngineX86 gives the engine's byte).</summary>
     Friend Shared Function LightingInfluenceByte(lightingInfluence As Single) As Integer
-        Return CInt(Math.Truncate(lightingInfluence * 255.0F)) And &HFF
+        Return EngineX86.Cvttss2si(lightingInfluence * 255.0F) And &HFF
     End Function
 
     ''' <summary>The pure law behind ResolveEngineAlpha (one place, testable without a NIF: Tools\ParityGate
@@ -4276,17 +4288,6 @@ Public Class FO4UnifiedMaterial_Class
         Underlying_Material.AlphaBlendMode = ClassifyTuple(_alphaBlendEnabled, _blendFunctionSource, _blendFunctionDest)
     End Sub
 
-    ''' <summary>⛔ SEDE UNICA: a NEW Fallout 4 NiAlphaProperty as the engine's constructor leaves it (0x142176880: flags 0x00EC at
-    ''' +0x28 - blend off, SRC_ALPHA / INV_SRC_ALPHA, test off, TestFunc ALWAYS, bits 13-15 clear - and threshold 0 at +0x2A). The
-    ''' engine creates every block it attaches this way (ApplyMaterialData 0x142171954; the head writer 0x1406EEC23 inline), and the
-    ''' app's two creators (a save of a shape without a block, the shader-family conversion) start from it too.</summary>
-    Friend Shared Function NewFo4AlphaProperty() As NiAlphaProperty
-        Dim alp As New NiAlphaProperty()
-        alp.Flags.Value = &HECUS
-        alp.Threshold = 0
-        Return alp
-    End Function
-
     Private Sub WriteBlendFlagsToAlphaProperty(alp As NiAlphaProperty)
         alp.Flags.AlphaBlend = _alphaBlendEnabled
         alp.Flags.SourceBlendMode = _blendFunctionSource
@@ -4328,7 +4329,7 @@ Public Class FO4UnifiedMaterial_Class
             ' The engine creates the block (ctor 0x142176880 / inline 0x1406EEC23: 0x00EC, threshold 0) and rewrites it, so bits
             ' 10-14 end at 0: the block is NiFlags() and the resolved threshold.
             If Not motor.Present Then Return
-            Dim alpNuevo As New NiAlphaProperty
+            Dim alpNuevo = EngineAlphaProperty.NewBlock(isSse:=False)
             shap.AlphaPropertyRef = New NiBlockRef(Of NiAlphaProperty) With {.Index = Nif.AddBlock(alpNuevo)}
             alpNuevo.Flags.Value = CUShort(motor.NiFlags())
             alpNuevo.Threshold = motor.Threshold
@@ -4339,11 +4340,11 @@ Public Class FO4UnifiedMaterial_Class
             If IsNothing(shap.AlphaPropertyRef) OrElse shap.AlphaPropertyRef.Index = -1 Then
                 ' (El viejo veto de DiMA ya no existe: su causa era el alfa del MNAM del TXST adoptado por la cara, que el
                 ' motor nunca aplica. Una transcripcion FO4 con archivo o con el escritor de la cabeza no llega aca.)
-                ' A new block: Fallout 4 as the engine's constructor (NewFo4AlphaProperty); Skyrim SE's constructor is not traced
-                ' (NiflySharp's default). The material's state is then written over it, as over a block the shape already had.
-                ' (The old "CK rule" - 0x00EC + test, threshold 0 on every FO4 save - was the head writer 0x1406EEA90 / CK
+                ' A new block: the engine's constructor of the NIF's game (EngineAlphaProperty, S6 F4 / P-S6-2: Skyrim SE's with the
+                ' test function GREATER, Fallout 4's ALWAYS). The material's state is then written over it, as over a block the shape
+                ' already had. (The old "CK rule" - 0x00EC + test, threshold 0 on every FO4 save - was the head writer 0x1406EEA90 / CK
                 ' 0x140ED9C3A, modelled in ResolveEngineAlpha, not a save rule.)
-                Dim nuevo = If(Nif.Header.Version.IsFO4, NewFo4AlphaProperty(), New NiAlphaProperty)
+                Dim nuevo = EngineAlphaProperty.NewBlockFor(Nif)
                 shap.AlphaPropertyRef = New NiBlockRef(Of NiAlphaProperty) With {.Index = Nif.AddBlock(nuevo)}
             End If
             Dim alp = CType(Nif.Blocks(shap.AlphaPropertyRef.Index), NiAlphaProperty)

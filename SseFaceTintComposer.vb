@@ -211,44 +211,66 @@ Public Module SseFaceTintComposer
         Return New Single() {spec.R, spec.G, spec.B}
     End Function
 
-    ''' <summary>Mapa de tints AUTORADOS del NPC: indice de capa -> {R, G, B (TINC/255), interp (TINV/100)}.
-    ''' Subrecords por capa: TINI, TINC, TINV, TIAS (el TIAS cierra la capa y la commitea).
-    ''' <para>FUENTE UNICA de las DOS replicas: la CPU (<see cref="ComposeLinearRgba"/>) y la GPU
-    ''' (<see cref="BuildLayerInputs"/>) llaman ACA. ⛔ NO volver a inlinearlo en cada una: dos copias
-    ''' divergen en el VALOR entre CPU y GPU, en silencio y sin que nadie se equivoque en la matematica.</para>
-    ''' <para><paramref name="npcTintLayers"/> = las capas del record CANONICO, que es donde aterrizan las
-    ''' ediciones del editor y del preset; Nothing = se leen del PluginRecord crudo, que es el camino de los
-    ''' arneses, que no arman un record canonico.</para>
-    ''' <para>⚠ï¸ TINV NO se acota A PROPOSITO. En spec vale 0-100 y las dos replicas coinciden; fuera de spec
-    ''' divergen (el GPU acota la cobertura y el CPU no). No se unifica porque no esta RE-ado que hace el motor
-    ''' con TINV &gt; 100 y este valor alimenta el BAKE, validado byte-exacto contra el CK: un clamp inventado
-    ''' seria regresion, no fix. El RESULTADO si queda acotado aguas abajo en los dos caminos.</para></summary>
-    Private Function BuildNpcAuthoredTintMap(npcRec As PluginRecord,
+    ''' <summary>Mapa de tints AUTORADOS del NPC: indice de capa -> {R, G, B (TINC/255), t de la capa (L1-L2 del CK)}, armado
+    ''' COMO LO ARMA EL CK SSE (gd-12 §11e, gd12-09; volcados del CK SSE gd12\re\dis_ck_capa_ctor_0x14191D320.txt, dis_ck_capa_por_indice.txt,
+    ''' dis_ck_tinv_load_0x14190AC53.txt):
+    ''' <list type="bullet">
+    ''' <item>cada TINI abre una capa NUEVA con el constructor 0x14191D320: color 0xFFFFFFFF (0x14191D32F) = (1, 1, 1), indice el
+    ''' TINI (0x14191D33F), preset &amp;HFFFF (0x14191D34D) y TINV 0 (0x14191D356) = t 0;</item>
+    ''' <item>TINC y TINV escriben en la ULTIMA capa abierta (TINC 0x14190C023.., TINV 0x14190BEF0..BF85), sin arrastre de una capa
+    ''' a la siguiente; antes del primer TINI no escriben nada;</item>
+    ''' <item>la capa existe aunque no traiga TIAS (el TIAS sólo escribe el preset, 0x14190BF8D.., que este mapa no lleva);</item>
+    ''' <item>buscar por indice (0x141025F6C -> 0x141915940) devuelve la PRIMERA capa con ese indice (el lazo corta en
+    ''' 0x14191597A..980): con un indice repetido el mapa guarda la primera.</item>
+    ''' </list>
+    ''' La t es la del builder del CK SSE 0x141915DD0 (<see cref="TDeLaCapaDelCk"/>), entregada como el Double exacto de ese float: la
+    ''' cara (<see cref="TintLayerInput"/>, <c>CSng(iv)</c>) y el cuerpo (<see cref="ResolveSkinToneQnam"/>) reciben el MISMO float
+    ''' (decision del usuario gd12-15 (a), 4-dic). El color sigue como TINC/255 en Double (L5: 0/256 distintos de f32(b)/255f).
+    ''' <para>Medido sobre el corpus (gd12\re\capas_ck.txt): el armado del CK da los mismos mapas de capa que el de antes de gd-12
+    ''' (que confirmaba la capa en el TIAS, arrastraba color y TINV y dejaba ganar la ultima) en base + CC: 0 distintos. Lo que
+    ''' cambia es la t (gd12\re\t_cara.txt: 922 + 85 capas), con las 4 huellas iguales (§14.1). ParityGate qnam-ck [qnam-ck-capa]
+    ''' prueba el armado contra la transcripcion del CK en records sinteticos (sin TINC, sin TINV, sin TIAS, indice repetido).</para>
+    ''' <para>FUENTE UNICA de las DOS replicas de la cara: la CPU (<see cref="ComposeLinearRgba"/>) y la GPU
+    ''' (<see cref="BuildLayerInputs"/>) llaman ACA, y el cuerpo (<see cref="ResolveSkinToneQnam"/>) tambien. ⛔ NO volver a
+    ''' inlinearlo en cada una: dos copias divergen en el VALOR entre CPU y GPU, en silencio.</para>
+    ''' <para><paramref name="npcTintLayers"/> = las capas del record CANONICO, que es donde aterrizan las ediciones del editor y
+    ''' del preset; Nothing = se leen del PluginRecord crudo, que es el camino de los arneses, que no arman un record canonico.</para>
+    ''' <para>⚠️ La t NO se acota A PROPOSITO: el CK no la acota (L1-L2 dan de −1,28 a 1,27). Con TINV de 101 a 127 la t pasa de 1 y
+    ''' las dos replicas de la cara divergen (el GPU acota la cobertura y el CPU no): se avisa (<see cref="AvisarTinvFueraDeSpec"/>),
+    ''' no se acota.</para></summary>
+    Friend Function BuildNpcAuthoredTintMap(npcRec As PluginRecord,
                                              npcTintLayers As IReadOnlyList(Of Canon.NpcSSE_TintLayers)) As Dictionary(Of Integer, Double())
         Dim npcMap As New Dictionary(Of Integer, Double())
-        Dim tIdx As Integer = -1, tr As Double = 0, tg As Double = 0, tb As Double = 0, tvv As Double = 0
         ' Sin capas Y sin record ⇒ no hay tints autorados: mapa vacío (lo usa ResolveSkinToneQnam, que sólo
         ' tiene la lista cruda `npc.SseTintRaw` y puede venir Nothing).
         If npcTintLayers Is Nothing AndAlso npcRec Is Nothing Then Return npcMap
+        ' La capa abierta: la que crea el último TINI (Nothing antes del primero: TINC y TINV no escriben nada).
+        Dim abierta As Double() = Nothing
+        Dim idxAbierta As Integer = -1
+        Dim abrir = Sub(idx As Integer)
+                        abierta = New Double() {1.0, 1.0, 1.0, 0.0}   ' 0x14191D320: color 0xFFFFFFFF, TINV 0
+                        idxAbierta = idx
+                        If Not npcMap.ContainsKey(idx) Then npcMap(idx) = abierta   ' 0x141915940: gana la PRIMERA con ese indice
+                    End Sub
+        Dim ponerTinv = Sub(dword As UInteger)
+                            If abierta Is Nothing Then Return
+                            abierta(3) = TDeLaCapaDelCk(dword)
+                            AvisarTinvFueraDeSpec(dword, idxAbierta)
+                        End Sub
 
-        ' El record CANONICO: cada elemento ya es UNA capa, con sus campos. El TIAS sigue siendo el que
-        ' commitea -una capa sin TIAS deja su color y su cobertura corriendo hacia la siguiente, igual que
-        ' pasa en el archivo-, y el color entra sólo cuando vienen los TRES componentes: con el color
-        ' truncado no hay color que armar y el valor anterior queda como estaba.
+        ' El record CANONICO: cada elemento agrupa los campos que siguen a un TINI. Un elemento sin TINI es la continuación del
+        ' anterior en el archivo: sus TINC / TINV escriben en la capa abierta, como en el CK.
         If npcTintLayers IsNot Nothing Then
             For Each capa In npcTintLayers
                 If capa Is Nothing Then Continue For
-                If capa.LayerTintIndexPresente Then tIdx = CInt(capa.LayerTintIndex)
-                If capa.TintColorRedPresente AndAlso capa.TintColorGreenPresente AndAlso capa.TintColorBluePresente Then
-                    tr = capa.TintColorRed / 255.0
-                    tg = capa.TintColorGreen / 255.0
-                    tb = capa.TintColorBlue / 255.0
+                If capa.LayerTintIndexPresente Then abrir(CInt(capa.LayerTintIndex))
+                ' El color entra sólo cuando vienen los TRES componentes (un TINC truncado no trae color que escribir).
+                If abierta IsNot Nothing AndAlso capa.TintColorRedPresente AndAlso capa.TintColorGreenPresente AndAlso capa.TintColorBluePresente Then
+                    abierta(0) = capa.TintColorRed / 255.0
+                    abierta(1) = capa.TintColorGreen / 255.0
+                    abierta(2) = capa.TintColorBlue / 255.0
                 End If
-                If capa.LayerInterpolationValuePresente Then
-                    tvv = capa.LayerInterpolationValue / 100.0
-                    AvisarTinvFueraDeSpec(tvv, tIdx)
-                End If
-                If capa.LayerPresetPresente Then ComitearCapaDeTinte(npcMap, tIdx, tr, tg, tb, tvv)
+                If capa.LayerInterpolationValuePresente Then ponerTinv(capa.LayerInterpolationValue)
             Next
             Return npcMap
         End If
@@ -257,36 +279,40 @@ Public Module SseFaceTintComposer
         ' el resultado es idéntico ⇒ no tocan el bake.
         For Each sr In npcRec.Subrecords
             Select Case sr.Signature
-                Case "TINI" : If sr.Data IsNot Nothing AndAlso sr.Data.Length >= 2 Then tIdx = BitConverter.ToUInt16(sr.Data, 0)
-                Case "TINC" : If sr.Data IsNot Nothing AndAlso sr.Data.Length >= 3 Then tr = sr.Data(0) / 255.0 : tg = sr.Data(1) / 255.0 : tb = sr.Data(2) / 255.0
-                Case "TINV"
-                    If sr.Data IsNot Nothing AndAlso sr.Data.Length >= 4 Then
-                        tvv = BitConverter.ToUInt32(sr.Data, 0) / 100.0
-                        AvisarTinvFueraDeSpec(tvv, tIdx)
+                Case "TINI" : If sr.Data IsNot Nothing AndAlso sr.Data.Length >= 2 Then abrir(BitConverter.ToUInt16(sr.Data, 0))
+                Case "TINC"
+                    If abierta IsNot Nothing AndAlso sr.Data IsNot Nothing AndAlso sr.Data.Length >= 3 Then
+                        abierta(0) = sr.Data(0) / 255.0 : abierta(1) = sr.Data(1) / 255.0 : abierta(2) = sr.Data(2) / 255.0
                     End If
-                Case "TIAS" : ComitearCapaDeTinte(npcMap, tIdx, tr, tg, tb, tvv)
+                Case "TINV" : If sr.Data IsNot Nothing AndAlso sr.Data.Length >= 4 Then ponerTinv(BitConverter.ToUInt32(sr.Data, 0))
             End Select
         Next
         Return npcMap
     End Function
 
-    ''' <summary>Cierra la capa en curso y la deja en el mapa. Sin índice no hay capa que cerrar y no se toca
-    ''' nada: el color y la cobertura que se venían acumulando siguen corriendo.</summary>
-    Private Sub ComitearCapaDeTinte(mapa As Dictionary(Of Integer, Double()), ByRef idx As Integer,
-                                    ByRef r As Double, ByRef g As Double, ByRef b As Double, ByRef v As Double)
-        If idx < 0 Then Return
-        mapa(idx) = New Double() {r, g, b, v}
-        idx = -1 : r = 0 : g = 0 : b = 0 : v = 0
-    End Sub
+    ''' <summary>LA t DE UNA CAPA AUTORADA, COMO LA ARMA EL CK (gd-12 L1-L2), devuelta como el Double exacto del float:
+    ''' <list type="bullet">
+    ''' <item>L1, la carga del TINV (CK SSE 0x14190AC53 case 'TINV' -> 0x14190BEF0..BF85): lee el dword, <c>max(dword con signo, 0)</c>
+    ''' (0x141021CA0 -> 0x1413839A0) y guarda el BYTE BAJO en la capa (+8): un dword de 2^31 en adelante es negativo y da 0;</item>
+    ''' <item>L2, el builder 0x141915DD0: <c>movsx</c> del byte (0x141915F26, int8), <c>cvtsi2ss</c> (F2A) y <c>mulss</c> por
+    ''' [0x1430154D8] = 0x3C23D70A = 0.0099999998 (F2E).</item>
+    ''' </list>
+    ''' Asi un TINV de 128 da −1,28, 200 da −0,56 y 300 da 0,44 (ningun vanilla llega ahi; se transcribe igual). La lee
+    ''' <see cref="BuildNpcAuthoredTintMap"/>, el unico dueño de la t de la capa para la cara y el cuerpo (gd12-15).</summary>
+    Friend Function TDeLaCapaDelCk(dword As UInteger) As Double
+        Dim b8 As Integer = If(dword < 2147483648UI, CInt(dword And &HFFUI), 0)
+        Dim s8 As Integer = If(b8 > 127, b8 - 256, b8)
+        Return CDbl(CSng(s8) * 0.01F)
+    End Function
 
-    ''' <summary>Aviso de cobertura fuera de spec. Ver la nota de <see cref="BuildNpcAuthoredTintMap"/>: no se
-    ''' acota, sólo se avisa.</summary>
-    Private Sub AvisarTinvFueraDeSpec(valor As Double, idx As Integer)
-        If valor <= 1.0 Then Return
-        Dim vLog = valor, idxLog = idx
-        Logger.LogLazy(Function() $"[SSE-TINT] TINV FUERA DE SPEC: idx={idxLog} valor={vLog:F4} (>1.0). " &
-                                  "CPU y GPU divergen acá (el GPU acota la cobertura, el CPU no). " &
-                                  "Hace falta RE del motor antes de unificar.")
+    ''' <summary>Aviso de TINV fuera de spec (mas de 100: la t del CK pasa de 1, o el byte bajo / el int8 de L1-L2 la cambian). Ver
+    ''' la nota de <see cref="BuildNpcAuthoredTintMap"/>: no se acota, sólo se avisa.</summary>
+    Private Sub AvisarTinvFueraDeSpec(dword As UInteger, idx As Integer)
+        If dword <= 100UI Then Return
+        Dim vLog = dword, idxLog = idx, tLog = TDeLaCapaDelCk(dword)
+        Logger.LogLazy(Function() $"[SSE-TINT] TINV FUERA DE SPEC: idx={idxLog} TINV={vLog} (>100) -> t del CK {tLog:R} " &
+                                  "(L1-L2: max(dword con signo, 0), byte bajo, int8, x0.01f). Con t > 1 la cara CPU y GPU divergen " &
+                                  "(el GPU acota la cobertura, el CPU no).")
     End Sub
 
     ''' <summary>Contraparte GPU de <see cref="ComposeLinearRgba"/>: resuelve las capas de tint del NPC como
@@ -372,82 +398,148 @@ Public Module SseFaceTintComposer
         End Select
     End Function
 
-    ''' <summary>SSE analogue of FO4's <c>DeriveSkinToneQnam</c>: derive the effective QNAM (TextureLighting)
-    ''' colour from the RACE's SKIN-TONE tint layer (the one whose TINP mask type == 6). Returns Nothing when the
-    ''' race has no such layer. Unlike FO4 (where QNAM.A carries the intensity), SSE QNAM has NO alpha — the engine
-    ''' soft-lights the body at FULL strength and the intensity is FOLDED INTO the colour:
-    ''' <c>q = clamp(0.5 + TINV*(TINC/255 - 0.5), 0, 1)</c> per channel (byte = round(q*255)). Returned A = 255.
-    ''' <para>The (TINC, TINV) resolution MIRRORS <see cref="ComposeLinearRgba"/> EXACTLY so the body QNAM and the
-    ''' baked/rendered face use the identical skin-tone input: authored NPC tint for that layer INDEX if present
-    ''' (TINC bytes /255, TINV u32 /100), else the RACE default (TIND→CLFM colour, DefaultValue). Measured
-    ''' byte-exact (Afflicted TINC=(0.263,0.016,0.004)@0.52 → QNAM (96,63,61)). SSE-only; FO4 never calls this.</para>
-    ''' <para><paramref name="offset"/> = ajuste manual del tono del CUERPO (editor de cuerpo). Se suma a
-    ''' (TINC, TINV) ANTES del pliegue, que es el ÚNICO punto donde la intensidad tiene su significado SSE: acá
-    ''' la lleva el interp de la capa (el QNAM de SSE no tiene alpha donde guardarla), y el pliegue corre con el
-    ''' seed y la convención que resuelve la config — no con literales. Nothing (el default) ⇒ byte-idéntico al
-    ''' comportamiento previo. SÓLO lo pasan los call sites del CUERPO/save; los de la CARA (compositor,
-    ''' sentinels skee, preset −2 del bake) NO, o el origen del match se movería junto con el destino.</para></summary>
+    ''' <summary>SSE analogue of FO4's <c>DeriveSkinToneQnam</c>: the QNAM (TextureLighting) colour the CREATION KIT recomputes
+    ''' for an NPC from the RACE's SKIN-TONE tint layer (CK SSE 1.7.99 0x14190EBC0; gd-12, gd12\propuesta_final.md §1 and §3).
+    ''' SSE QNAM has NO alpha: the intensity is FOLDED INTO the colour. Returned A = 255.
+    ''' <list type="bullet">
+    ''' <item>L4: the FIRST race layer with TINP 6 (0x14190ECB4), in RACE order (<see cref="GetRaceLayersOrdered"/>).</item>
+    ''' <item>(c, t): the NPC's authored layer for that INDEX if present, with the t of L1-L2 from the one layer reader
+    ''' (<see cref="BuildNpcAuthoredTintMap"/>, the same map and the same float the face gets, gd12-15 (a)); else the RACE default
+    ''' (L3, 0x141915F51..F9C): the TIND CLFM colour and the default preset's float. c = TINC/255 (L5).</item>
+    ''' <item>The fold and the byte: <see cref="FoldSkinChannel"/> (L6-L9).</item>
+    ''' <item>A race WITHOUT a TINP 6 layer (or without layers) gives <b>(128, 128, 128)</b>: the recompute's 0x80 (0x14190EF5D /
+    ''' EF6C / EF7B; both sub-branches end there, 0x14190EEF5..EF55). Nothing only when the race does not resolve (no RACE record):
+    ''' there is no data.</item>
+    ''' </list>
+    ''' The body and the face share the INPUTS (the same map, the same layer resolution, the same seed and stage: ParityGate
+    ''' qnam-face compares them); the QNAM's ARITHMETIC is the CK's (its one engine writer), the face's is the FaceTint compose.
+    ''' ParityGate qnam-ck judges this function against the vanilla corpus (3391/3391 NPC, the game's byte G1), the closed domain
+    ''' ([qnam-ck-dominio]) and the races without the layer ([qnam-ck-sin-capa]).
+    ''' <para><paramref name="offset"/> = the BODY's manual tone adjustment (the body editor): an app function with no engine writer.
+    ''' It is applied AFTER (c, t) are in the CK's form: <c>offset.ApplyToRgb01</c> on c and <c>offset.ApplyToIntensity01</c> on t
+    ''' (sum and clamp to [0,1], as before gd-12). Nothing / zero ⇒ the CK's inputs untouched. In a race without the layer
+    ''' (decision gd12-07, an APP law, declared so): with no adjustment the CK's 128; with one, c = 128/255 per channel and
+    ''' t = <c>ApplyToIntensity01(1.0)</c>, then the same fold and byte. Only the BODY/save call sites pass it (the save's derivation,
+    ''' the body's preview); the FACE's compositor does not. The skee −2 sentinels no longer call this function: they read the QNAM the
+    ''' save leaves (the bake, from the shadow) or the state (the preview), which carries the adjustment when the save recomputes.</para></summary>
     Public Function ResolveSkinToneQnam(pm As PluginManager, npc As NPC_Data, race As Canon.IRace,
                                         raceFid As UInteger, isFemale As Boolean,
                                         Optional offset As SkinToneQnamOffset = Nothing) As Nullable(Of System.Drawing.Color)
         If pm Is Nothing OrElse npc Is Nothing Then Return Nothing
+        ' Sin record RACE no hay dato: Nothing (GetRaceLayersOrdered devuelve la lista vacía también en ese caso, así que se mira el
+        ' record acá).
+        Dim rr = pm.GetRecord(raceFid)
+        If rr Is Nothing OrElse rr.Header.Signature <> "RACE" Then Return Nothing
 
-        ' Find the RACE skin-tone layer (TINP mask type == 6 = SkinTone). No slot-12 in SSE.
+        ' L4: the FIRST race layer with TINP 6 (0x14190ECB4).
         Dim layers = GetRaceLayersOrdered(pm, raceFid, isFemale)
-        If layers Is Nothing Then Return Nothing
         Dim skin As SseTintMask? = Nothing
         For Each layer In layers
             If layer.MaskType = 6 Then skin = layer : Exit For
         Next
-        If Not skin.HasValue Then
-            If Logger.Enabled Then
-                Dim nLayers = If(layers Is Nothing, 0, layers.Count)
-                Logger.LogLazy(Function() $"[SSE-QNAM] raceFid=0x{raceFid:X8} female={isFemale} → NO skin-tone layer (MaskType=6) among {nLayers} race layers → QNAM=Nothing")
-            End If
-            Return Nothing
-        End If
-
-        ' Tints AUTORADOS del NPC — MISMA FUENTE que las réplicas CPU/GPU de la cara (BuildNpcAuthoredTintMap).
-        ' NO re-inlinear el parseo: el tono del CUERPO y el de la CARA tienen que salir del MISMO, o divergen en
-        ' silencio (una copia no puede garantizar el "EXACTLY as ComposeLinearRgba does" que declararía).
-        ' Sólo hay lista cruda (npc.SseTintRaw), sin PluginRecord ⇒ se pasa como override; Nothing ⇒ mapa vacío.
-        Dim npcMap = BuildNpcAuthoredTintMap(Nothing, CapasDeTinteSse(npc.Record))
-
-        ' Resolve the skin layer's colour + interp: authored (npcMap) wins, else RACE default CLFM + DefaultValue.
-        ' This is the SAME branch ComposeLinearRgba runs per layer (see the For Each layer loop there).
-        Dim cr As Double, cg As Double, cbb As Double, iv As Double
-        Dim authored As Double() = Nothing
-        If npcMap.TryGetValue(skin.Value.Index, authored) Then
-            cr = authored(0) : cg = authored(1) : cbb = authored(2) : iv = authored(3)   ' TINC/255 + TINV/100
-        Else
-            Dim dc = ResolveClfmColor(pm, skin.Value.DefaultClfm)
-            cr = dc(0) : cg = dc(1) : cbb = dc(2) : iv = skin.Value.DefaultValue
-        End If
-
-        ' Ajuste manual del tono del CUERPO: se suma ACÁ, sobre (TINC, TINV) ya normalizados a [0..1] y ANTES
-        ' del pliegue, para que la intensidad la aplique el MISMO lerp(seed, color, cobertura) del engine con el
-        ' seed y la convención de la config. Post-procesar el color plegado obligaría a re-derivar el seed y el
-        ' espacio afuera, duplicando la ley. Offset Nothing/cero ⇒ no toca nada.
-        If offset IsNot Nothing AndAlso Not offset.IsZero Then
-            offset.ApplyToRgb01(cr, cg, cbb)
-            iv = offset.ApplyToIntensity01(iv)
-        End If
-
-        ' Fold intensity into the colour: q = lerp(0.5, TINC, TINV) per channel. QNAM.A = 255 (no SSE alpha).
-        ' El QNAM se compone con EL MISMO seed y LA MISMA ley que la cara: si salieran de números distintos, el
-        ' cuerpo y la cara se desincronizarían apenas el usuario mueva el bucket. Las ENTRADAS del pliegue salen de
-        ' QnamFoldInputs (ParityGate qnam-face las compara contra las de la cara).
         Dim q = QnamFoldInputs()
-        Dim rB = FoldSkinChannel(CSng(cr), CSng(iv), q.SeedRgb(0), q.Conv)
-        Dim gB = FoldSkinChannel(CSng(cg), CSng(iv), q.SeedRgb(1), q.Conv)
-        Dim bB = FoldSkinChannel(CSng(cbb), CSng(iv), q.SeedRgb(2), q.Conv)
+        Dim c As Single(), t As Single
+        Dim authored As Double() = Nothing
+        If Not skin.HasValue Then
+            ' Raza sin capa tipo 6: el recálculo del CK SSE escribe 0x80 (0x14190EF5D / EF6C / EF7B).
+            If offset Is Nothing OrElse offset.IsZero Then
+                If Logger.Enabled Then
+                    Dim nLayers = layers.Count
+                    Logger.LogLazy(Function() $"[SSE-QNAM] raceFid=0x{raceFid:X8} female={isFemale} -> NO skin-tone layer (TINP 6) among {nLayers} race layers -> QNAM=(128,128,128) (CK SSE 0x14190EF5D)")
+                End If
+                Return System.Drawing.Color.FromArgb(255, 128, 128, 128)
+            End If
+            ' gd12-07: el ajuste sobre el neutro del CK, ley de la app (sin escritor en el motor).
+            Dim r0 = 128.0 / 255.0, g0 = 128.0 / 255.0, b0 = 128.0 / 255.0
+            offset.ApplyToRgb01(r0, g0, b0)
+            c = New Single() {CSng(r0), CSng(g0), CSng(b0)}
+            t = CSng(offset.ApplyToIntensity01(1.0))
+        Else
+            ' Tints AUTORADOS del NPC: el lector común de capas (BuildNpcAuthoredTintMap), el MISMO de la cara, con la t de L1-L2.
+            ' Sólo hay lista cruda (npc.SseTintRaw), sin PluginRecord ⇒ se pasa como override; Nothing ⇒ mapa vacío.
+            Dim npcMap = BuildNpcAuthoredTintMap(Nothing, CapasDeTinteSse(npc.Record))
+            Dim cr As Double, cg As Double, cbb As Double
+            If npcMap.TryGetValue(skin.Value.Index, authored) Then
+                cr = authored(0) : cg = authored(1) : cbb = authored(2)
+                t = CSng(authored(3))                      ' L1-L2: el Double viene de un float, la vuelta es exacta
+            Else
+                Dim dc = ResolveClfmColor(pm, skin.Value.DefaultClfm)   ' L3: color de la CLFM del TIND
+                cr = dc(0) : cg = dc(1) : cbb = dc(2)
+                t = CSng(skin.Value.DefaultValue)          ' L3: el float del preset por defecto (0 sin preset)
+            End If
+            ' Ajuste manual del CUERPO (ley de la app): DESPUÉS, sobre (c, t) ya en la forma del CK.
+            If offset IsNot Nothing AndAlso Not offset.IsZero Then
+                offset.ApplyToRgb01(cr, cg, cbb)
+                t = CSng(offset.ApplyToIntensity01(CDbl(t)))
+            End If
+            c = New Single() {CSng(cr), CSng(cg), CSng(cbb)}   ' L5: CSng(b/255.0) = f32(b)/255f en 256/256
+        End If
+
+        Dim rB = FoldSkinChannel(c(0), t, q.SeedRgb(0), q.Conv)
+        Dim gB = FoldSkinChannel(c(1), t, q.SeedRgb(1), q.Conv)
+        Dim bB = FoldSkinChannel(c(2), t, q.SeedRgb(2), q.Conv)
         If Logger.Enabled Then
-            Dim skIdx = skin.Value.Index
+            Dim skIdx = If(skin.HasValue, skin.Value.Index, -1)
             Dim wasAuthored = (authored IsNot Nothing)
-            Dim crL = cr, cgL = cg, cbL = cbb, ivL = iv, rBL = rB, gBL = gB, bBL = bB
-            Logger.LogLazy(Function() $"[SSE-QNAM] raceFid=0x{raceFid:X8} female={isFemale} skinLayerIdx={skIdx} authored={wasAuthored} TINC=({crL:F3},{cgL:F3},{cbL:F3}) TINV={ivL:F3} → QNAM=({rBL},{gBL},{bBL})")
+            Dim crL = c(0), cgL = c(1), cbL = c(2), tL = t, rBL = rB, gBL = gB, bBL = bB
+            Logger.LogLazy(Function() $"[SSE-QNAM] raceFid=0x{raceFid:X8} female={isFemale} skinLayerIdx={skIdx} authored={wasAuthored} c=({crL:R},{cgL:R},{cbL:R}) t={tL:R} -> QNAM=({rBL},{gBL},{bBL})")
         End If
         Return System.Drawing.Color.FromArgb(255, rB, gB, bB)
+    End Function
+
+    ''' <summary>EL QNAM QUE CARGA SKYRIM SE para un NPC, el lector UNICO del QNAM del juego (gd-12 §10.2.2, §11d, §14.3). El juego
+    ''' usa para un NPC el QNAM que cargo, no lo recalcula (solo el jugador se recalcula desde la capa):
+    ''' <list type="bullet">
+    ''' <item>por canal, el BYTE BAJO de <c>cvttss2si(f·255f)</c>, sin clamp (SkyrimSE 1.7.104 0x1403BD00E / D027 / D040, 255.0 en
+    ''' 0x141B5BF6C; <c>mov byte [r12+0x246], al</c> en 0x1403BD01A): NaN o fuera de rango dan el indefinido, byte bajo 0
+    ''' (<see cref="EngineX86.Cvttss2si"/>, la sede unica);</item>
+    ''' <item>si el record no trae QNAM, queda el de la ULTIMA version anterior, en orden de carga, que lo trae: el cargador aplica
+    ''' cada version sobre el formulario que ya existe sin reiniciarlo (0x1401C1ECC -> 0x1401B67A0 -> Load en 0x1401B67C1, sin
+    ''' InitializeData ni ClearData), y Load solo escribe +0x246..0x248 en el caso QNAM;</item>
+    ''' <item>si ninguna version lo trae, <b>(0,0,0)</b>: InitializeData 0x1403BBEB5 / 0x1403BBEBE.</item>
+    ''' </list>
+    ''' <para>Desde donde se recorre (§14.3): <paramref name="npc"/> es el NPC_Data que tiene el estado (la sombra, que conserva
+    ''' <c>PluginName</c>, o un borrador). Si su record trae QNAM, ese. Si no y su <c>PluginName</c> esta cargado en
+    ''' <paramref name="pm"/>, las versiones ANTERIORES a la posicion de ese plugin; si <c>PluginName</c> esta vacio o no esta
+    ''' cargado (un borrador de la app, que carga ultimo), TODAS las versiones en disco de ese FormID. Las versiones salen de la
+    ''' primitiva unica <see cref="PluginManager.VersionesEnOrdenDeCarga"/> sin filtro: el juego carga todo el orden de carga.</para>
+    ''' <para>Devuelve siempre un color (el juego siempre tiene bytes), con <b>A = 255</b>: el QNAM de SSE no tiene alfa, y el
+    ''' soft-light del cuerpo usa A/255 como opacidad (1). Fallout 4 conserva su lector (CanalDeColorNormalizado y su alfa): esto
+    ''' es solo de Skyrim SE. Lo usan el estado (NpcStateFactory.CreateOwnTraitsState), la sombra del bake (skee −2) y el tono sin
+    ''' recalculo de la vista previa; EstadoAbGate --qnam-preview lo juzga contra su propio lazo y OraculoX86.</para></summary>
+    Public Function QnamCargadoPorElJuego(pm As PluginManager, npc As NPC_Data) As System.Drawing.Color
+        If pm Is Nothing Then Throw New ArgumentNullException(NameOf(pm))
+        If npc Is Nothing OrElse npc.Record Is Nothing Then Throw New ArgumentNullException(NameOf(npc))
+        If npc.Record.TextureLightingRedPresente Then
+            Return ColorDelQnamCargado(npc.Record.TextureLightingRed, npc.Record.TextureLightingGreen, npc.Record.TextureLightingBlue)
+        End If
+        Dim versiones = pm.VersionesEnOrdenDeCarga(npc.FormID, Nothing)
+        ' El tope: la posicion del plugin del NPC en el orden de carga (cuentan sus versiones ANTERIORES); sin plugin, o con uno que
+        ' no esta cargado, todas. Posiciones en pm.Plugins, el mismo orden que recorre la primitiva.
+        Dim posiciones = pm.RunUnderRecordsReadLock(
+            Function()
+                Dim tope = -1
+                If Not String.IsNullOrEmpty(npc.PluginName) Then
+                    tope = pm.Plugins.FindIndex(Function(r) r IsNot Nothing AndAlso String.Equals(r.FileName, npc.PluginName, StringComparison.OrdinalIgnoreCase))
+                End If
+                Dim deCadaVersion = versiones.Select(Function(v) pm.Plugins.IndexOf(v.Lector)).ToArray()
+                Return (Tope:=If(tope < 0, Integer.MaxValue, tope), DeCadaVersion:=deCadaVersion)
+            End Function)
+        For i = versiones.Count - 1 To 0 Step -1
+            If posiciones.DeCadaVersion(i) >= posiciones.Tope Then Continue For
+            Dim q = versiones(i).Record.GetSubrecord("QNAM")
+            If q.HasValue AndAlso q.Value.Data IsNot Nothing AndAlso q.Value.Data.Length >= 12 Then
+                Dim d = q.Value.Data
+                Return ColorDelQnamCargado(BitConverter.ToSingle(d, 0), BitConverter.ToSingle(d, 4), BitConverter.ToSingle(d, 8))
+            End If
+        Next
+        Return System.Drawing.Color.FromArgb(255, 0, 0, 0)   ' InitializeData 0x1403BBEB5 / 0x1403BBEBE
+    End Function
+
+    ''' <summary>G1 por canal (SkyrimSE 0x1403BD00E / D027 / D040 + 0x1403BD01A): el byte bajo de cvttss2si(f·255f), A = 255.</summary>
+    Private Function ColorDelQnamCargado(r As Single, g As Single, b As Single) As System.Drawing.Color
+        Dim canal = Function(f As Single) EngineX86.Cvttss2si(f * 255.0F) And &HFF
+        Return System.Drawing.Color.FromArgb(255, canal(r), canal(g), canal(b))
     End Function
 
     ''' <summary>LAS ENTRADAS del pliegue del QNAM del cuerpo: la etapa, el TextureSet y el BlendOp con que se resuelve su
@@ -494,23 +586,60 @@ Public Module SseFaceTintComposer
         Return False
     End Function
 
-    ''' <summary>Pliega la intensidad del skin-tone en UN canal de color y devuelve el byte 0..255.
-    ''' <c>cNorm</c> = TINC/255, <c>tinv</c> = la cobertura de la capa.
-    ''' <para>EL <c>0,5</c> SALE DEL BUCKET, NO DE UN LITERAL: el pliegue
-    ''' <c>q = 0,5 + tinv·(cNorm − 0,5)</c> ES el composite de una capa sobre el seed del acumulador,
-    ''' <c>lerp(seed, color, cobertura)</c>. Cablearlo hace que el QNAM del CUERPO y el facetint de la CARA se
-    ''' calculen desde dos números distintos apenas el usuario mueva el seed en CharGen Options — y se
-    ''' desincronicen en silencio, que es justo lo que el QNAM existe para evitar (el cuello matchea el pecho).
-    ''' El seed es el MISMO <see cref="BuildSeedSpec"/> que usa el compose de la cara, y el composite es el
-    ''' dispatch compartido con la convención de la capa de piel. Con los defaults de SSE (seed 0,5 ·
-    ''' Blend=Replace · todo Linear) da <b>exactamente</b> el mismo número que el literal. Medido byte-exacto
-    ''' contra el CK (Afflicted TINC=(0.263,0.016,0.004)@0.52 → QNAM (96,63,61)).</para></summary>
-    Private Function FoldSkinChannel(cNorm As Single, tinv As Single, seedChannel As Single,
+    ''' <summary>LA CONVENCION DEL CK para el pliegue del QNAM: la forma que tiene L7 (CK SSE 0x14190ED90..EDFF: <c>q = c·t + (1 − max(0,t))·0,5</c>,
+    ''' un Replace sobre el seed en espacio lineal). Son los campos que <see cref="FaceTintCpuCompositor.ComposePixel"/> LEE para una capa
+    ''' (FaceTintCpuCompositor.ComposeOne, rama OverPrev): <c>Blend = Replace</c>, <c>Framework = OverPrev</c> (las otras ramas usan el
+    ''' ancla <c>base</c> o el neutro del blend) y Linear en <c>WorkingSpace</c> (Replace NO lo cancela bit a bit: la fuente pasa por
+    ''' <c>Cvt1(Cvt1(src, ss, ws), ws, cs)</c>, dos potencias), <c>CompositeSpace</c>, <c>SrcSpace</c> y <c>AccumSpace</c> (el acumulador).
+    ''' <c>OutputSpace</c> no entra: ComposePixel pasa <c>accSpace:=AccumSpace</c> y ComposeOne usa <c>os</c> sólo si <c>accSpace &lt; 0</c>
+    ''' (<c>asp = If(accSpace &lt; 0, os, accSpace)</c>), así que en este camino no se lee. Con estos campos el compose de una capa es el
+    ''' lerp literal sobre el seed (lo que ParityGate qnam-face barría antes de gd-12). Escrita UNA vez: la usan
+    ''' <see cref="FoldSkinChannel"/>, ParityGate qnam-face (la guarda de su segunda mitad) y qnam-ck (la configuración de fábrica).</summary>
+    Friend Function EsConvencionDelCk(conv As FaceTintConvention.FaceTintConventionSet) As Boolean
+        Return conv.Blend = FaceTintConvention.FaceTintBlend.Replace AndAlso
+               conv.Framework = FaceTintConvention.FaceTintFramework.OverPrev AndAlso
+               conv.WorkingSpace = FaceTintConvention.FaceTintWorkingSpace.Linear AndAlso
+               conv.CompositeSpace = FaceTintConvention.FaceTintWorkingSpace.Linear AndAlso
+               conv.SrcSpace = FaceTintConvention.FaceTintWorkingSpace.Linear AndAlso
+               conv.AccumSpace = FaceTintConvention.FaceTintWorkingSpace.Linear
+    End Function
+
+    ''' <summary>Pliega la t del skin-tone en UN canal de color y devuelve el byte 0..255, como el recálculo del QNAM del CK
+    ''' (CK SSE 1.7.99 0x14190EBC0; gd-12 §1):
+    ''' <list type="bullet">
+    ''' <item>con la convencion del CK SSE (<see cref="EsConvencionDelCk"/>): L6 <c>om = 1 − max(0, t)</c> (0x14190ED6E -> 0x14128A910,
+    ''' 0x14190ED7B) y L7 <c>q = c·t + om·seed</c> como dos productos y una suma, en ese orden y sin FMA (0x14190ED90..EDA9 R,
+    ''' EDB3..EDD4 G, EDDE..EDFF B). Con el seed de fabrica (0,5, el de <see cref="BuildSeedSpec"/>) esto ES L7; el seed sigue siendo
+    ''' el de la cara (el diseño vigente: qnam-face compara las entradas);</item>
+    ''' <item>con otra convencion (el usuario movio el bucket: el motor no tiene escritor con otra), la extension de la app:
+    ''' <c>q = ComposePixel(seed, c, t, conv)</c>;</item>
+    ''' <item>en los dos casos el byte del CK SSE: L8 <c>v = cvttss2si(q·255)</c> (0x14190EE09..EE2F / EE56..EE7C / EEA3..EEC9; en IEEE
+    ''' <c>((q − 0)·1)·255 + 0</c> da los mismos bits que <c>q·255</c>) con la sede unica <see cref="EngineX86.Cvttss2si"/>, y L9 el
+    ''' clamp ENTERO <c>min(max(v, 0), 255)</c> (0x14190EE37 -> 0x141021CA0, 0x14190EE43 -> 0x1410258FF). Sin clamp previo de q:
+    ''' con L9 el byte queda igual para todo q, y el CK no lo tiene.</item>
+    ''' </list>
+    ''' ParityGate qnam-ck lo juzga contra el corpus vanilla (el byte que usa el juego, G1) y contra la transcripcion de L1-L10 en el
+    ''' dominio cerrado.</summary>
+    Private Function FoldSkinChannel(cNorm As Single, t As Single, seedChannel As Single,
                                      conv As FaceTintConvention.FaceTintConventionSet) As Integer
-        Dim q = FaceTintCpuCompositor.ComposePixel(seedChannel, cNorm, tinv, conv)
-        If q < 0.0F Then q = 0.0F
-        If q > 1.0F Then q = 1.0F
-        Return CInt(MathF.Round(q * 255.0F, MidpointRounding.ToEven))
+        Dim q As Single
+        If EsConvencionDelCk(conv) Then
+            Dim om As Single = 1.0F - If(0.0F > t, 0.0F, t)     ' L6
+            Dim ct As Single = cNorm * t                         ' L7: mulss c·t
+            Dim os As Single = om * seedChannel                  ' L7: mulss om·seed
+            q = ct + os                                          ' L7: addss
+        Else
+            q = FaceTintCpuCompositor.ComposePixel(seedChannel, cNorm, t, conv)
+        End If
+#If DEBUG Then
+        ' GATE (ParityGate qnam-ck, mutante propio): el paso a byte de antes de gd-12, clamp de q a [0,1] y redondeo half-even.
+        If Fo4GBufferConstants.GateMutantOn("qnam-byte-round") Then
+            Dim qc = If(q < 0.0F, 0.0F, If(q > 1.0F, 1.0F, q))
+            Return CInt(MathF.Round(qc * 255.0F, MidpointRounding.ToEven))
+        End If
+#End If
+        Dim v = EngineX86.Cvttss2si(q * 255.0F)                  ' L8
+        Return Math.Min(Math.Max(v, 0), 255)                     ' L9
     End Function
 
     ''' <summary>Color de una CLFM (CNAM). EL FALLO NO PUEDE SER SILENCIOSO: BLANCO es un color perfectamente

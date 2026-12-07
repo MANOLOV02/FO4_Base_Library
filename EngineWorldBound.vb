@@ -139,7 +139,16 @@ Friend Module EngineWorldBound
             ' Unskinned or synthetic anchor: the NIF sphere placed by the matrix the app draws the vertices with (palette 0:
             ' ShapeGlobalTransform for an unskinned shape, SkinningHelper.vb:2142; the anchor bone for a synthetic skin).
             If shape.Geometry Is Nothing OrElse geo.GPUBoneMatrices Is Nothing OrElse geo.GPUBoneMatrices.Length = 0 Then Return Nothing
+            ' Ola SSE S6 3.5b (rv-61): the model sphere as the NIF's game loaded it (EngineLoadedGeometry: a Skyrim SE BSTriShape with a NaN
+            ' loads centre 0 radius 0; a shape Skyrim SE's loader converted has the sphere it computed, ComputeFromData); its sphere undecided,
+            ' none the game would use (Nothing). An old geometry no loader converts keeps its data's sphere.
             Dim b = shape.Geometry.Bounds
+            Dim vista = EngineLoadedGeometry.Of(TryCast(ns, NiAVObject), nif, GameAttachLaw.SseDynamicLoadOf(shape))
+            If vista.HasValue Then
+                If Not vista.Value.Sphere.HasValue Then Return Nothing
+                Dim vs = vista.Value.Sphere.Value
+                b = New NiflySharp.Structs.BoundingSphere(New System.Numerics.Vector3(vs.Center.X, vs.Center.Y, vs.Center.Z), vs.Radius)
+            End If
             Dim m0 = geo.GPUBoneMatrices(0)
 #If DEBUG Then
             ' ShadowGate --worn-root [wr-bound] directed mutant (rev-L6-4 of the S5 closing): the sphere placed by the file's chain, not the drawn world
@@ -192,15 +201,13 @@ Friend Module EngineWorldBound
         If Fo4GBufferConstants.GateMutantOn("ga-geom-from-file") Then mounted = False
 #End If
         ' S5 F7g: a geometry Fallout 4's connect point re-skins (Remounted; its skin root R = SkinningHelper.MountedSkin's mount parent) hangs
-        ' from R with its local the identity (NodeRestLayer.ConnectPointRemountedWorld, 0x1416D5A70 / 0x141870AE4).
+        ' from R with its local the identity (NodeRestLayer.ConnectPointRemountedWorld, 0x1416D5A70 / 0x141870AE4; the load's identity,
+        ' EngineLoadedGeometry.ResetsSkinnedLocal). Every other world here takes the local the load leaves (NodeRestLayer.FileGlobal / BaseLocal,
+        ' SkinningHelper.MountedShapeWorld).
         Dim cpRemounted = GameAttachLaw.Fo4ConnectPointSkinOf(shape) = GameAttachLaw.Fo4ConnectPointSkin.Remounted
-#If DEBUG Then
-        ' ParityGate cp-skin-bound [cp-remount-local] directed mutant: the re-skinned geometry with its file local (the biped's 0x14035EEA3)
-        If cpRemounted AndAlso Fo4GBufferConstants.GateMutantOn("cp-remount-file-local") Then cpRemounted = False
-#End If
         Dim geomWorld = If(cpRemounted, NodeRestLayer.ConnectPointRemountedWorld(TryCast(ns, NiAVObject), nif),
                            If(mounted, SkinningHelper.MountedShapeWorld(ns, nif, geo.NifOwnDrawn),
-                              If(geo.NifOwnDrawn, NodeRestLayer.DrawnGlobal(TryCast(ns, NiAVObject), nif, geo.ChainOrigin), Transform_Class.GetGlobalTransform(ns, nif))))
+                              If(geo.NifOwnDrawn, NodeRestLayer.DrawnGlobal(TryCast(ns, NiAVObject), nif, geo.ChainOrigin), NodeRestLayer.FileGlobal(TryCast(ns, NiAVObject), nif))))
         Return SkinnedBound(nif, ns, geo, geomWorld, geo.SkinRootPose)
     End Function
 
@@ -219,6 +226,13 @@ Friend Module EngineWorldBound
         If nif Is Nothing OrElse ns Is Nothing OrElse layerWorld Is Nothing OrElse shape.Geometry Is Nothing Then Return Nothing
         If ownPalette Then
             If isSse Then Return Place(layerWorld, New Sphere(Vector3.Zero, 0.0F))
+            ' Ola SSE S6 3.5b (rv-61): the clone's model sphere as Fallout 4's loader leaves it (EngineLoadedGeometry: the file's BSTriShape,
+            ' LoadBinary keeping its sphere - the same as before); an old geometry no loader converts keeps its data's sphere.
+            Dim vista = EngineLoadedGeometry.Of(TryCast(ns, NiAVObject), nif, GameAttachLaw.SseDynamicLoadOf(shape))
+            If vista.HasValue Then
+                If Not vista.Value.Sphere.HasValue Then Return Nothing
+                Return Place(layerWorld, vista.Value.Sphere.Value)
+            End If
             Dim b = shape.Geometry.Bounds
             Return Place(layerWorld, New Sphere(New Vector3(b.Center.X, b.Center.Y, b.Center.Z), b.Radius))
         End If

@@ -179,36 +179,6 @@ void appWriteFacetGradient()
     Friend Const VisibilityGradientUnit As Integer = 1
     Friend Const VisibilityMapsUnit As Integer = 2
 
-    ''' <summary>THE VISIBILITY PASS (shadows v3 §3.1 (3); the law E2rwS of the F0 r2 verdict, adenda 11 rev-f37 chosen by adenda 12 - over E2rw, adenda 2 /
-    ''' adenda 10 rev-f35: without slope bias, without contact shadows, without rev-f17, without Hanika, without -sa). One full-screen draw for the four rig lights, channel k = light k (ShadowMapMath.LuzDelRig), inside the D3D-rows
-    ''' stage (texel = pixel by gl_FragCoord, as the frame's depth and the gradient were written).
-    ''' <list type="number">
-    ''' <item>The receiver relative to the eye (E-F0-3, E-F0-4): z_v = B / ((A - 1) + (1 - d)) - the frame's projection d = A - B / z_v (EngineCameraLaw.Perspective:
-    ''' A = -M33, B = -M43), 1 - d exact for d &gt;= 1/2 (Sterbenz), A - 1 exact (A in [1, 2]) - and P_rel = z_v (-Z + x tanH X + y tanV Y) with (x, y) the NDC of the
-    ''' pixel centre in D3D rows (y = 1 - 2 y_w / H, clip origin UPPER_LEFT) and the eye never added. A pixel at the clear depth 1.0 has no receiver: 1.</item>
-    ''' <item>n_f, the facet's own normal (E-F0-6) from the gradient g: the tangents of the facet's plane at P, t_x = dP/dt of P(x + t, y, d + t g_x) at t = 0 and the
-    ''' same for y (1 / z_v is affine on the screen for a plane, so these span the plane E-F0-6's one-pixel differences P(x + 1, y, d + g_x) - P span, written without
-    ''' their cancellation and without their pole at d + g_x = A): t_x = z_v (2 / W) tanH X + (dz_v / dd) g_x dir, dz_v / dd = z_v / ((A - 1) + (1 - d)); n_f =
-    ''' norm(t_x x t_y) turned to the side the camera sees.</item>
-    ''' <item>n_s, the smooth normal of the drawn vertices (FacetGradientGlsl's .zw, octahedral: OctahedralDecodeGlsl), on the camera's side.</item>
-    ''' <item>Per light (E2rwS): cos psi_s = n_s . L; cos psi_s &lt;= 0 -&gt; V = 0 (the attached shadow by the smooth normal - the shading's own, Chiang et al.
-    ''' 2019 -: its border is the curve N_s . L = 0, never a triangle's edge; the map is not read). Else d_s = r_w(s) sin psi_s, P_s' = P + d_s n_s (the normal
-    ''' offset by the interpolated vertex normal, scaled with the filter's radius and modulated by sin psi: Holbert 2011, The Witness, EEVEE-Next; continuous
-    ''' between triangles, as n_s and P are); the tent centred on P_s''s projection (u_p, v_p), w(c) = max(0, 1 - |c.x - u_p| / r_t,ef) max(0, 1 - |c.y - v_p| /
-    ''' r_t,ef) over the texel centres c (§5.2), read 2 x 2 by textureGather (Castano 2013) through the sampler row app-shadow-gather (CLAMP_TO_BORDER 1.0, no
-    ''' comparison); z_ref(c) = min(Pi_s(c) - mu_s, Pi_f(c) - mu_f if cos psi_f &gt; 0) - beta, each plane's margin mu derived (appFloatMargin, adenda 16
-    ''' rev-f57: the same law for D16 and D32F) (receiver planes, Isidoro 2006 / Dou 2014): Pi_s the plane
-    ''' through P_s' with normal n_s, Pi_f the facet's plane through P_f' = P + r_w sin psi_f n_f (E2rw's), each q(c) = q_p + (T / code) ((c.x - u_p) n.Ax +
-    ''' (c.y - v_p) n.Ay) / cos psi of its own point and normal, in codes (AppShadowLaw.ReceiverRows: u, v in texels, q in codes of the map); the min is the
-    ''' plane nearer to the light (the window depth grows away from it): the envelope, which on a face toward the light never lies below E2rw's reference.
-    ''' lit(c) = [texel cleared, 1.0] OR [z_c (2^b - 1) &gt;= z_ref(c)]; V = sum w lit / sum w. Bias beta (shadows v3 §6.6): the rig's separation, on top of each
-    ''' plane's margin.</item>
-    ''' <item>channel_k = 1 - Darkness (1 - V_k) (§6.5); a light without a layer this frame keeps 1.</item>
-    ''' </list>
-    ''' The kernel (adenda 15 rev-f50): kernel C, the tent of r' = sqrt(r_t,ef^2 - 1) convolved with the hat of one texel (appKernelWeight), support r' + 1. Its
-    ''' reads are bounded by construction: r_t,ef &lt;= r_cap = sqrt(n_cap^2 + 1) (AppShadowLaw.KernelCapTexels, Fit's k_tope; adenda 17 rev-f58), so r' &lt;= n_cap
-    ''' and the columns with their centre within r' + 1 of u_p are at most floor(2 (n_cap + 1)) + 1 = 2 n_cap + 3 a side, n_cap + 2 gathers of 2 x 2: at most
-    ''' (n_cap + 2)^2 gathers per pixel and light (§4.4's G; ParityGate app-shadow-law [cap]). Its program compiles it through <see cref="GateFragmentShadowVisibilityMutants"/> (rev-f37's controls of the instrument).</summary>
     ''' <summary>THE VISIBILITY FILTER (shadows v3 §3.3 VisibilityFilter, §5.2, §6; law E2rwS, adenda 11 rev-f37 / adenda 12): the one text of the reading
     ''' of a light's map by a receiver, shared by the frame's visibility pass (<see cref="Fragment_ShadowVisibility"/>: the receiver rebuilt from the
     ''' frame's depth) and the ground receiver (<see cref="Fragment_GroundShadow"/>, v3 §4.6 "la misma ley de lectura (mismo r_w, Darkness, Bias)": the
@@ -471,6 +441,36 @@ float appLightVisibility(int k, vec3 P, vec3 n, vec3 ns)
 
 "
 
+    ''' <summary>THE VISIBILITY PASS (shadows v3 §3.1 (3); the law E2rwS of the F0 r2 verdict, adenda 11 rev-f37 chosen by adenda 12 - over E2rw, adenda 2 /
+    ''' adenda 10 rev-f35: without slope bias, without contact shadows, without rev-f17, without Hanika, without -sa). One full-screen draw for the four rig lights, channel k = light k (ShadowMapMath.LuzDelRig), inside the D3D-rows
+    ''' stage (texel = pixel by gl_FragCoord, as the frame's depth and the gradient were written).
+    ''' <list type="number">
+    ''' <item>The receiver relative to the eye (E-F0-3, E-F0-4): z_v = B / ((A - 1) + (1 - d)) - the frame's projection d = A - B / z_v (EngineCameraLaw.Perspective:
+    ''' A = -M33, B = -M43), 1 - d exact for d &gt;= 1/2 (Sterbenz), A - 1 exact (A in [1, 2]) - and P_rel = z_v (-Z + x tanH X + y tanV Y) with (x, y) the NDC of the
+    ''' pixel centre in D3D rows (y = 1 - 2 y_w / H, clip origin UPPER_LEFT) and the eye never added. A pixel at the clear depth 1.0 has no receiver: 1.</item>
+    ''' <item>n_f, the facet's own normal (E-F0-6) from the gradient g: the tangents of the facet's plane at P, t_x = dP/dt of P(x + t, y, d + t g_x) at t = 0 and the
+    ''' same for y (1 / z_v is affine on the screen for a plane, so these span the plane E-F0-6's one-pixel differences P(x + 1, y, d + g_x) - P span, written without
+    ''' their cancellation and without their pole at d + g_x = A): t_x = z_v (2 / W) tanH X + (dz_v / dd) g_x dir, dz_v / dd = z_v / ((A - 1) + (1 - d)); n_f =
+    ''' norm(t_x x t_y) turned to the side the camera sees.</item>
+    ''' <item>n_s, the smooth normal of the drawn vertices (FacetGradientGlsl's .zw, octahedral: OctahedralDecodeGlsl), on the camera's side.</item>
+    ''' <item>Per light (E2rwS): cos psi_s = n_s . L; cos psi_s &lt;= 0 -&gt; V = 0 (the attached shadow by the smooth normal - the shading's own, Chiang et al.
+    ''' 2019 -: its border is the curve N_s . L = 0, never a triangle's edge; the map is not read). Else d_s = r_w(s) sin psi_s, P_s' = P + d_s n_s (the normal
+    ''' offset by the interpolated vertex normal, scaled with the filter's radius and modulated by sin psi: Holbert 2011, The Witness, EEVEE-Next; continuous
+    ''' between triangles, as n_s and P are); the tent centred on P_s''s projection (u_p, v_p), w(c) = max(0, 1 - |c.x - u_p| / r_t,ef) max(0, 1 - |c.y - v_p| /
+    ''' r_t,ef) over the texel centres c (§5.2), read 2 x 2 by textureGather (Castano 2013) through the sampler row app-shadow-gather (CLAMP_TO_BORDER 1.0, no
+    ''' comparison); z_ref(c) = min(Pi_s(c) - mu_s, Pi_f(c) - mu_f if cos psi_f &gt; 0) - beta, each plane's margin mu derived (appFloatMargin, adenda 16
+    ''' rev-f57: the same law for D16 and D32F) (receiver planes, Isidoro 2006 / Dou 2014): Pi_s the plane
+    ''' through P_s' with normal n_s, Pi_f the facet's plane through P_f' = P + r_w sin psi_f n_f (E2rw's), each q(c) = q_p + (T / code) ((c.x - u_p) n.Ax +
+    ''' (c.y - v_p) n.Ay) / cos psi of its own point and normal, in codes (AppShadowLaw.ReceiverRows: u, v in texels, q in codes of the map); the min is the
+    ''' plane nearer to the light (the window depth grows away from it): the envelope, which on a face toward the light never lies below E2rw's reference.
+    ''' lit(c) = [texel cleared, 1.0] OR [z_c (2^b - 1) &gt;= z_ref(c)]; V = sum w lit / sum w. Bias beta (shadows v3 §6.6): the rig's separation, on top of each
+    ''' plane's margin.</item>
+    ''' <item>channel_k = 1 - Darkness (1 - V_k) (§6.5); a light without a layer this frame keeps 1.</item>
+    ''' </list>
+    ''' The kernel (adenda 15 rev-f50): kernel C, the tent of r' = sqrt(r_t,ef^2 - 1) convolved with the hat of one texel (appKernelWeight), support r' + 1. Its
+    ''' reads are bounded by construction: r_t,ef &lt;= r_cap = sqrt(n_cap^2 + 1) (AppShadowLaw.KernelCapTexels, Fit's k_tope; adenda 17 rev-f58), so r' &lt;= n_cap
+    ''' and the columns with their centre within r' + 1 of u_p are at most floor(2 (n_cap + 1)) + 1 = 2 n_cap + 3 a side, n_cap + 2 gathers of 2 x 2: at most
+    ''' (n_cap + 2)^2 gathers per pixel and light (§4.4's G; ParityGate app-shadow-law [cap]). Its program compiles it through <see cref="GateFragmentShadowVisibilityMutants"/> (rev-f37's controls of the instrument).</summary>
     Friend Const Fragment_ShadowVisibility As String = "#version 430
 // APP (shadows v3): THE VISIBILITY PASS, law E2rwS (F0 r2 verdict adenda 11 rev-f37, adenda 12). One draw, channel k = rig light k.
 layout(binding = 0) uniform sampler2D uSceneDepth;       // the frame's depth (window depth = D3D z / w), D3D rows

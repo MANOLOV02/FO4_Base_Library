@@ -158,12 +158,7 @@ Namespace Havok.Physics
         ''' <para>Fuera de rango o NaN el `cvttss2si` de 64 bits da `0x8000000000000000`, cuyos 32
         ''' bajos son 0 ⇒ cero pasos. Devuelve el valor ANTES del `min` con 6.</para></summary>
         Private Shared Function Truncar(x As Single) As Integer
-            Dim t As Long
-            If Single.IsNaN(x) OrElse x >= 9.2233720368547758E+18F OrElse x < -9.2233720368547758E+18F Then
-                t = Long.MinValue
-            Else
-                t = CLng(Math.Truncate(CDbl(x)))
-            End If
+            Dim t As Long = EngineX86.Cvttss2si64(x)   ' la sede única del cvttss2si de 64 bits (gd-12 §9, H2)
             Dim bajos = CUInt(t And &HFFFFFFFFL)
             If bajos < 6UI Then Return CInt(bajos)
             Return 6

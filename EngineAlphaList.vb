@@ -28,13 +28,6 @@ Friend Module EngineAlphaList
     ''' lists cleared (0x1422215F4..1667), and the count stays.</summary>
     Friend Const Fo4PoolCapacity As Integer = &H1FF
 
-    ''' <summary>cvttss2si r32 (Intel SDM vol. 2A, CVTTSS2SI): truncation toward zero; NaN or a value outside the int32 range gives the
-    ''' integer indefinite 0x80000000.</summary>
-    Friend Function Cvttss2si(x As Single) As Integer
-        If Single.IsNaN(x) OrElse x >= 2147483648.0F OrElse x < -2147483648.0F Then Return Integer.MinValue
-        Return CInt(MathF.Truncate(x))
-    End Function
-
     ''' <summary>The pool's qsort comparator, one law in both exes: movss xmm0, [a+key]; subss xmm0, [b+key]; cvttss2si eax, xmm0 (FO4
     ''' 0x142222810, key at +0x18; SSE 0x141561B60, key at +0x20). Keys closer than 1 compare equal.</summary>
     Friend Function GroupKeyCompare(a As Single, b As Single) As Integer
@@ -43,7 +36,7 @@ Friend Module EngineAlphaList
         ' ParityGate ordered-group-key [og-compare] / [og-qsort] directed mutant: the float's sign, not the truncation.
         If Fo4GBufferConstants.GateMutantOn("og-compare-sign") Then Return If(d > 0.0F, 1, If(d < 0.0F, -1, 0))   ' NaN: 0 (Math.Sign throws on it)
 #End If
-        Return Cvttss2si(d)
+        Return EngineX86.Cvttss2si(d)   ' the one seat of cvttss2si (gd-12 §9)
     End Function
 
     ''' <summary>Fallout 4's pool after the cull (0x142221540 opens, 0x142221720 closes): <paramref name="visits"/> = the outermost
