@@ -22,6 +22,12 @@ End Structure
 ''' SSE instruction by instruction (D:\WinTmp\rc\ola0c\re7\cmpr.py: identical) and transcribed in the exe's operation order.</summary>
 Friend Module QuaternionLaw
 
+    ''' <summary>q made unit as the blend of transforms writes it (SSE 0x140F67D97..E1A = 0x140F68457..4DC): q (1 / sqrt(((w w + x x) + y y) + z z)).</summary>
+    Friend Function Unit(q As EngineQuat) As EngineQuat
+        Dim f = 1.0F / MathF.Sqrt(((q.W * q.W + q.X * q.X) + q.Y * q.Y) + q.Z * q.Z)
+        Return New EngineQuat(q.W * f, q.X * f, q.Y * f, q.Z * f)
+    End Function
+
     ''' <summary>a b (FO4 0x1416CDC20 = SSE 0x140EF96E0): x = ((bw ax + bx aw) + bz ay) - by az, y = ((by aw + bw ay) + bx az) - bz ax,
     ''' z = ((bw az + bz aw) + by ax) - bx ay, w = ((bw aw - bx ax) - by ay) - bz az.</summary>
     Friend Function QMul(a As EngineQuat, b As EngineQuat) As EngineQuat

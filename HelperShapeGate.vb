@@ -58,10 +58,11 @@ Public Module HelperShapeGate
         Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, showHelpers) AndAlso DrawnBy(skips, drawEngineSkippedForEditing)
     End Function
 
-    ''' <summary>The shape is one the scene's export leaves out without its own "include helper shapes": a helper (its own hidden bit, or no shader) or an editor's marker. The NIF it comes from is
+    ''' <summary>The shape is one the scene's export leaves out without its own "include helper shapes": a helper (its own hidden bit, or no shader), an editor's marker, or
+    ''' one the piece's own behavior graph turns off at rest (Skyrim SE, SseOwnGraphLaw.TurnsOff). The NIF it comes from is
     ''' never changed.</summary>
     Public Function IsHelperOrMarker(shape As IRenderableShape) As Boolean
-        Return shape IsNot Nothing AndAlso (shape.IsHelperShape OrElse EditorMarkerLaw.Hides(shape.NifContent, shape.NifShape))
+        Return shape IsNot Nothing AndAlso (shape.IsHelperShape OrElse EditorMarkerLaw.Hides(shape.NifContent, shape.NifShape) OrElse SseOwnGraphLaw.TurnsOff(shape.NifContent, shape.NifShape))
     End Function
 
     ''' <summary>La parte de la CASILLA: RenderHide, helper shape y ancestro oculto (C-ANC). Sin C-NAN: el aviso del frame la usa

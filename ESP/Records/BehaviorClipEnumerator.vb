@@ -746,19 +746,59 @@ Public NotInheritable Class BehaviorClipEnumerator
     ''' elements in order, each through the wrapper), nothing for any other modifier or one switched off (<see cref="Encendido"/>).</summary>
     Private Shared Function EspejosDelModificador(graph As HkxObjectGraph_Class, m As HkxVirtualObjectGraph_Class,
                                                   iniciales As List(Of Havok.Canon.Objects.HkObj_HkbVariableValue), vistos As HashSet(Of Integer)) As List(Of Integer)
-        Dim r As New List(Of Integer)
+        Return ModificadoresEncendidos(graph, m, iniciales, vistos).
+                   Where(Function(x) Havok.Canon.Objects.HkObj_HkbMirrorModifier.Leer(graph, x) IsNot Nothing).Select(Function(x) x.RelativeOffset).ToList()
+    End Function
+
+    ''' <summary>The modifiers a modifier applies, in application order: itself, or an hkbModifierList's elements in order, each through the wrapper (0x1419D3710);
+    ''' none when it is switched off (<see cref="Encendido"/>). The one reading of EspejosDelModificador and of a piece's own graph (SseOwnGraphLaw).</summary>
+    Friend Shared Function ModificadoresEncendidos(graph As HkxObjectGraph_Class, m As HkxVirtualObjectGraph_Class,
+                                                   iniciales As List(Of Havok.Canon.Objects.HkObj_HkbVariableValue), vistos As HashSet(Of Integer)) As List(Of HkxVirtualObjectGraph_Class)
+        Dim r As New List(Of HkxVirtualObjectGraph_Class)
         If m Is Nothing OrElse Not vistos.Add(m.RelativeOffset) Then Return r
         Dim base = Havok.Canon.Objects.HkObj_HkbModifier.Leer(graph, m)
         If base Is Nothing OrElse Not Encendido(base, iniciales) Then Return r
-        If Havok.Canon.Objects.HkObj_HkbMirrorModifier.Leer(graph, m) IsNot Nothing Then r.Add(m.RelativeOffset) : Return r
         Dim lista = Havok.Canon.Objects.HkObj_HkbModifierList.Leer(graph, m)
-        If lista IsNot Nothing Then
-            For Each x In lista.Modifiers
-                If x IsNot Nothing Then r.AddRange(EspejosDelModificador(graph, x.Source, iniciales, vistos))
-            Next
-        End If
+        If lista Is Nothing Then r.Add(m) : Return r
+        For Each x In lista.Modifiers
+            If x IsNot Nothing Then r.AddRange(ModificadoresEncendidos(graph, x.Source, iniciales, vistos))
+        Next
         Return r
     End Function
+
+    ''' <summary>The behavior a Skyrim SE project file gives (project -&gt; character -&gt; behaviorFilename: LeerPersonaje) and the file of each of its clips
+    ''' (<see cref="ArchivosDelPersonajeSse"/>; "" = the character does not have it) - for the graph of a piece (SseOwnGraphLaw). Behavior Nothing = one of them is
+    ''' not there.</summary>
+    Friend Shared Function GrafoDelProyecto(proyecto As String, loader As Func(Of String, Byte())) As (Behavior As HkxObjectGraph_Class, ArchivoDelClip As Func(Of String, String))
+        If String.IsNullOrWhiteSpace(proyecto) Then Return Nothing
+        Dim carpeta = DirName(NormHkx(proyecto))
+        Dim personaje = LeerPersonaje(proyecto, loader, carpeta)
+        Dim raiz = RaizDelPersonaje(personaje, carpeta)
+        If raiz = "" Then Return Nothing
+        Dim archivos = If(ArchivosDelPersonajeSse(personaje, proyecto), New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase))
+        Return (GrafoDe(raiz, loader, New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)),
+                Function(nombre As String) As String
+                    Dim f As String = Nothing
+                    Return If(archivos.TryGetValue(ClaveDelClipSse(nombre), f), f, "")
+                End Function)
+    End Function
+
+    ''' <summary>The length of the animation of a file, of any of Havok's animation classes (hkaAnimation.duration, the header's scalar); Nothing = no file, or
+    ''' no animation in it.</summary>
+    Friend Shared Function DuracionDeLaAnimacion(archivo As String, loader As Func(Of String, Byte())) As Single?
+        If String.IsNullOrEmpty(archivo) Then Return Nothing
+        Dim bytes = LoadFirstHkxCandidate(loader, archivo)
+        If bytes Is Nothing Then Return Nothing
+        Dim g = HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(bytes))
+        Dim a = g.AnimacionesDeclaradas(ClasesDeAnimacion).Select(Function(x) Havok.Canon.Objects.HkObj_HkaAnimation.Leer(g, x)).FirstOrDefault(Function(x) x IsNot Nothing)
+        Return a?.Duration
+    End Function
+
+    ''' <summary>Las clases concretas de hkaAnimation de la tabla de reflexion (un archivo sin hkaAnimationContainer se barre por clase).</summary>
+    Private Shared ReadOnly ClasesDeAnimacion As String() = {
+        Havok.Canon.Objects.HkObj_HkaSplineCompressedAnimation.NombreDeClase, Havok.Canon.Objects.HkObj_HkaInterleavedUncompressedAnimation.NombreDeClase,
+        Havok.Canon.Objects.HkObj_HkaLosslessCompressedAnimation.NombreDeClase, Havok.Canon.Objects.HkObj_HkaPredictiveCompressedAnimation.NombreDeClase,
+        Havok.Canon.Objects.HkObj_HkaQuantizedAnimation.NombreDeClase, Havok.Canon.Objects.HkObj_HkaReferencePoseAnimation.NombreDeClase}
 
     ''' <summary>Whether the wrapper 0x14153F0F0 modifies with this modifier: not with bit 1 of userData (+0x30, 0x14153F1A2..1AA); otherwise
     ''' its enable (+0x50, 0x14153F271) after the bound variables are copied to it (0x14153F204..230). An enable bound to a graph variable
@@ -823,7 +863,7 @@ Public NotInheritable Class BehaviorClipEnumerator
                 If psd Is Nothing Then Continue For
                 For Each cf In psd.CharacterFilenames
                     If String.IsNullOrWhiteSpace(cf) Then Continue For
-                    Dim cb = LoadFirstHkxCandidate(loadBehaviorHkx, CombineActor(actorRoot, cf))
+                    Dim cb = LoadFirstHkxCandidate(loadBehaviorHkx, ResolveActorRelative(actorRoot, cf))      ' "..\Bow\Characters\BowCharacter.hkx": the game walks it up (0x140EC1280)
                     If cb Is Nothing Then cb = LoadFirstHkxCandidate(loadBehaviorHkx, cf)
                     If cb Is Nothing Then Continue For
                     Dim gc = HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(cb))
@@ -895,7 +935,7 @@ Public NotInheritable Class BehaviorClipEnumerator
     ''' <summary>The root behavior of an already read character (its behaviorFilename under the actor's folder); "" without one.</summary>
     Private Shared Function RaizDelPersonaje(p As PersonajeDelProyecto, actorRoot As String) As String
         If p Is Nothing OrElse String.IsNullOrWhiteSpace(p.BehaviorFilename) Then Return ""
-        Return NormHkx(CombineActor(actorRoot, p.BehaviorFilename))
+        Return NormHkx(ResolveActorRelative(actorRoot, p.BehaviorFilename))
     End Function
 
     ''' <summary>pre-S7 paso 5 (unit 16, rv-22; adenda § rv-22 «La ley»): en Skyrim SE el archivo de un clip lo da el PERSONAJE del

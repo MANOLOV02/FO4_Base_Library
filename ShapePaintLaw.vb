@@ -10,19 +10,34 @@ Imports OpenTK.Mathematics
 ''' No case has a tolerance. They come from the engine's own pass, constants and shader, except the alpha test, which follows what the file DECLARES (below: the engine lets a texel of alpha 255
 ''' through). What cannot be told from the file (a texture's alpha, a falloff by view angle, a palette) counts as painting.
 ''' <list type="bullet">
-''' <item>Both games. Its size in the world is 0: its own scale or a node's of its chain, when no transform controller of that object writes it.</item>
+''' <item>Both games. Its size in the world is 0: its own scale or a node's of its chain, when no transform controller of that object writes it; in Skyrim SE the scale the piece's own graph leaves
+''' (SseOwnGraphLaw.TransformWriteOf).</item>
 ''' <item>Both games. It is blended by its source alpha over ONE or 1 - alpha, and that alpha is 0: the material's at rest, or every vertex's. The vertices' colour, alpha included, enters with the
 ''' technique's bit 0, the flag Vertex_Colors (bit 37: Fallout 4 effects 0x14217841B..42E, Skyrim SE effects 0x14152A2CF..2E2 and lighting 0x14151A956..973), whatever Vertex_Alpha says; a tree's is the
 ''' wind's, not its opacity.</item>
 ''' <item>Skyrim SE. A lighting shape's alpha test, as its NiAlphaProperty declares it (the function of bits 10-12 and the reference at rest), passes no alpha the shape can have: NEVER, or GREATER with a
 ''' reference not below the largest vertex alpha. The reference 255 with GREATER is how the game's files turn a shape off (the blood of a dragon that is not hurt). The engine's shaders keep the equality
 ''' (`lt` + `discard`), so a texel of alpha 255 still passes there: what decides here is what the file declares. Not asked in Fallout 4, where no installed file needs it.</item>
+''' <item>Skyrim SE. An effect with Soft_Effect that writes its own depth before it is drawn (SseRenderPassLaw: in the z-prepass, without alpha test): its softness is the distance to the depth behind
+''' it, which is its own, so it is 0 and every pixel is discarded (alpha x 0 - 0.003 below 0: rec2441 46..59, the same in the 25 pixel shaders of SOFT with the technique's bit 26).</item>
 ''' <item>Skyrim SE. An effect added to the frame (destination ONE) whose colour, base colour x scale at rest, is 0: the pixel shaders of the technique 0x400 multiply by it all they add, the fog
 ''' included (rec0695: BaseColor, PropertyColor, 1 - fog). Not with a palette colour, which is looked up by it.</item>
 ''' </list>
 ''' NoColourPass is the other question, of the shapes the game may well show: they have no pass that writes colour.
 ''' Debug mutants: marker-invisible-counts, marker-refraction-counts (ParityGate editor-marker-law).</summary>
 Friend Module ShapePaintLaw
+
+    ''' <summary>Something of <paramref name="shape"/> is there to be seen at rest - what EditorMarkerLaw (a file with only markers) and SseOwnGraphLaw (a piece its own graph leaves empty) ask of
+    ''' each shape. It is not: a shape the app does not take (a particle system, water or sky: TakesShape), one without a shader, one hidden - the object or a node above it, by the NiVisController that
+    ''' writes it at rest, else by its load bit -, one that cannot paint (<see cref="PaintsNothing"/>) and one without a colour pass: the game shows a refraction by the scene behind it, and a file
+    ''' opened alone has none (<see cref="NoColourPass"/>).</summary>
+    Friend Function ShowsAtRest(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean) As Boolean
+        Dim o = TryCast(shape, NiAVObject)
+        If o Is Nothing OrElse Not nif.TakesShape(shape) OrElse nif.GetShader(shape) Is Nothing Then Return False
+        Dim oculto = Function(x As NiAVObject, bit As Boolean) Not If(NifSceneVisibility.VisibleAtRest(nif, x, isSse), Not bit)
+        If oculto(o, (o.Flags_ui And 1UI) <> 0UI) OrElse chain.Any(Function(n) oculto(n, NifSceneVisibility.NodeHiddenAtLoad(n))) Then Return False
+        Return Not PaintsNothing(nif, shape, chain, isSse) AndAlso Not NoColourPass(nif, shape, isSse)
+    End Function
 
     ''' <param name="chain">The shape's parents that stay with it (NifSceneVisibility.ParentChain).</param>
     Friend Function PaintsNothing(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean) As Boolean
@@ -34,7 +49,7 @@ Friend Module ShapePaintLaw
                              Dim l As List(Of NiTimeController) = Nothing
                              Return porTarget.TryGetValue(o, l) AndAlso l.Any(Function(c) TypeOf c Is NiTransformController)
                          End Function
-        If chain.Cast(Of NiAVObject)().Append(DirectCast(shape, NiAVObject)).Any(Function(o) o.Scale = 0.0F AndAlso Not controlada(o)) Then Return True
+        If chain.Cast(Of NiAVObject)().Append(DirectCast(shape, NiAVObject)).Any(Function(o) If(SseOwnGraphLaw.TransformWriteOf(nif, o)?.Rest?.Scale, o.Scale) = 0.0F AndAlso Not controlada(o)) Then Return True
         Dim m = MaterialOf(nif, shape)
         If m Is Nothing Then Return False
         Dim shader = nif.GetShader(shape), rest = RestOf(nif, shape, shader, porTarget, isSse), alpha = rest.Value(RestVariable.Alpha, m.Alpha)
@@ -44,6 +59,13 @@ Friend Module ShapePaintLaw
         If Not isSse Then Return False
         If ea.Present AndAlso m.NifAlphaPropertyPresent Then ea.Threshold = CByte(rest.Value(RestVariable.AlphaTestRef, ea.Threshold))
         If m.IsBGEM() Then
+            If m.SoftEnabled AndAlso Not ea.Test Then
+                Dim g = ShapeGeometryFactory.For(shape, nif)
+                Dim s As New SseRenderPassLaw.SseShapeInputs With {.IsEffect = True, .Alpha = alpha, .SoftEffect = True, .HasNormals = g IsNot Nothing AndAlso g.HasNormals,
+                    .AlphaPropertyPresent = m.NifAlphaPropertyPresent OrElse ea.Blend, .Blend = ea.Blend, .ZTest = m.ZBufferTest, .ZWrite = m.ZBufferWrite, .Decal = m.RendersAsDecal(),
+                    .HairSoftLighting = (CUInt(shader.ShaderFlags_SSPF1) And (1UI << 18)) <> 0UI}
+                If SseRenderPassLaw.Classify(s).InPrepass Then Return True
+            End If
             Dim paleta = m.GrayscaleToPaletteColor AndAlso Not String.IsNullOrEmpty(m.GreyscaleTexture)
             If Not ea.Blend OrElse ea.Dst <> AlphaFunction.ONE OrElse (ea.Src <> AlphaFunction.SRC_ALPHA AndAlso ea.Src <> AlphaFunction.ONE) OrElse paleta Then Return False
             Dim c = rest.ColourAt(RestVariable.EffectEmissiveColor, New Vector3(m.BaseColor.R / 255.0F, m.BaseColor.G / 255.0F, m.BaseColor.B / 255.0F))

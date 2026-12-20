@@ -120,9 +120,10 @@ Public Module NifSceneVisibility
         ''' drawn; Nothing otherwise.</summary>
         Friend ReadOnly AttachDrawnInfo As String
         Friend ReadOnly AttachDrawnInfoId As PreviewModel.FrameNoticeId
-        ''' <summary>The notice of an editor's marker the app shows because it has nothing else of the file to show (EditorMarkerLaw.MarkerState.ShownAlone, FrameNoticeId.OnlyMarkersShown); Nothing
-        ''' otherwise.</summary>
+        ''' <summary>The notice of what the app shows because it has nothing else of the file to show: an editor's marker (EditorMarkerLaw.MarkerState.ShownAlone, MarkerShownNotice), or a loose
+        ''' piece its own behavior graph leaves empty (SseOwnGraphLaw.ShownAsFile); Nothing otherwise.</summary>
         Friend ReadOnly MarkerShown As String
+        Friend ReadOnly MarkerShownId As PreviewModel.FrameNoticeId
         ''' <summary>The game does not draw it: its culling (BoundCullReason) or the biped's attach (OutsideAttachReason). The one test the
         ''' draw gate, the occluder gate and the cull registration read.</summary>
         Public ReadOnly Property GameSkips As Boolean
@@ -152,6 +153,7 @@ Public Module NifSceneVisibility
             Me.DrawnInfo = s.DrawnInfo
             Me.DrawnInfoId = s.DrawnInfoId
             Me.MarkerShown = s.MarkerShown
+            Me.MarkerShownId = s.MarkerShownId
             Me.AttachDrawnInfo = attach.Info
             Me.AttachDrawnInfoId = attach.InfoId
         End Sub
@@ -170,9 +172,10 @@ Public Module NifSceneVisibility
         ''' <summary>S5 F7d: a state with the drawn shape's Info notice (DrawnInfo; Nothing when <paramref name="boundCullReason"/> is not).</summary>
         Friend Sub New(hiddenByAncestor As Boolean, boundCullReason As String, boundCullShown As String, nodeCause As NodeCullCause,
                        boundCullReasonId As PreviewModel.FrameNoticeId, boundCullShownId As PreviewModel.FrameNoticeId,
-                       drawnInfo As String, drawnInfoId As PreviewModel.FrameNoticeId, Optional markerShown As String = Nothing)
+                       drawnInfo As String, drawnInfoId As PreviewModel.FrameNoticeId, Optional marker As (Text As String, Id As PreviewModel.FrameNoticeId) = Nothing)
             Me.New(hiddenByAncestor, boundCullReason, boundCullShown, nodeCause, boundCullReasonId, boundCullShownId)
-            Me.MarkerShown = markerShown
+            Me.MarkerShown = marker.Text
+            Me.MarkerShownId = marker.Id
             If boundCullReason Is Nothing Then
                 Me.DrawnInfo = drawnInfo
                 Me.DrawnInfoId = drawnInfoId
@@ -625,7 +628,8 @@ Public Module NifSceneVisibility
             End Select
         End If
         Return New LoadState(hidden, cull.Undrawn, cull.Drawn, causa, cull.UndrawnId, cull.DrawnId, info.Text, info.Id,
-                             If(marcador = EditorMarkerLaw.MarkerState.ShownAlone, EditorMarkerLaw.MarkerShownNotice(engine.Value), Nothing))
+                             If(marcador = EditorMarkerLaw.MarkerState.ShownAlone, EditorMarkerLaw.MarkerShownNotice(nif, shape, chain, engine.Value),
+                                If(engine.GetValueOrDefault(False) AndAlso SseOwnGraphLaw.ShownAsFile(nif), SseOwnGraphLaw.ShownAsFileNotice, Nothing)))
     End Function
 
     ' ================================================================= S5 F7d (D-S5-16): Fallout 4's culling of the actor's 3D

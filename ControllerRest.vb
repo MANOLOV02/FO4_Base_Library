@@ -11,9 +11,10 @@ Imports NiflySharp.Enums
 ''' object. The preview uses the clock's origin, 0 - the first update with lastTime = -FLT_MAX gives t * freq + phase
 ''' (0x1416CB23C..2AF / 0x140EF86D0) = phase.</para>
 ''' <para>Holes, declared: StartAnimations (0x1416CB020) activates inactive controllers; which loads call it is NOT TRACED - an
-''' inactive controller writes nothing here (its Update returns at bit 3). Whether the engine starts a NiControllerSequence by
-''' itself is NOT TRACED: a manager-controlled controller whose interpolator is a NiBlend* with no sequence (count 0,
-''' 0x1417442D7) writes nothing. TBC keys: the tangents the load fills (FloatTbcTangents, Point3Coefficients; ola 0c parte 2,
+''' inactive controller writes nothing here (its Update returns at bit 3). A manager-controlled controller writes what the sequences
+''' that run put in its NiBlend* interpolator: in Skyrim SE the ones the model's own behavior graph holds at rest (SseOwnGraphLaw); without
+''' one - and in Fallout 4, where whether the engine starts a NiControllerSequence by itself is NOT TRACED - the count is 0 (0x1417442D7)
+''' and it writes nothing. TBC keys: the tangents the load fills (FloatTbcTangents, Point3Coefficients; ola 0c parte 2,
 ''' resultado5 R2). Several controllers on one variable: the chain order of UpdateControllers (0x1416CF440), last one wins -
 ''' DEDUCED from the call order. The controller's time: ControllerTimeAtRest, the one preamble of every Update; the derived key
 ''' data: KeyFillLaw; the NiTransformController's transform at rest: TransformRestLaw.</para></summary>
@@ -34,10 +35,17 @@ Friend Module ControllerRestLaw
     ''' r = hi - (r - lo). fmodf of the CRT (0x1422C47BC).</summary>
     Friend Function ScaledTimeAtRest(c As NiTimeController) As Single
         Dim fl = CInt(c.Flags.Value)
-        Dim lo = c.StartTime, hi = c.StopTime
-        Dim st = (0.0F * c.Frequency + 0.0F) + c.Phase
+        Dim r = CycleAtRest((fl >> 1) And 3, c.Frequency, c.Phase, c.StartTime, c.StopTime)
+        If (fl And &H10) <> 0 Then r = c.StopTime - (r - c.StartTime)
+        Return r
+    End Function
+
+    ''' <summary>ScaledTimeAtRest without the backwards bit, of a <paramref name="cycle"/> (0 LOOP, 1 REVERSE, 2 and 3 CLAMP) between <paramref name="lo"/> and
+    ''' <paramref name="hi"/>: the one law of the time at rest, of a controller and of a NiControllerSequence (SseOwnGraphLaw.SequenceTimeAtRest).</summary>
+    Friend Function CycleAtRest(cycle As Integer, frequency As Single, phase As Single, lo As Single, hi As Single) As Single
+        Dim st = (0.0F * frequency + 0.0F) + phase
         If hi <> NegMax AndAlso lo <> PosMax Then
-            Select Case (fl >> 1) And 3
+            Select Case cycle
                 Case 0
                     Dim span = hi - lo
                     If span = 0.0F Then
@@ -57,16 +65,14 @@ Friend Module ControllerRestLaw
                         st = If(x > span, lo + (two - x), lo + x)
                     End If
                 Case Else
-                    If c.Frequency > 0.0F Then
+                    If frequency > 0.0F Then
                         st = PosMax
-                    ElseIf c.Frequency < 0.0F Then
+                    ElseIf frequency < 0.0F Then
                         st = NegMax
                     End If
             End Select
         End If
-        Dim r = If(st > hi, hi, Math.Max(lo, st))
-        If (fl And &H10) <> 0 Then r = hi - (r - lo)
-        Return r
+        Return If(st > hi, hi, Math.Max(lo, st))
     End Function
 
     ''' <summary>THE time a controller's Update runs its interpolator at, on the controller's first update - the one preamble every
@@ -447,15 +453,52 @@ Friend Module ControllerRestLaw
         Friend Items As BlendItem() = Array.Empty(Of BlendItem)()
     End Class
 
-    ''' <summary>An item of BlendState (+0 the interpolator, +8 weight, +0xC normalized weight, +0x10 priority, +0x14 ease spinner).
-    ''' Interpolator Nothing = the null pointer.</summary>
+    ''' <summary>An item of BlendState (+0 the interpolator, +8 weight, +0xC normalized weight, +0x10 priority, +0x14 ease spinner, +0x18 its own time, read
+    ''' only with bit 0 of the flags). Interpolator Nothing = the null pointer.</summary>
     Friend NotInheritable Class BlendItem
         Friend Interpolator As NiInterpolator
         Friend Weight As Single
         Friend NormalizedWeight As Single
         Friend Priority As Byte
         Friend EaseSpinner As Single
+        Friend Time As Single = NegMax
     End Class
+
+    ''' <summary>A manager-controlled blend interpolator before any sequence runs: the ctor's values (SSE 0x140F5CD05..D3A, FO4 0x141749E3A..E6A) over its flags and
+    ''' threshold, and <paramref name="size"/> items without interpolator.</summary>
+    Friend Function ManagedBlend(flags As Byte, threshold As Single, size As Integer) As BlendState
+        Return New BlendState With {.Flags = flags, .WeightThreshold = threshold, .Count = 0, .SingleIndex = &HFF, .HighPriority = &H80, .NextHighPriority = &H80,
+                                    .HighSumOfWeights = NegMax, .NextHighSumOfWeights = NegMax, .HighEaseSpinner = NegMax,
+                                    .Items = Enumerable.Range(0, size).Select(Function(k) New BlendItem()).ToArray()}
+    End Function
+
+    ''' <summary>NiBlendInterpolator::AddInterpInfo (SSE 0x140F5C410) and the frame's writes of a running sequence (NiControllerSequence::Update, SSE
+    ''' 0x140F57670..6E1): the first free item (0x140F5C439..452; a full array grows, 0x140F5CD50, to 4 or 2 more: 0x140F5CD86..97) takes the interpolator, its
+    ''' weight, its priority, an ease spinner of 1 and the sequence's time; the two highest priorities are kept apart, compared signed (0x140F5C4D4..4EE); one item
+    ''' is the single one, more leave none (0x140F5C4F2..50B); the weights are normalized again (bit 2, the sums -FLT_MAX: 0x140F5C515..527).</summary>
+    Friend Sub AddInterpInfo(s As BlendState, i As SseOwnGraphLaw.ActiveItem)
+        Dim k = Array.FindIndex(s.Items, Function(x) x.Interpolator Is Nothing)
+        If k < 0 Then
+            k = s.Items.Length
+            s.Items = s.Items.Concat(Enumerable.Range(0, Math.Max(4, k + 2) - k).Select(Function(x) New BlendItem())).ToArray()
+        End If
+        s.Items(k) = New BlendItem With {.Interpolator = i.Interpolator, .Weight = i.Weight, .Priority = i.Priority, .EaseSpinner = 1.0F, .Time = i.Time}
+        If SignedByte(i.Priority) > SignedByte(s.NextHighPriority) Then
+            If SignedByte(i.Priority) > SignedByte(s.HighPriority) Then
+                s.NextHighPriority = s.HighPriority : s.HighPriority = i.Priority
+            ElseIf i.Priority <> s.HighPriority Then
+                s.NextHighPriority = i.Priority
+            End If
+        End If
+        s.Count = CByte(s.Count + 1)
+        s.SingleIndex = If(s.Count = 1, CByte(k), CByte(&HFF))
+        s.Flags = CByte(s.Flags Or 4)
+        s.HighSumOfWeights = NegMax : s.NextHighSumOfWeights = NegMax : s.HighEaseSpinner = NegMax
+    End Sub
+
+    Private Function SignedByte(v As Byte) As Integer
+        Return If(v >= 128, CInt(v) - 256, CInt(v))
+    End Function
 
     ''' <summary>A signed byte's bits (the engine compares priorities as bytes).</summary>
     Private Function ByteOf(v As SByte) As Byte
@@ -465,16 +508,19 @@ Friend Module ControllerRestLaw
     ''' <summary>S6 F2.3: BlendState from the file, as the load leaves it. The flags lose bit 2 (COMPUTE_NORMALIZED_WEIGHTS, `and [+0x18],
     ''' 0xFB`: SSE 0x140F5BA17, FO4 0x141748C88). With bit 0 (MANAGER_CONTROLLED) the load stops after the threshold (SSE 0x140F5BB08..B0C,
     ''' FO4 0x141748D56..D5A) and the ctor's values stay: count 0, single index 0xFF, priorities 0x80, sums -FLT_MAX (SSE 0x140F5CD05..D3A,
-    ''' FO4 0x141749E3A..E6A), items without interpolator (SSE 0x140F5D44C, FO4 0x141748D10). Without it the file's count, index,
+    ''' FO4 0x141749E3A..E6A), items without interpolator (SSE 0x140F5D44C, FO4 0x141748D10) - until a sequence of the manager runs: in Skyrim SE the ones the
+    ''' model's own graph holds at rest (SseOwnGraphLaw.ActiveItems; pre-S7, the list of 19-dec point 3). Without it the file's count, index,
     ''' priorities, sums and items. Nothing = not determinable: an item's link to a block that is not an interpolator (the exe calls its
     ''' value slot all the same).</summary>
     Friend Function BlendStateAtLoad(bl As NiBlendInterpolator, nif As NiflySharp.NifFile, ByRef hole As String) As BlendState
         Dim fl = CByte(bl.Flags)
         Dim s As New BlendState With {.Flags = CByte(fl And &HFB), .WeightThreshold = bl.WeightThreshold}
         If (fl And 1) <> 0 Then
-            s.Count = 0 : s.SingleIndex = &HFF : s.HighPriority = &H80 : s.NextHighPriority = &H80
-            s.HighSumOfWeights = NegMax : s.NextHighSumOfWeights = NegMax : s.HighEaseSpinner = NegMax
-            s.Items = Enumerable.Range(0, bl.ArraySize_by).Select(Function(k) New BlendItem()).ToArray()
+            s = ManagedBlend(s.Flags, s.WeightThreshold, bl.ArraySize_by)
+            Dim activos = SseOwnGraphLaw.ActiveItems(nif, bl)
+            If activos IsNot Nothing Then
+                For Each i In activos : AddInterpInfo(s, i) : Next
+            End If
             Return s
         End If
         s.Count = bl.InterpCount_by : s.SingleIndex = bl.SingleIndex_by
@@ -617,20 +663,29 @@ Friend Module ControllerRestLaw
 
     ''' <summary>S6 F2.3: THE part the three blend Updates share (float SSE 0x140F68A10 / FO4 0x1417442C0, Point3 SSE 0x140F73DC0 / FO4 0x141751330,
     ''' bool SSE 0x140F72C00 / FO4 0x141750150; impl\re\out\g1_re_d.txt), from the state the load leaves (BlendStateAtLoad): the count 0 =&gt; no write
-    ''' (SSE 0x140F68A92..A94); 1 =&gt; the single interpolator [+0x28], which the load reads from a link after the items (SSE 0x140F5BD91..D99, FO4
+    ''' (SSE 0x140F68A92..A94); 1 with bit 0 (a sequence put it there) =&gt; the single item's value as it is, at its own time, whatever its weight (SSE
+    ''' 0x140F68A3C..A6A); 1 without it =&gt; the single interpolator [+0x28], which the load reads from a link after the items (SSE 0x140F5BD91..D99, FO4
     ''' 0x141748F25..F2D) that NiflySharp does not read in a 20.2.0.7 file (nif.xml's Single Interpolator ends at 10.1.0.111): not determinable
     ''' (S6 stop, reported to the coordinator); more =&gt; ComputeNormalizedWeights (0x140F68AB4: at rest without bit 2, the file's weights),
     ''' then each item in array order with an interpolator and a normalized weight &gt; 0 (comiss / jbe, SSE 0x140F68AF1..AFA): its child's value
-    ''' slot at the blend's time (with bit 0 the item's own time, unreachable: the count is then 0) gives a term (w, v), or its weight leaves
+    ''' slot at the blend's time (with bit 0 the item's own time, SSE 0x140F68AFC..B11) gives a term (w, v), or its weight leaves
     ''' the denominator 1 - Σ (SSE 0x140F68B4E; also at time -FLT_MAX or unordered, 0x140F68B11..B18); no term =&gt; no write (0x140F68B7E..B9C).
     ''' A blend inside its own children: the exe recurses without end - not determinable.</summary>
     Private Function BlendTermsAt(Of T As Structure)(bl As NiBlendInterpolator, time As Single, nif As NiflySharp.NifFile, ByRef hole As String,
-                                                   enCurso As HashSet(Of NiInterpolator), child As ChildUpdate(Of T)) As (Terms As List(Of (W As Single, V As T)), Den As Single)?
+                                                   enCurso As HashSet(Of NiInterpolator), child As ChildUpdate(Of T)) As (Terms As List(Of (W As Single, V As T)), Den As Single, One As T?)?
         If enCurso Is Nothing Then enCurso = New HashSet(Of NiInterpolator)(ReferenceEqualityComparer.Instance)
         If Not enCurso.Add(bl) Then hole = "a blend interpolator inside its own children: the exe recurses without end, not determinable" : Return Nothing
         Try
             Dim s = BlendStateAtLoad(bl, nif, hole)
             If s Is Nothing OrElse s.Count = 0 Then Return Nothing
+            Dim propio = (s.Flags And 1) <> 0                               ' each item at its own time
+            If s.Count = 1 AndAlso propio Then
+                Dim u = s.Items(s.SingleIndex)
+                If SameOrUnordered(u.Time, NegMax) Then Return Nothing
+                Dim v = child(u.Interpolator, u.Time, nif, hole, enCurso)
+                If Not v.HasValue Then Return Nothing
+                Return (Nothing, 1.0F, v)
+            End If
             If s.Count = 1 Then
                 hole = "a blend interpolator with one item: its single interpolator is a link NiflySharp does not read (SSE 0x140F5BD91, FO4 0x141748F25): not determinable"
                 Return Nothing
@@ -640,14 +695,15 @@ Friend Module ControllerRestLaw
             Dim den = 1.0F                                                  ' [0x141B5BE28] / FO4 [0x142929458] (0x140F68AB9)
             For Each it In s.Items
                 If it.Interpolator Is Nothing OrElse Not (it.NormalizedWeight > 0.0F) Then Continue For
-                If SameOrUnordered(time, NegMax) Then den = den - it.NormalizedWeight : Continue For
+                Dim tt = If(propio, it.Time, time)
+                If SameOrUnordered(tt, NegMax) Then den = den - it.NormalizedWeight : Continue For
                 Dim ch As String = Nothing
-                Dim v = child(it.Interpolator, time, nif, ch, enCurso)
+                Dim v = child(it.Interpolator, tt, nif, ch, enCurso)
                 If ch IsNot Nothing Then hole = ch : Return Nothing
                 If v.HasValue Then terms.Add((it.NormalizedWeight, v.Value)) Else den = den - it.NormalizedWeight
             Next
             If terms.Count = 0 Then Return Nothing
-            Return (terms, den)
+            Return (terms, den, CType(Nothing, T?))
         Finally
             enCurso.Remove(bl)
         End Try
@@ -659,6 +715,7 @@ Friend Module ControllerRestLaw
                                   enCurso As HashSet(Of NiInterpolator)) As Single?
         Dim r = BlendTermsAt(Of Single)(bl, time, nif, hole, enCurso, AddressOf FloatValueAt)
         If Not r.HasValue Then Return Nothing
+        If r.Value.One.HasValue Then Return r.Value.One
         Dim acc = 0.0F
         For Each x In r.Value.Terms
             acc = x.W * x.V + acc
@@ -672,6 +729,7 @@ Friend Module ControllerRestLaw
                                    enCurso As HashSet(Of NiInterpolator)) As System.Numerics.Vector3?
         Dim r = BlendTermsAt(Of System.Numerics.Vector3)(bl, time, nif, hole, enCurso, AddressOf Point3ValueAt)
         If Not r.HasValue Then Return Nothing
+        If r.Value.One.HasValue Then Return r.Value.One
         Dim ax = 0.0F, ay = 0.0F, az = 0.0F
         For Each x In r.Value.Terms
             ax = x.W * x.V.X + ax : ay = x.W * x.V.Y + ay : az = x.W * x.V.Z + az
@@ -695,6 +753,7 @@ Friend Module ControllerRestLaw
         Dim hijo As ChildUpdate(Of Byte) = Function(i As NiInterpolator, tt As Single, n As NiflySharp.NifFile, ByRef h As String, ec As HashSet(Of NiInterpolator)) BoolValueAt(i, tt, n, isSse, h, ec)
         Dim r = BlendTermsAt(Of Byte)(bl, time, nif, hole, enCurso, hijo)
         If Not r.HasValue Then Return Nothing
+        If r.Value.One.HasValue Then Return r.Value.One
         Dim acc = 0.0F
         For Each x In r.Value.Terms
             acc = acc + BlendBoolTerm(x.V, x.W, isSse)

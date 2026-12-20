@@ -37,28 +37,29 @@ Public Module EditorMarkerLaw
         End Using
     End Function
 
-    ''' <summary>The notice of a marker shown alone (PreviewModel.FrameNoticeId.OnlyMarkersShown; LoadState.MarkerShown).</summary>
-    Friend Function MarkerShownNotice(isSse As Boolean) As String
-        Return $"{If(isSse, "Skyrim SE", "Fallout 4")}: editor's marker, shown because the preview has nothing else of this file to show"
+    ''' <summary>The notice of a marker shown alone (LoadState.MarkerShown): drawn, or - when the marker itself paints nothing (ShapePaintLaw.PaintsNothing) - that the file has nothing to show.</summary>
+    Friend Function MarkerShownNotice(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean) As (Text As String, Id As PreviewModel.FrameNoticeId)
+        Dim juego = If(isSse, "Skyrim SE", "Fallout 4")
+        If ShapePaintLaw.PaintsNothing(nif, shape, chain, isSse) Then
+            Return ($"{juego}: editor's marker whose material paints nothing, and this file has nothing else to show", PreviewModel.FrameNoticeId.OnlyMarkersPaintNothing)
+        End If
+        Return ($"{juego}: editor's marker, shown because the preview has nothing else of this file to show", PreviewModel.FrameNoticeId.OnlyMarkersShown)
     End Function
 
     ''' <summary>The same inside the scope of the shape's walks, with its <paramref name="chain"/> (its parents that stay with it) and the NIF's game.</summary>
     Friend Function StateOf(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean?) As MarkerState
         If Not isSse.HasValue OrElse Not IsMarked(nif, shape, chain, isSse.Value) Then Return MarkerState.NotMarker
-        ' a file with only markers: what does not count as something to show is a shape the app does not take (a particle system, water or sky: TakesShape), one with its own hidden bit or no shader, one
-        ' under a hidden ancestor, another marker, one that cannot paint (ShapePaintLaw.PaintsNothing) and one without a colour pass: the game shows a refraction by the scene behind it, and a file
-        ' opened alone has none (ShapePaintLaw.NoColourPass)
+        ' a file with only markers: what counts as something to show is ShapePaintLaw.ShowsAtRest's, and another marker does not
         For Each other In nif.GetShapes()
-            If other Is shape OrElse Not nif.TakesShape(other) OrElse nif.GetShader(other) Is Nothing OrElse (DirectCast(other, NiAVObject).Flags_ui And 1UI) <> 0UI Then Continue For
+            If other Is shape Then Continue For
             Dim c = NifSceneVisibility.ParentChain(nif, other)
-            If c.Any(Function(n) NifSceneVisibility.NodeHiddenAtLoad(n)) OrElse IsMarked(nif, other, c, isSse.Value) OrElse
-               ShapePaintLaw.PaintsNothing(nif, other, c, isSse.Value) OrElse ShapePaintLaw.NoColourPass(nif, other, isSse.Value) Then Continue For
-            Return MarkerState.Hidden
+            If Not IsMarked(nif, other, c, isSse.Value) AndAlso ShapePaintLaw.ShowsAtRest(nif, other, c, isSse.Value) Then Return MarkerState.Hidden
         Next
         Return MarkerState.ShownAlone
     End Function
 
-    Private Function IsMarked(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean) As Boolean
+    ''' <summary>The shape is one of the editor's markers of the NIF, whatever else the file has to show.</summary>
+    Friend Function IsMarked(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean) As Boolean
         If Not IsNamed(nif, TryCast(shape, NiAVObject), isSse) AndAlso Not chain.Any(Function(n) IsNamed(nif, n, isSse)) Then Return False
         Dim root = nif.GetRootNode()
         Dim bsx = If(root Is Nothing, Nothing, TryCast(Nifcontent_Class_Manolo.ExtraDataDeNombre(nif, root, "BSX"), BSXFlags))

@@ -16,6 +16,10 @@ Public Class Nifcontent_Class_Manolo
     Sub New()
     End Sub
 
+    ''' <summary>The NIF is a piece of an actor the host assembles - the same fact as its shapes' ActorAssembly (GameAttachLaw.IsActorPiece), written with it by the one writer of both, NPC
+    ''' Manager (NpcRenderHost); False, the default, a loose piece. Read by the laws that see only the NIF (SseOwnGraphLaw: what a piece's own graph leaves empty).</summary>
+    Public Property PutOnAnActor As Boolean
+
     ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; decisions P5 «Sí, entra» and P5-b «giro sólo al dibujar, sin aviso» of 2-dec): the camera of the
     ''' preview that draws this NIF (PreviewModel.CamaraDelCuadro, EngineCameraLaw.CameraWorld), read ONLY by the drawing path (NodeRestLayer's
     ''' drawn worlds: a NiBillboardNode turns to it, EngineCompositor.BillboardWorld). Nothing outside a preview (bakes, saves, tools, the

@@ -447,7 +447,8 @@ Friend Module NodeRestLayer
         Dim local = If(cp IsNot Nothing, ConnectPointBaseLocal(o, nif, cp, baseChanged), BaseLocal(o, nif, origin, baseChanged))
         If local Is Nothing Then Return New System.Numerics.Vector3()
         Dim t = local.Translation
-        If Not nif.HasLoadedOwnChain(o) Then Return t                                          ' the loaded scene's chain (au-01)
+        Dim grafo = SseOwnGraphLaw.TransformWriteOf(nif, o)
+        If Not nif.HasLoadedOwnChain(o) AndAlso grafo Is Nothing Then Return t                 ' the loaded scene's chain (au-01)
         If _trasEnCurso Is Nothing Then _trasEnCurso = New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
         If Not _trasEnCurso.Add(o) Then
             hole = "NiLookAtInterpolator: a cycle through Look Ats' translations (each read through the other's roll or axis 3) - the engine's pass reaches a fixed point or alternates, an iteration the law does not bound: not determinable"
@@ -455,7 +456,10 @@ Friend Module NodeRestLayer
         End If
         Try
             Dim motor = NifSceneVisibility.TracedEngine(nif)
-            For Each c In nif.LoadedOwnChain(o)
+            Dim cadena = nif.LoadedOwnChain(o)
+            If grafo IsNot Nothing AndAlso Not cadena.Contains(grafo.Controller) AndAlso grafo.Rest?.Translation IsNot Nothing Then t = grafo.Rest.Value.Translation.Value
+            For Each c In cadena
+                If grafo IsNot Nothing AndAlso c Is grafo.Controller AndAlso grafo.Rest?.Translation IsNot Nothing Then t = grafo.Rest.Value.Translation.Value
                 Dim tc = TryCast(c, NiTransformController)
                 If tc Is Nothing Then Continue For
                 Dim h As String = Nothing
@@ -645,8 +649,26 @@ Friend Module NodeRestLayer
             local = BaseLocal(o, nif, origin, baseChanged)
         End If
         If local Is Nothing Then Return Nothing
-        If Not nif.HasLoadedOwnChain(o) Then Return local                                      ' the loaded scene's chain (au-01)
-        For Each c In nif.LoadedOwnChain(o)
+        Dim grafo = SseOwnGraphLaw.TransformWriteOf(nif, o)
+        If Not nif.HasLoadedOwnChain(o) AndAlso grafo Is Nothing Then Return local             ' the loaded scene's chain (au-01)
+        Dim escribir = Sub(r As TransformRestLaw.TransformRest?)
+                           If Not r.HasValue Then Return
+                           Dim v = r.Value
+                           If v.Translation.HasValue Then local.Translation = v.Translation.Value : escritoT = True
+                           If v.Rotation.HasValue Then local.Rotation = v.Rotation.Value : escritoR = True
+                           If v.Scale.HasValue Then local.Scale = v.Scale.Value : escritoS = True
+                       End Sub
+        ' What the model's own graph writes (Skyrim SE, SseOwnGraphLaw): by the NiMultiTargetTransformController on the root's chain, which the frame's update
+        ' runs before it goes down to the target (0x140EE24D0: an object's controllers, then its children) - so before the target's own controllers; on the
+        ' root itself, at the controller's place in the chain.
+        Dim cadena = nif.LoadedOwnChain(o)
+        If grafo IsNot Nothing Then
+            If grafo.Hole IsNot Nothing Then hole = $"{If(o.Name?.String, "")}: {grafo.Hole}"
+            If grafo.OnPath Then onPath = If(o.Name?.String, "")
+            If Not cadena.Contains(grafo.Controller) Then escribir(grafo.Rest)
+        End If
+        For Each c In cadena
+            If grafo IsNot Nothing AndAlso c Is grafo.Controller Then escribir(grafo.Rest)
             Dim tc = TryCast(c, NiTransformController)
             If tc Is Nothing Then Continue For
             Dim h As String = Nothing
@@ -656,12 +678,9 @@ Friend Module NodeRestLayer
             Dim r = If(li IsNot Nothing, LookAtRest(o, nif, origin, tc, li, local.Translation, local.Scale, h, cp), ControllerRest(nif, tc, h, p))
             If h IsNot Nothing Then hole = $"{If(o.Name?.String, "")}: {h}"
             If p Then onPath = If(o.Name?.String, "")
-            If Not r.HasValue Then Continue For
-            Dim v = r.Value
-            If v.Translation.HasValue Then local.Translation = v.Translation.Value : driven = True : escritoT = True
-            If v.Rotation.HasValue Then local.Rotation = v.Rotation.Value : driven = True : escritoR = True
-            If v.Scale.HasValue Then local.Scale = v.Scale.Value : driven = True : escritoS = True
+            escribir(r)
         Next
+        driven = driven OrElse escritoT OrElse escritoR OrElse escritoS
         If driven Then cambio = cambio OrElse DifiereDelArchivo(o, local, escritoT, escritoR, escritoS)
 #If DEBUG Then
         ' ParityGate transform-rest-law [driven-bits] / WmMismaEscenaGate wm_note01's directed mutant (rev-100): the rule before D-S5-22 - every
@@ -821,7 +840,7 @@ Friend Module NodeRestLayer
         Using NifLinkLaw.Ambito(nif)
             Dim cur As NiAVObject = o
             While cur IsNot Nothing
-                If nif.HasLoadedOwnChain(cur) Then Return True                                   ' the loaded scene's chain (au-01)
+                If nif.HasLoadedOwnChain(cur) OrElse SseOwnGraphLaw.TransformWriteOf(nif, cur) IsNot Nothing Then Return True    ' the loaded scene's chain (au-01)
                 cur = Padre(nif, cur)                                                            ' pre-S7 paso 9: the engine's parent (rv-36 A)
             End While
             Return False
@@ -908,7 +927,7 @@ Friend Module NodeRestLayer
     ''' controllers'), for the world-scale products of NifSceneVisibility.</summary>
     Friend Function DrawnScale(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As Single
         If o Is Nothing Then Return 1.0F
-        Dim noCtrl = Not nif.HasLoadedOwnChain(o)                                                ' the loaded scene's chain (au-01)
+        Dim noCtrl = Not nif.HasLoadedOwnChain(o) AndAlso SseOwnGraphLaw.TransformWriteOf(nif, o) Is Nothing      ' the loaded scene's chain (au-01)
         If noCtrl AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot Then Return o.Scale
 #If DEBUG Then
         ' ParityGate worn-root-law [raiz-escala] directed mutant: the mounted root's scale read from the file

@@ -12201,9 +12201,10 @@ Public Class PreviewModel
             Dim name = NoticeName(layer)
             Dim md = If(layer Is Nothing, MeshData.Material, OverlayMaterialData(layer))
             Dim precombined = layer Is Nothing AndAlso IsPrecombinedWithoutGeometry()
-            ' lista 19-dic (user decision of 19-dec-2026, "mostrarlos con aviso"): an editor's marker drawn because the app has nothing else of the file to show; not said of a marker no pass draws
+            ' lista 19-dic (user decision of 19-dec-2026, "mostrarlos con aviso"): an editor's marker drawn because the app has nothing else of the file to show (or whose material paints nothing,
+            ' EditorMarkerLaw.MarkerShownNotice); not said of a marker no pass draws
             Dim marcadorSolo = Sub()
-                                   If layer Is Nothing AndAlso vis.MarkerShown IsNot Nothing AndAlso Not shp.IsHelperShape Then pm.ReportUndrawn(name, vis.MarkerShown, FrameNoticeId.OnlyMarkersShown)
+                                   If layer Is Nothing AndAlso vis.MarkerShown IsNot Nothing AndAlso Not shp.IsHelperShape Then pm.ReportUndrawn(name, vis.MarkerShown, vis.MarkerShownId)
                                End Sub
             If md?.MaterialBase IsNot Nothing Then
                 Dim alpha0 = AlphaZeroNotice(md, layer)
@@ -18239,6 +18240,12 @@ Public Class PreviewModel
         ''' <summary>lista 19-dic (user decision of 19-dec-2026, "mostrarlos con aviso"): an editor's marker, which the game hides, shown because the preview has nothing else of
         ''' the file to show (EditorMarkerLaw.MarkerState.ShownAlone; LoadState.MarkerShown). Last of the enum so the members before it keep their values.</summary>
         OnlyMarkersShown
+        ''' <summary>lista 19-dic (l19-10): the same file, when the marker's own material paints nothing either (ShapePaintLaw.PaintsNothing): nothing of the file can be seen. Last of the enum so the
+        ''' members before it keep their values.</summary>
+        OnlyMarkersPaintNothing
+        ''' <summary>lista 19-dic point 3 (user decision of 20-dec-2026, "Mostrarlos con aviso"): a loose Skyrim SE piece whose own behavior graph leaves nothing to see at rest (the blood of a dragon
+        ''' that is not hurt), shown as its file (SseOwnGraphLaw.ShownAsFile; LoadState.MarkerShown). Last of the enum so the members before it keep their values.</summary>
+        OwnGraphLeavesEmpty
     End Enum
 
     ''' <summary>THE classification of the frame's notices (ola 7e, the one owner): the kind (map and line label) and the class of
@@ -18291,7 +18298,7 @@ Public Class PreviewModel
                  FrameNoticeId.VisControllerNotDrawn, FrameNoticeId.Fo4OutsideSegmentsNotDrawn, FrameNoticeId.Fo4NoSegmentRangesNotDrawn,
                  FrameNoticeId.SsePartFlagOffNotDrawn, FrameNoticeId.Fo4NotInActorListNotDrawn, FrameNoticeId.Fo4HiddenStageNotDrawn,
                  FrameNoticeId.Fo4ActorBound0NotDrawn, FrameNoticeId.Fo4NotInRootListNotDrawn, FrameNoticeId.Fo4NestedFadeEmptyNotDrawn,
-                 FrameNoticeId.Fo4ParentSegmentNotDrawn
+                 FrameNoticeId.Fo4ParentSegmentNotDrawn, FrameNoticeId.OnlyMarkersPaintNothing
                 Return (FrameNoticeKind.EngineUndrawn, I)                           ' not drawn by the file's data (user decision 20-oct-2026:
                                                                                     ' alpha 0, scale 0, radius 0), a controller at rest
             Case FrameNoticeId.AlphaNaNShown, FrameNoticeId.BoundNaNShown,
@@ -18305,7 +18312,7 @@ Public Class PreviewModel
                  FrameNoticeId.Fo4NoSegmentRangesShown, FrameNoticeId.SsePartFlagOffShown, FrameNoticeId.WornSegmentShown, FrameNoticeId.WornPartitionShown,
                  FrameNoticeId.Fo4NotInActorListShown, FrameNoticeId.Fo4HiddenStageShown, FrameNoticeId.Fo4ActorBound0Shown,
                  FrameNoticeId.Fo4NotInRootListShown, FrameNoticeId.Fo4NestedFadeEmptyShown, FrameNoticeId.Fo4ParentSegmentShown,
-                 FrameNoticeId.OnlyMarkersShown
+                 FrameNoticeId.OnlyMarkersShown, FrameNoticeId.OwnGraphLeavesEmpty
                 Return (FrameNoticeKind.DrawnForEditing, I)                         ' the class of its cause; a face input file: the editor's design;
                                                                                     ' S5 F4: the file's data (segments, PartFlag) and the worn law
                                                                                     ' shown by the checkbox (s5_propuesta F4.6: DrawnForEditing / Info)
