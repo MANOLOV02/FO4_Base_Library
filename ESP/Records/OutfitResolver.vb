@@ -1,60 +1,69 @@
 ﻿Imports FO4_Base_Library.Canon.CanonInterpretacion
 Imports System.Linq
 
-''' <summary>Realización de un outfit: por cada ARMO terminal equipada, las keywords contextuales
-''' que el outfit aportó al equiparla. Las keywords vienen de cada LVLI.LLKC en el camino del
-''' INAM hacia el ARMO terminal — se acumulan hacia abajo en la cadena. Caso típico: outfit
-''' Gunner Boss → LVLI con LLKC `if_tmp_armor_Heavy chance=100` → resuelve a ARMO Combat_Torso →
-''' la ARMO recibe la keyword Heavy → CollectArmoCandidates busca su OBTS combination con keyword
-''' match → aplica OMOD AddonIndex swap → renderiza addon Heavy.</summary>
+''' <summary>Realización de un outfit: por cada ARMO terminal equipada, su camino de LVLI y el CONTEXTO de su resultado de la ley de las
+''' listas (<see cref="CaminoDeLvli"/>: los pares (palabra, chance) de los LLKC en el orden del motor, el nivel, la marca épica). Caso
+''' típico: outfit Gunner Boss → LVLI con LLKC `if_tmp_armor_Heavy chance=100` → ARMO Combat_Torso: el selector del Object Template elige
+''' con ese contexto la combinación que trae la palabra (ObjectTemplateSelectorLaw) y su OMOD AddonIndex pide el grupo Heavy
+''' (ArmoAddonLaw.PedidoAddon). pre-S7 paso 7d (rev6-13, rv-66): las palabras sorteadas de la transición (ContextKeywords) se borraron;
+''' el contexto tiene un solo dueño.</summary>
 Public Class OutfitArmorPick
     Public ArmoFormID As UInteger
-    ''' <summary>Keywords con `Chance > 0` heredadas de los LLKC en el camino. Multiset por formid:
-    ''' una keyword puede venir de varios LLKC anidados; el dedup se hace al buscar match.</summary>
-    Public ContextKeywords As New List(Of UInteger)
+    ''' <summary>pre-S7 paso 6 (rev6-13, rv-66; rev6-36): the chain of LVLI the ARMO came out of and the context of its result of the
+    ''' leveled-list law; <see cref="CaminoDeLvli.Vacio"/> when the outfit brings the ARMO directly (the selector's null context). The one
+    ''' context the Object Template selector reads (NPCVisualState.ContextoLlkcDeRopa).</summary>
+    Public Camino As CaminoDeLvli = CaminoDeLvli.Vacio
 End Class
 
-''' <summary>Resolver canónico de outfits (OTFT) para los consumidores del stack
-''' (FO4_NPC_Manager hoy; Wardrobe_Manager o futuras apps mañana).
+''' <summary>pre-S7 paso 6 (rev6-13; rev6-36): the chain of LVLI from the outfit to a worn ARMO, outermost first (the path of its first
+''' alta: the app's bookkeeping), and the CONTEXT the engine gives it - the context of its result of <see cref="LeveledListLaw.Calcular"/>
+''' (the innermost roll's level or the epic one, the epic flag, the LLKC pairs in the engine's order), which the alta 0x140504040 hands to
+''' the selector (0x140504419..445). Immutable.</summary>
+Public NotInheritable Class CaminoDeLvli
+    Public ReadOnly Listas As IReadOnlyList(Of UInteger)
+    Public ReadOnly Contexto As ObjectTemplateSelectorLaw.Contexto
+    Public Sub New(listas As IEnumerable(Of UInteger), contexto As ObjectTemplateSelectorLaw.Contexto)
+        Me.Listas = New List(Of UInteger)(listas).AsReadOnly() : Me.Contexto = contexto
+    End Sub
+    ''' <summary>The context's (keyword, chance) pairs.</summary>
+    Public ReadOnly Property Pares As IReadOnlyList(Of (Palabra As UInteger, Chance As UInteger))
+        Get
+            Return Contexto.Entradas
+        End Get
+    End Property
+    ''' <summary>An ARMO the outfit brings directly: no chain, the null context (0x140508776..799: 0x140502C70 with a null context).</summary>
+    Public Shared ReadOnly Vacio As New CaminoDeLvli(Array.Empty(Of UInteger)(), ObjectTemplateSelectorLaw.Contexto.Nulo)
+End Class
+
+''' <summary>Resolver canónico de outfits (OTFT) para los consumidores del stack (FO4_NPC_Manager hoy; Wardrobe_Manager o futuras apps).
 '''
-''' Semántica fiel al engine FO4:
-'''   - Por cada INAM del OTFT:
-'''       * ARMO  → incluir la ARMO terminal (resolviendo cadena de templates CNAM).
-'''       * LVLI  → sampling recursivo. UseAll → todas las entries. No UseAll → una entry al azar.
-'''                 ChanceNone puede dejar slot vacío (sin reintento: coherente con engine).
-'''   - Soporta `CalculateEachItemInCount` (bit 0x02 de LVLF): cuando está activo y Count > 1,
-'''     se samplea la entry tantas veces como Count.
-'''   - Propaga LVLI.LLKC (Filter Keyword Chances) hacia el ARMO resuelto. Cada keyword con
-'''     `Chance > 0` se pasa rolada (random comparado con chance) al ARMO. El consumer usa esas
-'''     keywords para matchear OBTS combinations y aplicar OMOD AddonIndex swaps.
-'''
-''' No enumera combinaciones (el cross-join explota con OTFTs modded). El consumidor llama
-''' `SampleOutfitRealization` cuantas veces necesite (ej. Reroll).</summary>
+''' pre-S7 paso 6, rev6-36 (diseno\rev6_36_atuendo_ley.md; decisiones pre_s7\decisiones_usuario.md:150-151): EL ATUENDO SE SORTEA CON LA
+''' LEY DEL MOTOR, no con un muestreador propio. Por cada INAM del OTFT (FO4 0x1405045B0 -> 0x1405085B0 por item; SSE 0x14023C380 ->
+''' 0x14023FA80):
+'''   * ARMO -> la ARMO terminal (cadena TNAM), con el contexto NULO (FO4 0x140508776..799);
+'''   * LVLI -> <see cref="LeveledListLaw.Calcular"/>: la llamada del motor (FO4 0x140508651..678: cantidad 1, modo 0, TOPE 1) con N = el List
+'''     level de la sesion, que es tambien el nivel del jugador (P36-1, «el List level directo»: DECISION DE LA APP, decisiones_usuario.md:151;
+'''     el juego usa el nivel del actor FO4 0x14030A7E0 / SSE 0x1401DD3B0 y el tope al del jugador, que la app no aplica); cada resultado ARMO
+'''     con el contexto de su resultado (FO4 0x140504040 -> 0x140502C70, 0x140504419..445); los que no son ARMO se descartan DESPUES del calculo,
+'''     con el aviso de siempre (el atuendo de la app dibuja ARMO; ninguna tirada cambia).
+''' El generador es el de la sesion (GeneradorDelJuego, rev6-19 / rev6-27): una OTFT entera es una sucesion sin cortes bajo su Bloque.
+''' Ya no hay System.Random ni SetSeed: una semilla del arnes es la de la sesion (NpcStateResolver.SetSeed).</summary>
 Public Module OutfitResolver
 
-    Private ReadOnly _rngLock As New Object()
-    Private _rng As New Random()
-
-    ''' <summary>Opcional: permite a los tests o apps fijar un seed determinista.</summary>
-    Public Sub SetSeed(seed As Integer)
-        SyncLock _rngLock
-            _rng = New Random(seed)
-        End SyncLock
-    End Sub
-
     ''' <summary>Maps a FormID to its leveled-list view (<see cref="LVLI_Data"/>) when the caller knows that
-    ''' FormID as a leveled list — the hook that teaches this sampler about lists that DON'T live in the
+    ''' FormID as a leveled list — the hook that teaches the law about lists that DON'T live in the
     ''' PluginManager (e.g. NPC_Manager's in-memory LVLI drafts, provisional FormIDs the engine can't resolve).
-    ''' Returns Nothing when the FormID is not such a list, so the sampler falls back to the real record
-    ''' (GetRecord → ParseLVLI). When no resolver is supplied the sampler is purely record-based — its original
-    ''' behavior — so every existing caller is unaffected. This is what lets the SAME sampling/enumeration
-    ''' algorithm serve both real records and drafts (no duplicated leveled-list logic in the app).</summary>
+    ''' Returns Nothing when the FormID is not such a list, so the law falls back to the real record.
+    ''' When no resolver is supplied the law is purely record-based.</summary>
     Public Delegate Function LeveledListResolver(formID As UInteger) As Canon.ILvli
 
-    ''' <summary>Sampla una realización de outfit con propagación de keywords. Devuelve la lista
-    ''' de ARMO terminal con sus keywords contextuales heredadas del camino LLKC.</summary>
+    ''' <summary>One realization of the outfit <paramref name="otftFormID"/> with the leveled-list law: per worn terminal ARMO (the first
+    ''' appearance wins, 0x140504103..16F) its chain and context. <paramref name="gen"/> is the session's generator (its Bloque is held for
+    ''' the whole OTFT); <paramref name="nivel"/> the session's List level (P36-1).</summary>
     Public Function SampleOutfitWithKeywords(otftFormID As UInteger,
                                              pluginManager As PluginManager,
+                                             gen As GeneradorDelJuego,
+                                             nivel As Integer,
                                              Optional warnings As List(Of String) = Nothing,
                                              Optional leveledResolver As LeveledListResolver = Nothing,
                                              Optional armoResolver As Func(Of UInteger, Canon.IArmo) = Nothing) As List(Of OutfitArmorPick)
@@ -68,63 +77,150 @@ Public Module OutfitResolver
         End If
 
         Dim otft = Canon.CanonRecords.Otft(rec, pluginManager)
-        For Each itemFormID In otft.Prendas()
-            SampleOutfitItem(itemFormID, pluginManager, New HashSet(Of UInteger)(), picks, warnings, New List(Of UInteger), leveledResolver, armoResolver)
-        Next
-
-        ' Dedup ARMO FormIDs preservando keywords (merge keyword lists si la misma ARMO aparece dos veces).
-        Dim merged As New Dictionary(Of UInteger, OutfitArmorPick)
-        For Each p In picks
-            If merged.ContainsKey(p.ArmoFormID) Then
-                For Each kw In p.ContextKeywords
-                    If Not merged(p.ArmoFormID).ContextKeywords.Contains(kw) Then
-                        merged(p.ArmoFormID).ContextKeywords.Add(kw)
-                    End If
-                Next
-            Else
-                merged(p.ArmoFormID) = p
-            End If
-        Next
-        Return merged.Values.ToList()
+        Dim ley = LeyDelAtuendo(pluginManager, nivel, leveledResolver, armoResolver)
+        SyncLock gen.Bloque
+            For Each itemFormID In otft.Prendas()
+                PrendasDelItem(itemFormID, pluginManager, ley, gen, nivel, picks, warnings, leveledResolver, armoResolver)
+            Next
+        End SyncLock
+        Return FundirPorArmo(picks)
     End Function
 
-    ''' <summary>Sampla UNA realización de un solo item (ARMO o LVLI) — devuelve los ARMO terminales con
-    ''' sus keywords contextuales. Para el editor de outfits: cuando el usuario agrega una LVLI como pieza,
-    ''' se cachea su realización (re-sampleable con un botón Reroll) para preview/display/conflicto, mientras
-    ''' el draft guarda el FormID de la LVLI (se persiste como LVLI). ARMO → se devuelve directo; LVLI → se
-    ''' rola una entry (o todas si UseAll), con propagación LLKC. Mismo motor que SampleOutfitWithKeywords,
-    ''' pero a nivel de un único item en vez de un OTFT completo.
-    ''' <para>⛔ <paramref name="armoResolver"/> es el ESPEJO de <paramref name="leveledResolver"/> para
-    ''' los ARMO: un borrador vive sólo en memoria y el <c>PluginManager</c> no lo resuelve, así que sin
-    ''' él un ARMO propio adentro de una lista por nivel propia se reportaba «missing» y se PERDÍA. Va
-    ''' AL FINAL y opcional: quien no lo pasa se comporta byte a byte como antes.</para></summary>
+    ''' <summary>UNA realización de un solo item (ARMO o LVLI), con la misma ley que <see cref="SampleOutfitWithKeywords"/>: para el
+    ''' editor de outfits, cuando el usuario agrega una LVLI como pieza se cachea su realización (re-sorteable con Reroll) mientras el
+    ''' borrador guarda el FormID de la LVLI. <paramref name="armoResolver"/> es el ESPEJO de <paramref name="leveledResolver"/> para los
+    ''' ARMO de borrador.</summary>
     Public Function SampleItemWithKeywords(itemFormID As UInteger,
                                            pluginManager As PluginManager,
+                                           gen As GeneradorDelJuego,
+                                           nivel As Integer,
                                            Optional warnings As List(Of String) = Nothing,
                                            Optional leveledResolver As LeveledListResolver = Nothing,
                                            Optional armoResolver As Func(Of UInteger, Canon.IArmo) = Nothing) As List(Of OutfitArmorPick)
         Dim picks As New List(Of OutfitArmorPick)
         If itemFormID = 0UI OrElse pluginManager Is Nothing Then Return picks
-        SampleOutfitItem(itemFormID, pluginManager, New HashSet(Of UInteger)(), picks, warnings, New List(Of UInteger), leveledResolver, armoResolver)
-        Dim merged As New Dictionary(Of UInteger, OutfitArmorPick)
-        For Each p In picks
-            If merged.ContainsKey(p.ArmoFormID) Then
-                For Each kw In p.ContextKeywords
-                    If Not merged(p.ArmoFormID).ContextKeywords.Contains(kw) Then merged(p.ArmoFormID).ContextKeywords.Add(kw)
-                Next
-            Else
-                merged(p.ArmoFormID) = p
-            End If
-        Next
-        Return merged.Values.ToList()
+        Dim ley = LeyDelAtuendo(pluginManager, nivel, leveledResolver, armoResolver)
+        SyncLock gen.Bloque
+            PrendasDelItem(itemFormID, pluginManager, ley, gen, nivel, picks, warnings, leveledResolver, armoResolver)
+        End SyncLock
+        Return FundirPorArmo(picks)
     End Function
 
-    ''' <summary>Compat: devuelve sólo la lista de FormIDs sin keywords contextuales. Los consumers
-    ''' que necesiten resolver multi-addon (Lite/Mid/Heavy) deben usar SampleOutfitWithKeywords.</summary>
-    Public Function SampleOutfitRealization(otftFormID As UInteger,
-                                            pluginManager As PluginManager,
-                                            Optional warnings As List(Of String) = Nothing) As List(Of UInteger)
-        Return SampleOutfitWithKeywords(otftFormID, pluginManager, warnings).Select(Function(p) p.ArmoFormID).ToList()
+    ''' <summary>pre-S7 paso 6, rev6-39 (P36-2 (a), decisiones_usuario.md:151): can the outfit <paramref name="otftFormID"/> give the
+    ''' realization <paramref name="armos"/> (the worn terminal ARMO in order, each with its chain and context, <paramref name="caminos"/>;
+    ''' a missing one is the outfit's own ARMO, the null context) at List level <paramref name="nivel"/>? The INAM in order (FO4 0x1405085B0),
+    ''' each LVLI by <see cref="LeveledListLaw.Reconocer"/> (the same calculation as <see cref="SampleOutfitWithKeywords"/>: count 1, mode 0,
+    ''' tope 1, N = the player = the List level, P36-1), each ARMO by its terminal with the null context; a terminal already worn is the
+    ''' merge (the first wins, 0x140504103..16F); a form that is not an ARMO is not worn. Exact: no sampling.</summary>
+    Public Function PuedeSalir(otftFormID As UInteger, armos As IReadOnlyList(Of UInteger), caminos As IReadOnlyDictionary(Of UInteger, CaminoDeLvli),
+                               pluginManager As PluginManager, nivel As Integer,
+                               Optional leveledResolver As LeveledListResolver = Nothing,
+                               Optional armoResolver As Func(Of UInteger, Canon.IArmo) = Nothing) As Boolean
+        Dim rec = If(otftFormID = 0UI OrElse pluginManager Is Nothing, Nothing, pluginManager.GetRecord(otftFormID))
+        If rec Is Nothing OrElse rec.Header.Signature <> "OTFT" Then Return armos.Count = 0
+        Dim otft = Canon.CanonRecords.Otft(rec, pluginManager)
+        Dim ley = LeyDelAtuendo(pluginManager, nivel, leveledResolver, armoResolver)
+        Dim objetivo As New List(Of LeveledListLaw.PrendaObjetivo)
+        For Each a In armos
+            Dim cam As CaminoDeLvli = Nothing
+            If caminos Is Nothing OrElse Not caminos.TryGetValue(a, cam) Then cam = CaminoDeLvli.Vacio
+            objetivo.Add(New LeveledListLaw.PrendaObjetivo With {.Terminal = a, .Camino = cam.Listas, .Epica = cam.Contexto.Epica, .NivelEpico = cam.Contexto.Nivel})
+        Next
+        Dim terminalDe As Func(Of UInteger, UInteger) = Function(f As UInteger) As UInteger
+                             If f = 0UI Then Return 0UI
+                             Dim esArmo = (armoResolver IsNot Nothing AndAlso armoResolver(f) IsNot Nothing) OrElse
+                                          (pluginManager.GetRecord(f)?.Header.Signature = "ARMO")
+                             Return If(esArmo, ResolveTerminalArmorFormID(f, pluginManager, armoResolver), 0UI)
+                         End Function
+        Dim estados As New HashSet(Of Integer) From {0}
+        For Each item In otft.Prendas()
+            If item = 0UI Then Continue For
+            Dim nuevos As New HashSet(Of Integer)
+            Dim esLista = ResolveLeveled(item, pluginManager, leveledResolver) IsNot Nothing
+            For Each i In estados
+                If esLista Then
+                    nuevos.UnionWith(ley.Reconocer(item, Math.Max(1, nivel), True, objetivo, i, terminalDe))
+                    Continue For
+                End If
+                Dim t = terminalDe(item)
+                If t = 0UI OrElse objetivo.Take(i).Any(Function(o) o.Terminal = t) Then
+                    nuevos.Add(i)
+                ElseIf i < objetivo.Count AndAlso objetivo(i).Terminal = t AndAlso objetivo(i).Camino.Count = 0 AndAlso Not objetivo(i).Epica Then
+                    nuevos.Add(i + 1)
+                End If
+            Next
+            estados = nuevos
+        Next
+        Return estados.Contains(objetivo.Count)
+    End Function
+
+    ''' <summary>The leveled-list law of an outfit's resolution: the session's game (LeveledListLaw.JuegoDeLaSesion), the List level as the
+    ''' player's level (P36-1), the drafts first (the LVLI drafts by <paramref name="leveledResolver"/>, the ARMO drafts as «ARMO» for «can be
+    ''' added»).</summary>
+    Private Function LeyDelAtuendo(pm As PluginManager, nivel As Integer, leveledResolver As LeveledListResolver,
+                                   armoResolver As Func(Of UInteger, Canon.IArmo)) As LeveledListLaw
+        Dim abrirLvli As Func(Of UInteger, Canon.ILvli) = Nothing
+        If leveledResolver IsNot Nothing Then abrirLvli = Function(fid As UInteger) leveledResolver(fid)
+        Dim firma As Func(Of UInteger, String) = Nothing
+        If armoResolver IsNot Nothing Then firma = Function(fid As UInteger) If(armoResolver(fid) IsNot Nothing, "ARMO", Nothing)
+        Return New LeveledListLaw(pm, LeveledListLaw.JuegoDeLaSesion(), Math.Max(1, nivel), Nothing, abrirLvli, firma)
+    End Function
+
+    ''' <summary>One INAM (FO4 0x1405085B0): an LVLI is calculated by the law with the outfit caller's arguments (0x140508651..678: count 1,
+    ''' mode 0, tope 1) and each ARMO result is added with the context of its result; an ARMO is added with the null context. rev6-43: the
+    ''' forms the calculation dropped (they resolve and are not an ARMO) get the outfit's notice of always, after the calculation (no draw
+    ''' changes); rev6-44 / rev6-56: the law's notices (decisiones_usuario.md:152; an LVLO whose form does not resolve, dropped
+    ''' by the game's reading: «&lt;EDID&gt;: entry &lt;FormID&gt; does not resolve; the game drops it.», revisor implementacion_paso6_r1.md:328).
+    ''' rev6-56, the INAM itself (re\rev6_53\inam_otft.md): BGSOutfit's init (FO4 0x1404377A0, SSE 0x140264B90) REMOVES every item that
+    ''' does not resolve or is neither an ARMO nor an LVLI (FO4 0x14043784E..8A9), without a draw; here such an item gives nothing and draws
+    ''' nothing either, with the outfit's notice (<see cref="AgregarArmo"/>): the same result.</summary>
+    Private Sub PrendasDelItem(formID As UInteger, pm As PluginManager, ley As LeveledListLaw, gen As GeneradorDelJuego, nivel As Integer,
+                               picks As List(Of OutfitArmorPick), warnings As List(Of String),
+                               leveledResolver As LeveledListResolver, armoResolver As Func(Of UInteger, Canon.IArmo))
+        If formID = 0UI Then Return
+        If ResolveLeveled(formID, pm, leveledResolver) IsNot Nothing Then
+            Dim calc = ley.Calcular(formID, Math.Max(1, nivel), True, gen)
+            For Each r In calc.Salidas
+                AgregarArmo(r.Forma, pm, New CaminoDeLvli(r.Camino, r.Contexto), picks, warnings, armoResolver)
+            Next
+            For Each d In calc.Descartadas
+                AgregarArmo(d.Forma, pm, CaminoDeLvli.Vacio, picks, warnings, armoResolver)
+            Next
+            If warnings IsNot Nothing Then warnings.AddRange(calc.Avisos)
+            Return
+        End If
+        AgregarArmo(formID, pm, CaminoDeLvli.Vacio, picks, warnings, armoResolver)
+    End Sub
+
+    ''' <summary>A form the outfit gives: its terminal ARMO (the identity is ALWAYS the terminal, also for a draft: an override draft keeps the
+    ''' TNAM); a form that is not an ARMO is not drawn (the notice of always).</summary>
+    Private Sub AgregarArmo(formID As UInteger, pm As PluginManager, camino As CaminoDeLvli, picks As List(Of OutfitArmorPick),
+                            warnings As List(Of String), armoResolver As Func(Of UInteger, Canon.IArmo))
+        ' ⛔ ANTES de darlo por perdido: un ARMO BORRADOR no está en ningún archivo (GetRecord da Nothing).
+        Dim esBorrador = armoResolver IsNot Nothing AndAlso armoResolver(formID) IsNot Nothing
+        Dim rec = If(esBorrador, Nothing, pm.GetRecord(formID))
+        If Not esBorrador Then
+            If rec Is Nothing Then
+                If warnings IsNot Nothing Then warnings.Add($"Outfit item {formID:X8} missing")
+                Return
+            End If
+            If rec.Header.Signature <> "ARMO" Then
+                If warnings IsNot Nothing Then warnings.Add($"Unsupported outfit item {rec.Header.Signature} [{formID:X8}]")
+                Return
+            End If
+        End If
+        Dim terminal = ResolveTerminalArmorFormID(formID, pm, armoResolver)
+        If terminal <> 0UI Then picks.Add(New OutfitArmorPick With {.ArmoFormID = terminal, .Camino = camino})
+    End Sub
+
+    ''' <summary>The same ARMO twice in one outfit: the first appearance wins with its chain and context (0x140504103..16F).</summary>
+    Private Function FundirPorArmo(picks As List(Of OutfitArmorPick)) As List(Of OutfitArmorPick)
+        Dim merged As New Dictionary(Of UInteger, OutfitArmorPick)
+        Dim orden As New List(Of UInteger)
+        For Each p In picks
+            If Not merged.ContainsKey(p.ArmoFormID) Then merged(p.ArmoFormID) = p : orden.Add(p.ArmoFormID)
+        Next
+        Return orden.Select(Function(a) merged(a)).ToList()
     End Function
 
     ''' <summary>Determinista: enumera TODOS los ARMO terminales posibles de un OTFT, tratando cada
@@ -279,149 +375,6 @@ Public Module OutfitResolver
             If ItemReachesLeveledList(it, targetFormID, pluginManager, leveledResolver, visited) Then Return True
         Next
         Return False
-    End Function
-
-    Private Sub SampleOutfitItem(formID As UInteger,
-                                 pluginManager As PluginManager,
-                                 visited As HashSet(Of UInteger),
-                                 result As List(Of OutfitArmorPick),
-                                 warnings As List(Of String),
-                                 inheritedKeywords As List(Of UInteger),
-                                 leveledResolver As LeveledListResolver,
-                                 armoResolver As Func(Of UInteger, Canon.IArmo))
-        If formID = 0UI OrElse visited.Contains(formID) Then Return
-
-        ' Leveled list? (real record OR a resolver-known draft). Checked first so a draft FormID — which the
-        ' PluginManager can't resolve — is handled instead of being misreported as a missing item.
-        Dim lvli = ResolveLeveled(formID, pluginManager, leveledResolver)
-        If lvli IsNot Nothing Then
-            visited.Add(formID)
-            SampleLeveledItem(lvli, pluginManager, visited, result, warnings, inheritedKeywords, leveledResolver, armoResolver)
-            visited.Remove(formID)
-            Return
-        End If
-
-        ' ⛔ ANTES de darlo por perdido: un ARMO BORRADOR no está en ningún archivo, así que `GetRecord`
-        ' devuelve Nothing y esto lo reportaba «missing» y lo tiraba. Es el mismo hueco que el
-        ' resolvedor de listas por nivel ya cerraba para las LVLI.
-        ' ⛔ LA IDENTIDAD ES SIEMPRE EL TERMINAL, también para un borrador. Acá se emitía el FormID CRUDO
-        ' con el argumento «el clon le saca el TNAM al nacer»: eso es FALSO para un borrador de
-        ' OVERRIDE — `OutfitDraft`/`ArmoDraft.Edicion` copian el record ENTERO, `TNAM` incluido; el
-        ' único que lo saca es el clon del EDITOR (`ArmoEditor_Form.BuildDraftFromExisting`). Con el
-        ' crudo, un override de un ARMO con plantilla entraba al torneo con OTRA identidad que la que
-        ' el render agrupa, que es el defecto que la ronda del agrupamiento vino a cerrar.
-        If armoResolver IsNot Nothing AndAlso armoResolver(formID) IsNot Nothing Then
-            Dim terminalDraft = ResolveTerminalArmorFormID(formID, pluginManager, armoResolver)
-            If terminalDraft <> 0UI Then
-                Dim pickDraft As New OutfitArmorPick With {.ArmoFormID = terminalDraft}
-                pickDraft.ContextKeywords.AddRange(inheritedKeywords)
-                result.Add(pickDraft)
-            End If
-            Return
-        End If
-
-        Dim rec = pluginManager.GetRecord(formID)
-        If rec Is Nothing Then
-            If warnings IsNot Nothing Then warnings.Add($"Outfit item {formID:X8} missing")
-            Return
-        End If
-
-        Select Case rec.Header.Signature
-            Case "ARMO"
-                Dim terminalID = ResolveTerminalArmorFormID(formID, pluginManager, armoResolver)
-                If terminalID <> 0UI Then
-                    Dim pick As New OutfitArmorPick With {.ArmoFormID = terminalID}
-                    pick.ContextKeywords.AddRange(inheritedKeywords)
-                    result.Add(pick)
-                End If
-
-            Case Else
-                If warnings IsNot Nothing Then warnings.Add($"Unsupported outfit item {rec.Header.Signature} [{formID:X8}]")
-        End Select
-    End Sub
-
-    Private Sub SampleLeveledItem(lvli As Canon.ILvli,
-                                  pluginManager As PluginManager,
-                                  visited As HashSet(Of UInteger),
-                                  result As List(Of OutfitArmorPick),
-                                  warnings As List(Of String),
-                                  inheritedKeywords As List(Of UInteger),
-                                  leveledResolver As LeveledListResolver,
-                                  armoResolver As Func(Of UInteger, Canon.IArmo))
-        If lvli Is Nothing Then Return
-
-        ' Whole-list chance-none: la LVLI completa puede no contribuir (fiel al engine).
-        If lvli.ChanceNone > 0 AndAlso NextPercent() < lvli.ChanceNone Then Return
-
-        Dim usable = lvli.LeveledListEntries.Where(Function(e) e.LeveledListEntryItem <> 0UI).ToList()
-        If usable.Count = 0 Then Return
-
-        ' Build the keyword set for descendants: inherited + LLKC of THIS LVLI.
-        ' For each LLKC entry, roll Chance% to decide whether it propagates.
-        Dim mergedKeywords As New List(Of UInteger)
-        mergedKeywords.AddRange(inheritedKeywords)
-        ' Las palabras clave de filtro son un sistema de Fallout 4: en el otro juego no existen.
-        Dim fo4 = TryCast(lvli, Canon.LvliFO4)
-        For Each fk In If(fo4 Is Nothing, CType(New List(Of Canon.LvliFO4_FilterKeywordChances), IEnumerable(Of Canon.LvliFO4_FilterKeywordChances)), fo4.FilterKeywordChances)
-            If fk.FilterKeyword = 0UI Then Continue For
-            ' Chance >= 100 = always; 0 = never; in between = roll.
-            Dim include As Boolean
-            If fk.FilterChance >= 100UI Then
-                include = True
-            ElseIf fk.FilterChance = 0UI Then
-                include = False
-            Else
-                include = (NextPercent() < CInt(fk.FilterChance))
-            End If
-            If include AndAlso Not mergedKeywords.Contains(fk.FilterKeyword) Then
-                mergedKeywords.Add(fk.FilterKeyword)
-            End If
-        Next
-
-        If lvli.FlagsUseAll Then
-            For Each entry In usable
-                SampleLeveledEntry(entry, pluginManager, visited, result, warnings, lvli.FlagsCalculateForEachItemInCount, mergedKeywords, leveledResolver, armoResolver)
-            Next
-        Else
-            Dim entry = usable(NextIndex(usable.Count))
-            SampleLeveledEntry(entry, pluginManager, visited, result, warnings, lvli.FlagsCalculateForEachItemInCount, mergedKeywords, leveledResolver, armoResolver)
-        End If
-    End Sub
-
-    Private Sub SampleLeveledEntry(entry As Canon.ILvli_LeveledListEntries,
-                                   pluginManager As PluginManager,
-                                   visited As HashSet(Of UInteger),
-                                   result As List(Of OutfitArmorPick),
-                                   warnings As List(Of String),
-                                   calculateEachItemInCount As Boolean,
-                                   inheritedKeywords As List(Of UInteger),
-                                   leveledResolver As LeveledListResolver,
-                                   armoResolver As Func(Of UInteger, Canon.IArmo))
-        ' El chance-none POR ENTRADA solo existe en Fallout 4.
-        Dim entFo4 = TryCast(entry, Canon.LvliFO4_LeveledListEntries)
-        If entFo4 IsNot Nothing AndAlso entFo4.LeveledListEntryChanceNone > 0 AndAlso
-           NextPercent() < entFo4.LeveledListEntryChanceNone Then Return
-
-        Dim count As Integer = If(entry.LeveledListEntryCount = 0US, 1, CInt(entry.LeveledListEntryCount))
-        If count <= 1 OrElse Not calculateEachItemInCount Then
-            SampleOutfitItem(entry.LeveledListEntryItem, pluginManager, visited, result, warnings, inheritedKeywords, leveledResolver, armoResolver)
-        Else
-            For i = 1 To count
-                SampleOutfitItem(entry.LeveledListEntryItem, pluginManager, visited, result, warnings, inheritedKeywords, leveledResolver, armoResolver)
-            Next
-        End If
-    End Sub
-
-    Private Function NextIndex(count As Integer) As Integer
-        SyncLock _rngLock
-            Return _rng.Next(count)
-        End SyncLock
-    End Function
-
-    Private Function NextPercent() As Integer
-        SyncLock _rngLock
-            Return _rng.Next(100)
-        End SyncLock
     End Function
 
 End Module

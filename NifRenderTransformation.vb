@@ -35,19 +35,16 @@ Public Class Transform_Class
     '   MorphDeltaTransform como Transform_Class (vía ComposeTransforms/Inverse), jamás vía pose.
     ' ───────────────────────────────────────────────────────────────────────────────────────────
 
+    ''' <summary>pre-S7 paso 9, F1-2 (decision P9 of the user, 2-dec: «change it in place»; propuesta_pre_s7.md §2.5 F1-2): the file's world of
+    ''' <paramref name="node"/> as the engine's update leaves it at rest, <see cref="EngineCompositor.World"/>: top-down along the engine's
+    ''' chain (<see cref="NifLinkLaw"/>, the LAST NiNode that links each block), each level by its class's UpdateWorldData, the product of the
+    ''' NIF's game (<c>NifSceneVisibility.TracedEngine</c>; a version of no traced game composes with Fallout 4's, rv-26), without a camera (a
+    ''' NiBillboardNode keeps the file's rotation, P5-b). The body of before (bottom-up by NiflySharp's FIRST parent, ComposeTransforms in
+    ''' the app's arithmetic) is gone whole: one law for every caller (render, bake, WM, NPC Manager, robots, FaceTint, gates). Nothing for
+    ''' Nothing, as before.</summary>
     Public Shared Function GetGlobalTransform(node As NiNode, Current_nif As Nifcontent_Class_Manolo) As Transform_Class
-        Dim current As NiNode = node
-        Dim GlobalTransform As Transform_Class = Nothing
-        While current IsNot Nothing
-            Dim LastParent = New Transform_Class(current)
-            If Not IsNothing(GlobalTransform) Then
-                GlobalTransform = LastParent.ComposeTransforms(GlobalTransform)
-            Else
-                GlobalTransform = LastParent
-            End If
-            current = TryCast(Current_nif.GetParentNode(current), NiNode)
-        End While
-        Return GlobalTransform
+        If node Is Nothing Then Return Nothing
+        Return EngineCompositor.FromEngine(EngineCompositor.World(Current_nif, node))
     End Function
 
 
@@ -162,16 +159,30 @@ Public Class Transform_Class
 
     Public Shared Function GetGlobalTransform(shape As INiShape, Current_nif As Nifcontent_Class_Manolo) As Transform_Class
         If shape Is Nothing Then Return New Transform_Class()
+        ' pre-S7 paso 9, F1-2 (P9): the same law as the NiNode overload (EngineCompositor.World); the identity for Nothing, as before
+        Return EngineCompositor.FromEngine(EngineCompositor.World(Current_nif, DirectCast(shape, NiAVObject)))
+    End Function
 
-        Dim globalTransform As New Transform_Class(shape)
-        Dim current As NiNode = TryCast(Current_nif.GetParentNode(shape), NiNode)
+    ''' <summary>pre-S7 paso 14c (F1-6; propuesta_pre_s7.md §2.5 «MainForm 7710 (cadena manual)», rv-36 table A rows 41, 42, 46, 47): the bind
+    ''' of a rigid object the app hangs from an anchor bone in place of its NIF's root (NPC Manager's Pip-Boy, ApplyPipboySyntheticSkin): the
+    ''' engine's world of <paramref name="obj"/> in the frame of the NIF's root - top-down along the engine's chain (<see cref="NifLinkLaw"/>,
+    ''' the LAST parent) from the root's child, each level by its class's UpdateWorldData and the NIF's game's operator*
+    ''' (<see cref="EngineCompositor.WorldBelow"/>); the root's local is not composed. Before: bottom-up by NiflySharp's FIRST parent with the
+    ''' app's ComposeTransforms. Public: NPC Manager is not a friend assembly (paso 1's open point C, «la puerta pública de EngineCompositor»).</summary>
+    Public Shared Function GetGlobalTransformBelowRoot(obj As NiAVObject, Current_nif As Nifcontent_Class_Manolo) As Transform_Class
+        If obj Is Nothing OrElse Current_nif Is Nothing Then Return New Transform_Class()
+        Return EngineCompositor.FromEngine(EngineCompositor.WorldBelow(Current_nif, NifLinkLaw.Arbol(Current_nif), obj,
+                                                                       NifSceneVisibility.TracedEngine(Current_nif), Current_nif.GetRootNode()))
+    End Function
 
-        While current IsNot Nothing
-            globalTransform = New Transform_Class(current).ComposeTransforms(globalTransform)
-            current = TryCast(Current_nif.GetParentNode(current), NiNode)
-        End While
-
-        Return globalTransform
+    ''' <summary>pre-S7 paso 14c (F1-6, decision C3 of 2-dec; propuesta_pre_s7.md §2.4 role (f), «herramientas de archivo»: EspacioDeShape's
+    ''' <c>boneToGlobal ∘ skinToBone</c>, PhysicsWeightCollapseHelper's bind of the anchor): Me ∘ <paramref name="local"/> by the operator* of the
+    ''' game <paramref name="sse"/> (<see cref="EngineCompositor.Compose"/>: FO4 <c>0x140344820</c>, SSE <c>0x1403059A0</c>; True Skyrim SE, False
+    ''' Fallout 4, Nothing a version of no traced game - Fallout 4's, rv-26), through the exact conversion of <see cref="EngineCompositor.ToEngine"/>
+    ''' / <see cref="EngineCompositor.FromEngine"/>. The inverses and medians of role (e) stay the app's (<see cref="Inverse"/>). Public: Wardrobe
+    ''' Manager is not a friend assembly (paso 1's open point C).</summary>
+    Public Function ComposeDelMotor(local As Transform_Class, sse As Boolean?) As Transform_Class
+        Return EngineCompositor.FromEngine(EngineCompositor.Compose(EngineCompositor.ToEngine(Me), EngineCompositor.ToEngine(local), sse))
     End Function
 
 
@@ -196,6 +207,14 @@ Public Class Transform_Class
         ' sólo es la inversa de una R ortonormal. Combinar Rotation+ScaleVector es trabajo de quien
         ' produce la matriz final (ToMatrix4d/ComposeTransforms/Inverse).
         ScaleVector = New Numerics.Vector3(Origen.ScaleX, Origen.ScaleY, Origen.ScaleZ)
+        ' pre-S7 FMRS (decision del usuario del 13-dic): una capa con la 3x3 del motor (PoseTransformData.Filas: el hueso de cara de Fallout 4,
+        ' diag(1 + s) . E, FaceMorphBoneLaw.MatrizDelHueso) la lleva TAL CUAL como su lineal: Rotation = esas filas (no ortonormal: la escala por
+        ' filas no se escribe como R . diag(ScaleVector)), ScaleVector (1, 1, 1) y la Scale uniforme encima. Es la forma de la capa con shear de la
+        ' cabecera de esta clase: ToMatrix4d, ComposeTransforms y EngineCompositor.ToEngine la usan exacta; Inverse va por su camino numerico.
+        If Origen.Filas.HasValue AndAlso Tipo <> Poses_class.Pose_Source_Enum.ScreenArcher Then
+            Rotation = Origen.Filas.Value
+            ScaleVector = New Numerics.Vector3(1, 1, 1)
+        End If
     End Sub
     Public Sub New(m As Matrix4d)
         ' Descomposición por COLUMNAS, consistente con ToMatrix4d y ComposeTransforms (ambos recomponen por

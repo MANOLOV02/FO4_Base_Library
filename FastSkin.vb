@@ -314,7 +314,7 @@ Friend Module FastSkin
             tan = New Vector3(e.E21, e.E22, e.E23)
             bit = New Vector3(e.E31, e.E32, e.E33)
         Else
-            nrm = Rotar(vn.X, vn.Y, vn.Z, e.E11, e.E12, e.E13, e.E21, e.E22, e.E23, e.E31, e.E32, e.E33)
+            nrm = Normal(e, vn)
             ' T Y B VAN CON LA MATRIZ CRUDA, NO CON LA DE NORMALES. Son direcciones SOBRE
             ' la superficie: se mueven como se mueve la geometria. La inversa-transpuesta es la
             ' ley de la NORMAL y solo de ella — aplicarsela a la tangente la saca del plano
@@ -326,6 +326,13 @@ Friend Module FastSkin
             bit = Rotar(vb.X, vb.Y, vb.Z, m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33)
         End If
     End Sub
+
+    ''' <summary>THE NORMAL LAW of <see cref="UnVertice"/>, on one vector: the matrix of normals (MatrizDeNormales), normalised. The vertex itself and the shadow
+    ''' normal of the CPU route (RenderableMesh.vboShadowNormal).</summary>
+    <Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)>
+    Friend Function Normal(e As MatrizNormal, vn As Vector3) As Vector3
+        Return Rotar(vn.X, vn.Y, vn.Z, e.E11, e.E12, e.E13, e.E21, e.E22, e.E23, e.E31, e.E32, e.E33)
+    End Function
 
     ''' <summary>THE POSITION LAW of <see cref="UnVertice"/>, on one point: the local point rounded to Single, then accumulated in
     ''' Single (rows of OpenTK's Matrix4). One place for every point that has to land where the CPU-skinned vertices land: the

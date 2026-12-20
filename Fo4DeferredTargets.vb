@@ -1660,6 +1660,33 @@ Friend NotInheritable Class Fo4DeferredTargets
                                 ClearBufferMask.DepthBufferBit Or ClearBufferMask.StencilBufferBit, BlitFramebufferFilter.Nearest)
     End Sub
 
+    ''' <summary>Stencil bit 0 of <paramref name="targetFbo"/> (the frame's, its depth the G-buffer's blitted: BlitDepthTo) set where the G-buffer stage left
+    ''' nothing (its depth the clear's 1.0): the mark of the decals' base (Fo4DeferredAppSource.Fragment_DecalBase) with no depth written. Leaves the test
+    ''' EQUAL to that bit, nothing written to it: the draws that follow (PreviewModel.DrawLightOnlyDecalsAlone) are kept there; the caller turns it off.</summary>
+    Friend Sub MarkNothingBehind(progs As Fo4DeferredPrograms, targetFbo As Integer)
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, targetFbo)
+        GL.Viewport(0, 0, _w, _h)
+        GL.ColorMask(False, False, False, False)
+        GL.Enable(EnableCap.StencilTest)
+        GL.StencilMask(1)
+        GL.StencilFunc(StencilFunction.Always, 1, 1)
+        GL.StencilOp(StencilOp.Keep, StencilOp.Keep, StencilOp.Replace)
+        Dim mark = progs.DecalBase
+        mark.Use()
+        mark.SetBool("uOnlyEmpty", True)
+        mark.SetFloat("uDepth", 1.0F)
+        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _depthCopy)
+        _samplers.BindTo("decal-base-mark", 0, 0, 0, 0.0F, TextureSamplers.HasMips(_depthCopy, TextureTarget.Texture2D))
+        FullscreenPass.Draw(mark, _emptyVao, 1)
+        GL.BindSampler(0, 0)
+        GL.ColorMask(True, True, True, True)
+        GL.StencilMask(0)
+        GL.StencilFunc(StencilFunction.Equal, 1, 1)
+        GL.StencilOp(StencilOp.Keep, StencilOp.Keep, StencilOp.Keep)
+        GL.Enable(EnableCap.DepthTest)
+        GL.DepthMask(True)
+    End Sub
+
     ''' <summary>RT 0x1E (the G-buffer's gloss / material id, R8G8B8A8_UNORM) in its D3D rows - the end of the D3D-order stage does not turn
     ''' it, and the post reads it so (S4 F4.5, D-S4-5: the chain in D3D rows): the tonemap's t3 (Fo4ImageSpaceChain.Run, 0x14220A587..5A7).
     ''' 0 before Ensure.</summary>

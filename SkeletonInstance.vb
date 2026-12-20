@@ -96,30 +96,94 @@ Public Class HierarchiBone_class
     ''' traslación/escala ESTRUCTURAL (S = OriginalLocaL∘Mount = socket ensamblado) y solo aplica la ROTACIÓN del
     ''' clip = pose-writer del motor (Fallout4.exe 0x1413998F0, gate .data 0x2F3D628=0). 0 = sin flag ⇒ anim normal.</summary>
     Public NoAnimSyncMask As Byte = 0
+    ''' <summary>pre-S7 paso 5 (<see cref="NodoConservado"/>, plan 5.2): the local of this bone's node of the 3D BEFORE any write - the
+    ''' skeleton.nif's node (or the actor tree's), set by whoever creates the bone, before the skeleton's pass A or the root law change
+    ''' <see cref="OriginalLocaLTransform"/>. It is the value of the components the engine's writer leaves alone (Fallout 4 the No-Anim-Sync
+    ''' axes, Skyrim SE the scale). A bone that the rig's pass B adds, or a garment's injected bone, has no node in the .nif: its value is
+    ''' the local it is created with.</summary>
+    Public LocalDelNif As Transform_Class
+    ''' <summary>pre-S7 paso 5: the flags of the skeleton.nif node this bone was built from (0 for a bone the .nif does not bring). The
+    ''' No-Anim-Sync bits the engine's writer reads are the bound node's own (<see cref="NodoConservado.MascaraDelNodo"/>).</summary>
+    Public BanderasDelNif As UInteger
     Public OriginalLocaLTransform As Transform_Class
     Public BoneName As String
     Public Parent As HierarchiBone_class
     Public Childrens As New List(Of HierarchiBone_class)
+    ''' <summary>pre-S7 paso 10 (F1-3, propuesta_pre_s7.md §2.1.3): the node of the actor's 3D this bone stands for - the skeleton .nif's
+    ''' NiNode it was built from (<see cref="SkeletonInstance"/>: its assembly and <see cref="SkeletonInstance.MergeAdditionalSkeleton"/>).
+    ''' The engine's flattened bone tree copies the world of an entry with a node from that node (FO4 <c>0x1416C7287..7292</c> -&gt;
+    ''' <c>0x1416C7486..</c>: <c>[entry+0x88]</c> not null, its world <c>[node+0x70..0xAC]</c> to <c>[entry+0x40..]</c>; SSE <c>0x140EF4F87..4F93</c>
+    ''' -&gt; <c>0x140EF4FF1..5034</c>: <c>[entry+0x70]</c>, <c>[node+0x7C..0xAC]</c> to <c>[entry+0x34..]</c>), the world the node's own
+    ''' UpdateWorldData wrote (<see cref="EngineCompositor.UpdateWorldOf"/>: its class and its file flags). Nothing: a bone with no node (the
+    ''' animation skeleton's pass B, an injected bone), whose entry the pass composes with operator* (<see cref="MundoDeNivel"/>).</summary>
+    Public NodoDelMotor As NiflySharp.Blocks.NiAVObject
+    ''' <summary>pre-S7 paso 10 (F1-3): the game whose operator* composes this bone's chain - <c>NifSceneVisibility.TracedEngine</c> of the
+    ''' skeleton .nif of its <see cref="SkeletonInstance"/> (<see cref="SkeletonInstance.JuegoDelEsqueleto"/>), the one SkinningHelper.
+    ''' MovedBoneWorld composes the actor's bones with. Read on the chain's ROOT (a bone without <see cref="Parent"/>); the skeleton writes it on
+    ''' every bone it builds. Nothing: a version of no traced game, composed with Fallout 4's (rv-26).</summary>
+    Public JuegoDelMotor As Boolean?
+    ''' <summary>pre-S7 paso 10 (F1-3; decision C1 of the user, 2-dec: «Sí, también» - the engine's compositor also on the skeleton):
+    ''' the world of this bone with the layers the app draws (<see cref="LocaLTransform"/>): top-down from the chain's root by the engine's
+    ''' flattened bone tree (<see cref="MundoDeNivel"/>), the game of the chain's root (<see cref="JuegoDelMotor"/>). The body of before
+    ''' (<c>Parent.GetGlobalTransform.ComposeTransforms(LocaLTransform)</c>, the app's arithmetic) is gone whole; the layers themselves still
+    ''' compose with the app's arithmetic (role (e), propuesta §2.4: they are the app's, not a product of the engine).</summary>
     Public ReadOnly Property GetGlobalTransform As Transform_Class
         Get
-            If IsNothing(Parent) Then Return LocaLTransform
-            Return Parent.GetGlobalTransform.ComposeTransforms(LocaLTransform)
+            Return EngineCompositor.FromEngine(MundoDelMotor(True))
         End Get
     End Property
     ''' <summary>Bind chain INCLUYENDO MountDeltaTransform pero EXCLUYENDO DeltaTransform (pose).
     ''' <para>⛔ MountDelta TIENE que propagarse por la cadena parent: un child que compute
     ''' <c>newLocal_child = inv(parent.OriginalGetGlobalTransform) × desiredWorld</c> no vería la corrección
-    ''' de mount del parent y la cascade quedaría rota.</para></summary>
+    ''' de mount del parent y la cascade quedaría rota.</para>
+    ''' <para>pre-S7 paso 10 (F1-3): the same law as <see cref="GetGlobalTransform"/> over <see cref="LocalDeMontaje"/>.</para></summary>
     Public ReadOnly Property OriginalGetGlobalTransform As Transform_Class
         Get
-            Dim localBind As Transform_Class = OriginalLocaLTransform
-            If MountDeltaTransform IsNot Nothing Then
-                localBind = localBind.ComposeTransforms(MountDeltaTransform)
-            End If
-            If IsNothing(Parent) Then Return localBind
-            Return Parent.OriginalGetGlobalTransform.ComposeTransforms(localBind)
+            Return EngineCompositor.FromEngine(MundoDelMotor(False))
         End Get
     End Property
+
+    ''' <summary>The local of the bind with the mount (Original × Mount, the app's arithmetic: role (e)): what
+    ''' <see cref="OriginalGetGlobalTransform"/> and SkeletonInstance.BuildGlobalTransformCacheForRenderPass compose.</summary>
+    Friend ReadOnly Property LocalDeMontaje As Transform_Class
+        Get
+            Dim localBind As Transform_Class = OriginalLocaLTransform
+            If MountDeltaTransform IsNot Nothing Then localBind = localBind.ComposeTransforms(MountDeltaTransform)
+            Return localBind
+        End Get
+    End Property
+
+    ''' <summary>pre-S7 paso 10 (F1-3): the engine's world of this bone, top-down from the chain's root: <paramref name="vista"/> True with
+    ''' the layers drawn (<see cref="LocaLTransform"/>), False with the bind and the mount (<see cref="LocalDeMontaje"/>).</summary>
+    Friend Function MundoDelMotor(vista As Boolean) As Havok.Physics.NiTransformDelMotor
+        Dim sse As Boolean? = Nothing
+        Return MundoDelMotor(vista, sse)
+    End Function
+
+    ''' <summary><see cref="MundoDelMotor"/> and the game of the chain (its root's <see cref="JuegoDelMotor"/>).</summary>
+    Friend Function MundoDelMotor(vista As Boolean, ByRef sse As Boolean?) As Havok.Physics.NiTransformDelMotor
+        Dim padre As Havok.Physics.NiTransformDelMotor? = Nothing
+        If Parent Is Nothing Then sse = JuegoDelMotor Else padre = Parent.MundoDelMotor(vista, sse)
+        Return MundoDeNivel(padre, If(vista, LocaLTransform, LocalDeMontaje), sse)
+    End Function
+
+    ''' <summary>pre-S7 paso 10 (F1-3, propuesta §2.1.3): ONE level of the engine's flattened bone tree - the one law of the bone's world, read
+    ''' by the recursive worlds and by SkeletonInstance's render-pass cache (bit for bit the same).
+    ''' <list type="bullet">
+    ''' <item>A bone with a node (<see cref="NodoDelMotor"/>): the node's world, its UpdateWorldData (<see cref="EngineCompositor.UpdateWorldOf"/>
+    ''' with the bone's local as the engine holds it now: the three branches - no parent the local, SSE bit 9 of the node's file flags the
+    ''' parent's world, else operator* - and BSValueNode's), which the pass copies (FO4 <c>0x1416C7486..</c>, SSE <c>0x140EF4FF1..</c>).</item>
+    ''' <item>A bone with no node: operator*(the parent entry's world, the entry's local) (FO4 inline <c>0x1416C72BF..747A</c> =
+    ''' <c>0x140344820</c>, emu_fbt 20.000 / 20.000; SSE <c>call 0x1403059A0</c> at <c>0x140EF4FBB</c>: <see cref="EngineCompositor.Compose"/>);
+    ''' without a parent in the app's tree, its local (NiAVObject's branch without parent, FO4 <c>0x1416C8BD6</c>, SSE <c>0x140EEBFE2</c>).</item>
+    ''' </list>
+    ''' The local goes in exactly (<see cref="EngineCompositor.ToEngine"/>: a per-axis scale of the app folded into the 3x3 by column, the
+    ''' app's one convention).</summary>
+    Friend Function MundoDeNivel(padre As Havok.Physics.NiTransformDelMotor?, local As Transform_Class, sse As Boolean?) As Havok.Physics.NiTransformDelMotor
+        Dim l = EngineCompositor.ToEngine(local)
+        If NodoDelMotor IsNot Nothing Then Return EngineCompositor.UpdateWorldOf(NodoDelMotor, l, padre, sse)
+        Return EngineCompositor.UpdateWorld(padre, l, False, sse)
+    End Function
 End Class
 
 ''' <summary>Cache EFÍMERA (por pase de render) de los global transforms de un
@@ -176,7 +240,32 @@ Public Class SkeletonInstance
     Public Property Skeleton As Nifcontent_Class_Manolo
     Public Property SkeletonStructure As New List(Of HierarchiBone_class)
     Public Property SkeletonDictionary As New Dictionary(Of String, HierarchiBone_class)(StringComparer.OrdinalIgnoreCase)
+    ''' <summary>The bone built from the skeleton file's root node (NifFile.GetRootNode): the node that becomes the actor's 3D root.</summary>
+    Private _raizDelArchivo As HierarchiBone_class
+
+    ''' <summary>pre-S7 paso 5 (unit 25, plan 5.0): the actor's 3D root takes the local the engine gives it in the scene
+    ''' (<see cref="RaizDelActor.LocalEnLaVista"/>; REFR::Load3D overwrites the .nif's local). ONLY NPC Manager's actor assembly calls it
+    ''' (MainForm.PrepareSkeleton), after loading the skeleton and BEFORE <see cref="MergeHkxSkeleton"/>, so the pass A re-expresses the rig
+    ''' under that root. Wardrobe Manager, FaceTint and the harnesses load the skeleton as the file and never call it.</summary>
+    Public Sub PonerLaRaizDelActorEnEscena()
+        SyncLock _lock
+            If _raizDelArchivo Is Nothing Then Return
+            _raizDelArchivo.OriginalLocaLTransform = RaizDelActor.LocalEnLaVista()
+        End SyncLock
+    End Sub
     Public ReadOnly Property InjectedBones As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+    ''' <summary>pre-S7 paso 8 (prenda-huesos, user decision of 9-dic; re\prenda_huesos\re_prenda_huesos.md A.2, B.2): the NAME of the actor's
+    ''' [biped+8], written by the actor's assembly (NPC Manager's MainForm.PrepareSkeleton, through GameAttachLaw.NodoDelBipedDelActor); Nothing
+    ''' for a skeleton that is no actor's (Wardrobe Manager, FaceTint, the harnesses). Whether the actor's 3D has that node is
+    ''' GameAttachLaw.AnclaDelBiped's question.</summary>
+    Public Property NodoDelBiped As String
+    ''' <summary>pre-S7 paso 8 (F1-H5): the name of the bone built from the skeleton file's root node - the actor's 3D root, where the engine
+    ''' writes the actor's scale (ActorHeightLaw.Pose); Nothing before a skeleton is loaded.</summary>
+    Public ReadOnly Property NombreDeLaRaiz As String
+        Get
+            Return _raizDelArchivo?.BoneName
+        End Get
+    End Property
     ''' <summary>Pose/animación actualmente aplicada a la capa <c>DeltaTransform</c>
     ''' (source-of-truth de "¿hay pose?"). En NPC_Manager los morphs de apariencia NO van aquí
     ''' sino en <see cref="MorphPose"/>.</summary>
@@ -185,6 +274,16 @@ Public Class SkeletonInstance
     ''' <c>MorphDeltaTransform</c> (source-of-truth de "¿hay morph?"). Escrito por
     ''' <c>ApplyBoneMorphPose</c>. Independiente de <see cref="Pose"/>.</summary>
     Public Property MorphPose As Poses_class
+    ''' <summary>pre-S7 paso 13 (F1-H6, E1): how many times the Morph layer (<c>MorphDeltaTransform</c>) was written on this instance -
+    ''' <see cref="ApplyBoneMorphPose"/>, <see cref="ResetMorph"/>, <see cref="Reset"/>, its only writers. The pose session's deltas take the
+    ''' Morph layer as part of their base (<c>HkxPoseImportSession.ArmarPose</c>: the engine's writer leaves on a written bone only the
+    ''' Morph's scale), so its cache of poses is valid for one value of this counter.</summary>
+    Public ReadOnly Property VersionDeLaMorph As Integer
+        Get
+            Return Threading.Volatile.Read(_versionDeLaMorph)
+        End Get
+    End Property
+    Private _versionDeLaMorph As Integer
     Private ReadOnly _lock As New Object
 
     Public ReadOnly Property HasSkeleton As Boolean
@@ -195,12 +294,23 @@ Public Class SkeletonInstance
         End Get
     End Property
 
+    ''' <summary>pre-S7 paso 10 (F1-3): the game whose operator* composes this skeleton's bones - <c>NifSceneVisibility.TracedEngine</c> of
+    ''' <see cref="Skeleton"/> (the one owner of the game of a NIF; Nothing without a skeleton or for a version of no traced game: Fallout 4's,
+    ''' rv-26). Written on every bone the skeleton builds (<see cref="HierarchiBone_class.JuegoDelMotor"/>) and read by SkinningHelper.
+    ''' MovedBoneWorld for the actor's moved bones. Public since pre-S7 paso 14c: Wardrobe Manager's PhysicsWeightCollapseHelper composes the
+    ''' bind of its anchor bone by this game (Transform_Class.ComposeDelMotor).</summary>
+    Public ReadOnly Property JuegoDelEsqueleto As Boolean?
+        Get
+            Return If(Skeleton Is Nothing, CType(Nothing, Boolean?), NifSceneVisibility.TracedEngine(Skeleton))
+        End Get
+    End Property
+
     ''' <summary>Memoización #3: construye la cache de global transforms con un pase BFS parent-first
     ''' desde las raíces (<see cref="SkeletonStructure"/>). O(bones) en vez de O(bonesPalette ×
     ''' profundidad) por shape, y compartida por todos los shapes de la instancia.
-    ''' <para><b>Bit-idéntico al recursivo</b>: misma asociatividad left-assoc desde la raíz
-    ''' (<c>display = parent.display × LocaLTransform</c>, igual que <c>GetGlobalTransform</c>;
-    ''' <c>bindMount = parent.bindMount × (Original×Mount)</c>, igual que
+    ''' <para><b>Bit-idéntico al recursivo</b>: pre-S7 paso 10 (F1-3), the same level of the engine's flattened bone tree
+    ''' (<c>HierarchiBone_class.MundoDeNivel</c>) from the parent's engine world, with the game of the chain's root
+    ''' (<c>display</c> over <c>LocaLTransform</c>, as <c>GetGlobalTransform</c>; <c>bindMount</c> over <c>LocalDeMontaje</c>, as
     ''' <c>OriginalGetGlobalTransform</c>). Las dos caches se construyen con locales DISTINTOS — bind
     ''' NO se deriva de display ni viceversa.</para>
     ''' <para><b>Precondición de orden</b>: llamar DESPUÉS de <c>ApplyPose</c> / <c>ApplyBoneMorphPose</c>
@@ -227,6 +337,9 @@ Public Class SkeletonInstance
         ' completan antes de leer". No agregar locks en los read sites.
         SyncLock _lock
             Dim cache As New SkeletonGlobalTransformCache(SkeletonDictionary.Count)
+            ' pre-S7 paso 10 (F1-3): the engine worlds of the bones already visited, and the game of each one's chain (its root's), for the
+            ' children's level (HierarchiBone_class.MundoDeNivel); the cache keeps the Transform_Class its readers take
+            Dim motor As New Dictionary(Of HierarchiBone_class, (Vista As Havok.Physics.NiTransformDelMotor, Montaje As Havok.Physics.NiTransformDelMotor, Sse As Boolean?))(SkeletonDictionary.Count)
             Dim queue As New Queue(Of HierarchiBone_class)
             For Each root In SkeletonStructure
                 If root IsNot Nothing Then queue.Enqueue(root)
@@ -234,30 +347,27 @@ Public Class SkeletonInstance
             While queue.Count > 0
                 Dim bone = queue.Dequeue()
 
-                ' Local bind+mount (igual que OriginalGetGlobalTransform usa por hueso).
-                Dim localBind As Transform_Class = bone.OriginalLocaLTransform
-                If bone.MountDeltaTransform IsNot Nothing Then localBind = localBind.ComposeTransforms(bone.MountDeltaTransform)
-                ' Local display (las 4 capas; la propiedad ya las compone).
-                Dim localDisplay As Transform_Class = bone.LocaLTransform
-
-                Dim display As Transform_Class
-                Dim bindMount As Transform_Class
-                Dim pDisplay As Transform_Class = Nothing
-                Dim pBind As Transform_Class = Nothing
+                Dim display As Havok.Physics.NiTransformDelMotor
+                Dim bindMount As Havok.Physics.NiTransformDelMotor
+                Dim sse As Boolean?
+                Dim p As (Vista As Havok.Physics.NiTransformDelMotor, Montaje As Havok.Physics.NiTransformDelMotor, Sse As Boolean?) = Nothing
                 If bone.Parent Is Nothing Then
-                    display = localDisplay
-                    bindMount = localBind
-                ElseIf cache.TryGetDisplay(bone.Parent, pDisplay) AndAlso cache.TryGetBindMount(bone.Parent, pBind) Then
+                    sse = bone.JuegoDelMotor
+                    display = bone.MundoDeNivel(Nothing, bone.LocaLTransform, sse)
+                    bindMount = bone.MundoDeNivel(Nothing, bone.LocalDeMontaje, sse)
+                ElseIf motor.TryGetValue(bone.Parent, p) Then
                     ' BFS parent-first → el padre ya está cacheado.
-                    display = pDisplay.ComposeTransforms(localDisplay)
-                    bindMount = pBind.ComposeTransforms(localBind)
+                    sse = p.Sse
+                    display = bone.MundoDeNivel(p.Vista, bone.LocaLTransform, sse)
+                    bindMount = bone.MundoDeNivel(p.Montaje, bone.LocalDeMontaje, sse)
                 Else
                     ' Defensivo (no debería pasar en BFS bien ordenado): recursivo.
-                    display = bone.GetGlobalTransform
-                    bindMount = bone.OriginalGetGlobalTransform
+                    display = bone.MundoDelMotor(True, sse)
+                    bindMount = bone.MundoDelMotor(False)
                 End If
 
-                cache.Store(bone, display, bindMount)
+                motor(bone) = (display, bindMount, sse)
+                cache.Store(bone, EngineCompositor.FromEngine(display), EngineCompositor.FromEngine(bindMount))
                 For Each child In bone.Childrens
                     If child IsNot Nothing Then queue.Enqueue(child)
                 Next
@@ -331,6 +441,7 @@ Public Class SkeletonInstance
             Next
 
             Me.MorphPose = pose
+            Threading.Interlocked.Increment(_versionDeLaMorph)
         End SyncLock
     End Sub
 
@@ -342,19 +453,38 @@ Public Class SkeletonInstance
         Return LoadFromBytes(loc.GetBytes)
     End Function
 
-    ''' <summary>THE SKELETON OF THE APP'S PIECE VIEWS (Wardrobe Manager's skeleton row when the configuration names none: the one BodySlide installs),
-    ''' relative to the game's Data: Fallout 4 Tools\Bodyslide\res\skeleton_fo4.nif, Skyrim SE CalienteTools\Bodyslide\res\skeleton_female_sse.nif. The one
-    ''' owner of that law: WM's Config_Form.EsqueletoPorDefecto (<see cref="PieceViewSkeletonPath"/>) and the shadows harness's loose piece of no race
-    ''' (ShadowGate HarnessBoot.ClaveDeEsqueletoDeEscena, shadows v3 §13.2).</summary>
+    ''' <summary>THE SKELETON OF THE APP'S PIECE VIEWS AND OF EVERY USE THAT CANNOT WORK WITHOUT ONE (Wardrobe Manager's skeleton row when the
+    ''' configuration names none, its pose import, the shadows harness's loose piece of no race, ShadowGate HarnessBoot.ClaveDeEsqueletoDeEscena):
+    ''' THE GAME'S OWN SKELETON, relative to the game's Data and read through the app's file index (loose files win over the BA2 / BSA entries,
+    ''' <see cref="FilesDictionary_class"/>): Fallout 4 <c>Meshes\Actors\Character\CharacterAssets\skeleton.nif</c>, Skyrim SE
+    ''' <c>Meshes\Actors\Character\Character Assets Female\skeleton_female.nif</c>. pre-S7 paso 14c, decision of the user of 16-dic
+    ''' (pre_s7\decisiones_usuario.md «16-dic (paso 14)», corrección): before, BodySlide's res\skeleton_fo4.nif / res\skeleton_female_sse.nif;
+    ''' no path of BodySlide stays in the app. The one owner of that law: WM's Config_Form.EsqueletoPorDefecto (<see cref="PieceViewSkeletonPath"/>)
+    ''' and <see cref="RutaDelEsqueletoParaUnUsoQueLoRequiere"/>.</summary>
     Public Shared Function PieceViewSkeletonDataRelative(game As Config_App.Game_Enum) As String
-        Dim pathS As String = If(game = Config_App.Game_Enum.Fallout4, "Tools", "CalienteTools")
-        Dim skel As String = If(game = Config_App.Game_Enum.Fallout4, "res\skeleton_fo4.nif", "res\skeleton_female_sse.nif")
-        Return pathS & "\Bodyslide\" & skel
+        Return If(game = Config_App.Game_Enum.Fallout4, "Meshes\Actors\Character\CharacterAssets\skeleton.nif",
+                  "Meshes\Actors\Character\Character Assets Female\skeleton_female.nif")
     End Function
 
-    ''' <summary><see cref="PieceViewSkeletonDataRelative"/> as a path under the Data folder next to the game's exe <paramref name="exeDelJuego"/>.</summary>
+    ''' <summary><see cref="PieceViewSkeletonDataRelative"/> as a path under the Data folder next to the game's exe <paramref name="exeDelJuego"/>.
+    ''' The file may live only inside an archive: the loaders resolve it through the file index (<see cref="LoadFromConfig"/>,
+    ''' <see cref="HkxHermanoDelEsqueleto"/>, Config_App.Check_Skeleton), never extracted to disk.</summary>
     Public Shared Function PieceViewSkeletonPath(exeDelJuego As String, game As Config_App.Game_Enum) As String
         Return IO.Path.Combine(IO.Path.GetDirectoryName(exeDelJuego), "Data\" & PieceViewSkeletonDataRelative(game))
+    End Function
+
+    ''' <summary>pre-S7 paso 14c (decisions of the user of 16-dic): THE ONE PLACE that decides the skeleton, made explicit in its two answers.
+    ''' <list type="bullet">
+    ''' <item>THE CHOSEN SKELETON OR NOTHING: <see cref="Config_App.SkeletonFilePath"/>, the one <see cref="LoadFromConfig"/> loads into
+    ''' <see cref="[Default]"/> («si no hay skeleton elegido es el NIF»: the space of the shapes, EspacioDeShape, uses the NIF's chain then).</item>
+    ''' <item>A USE THAT CANNOT WORK WITHOUT ONE (this function: Wardrobe Manager's pose import and the skeleton picker's start, through
+    ''' Wardrobe_Manager_Form.Directorios.SkeletonPath): the chosen one, else the game's own (<see cref="PieceViewSkeletonPath"/>).</item>
+    ''' </list></summary>
+    Public Shared Function RutaDelEsqueletoParaUnUsoQueLoRequiere() As String
+        Dim elegido = Config_App.Current.SkeletonFilePath
+        If Not String.IsNullOrEmpty(elegido) Then Return elegido
+        If String.IsNullOrEmpty(Config_App.Current.FO4ExePath) Then Return ""
+        Return PieceViewSkeletonPath(Config_App.Current.FO4ExePath, Config_App.Current.Game)
     End Function
 
     ''' <summary>Loads a skeleton from raw bytes.</summary>
@@ -380,7 +510,9 @@ Public Class SkeletonInstance
         End SyncLock
     End Function
 
-    ''' <summary>Loads the skeleton path configured in Config_App.Current. force=False reuses if already loaded.</summary>
+    ''' <summary>Loads the skeleton path configured in Config_App.Current. force=False reuses if already loaded. pre-S7 paso 14c: THE CHOSEN
+    ''' SKELETON OR NOTHING - with the configuration empty it loads none (no fallback here: a use that cannot work without a skeleton asks
+    ''' <see cref="RutaDelEsqueletoParaUnUsoQueLoRequiere"/>).</summary>
     Public Function LoadFromConfig(force As Boolean, relative As Boolean) As Boolean
         SyncLock _lock
             Try
@@ -435,9 +567,16 @@ Public Class SkeletonInstance
     ''' Nothing if none resolves. Any failure is swallowed (returns Nothing): the caller falls back to the
     ''' pure-NIF skeleton.</summary>
     Private Shared Function TryResolveConfiguredSkeletonHkxBytes() As Byte()
+        Return HkxHermanoDelEsqueleto(Config_App.Current.SkeletonFilePath).Bytes
+    End Function
+
+    ''' <summary>pre-S7 paso 14c: THE ONE resolver of the animation skeleton.hkx next to a skeleton NIF <paramref name="skeletonNif"/> (before,
+    ''' Wardrobe Manager's pose importer kept a copy, HkxPoseImport_Form.ResolveConfiguredSkeletonHkxBytes, «mirroring» this one). Candidates:
+    ''' the path with the extension .hkx, then a sibling "skeleton.hkx"; each as a loose file first, then through the Data-relative file index
+    ''' (BA2 / BSA / loose). (Nothing, Nothing) if none resolves; any failure is swallowed (the caller falls back to the NIF skeleton).</summary>
+    Public Shared Function HkxHermanoDelEsqueleto(skeletonNif As String) As (Bytes As Byte(), Ruta As String)
         Try
-            Dim skeletonNif = Config_App.Current.SkeletonFilePath
-            If String.IsNullOrWhiteSpace(skeletonNif) Then Return Nothing
+            If String.IsNullOrWhiteSpace(skeletonNif) Then Return (Nothing, Nothing)
 
             Dim candidates As New List(Of String)
             candidates.Add(IO.Path.ChangeExtension(skeletonNif, ".hkx"))
@@ -452,7 +591,7 @@ Public Class SkeletonInstance
                 If IO.File.Exists(candidate) Then
                     Dim bytes = IO.File.ReadAllBytes(candidate)
                     Logger.LogLazy(Function() $"[SKEL-HKX] resolved loose sibling skeleton.hkx '{candidate}' ({If(bytes Is Nothing, 0, bytes.Length)} bytes).")
-                    Return bytes
+                    Return (bytes, candidate)
                 End If
 
                 If String.IsNullOrWhiteSpace(dataRoot) Then Continue For
@@ -469,23 +608,29 @@ Public Class SkeletonInstance
                     Dim bytes = location.GetBytes()
                     If bytes IsNot Nothing AndAlso bytes.Length > 0 Then
                         Logger.LogLazy(Function() $"[SKEL-HKX] resolved dictionary sibling skeleton.hkx '{rel}' ({bytes.Length} bytes).")
-                        Return bytes
+                        Return (bytes, rel)
                     End If
                 End If
             Next
-            Return Nothing
+            Return (Nothing, Nothing)
         Catch
-            Return Nothing
+            Return (Nothing, Nothing)
         End Try
     End Function
 
+    ''' <summary>pre-S7 paso 10 (F1-3, rv-36 table B row B2 and table C row C13): the bone tree of the skeleton .nif as the ENGINE links it
+    ''' (<see cref="NifLinkLaw"/>: a block hangs from the LAST NiNode that links it, the former parent's slot null), ONE Link per assembly
+    ''' (rv-37: <see cref="NifLinkLaw.Ambito"/>): the parent of each node is the link's (it was the last writer of a map of the file's
+    ''' references) and the walk down goes through the slots the engine holds (<see cref="NifLinkLaw.EngineChildIndices"/>; it went down the
+    ''' file's references, and a block under two parents was built twice). The choice of the roots is the one of before.</summary>
     Private Function BuildSkeletonStructure() As Boolean
-        Dim parentMap As New Dictionary(Of Integer, NiNode)
-        For Each block In Skeleton.Blocks.OfType(Of NiNode)()
-            For Each childRef In block.Children.References
-                If childRef.Index >= 0 Then parentMap(childRef.Index) = block
-            Next
-        Next
+        Using NifLinkLaw.Ambito(Skeleton)
+            Return BuildSkeletonStructureEnElAmbito(NifLinkLaw.Arbol(Skeleton))
+        End Using
+    End Function
+
+    Private Function BuildSkeletonStructureEnElAmbito(arbol As LinkedTree) As Boolean
+        Dim juego = JuegoDelEsqueleto
 
         ' ⛔⛔ LAS RAICES SE JUNTAN PRIMERO Y CADA UNA SE AGREGA UNA SOLA VEZ.
         '
@@ -502,20 +647,17 @@ Public Class SkeletonInstance
         ' asi que NINGUN nodo tiene `par Is Nothing` y cada hijo directo del fade-node entraba por la
         ' rama que agrega al PADRE — una reconstruccion completa por hijo.
         '
-        ' Lo que costaba: `SkeletonDictionary` se queda con la ULTIMA copia, asi que las otras dos son
+        ' Lo que costaba: `SkeletonDictionary` se quedaba con una sola copia, asi que las otras dos eran
         ' huesos huerfanos que nadie puede resolver por nombre — pero SI los recorre todo lo que camina
         ' `SkeletonStructure`, y eso incluye `BuildGlobalTransformCacheForRenderPass`, que corre POR
         ' PASADA DE RENDER y compone dos transforms por nodo. En Skyrim eso era 3x el trabajo de
         ' esqueleto en cada frame, y el factor no es 3 fijo: es la cantidad de hijos directos del
         ' fade-node, o sea que con un esqueleto modeado (XPMSSE y companiaa) crece.
+        _raizDelArchivo = Nothing
         Dim raices As New List(Of NiNode)
         Dim raicesVistas As New HashSet(Of Integer)
         For Each bon As NiNode In Skeleton.Blocks.Where(Function(pf) pf.GetType Is GetType(NiNode))
-            Dim bonIndex As Integer
-            Dim par As NiNode = Nothing
-            If Skeleton.GetBlockIndex(bon, bonIndex) Then
-                parentMap.TryGetValue(bonIndex, par)
-            End If
+            Dim par As NiNode = NifLinkLaw.EngineParentNode(Skeleton, arbol, bon)   ' pre-S7 paso 10 (rv-36 B2): the engine's parent
             Dim raiz As NiNode = Nothing
             If IsNothing(par) Then
                 raiz = bon
@@ -533,7 +675,7 @@ Public Class SkeletonInstance
             raices.Add(raiz)
         Next
         For Each raiz In raices
-            AddBone(Nothing, raiz)
+            AddBone(Nothing, raiz, arbol, juego)
         Next
         Return SkeletonDictionary.Count <> 0
     End Function
@@ -555,62 +697,65 @@ Public Class SkeletonInstance
                 Return 0
             End Try
 
-            Dim parentMap As New Dictionary(Of Integer, NiNode)
-            For Each block In faceNif.Blocks.OfType(Of NiNode)()
-                For Each childRef In block.Children.References
-                    If childRef.Index >= 0 Then parentMap(childRef.Index) = block
-                Next
-            Next
-
-            Dim addedCount As Integer = 0
-
-            Dim walkNode As Action(Of NiNode, HierarchiBone_class) = Nothing
-            walkNode = Sub(node As NiNode, parentBone As HierarchiBone_class)
-                           If node Is Nothing Then Return
-                           Dim name = If(node.Name?.String, "")
-                           Dim currentBone As HierarchiBone_class = Nothing
-
-                           If name <> "" Then
-                               If SkeletonDictionary.TryGetValue(name, currentBone) Then
-                                   ' Existing bone — reuse as anchor; traverse its children
-                               Else
-                                   currentBone = New HierarchiBone_class With {
-                                       .BoneName = name,
-                                       .Parent = parentBone,
-                                       .DeltaTransform = Nothing,
-                                       .OriginalLocaLTransform = New Transform_Class(node)
-                                   }
-                                   If parentBone IsNot Nothing Then
-                                       parentBone.Childrens.Add(currentBone)
-                                   Else
-                                       SkeletonStructure.Add(currentBone)
-                                   End If
-                                   SkeletonDictionary(name) = currentBone
-                                   addedCount += 1
-                               End If
-                           End If
-
-                           For Each childRef In node.Children.References
-                               If childRef.Index < 0 OrElse childRef.Index >= faceNif.Blocks.Count Then Continue For
-                               Dim childNode = TryCast(faceNif.Blocks(childRef.Index), NiNode)
-                               If childNode IsNot Nothing Then walkNode(childNode, If(currentBone, parentBone))
-                           Next
-                       End Sub
-
-            For Each bon As NiNode In faceNif.Blocks.Where(Function(pf) pf.GetType Is GetType(NiNode))
-                Dim bonIndex As Integer
-                Dim par As NiNode = Nothing
-                If faceNif.GetBlockIndex(bon, bonIndex) Then
-                    parentMap.TryGetValue(bonIndex, par)
-                End If
-                If IsNothing(par) OrElse par.GetType Is GetType(NiflySharp.Blocks.BSFadeNode) Then
-                    Dim startNode = If(par, bon)
-                    walkNode(startNode, Nothing)
-                End If
-            Next
-
-            Return addedCount
+            ' pre-S7 paso 10 (F1-3, rv-36 table B row B2 and table C row C13): the extra skeleton's tree as the engine links it, ONE Link per
+            ' merge (rv-37): the parent of each node is the link's (it was the last writer of a map of the file's references) and the walk
+            ' down goes through the slots the engine holds (it went down the file's references: a block under two parents was visited twice
+            ' and the first visit gave its parent)
+            Using NifLinkLaw.Ambito(faceNif)
+                Return MergeAdditionalSkeletonEnElAmbito(faceNif, NifLinkLaw.Arbol(faceNif))
+            End Using
         End SyncLock
+    End Function
+
+    Private Function MergeAdditionalSkeletonEnElAmbito(faceNif As Nifcontent_Class_Manolo, arbol As LinkedTree) As Integer
+        Dim juego = JuegoDelEsqueleto
+        Dim addedCount As Integer = 0
+
+        Dim walkNode As Action(Of NiNode, HierarchiBone_class) = Nothing
+        walkNode = Sub(node As NiNode, parentBone As HierarchiBone_class)
+                       If node Is Nothing Then Return
+                       Dim name = If(node.Name?.String, "")
+                       Dim currentBone As HierarchiBone_class = Nothing
+
+                       If name <> "" Then
+                           If SkeletonDictionary.TryGetValue(name, currentBone) Then
+                               ' Existing bone — reuse as anchor; traverse its children
+                           Else
+                               currentBone = New HierarchiBone_class With {
+                                   .BoneName = name,
+                                   .Parent = parentBone,
+                                   .DeltaTransform = Nothing,
+                                   .OriginalLocaLTransform = New Transform_Class(node),
+                                   .BanderasDelNif = node.Flags_ui,
+                                   .NodoDelMotor = node,
+                                   .JuegoDelMotor = juego
+                               }
+                               currentBone.LocalDelNif = currentBone.OriginalLocaLTransform
+                               If parentBone IsNot Nothing Then
+                                   parentBone.Childrens.Add(currentBone)
+                               Else
+                                   SkeletonStructure.Add(currentBone)
+                               End If
+                               SkeletonDictionary(name) = currentBone
+                               addedCount += 1
+                           End If
+                       End If
+
+                       For Each c In NifLinkLaw.EngineChildIndices(faceNif, arbol, node)
+                           Dim childNode = TryCast(faceNif.Blocks(c), NiNode)
+                           If childNode IsNot Nothing Then walkNode(childNode, If(currentBone, parentBone))
+                       Next
+                   End Sub
+
+        For Each bon As NiNode In faceNif.Blocks.Where(Function(pf) pf.GetType Is GetType(NiNode))
+            Dim par As NiNode = NifLinkLaw.EngineParentNode(faceNif, arbol, bon)   ' pre-S7 paso 10 (rv-36 B2): the engine's parent
+            If IsNothing(par) OrElse par.GetType Is GetType(NiflySharp.Blocks.BSFadeNode) Then
+                Dim startNode = If(par, bon)
+                walkNode(startNode, Nothing)
+            End If
+        Next
+
+        Return addedCount
     End Function
 
     ''' <summary>Hace AUTORITATIVO al HKX de animación (skeleton.hkx) sobre el skeleton base, en dos pasadas:
@@ -655,13 +800,20 @@ Public Class SkeletonInstance
             If sk Is Nothing OrElse sk.Bones.Count = 0 Then Return 0
 
             ' World bind por hueso del HKX (compose ReferencePose vía ParentIndices; orden topológico).
+            ' pre-S7 paso 10 (F1-3, propuesta §2.5 F1-3 and the answer Q5: «la composición de MergeHkxSkeleton en la unidad 2»): the reference
+            ' pose's locals compose as the engine composes the bones they are written to (the pose writer 0x1413998F0 writes the local, the
+            ' reference pose for a bone without a track 0x141496DC0, §2.1.11; the flattened tree composes them, §2.1.3): EngineCompositor.Compose
+            ' of the skeleton's game, top-down; a bone without a parent before it, its local. Not the app's ComposeTransforms.
             Dim nB = sk.Bones.Count
+            Dim juego = JuegoDelEsqueleto
+            Dim hWorldMotor(nB - 1) As Havok.Physics.NiTransformDelMotor
             Dim hWorld(nB - 1) As Transform_Class
             Dim hByName As New Dictionary(Of String, Transform_Class)(StringComparer.OrdinalIgnoreCase)
             For i = 0 To nB - 1
-                Dim loc = HkxTransformConventionHelper.ToTransform(sk.ReferencePose(i))
+                Dim loc = EngineCompositor.ToEngine(HkxTransformConventionHelper.ToTransform(sk.ReferencePose(i)))
                 Dim p = If(i < sk.ParentIndices.Count, CInt(sk.ParentIndices(i)), -1)
-                hWorld(i) = If(p < 0 OrElse p >= i, loc, hWorld(p).ComposeTransforms(loc))
+                hWorldMotor(i) = If(p < 0 OrElse p >= i, loc, EngineCompositor.Compose(hWorldMotor(p), loc, juego))
+                hWorld(i) = EngineCompositor.FromEngine(hWorldMotor(i))
                 Dim nm0 = sk.Bones(i).Name
                 If Not String.IsNullOrEmpty(nm0) AndAlso Not hByName.ContainsKey(nm0) Then hByName(nm0) = hWorld(i)
             Next
@@ -696,6 +848,12 @@ Public Class SkeletonInstance
                 End If
                 For Each c In b.Childrens : stack.Push(c) : Next
             End While
+            ' pre-S7 paso 5 (unit 8, cause 8 of the fixed control): the rest Original of each moved bone with what the bound node keeps
+            ' (NodoConservado, the one owner: Skyrim SE the node's scale; Fallout 4 the pass A value as it is). After the whole pass, so
+            ' every child was re-expressed under its parent's pass A world.
+            For k = 0 To tocados.Count - 1
+                tocados(k).OriginalLocaLTransform = NodoConservado.OriginalDeLaPasadaA(tocados(k).OriginalLocaLTransform, tocados(k).LocalDelNif)
+            Next
 
             ' Pass B — solo-HKX: agregar TODOS los bones del HKX que el NIF no tiene (Weapon/IK + chunk-bones de
             ' robot + connect-points C-), colgando de su padre HKX en el bind ensamblado de CreateABot. Son BASE
@@ -710,8 +868,10 @@ Public Class SkeletonInstance
                 Dim nbone As New HierarchiBone_class With {
                     .BoneName = nm,
                     .Parent = parentBone,
-                    .OriginalLocaLTransform = pw.Inverse().ComposeTransforms(hWorld(i))
+                    .OriginalLocaLTransform = pw.Inverse().ComposeTransforms(hWorld(i)),
+                    .JuegoDelMotor = juego
                 }
+                nbone.LocalDelNif = nbone.OriginalLocaLTransform
                 If parentBone IsNot Nothing Then parentBone.Childrens.Add(nbone) Else SkeletonStructure.Add(nbone)
                 SkeletonDictionary(nm) = nbone
                 agregados.Add(nbone)
@@ -831,6 +991,7 @@ Public Class SkeletonInstance
                 bon.MountDeltaTransform = Nothing
                 bon.PhysicsDeltaTransform = Nothing
             Next
+            Threading.Interlocked.Increment(_versionDeLaMorph)
         End SyncLock
     End Sub
 
@@ -880,10 +1041,14 @@ Public Class SkeletonInstance
             For Each bon In SkeletonDictionary.Values
                 bon.MorphDeltaTransform = Nothing
             Next
+            Threading.Interlocked.Increment(_versionDeLaMorph)
         End SyncLock
     End Sub
 
-    Private Sub AddBone(parent As HierarchiBone_class, bone As NiNode)
+    ''' <summary>One bone of the skeleton's tree and, below it, its subtree as the engine holds it (pre-S7 paso 10: the children are the
+    ''' node's non-null slots after the link, <see cref="NifLinkLaw.EngineChildIndices"/> over the assembly's one <paramref name="arbol"/>);
+    ''' the bone carries its node and the skeleton's game (<see cref="HierarchiBone_class.NodoDelMotor"/>, <see cref="HierarchiBone_class.JuegoDelMotor"/>).</summary>
+    Private Sub AddBone(parent As HierarchiBone_class, bone As NiNode, arbol As LinkedTree, juego As Boolean?)
         Dim donde As HierarchiBone_class
         Dim nuevo As HierarchiBone_class
         If IsNothing(parent) Then
@@ -898,12 +1063,19 @@ Public Class SkeletonInstance
         nuevo.BoneName = bone.Name.String
         nuevo.DeltaTransform = Nothing
         nuevo.OriginalLocaLTransform = New Transform_Class(bone)
-        SkeletonDictionary(bone.Name.String) = nuevo
-        For Each chil In bone.Children.References
-            If chil.Index >= 0 AndAlso chil.Index < Skeleton.Blocks.Count Then
-                Dim childNode = TryCast(Skeleton.Blocks(chil.Index), NiNode)
-                If childNode IsNot Nothing Then AddBone(nuevo, childNode)
-            End If
+        nuevo.LocalDelNif = nuevo.OriginalLocaLTransform
+        nuevo.BanderasDelNif = bone.Flags_ui
+        nuevo.NodoDelMotor = bone
+        nuevo.JuegoDelMotor = juego
+        If parent Is Nothing AndAlso bone Is Skeleton.GetRootNode() Then _raizDelArchivo = nuevo
+        ' pre-S7 paso 5 (rev-22): a name repeated in the 3D binds to the FIRST node of the preorder - the engine's law for everything that
+        ' looks a name up in the actor's 3D: the animation binder (Fallout 4 0x1413994A0 -> 0x1416C6510; Skyrim SE the flattened tree's
+        ' hash, inserted back to front and overwritten, 0x140EF4759..48A3, 0x140EF530E) and the skin (Fallout 4 0x14035F890 -> 0x1416C6510,
+        ' 0x14035F900; re\paso5\re_paso5.md 4, 7.2). The dictionary keeps the first; the later copies stay in the structure.
+        If Not SkeletonDictionary.ContainsKey(bone.Name.String) Then SkeletonDictionary(bone.Name.String) = nuevo
+        For Each chil In NifLinkLaw.EngineChildIndices(Skeleton, arbol, bone)
+            Dim childNode = TryCast(Skeleton.Blocks(chil), NiNode)
+            If childNode IsNot Nothing Then AddBone(nuevo, childNode, arbol, juego)
         Next
     End Sub
 
@@ -915,15 +1087,13 @@ Public Class SkeletonInstance
         Return result
     End Function
 
+    ''' <summary>The NiNode the engine hangs the skeleton .nif's node <paramref name="boneName"/> from (pre-S7 paso 10, rv-36 table B row B1 and
+    ''' table C row C14: <see cref="NifLinkLaw.EngineParentNode"/>, the LAST NiNode that links it; it was a copy of NiflySharp's first parent).
+    ''' The node is the first block of that name (NiflySharp FindBlockByName). One Link per call, or the open <see cref="NifLinkLaw.Ambito"/>'s
+    ''' of <see cref="Skeleton"/>: a caller that climbs the chain opens it once (rv-37).</summary>
     Public Function GetParentNodeSkeleton(boneName As String) As NiNode
         If Not HasSkeleton Then Return Nothing
-        Dim childIndex As Integer
-        Dim child = Skeleton.FindBlockByName(Of NiNode)(boneName)
-
-        If Not Skeleton.GetBlockIndex(child, childIndex) Then Return Nothing
-
-        Dim nodes = Skeleton.Blocks.OfType(Of NiNode)().Where(Function(n) n IsNot child)
-        Return nodes.FirstOrDefault(Function(n) n.Children.Indices.Contains(childIndex))
+        Return NifLinkLaw.EngineParentNode(Skeleton, Skeleton.FindBlockByName(Of NiNode)(boneName))
     End Function
 
 End Class

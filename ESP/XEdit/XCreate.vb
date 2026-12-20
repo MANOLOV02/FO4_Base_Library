@@ -48,13 +48,9 @@ Namespace XEdit
             Dim rs = TryCast(m, WbRStructDef)
             If rs IsNot Nothing Then
                 Dim n As New WbNode(rs)
-                For i = 0 To rs.Members.Length - 1
-                    Dim mm = rs.Members(i)
-                    If (i = 0 AndAlso Not (rs.AllowUnordered OrElse rs.FirstNotRequired)) OrElse mm.Required Then
-                        Dim u = TryCast(mm, WbRUnionDef)
-                        If u IsNot Nothing Then mm = u.Members(0)
-                        n.AddChild(CreateMember(rec, mm))
-                    End If
+                ' QUE miembros nacen: la ley de xEdit en su UNICA sede (WbRStructDef.MiembrosAlCrear); aca solo se crea cada uno.
+                For Each mm In rs.MiembrosAlCrear()
+                    n.AddChild(CreateMember(rec, mm))
                 Next
                 Return n
             End If

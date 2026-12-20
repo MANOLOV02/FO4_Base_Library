@@ -1824,9 +1824,10 @@ Public Class PreviewControl
     ''' <summary>Empuja al PreviewModel VIVO los ajustes de render de Config_App y re-corre el pipeline.
     '''
     ''' <para>Existe porque esos ajustes NO se leen de Config_App en el camino de dibujo: viven duplicados
-    ''' como estado del modelo (<c>Model.RecalculateNormals</c>, <c>Model.SingleBoneSkinning</c>) y del
-    ''' Floor (Enabled/Size/StepSize/Color). Cambiar la config sin empujarlos no hace nada visible, y el
-    ''' usuario ve una casilla que "no funciona".</para>
+    ''' como estado del modelo (<c>Model.RecalculateNormals</c>, <c>Model.SingleBoneSkinning</c>). Cambiar la
+    ''' config sin empujarlos no hace nada visible, y el usuario ve una casilla que "no funciona". El piso ya no
+    ''' se empuja: FloorRenderer lee Enabled, Size, StepSize y Color del config cada vez (un solo dueno; plan
+    ''' pre-S7+S7, paso PISO).</para>
     '''
     ''' <para>Vive ACA y no en cada app: la libreria y la config son compartidas por las dos, y una copia por
     ''' app se vuelve dos.</para>
@@ -1834,8 +1835,7 @@ Public Class PreviewControl
     ''' <para>Marca <c>Force</c> —que es una RECARGA COMPLETA: Clean, esqueleto, LoadShapesParallel,
     ''' TBN, welding, morphs y subida a GPU— SOLO si cambio algo que la geometria mira. Marcarlo siempre sale
     ''' carisimo: el diálogo escribe en cada <c>ValueChanged</c>, asi que tipear "500" en el tamano del piso
-    ''' costaria TRES recargas completas de un NPC con outfit. La camara y la grilla no tocan geometria.
-    ''' Tampoco se llama <c>Floor.Rebuild()</c> de prepo: recrea VAO/VBO y arma ~1000 floats.</para>
+    ''' costaria TRES recargas completas de un NPC con outfit. La camara y la grilla no tocan geometria.</para>
     ''' <para>No marca <c>Camera</c>: mover la camara del usuario sin que lo pida es una molestia.</para>
     ''' </summary>
     Public Sub ApplyRenderSettingsFromConfig()
@@ -1870,15 +1870,6 @@ Public Class PreviewControl
         ' falla que ya cerraba HookSkinningToggleRefresh para el menu contextual de la camara — este
         ' camino nuevo, el de la pestana Rendering del dialogo compartido, lo habia reabierto.
         If cambioSkinning Then RaiseEvent SkinningModeToggled(Me)
-
-        If m.Floor IsNot Nothing Then
-            Dim g = Config_App.Current.Settings_RenderGrid
-            Dim col = Config_App.Current.RenderGridColor()
-            m.Floor.Enabled = g.Enabled
-            m.Floor.Size = CSng(g.Size)
-            m.Floor.StepSize = CSng(g.StepSize)
-            m.Floor.Color = col
-        End If
 
         If geomCambio Then
             Intent.MarkDirty(RenderDirtyFlags.Force)
@@ -2076,14 +2067,7 @@ Public Class PreviewControl
     ''' the run (an interactive host would replace the card the user decided on - MeshPicker renders an empty scene on it): the card,
     ''' the log, <see cref="RenderFailure"/> / <see cref="RenderState"/> and the readouts' RenderFailedException are its report.</summary>
     Private Sub RecordRenderFailure(ex As Exception, intent As RenderIntent)
-        ' the reason the host's step gave: a parallel step wraps it (AggregateException); a single cause is shown as itself
-        Dim cause = ex
-        Dim agg = TryCast(ex, AggregateException)
-        If agg IsNot Nothing Then
-            Dim inner = agg.Flatten().InnerExceptions
-            If inner.Count = 1 Then cause = inner(0)
-        End If
-        Dim card = "Render failed: " & cause.Message
+        Dim card = "Render failed: " & ReasonOf(ex)
         Dim distinct = Not String.Equals(card, _renderFailure, StringComparison.Ordinal)
 #If DEBUG Then
         If Fo4GBufferConstants.GateMutantOn("render-failure-logs-each") Then distinct = True
@@ -2103,6 +2087,22 @@ Public Class PreviewControl
         Invalidate()
     End Sub
 
+    ''' <summary>The reason a card gives for <paramref name="ex"/>: a parallel step wraps its cause (AggregateException); a single cause is shown as itself.</summary>
+    Private Shared Function ReasonOf(ex As Exception) As String
+        Dim inner = TryCast(ex, AggregateException)?.Flatten().InnerExceptions
+        Return If(inner IsNot Nothing AndAlso inner.Count = 1, inner(0), ex).Message
+    End Function
+
+    ''' <summary>A frame that threw (OnPaint, RefreshRender in playback): the card "Render error: reason", presented by itself. The frame is
+    ''' not given up: the next request or the timer's safety repaint (~1 s) draws it again. A card that cannot be drawn either leaves the
+    ''' window as it was.</summary>
+    Private Sub ShowFrameError(ex As Exception)
+        Try
+            Processing_Status("Render error: " & ReasonOf(ex))
+        Catch
+        End Try
+    End Sub
+
     ''' <summary>The source NIFs the pipeline reads (RenderIntent.SourceNifs, S5 X16): the one seat of both reads - whether the scene is
     ''' empty (ExecuteRenderPipeline) and the loader's untaken shapes (LoadShapesParallel). Debug: none under the mutant source-nifs-ignored
     ''' (ShadowGate --sse-sky: a piece that is only sky is then an empty scene with no notice).</summary>
@@ -2117,6 +2117,31 @@ Public Class PreviewControl
     ''' policy and the post-texture-upload hook's settlement after it). <paramref name="emptyScene"/>: the intent has no shape and its
     ''' source NIFs leave none out (evaluated once by the caller).</summary>
     Private Sub RunRenderPipeline(intent As RenderIntent, emptyScene As Boolean)
+        ' pre-S7 paso 9, rev9-01: ONE Link per NIF of the scene for the whole pose pipeline (the seat of the moved bones, the morphs, the pose pass), on every thread
+        Dim nifs = If(intent.Shapes, Enumerable.Empty(Of IRenderableShape)()).Where(Function(s) s IsNot Nothing).Select(Function(s) CType(s.NifContent, NiflySharp.NifFile))
+        ' THE SCENE ON SCREEN IS READ ONLY BY THE RUNS THAT KEEP IT (pose, morphs, textures). A full reload and the empty scene drop it
+        ' (Model.Clean), and its host may have emptied its NIFs already (Wardrobe Manager unloads a project): reading them here failed
+        ' before the Clean that drops them, on every later scene (20-dec-2026, "Render error" that stayed).
+        Dim sigueLaEscena = Not emptyScene AndAlso Not IsFullReload(intent.DirtyFlags)
+#If DEBUG Then
+        ' ShadowGate --texture-readiness [c17 next]: the scene dropped is read too (before 20-dec-2026)
+        If Fo4GBufferConstants.GateMutantOn("reload-scope-old-scene") Then sigueLaEscena = True
+#End If
+        If sigueLaEscena AndAlso Model?.meshes IsNot Nothing Then
+            nifs = nifs.Concat(Model.meshes.Where(Function(m) m?.MeshData?.Shape IsNot Nothing).Select(Function(m) CType(m.MeshData.Shape.NifContent, NiflySharp.NifFile)))
+        End If
+        Using NifLinkLaw.AmbitoDeVariosHilos(nifs)
+            RunRenderPipelineEnElAmbito(intent, emptyScene)
+        End Using
+    End Sub
+
+    ''' <summary>A run with these flags is a full reload: the scene on screen is dropped and the intent's shapes are loaded again.</summary>
+    Private Shared Function IsFullReload(flags As RenderDirtyFlags) As Boolean
+        Return (flags And (RenderDirtyFlags.Shapes Or RenderDirtyFlags.Force)) <> RenderDirtyFlags.None
+    End Function
+
+    ''' <summary><see cref="RunRenderPipeline"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Sub RunRenderPipelineEnElAmbito(intent As RenderIntent, emptyScene As Boolean)
         If emptyScene Then
             Model.FloorOffset = 0
             Model.Clean(False)
@@ -2142,7 +2167,7 @@ Public Class PreviewControl
         ' S0 fase 7 rev-08: a reload (RenderDirtyFlags.Force: the user's reload, a geometry setting) is a gesture: the frame's game's
         ' programs are retried.
         If (flags And RenderDirtyFlags.Force) <> 0 Then ForgetProgramFailures(FrameGameIsSse)
-        Dim needsFullReload = (flags And (RenderDirtyFlags.Shapes Or RenderDirtyFlags.Force)) <> 0
+        Dim needsFullReload = IsFullReload(flags)
         ' Sellar ANTES de recargar: lo que la recarga esta por usar es, desde ya, lo que va a estar en
         ' pantalla. Ver AjustesDeGeometria.
         If needsFullReload Then _geomAplicada = LeerGeomDeConfig()
@@ -2363,6 +2388,9 @@ Public Class PreviewControl
             ' SkeletonInstance.BuildGlobalTransformCacheForRenderPass: toda mutación del esqueleto
             ' (pose/morph/mount/inyección) y la construcción de las caches (serial, arriba) COMPLETAN
             ' antes de esta lectura → sin solapamiento mutación↔lectura. No agregar locks acá.
+            ' pre-S7 paso 9, rev9-01: ONE Link per NIF for the whole pose pass, read by every worker thread (NifLinkLaw.AmbitoDeVariosHilos;
+            ' each RecomputeGPUBoneMatrices' own scope then finds it)
+            Using NifLinkLaw.AmbitoDeVariosHilos(dirtyMeshes.Select(Function(m) CType(m.MeshData.Shape?.NifContent, NiflySharp.NifFile)))
             Parallel.ForEach(dirtyMeshes,
                 Sub(mesh)
                     ' Read the SkeletonInstance resolved once in the serial pre-pass (no ResolveFor here).
@@ -2404,6 +2432,7 @@ Public Class PreviewControl
 
                     If computeBoundsThisFrame Then mesh.ComputeBounds() Else mesh.ComputeBoundsFromBoneBoxes()
                 End Sub)
+            End Using
             Dim _msPass1 As Double = 0
             If _instr Then
                 _msPass1 = _sw.Elapsed.TotalMilliseconds
@@ -3110,24 +3139,35 @@ Public Class PreviewControl
         Dim luces = Model.FrameLights
         Dim solColor = luces.DifusoDeLuz(0)
         Dim solDir As Vector3 = -luces.DirDeLuz(0)
-        If conSss Then
-            _sao.RunSnowSss(SharedSseEngine, _targets.SceneTexture, _targets.SnowSpecAlphaTexture, w, h,
-                            SseImageSpaceLaw.SnowSssDarkColor(SseImageSpaceLaw.SnowSssCurrentColorExeDefault, solColor, SseImageSpaceLaw.SnowSssCtorColor,
-                                                              SseImageSpaceLaw.SnowSssCtorColor, SseImageSpaceLaw.SnowSssSettingColor),
-                            SseImageSpaceLaw.SnowSssParameters())
-        Else
-            _sao.RunCopySubRegion(SharedSseEngine, _targets.SceneTexture, w, h)
-        End If
         Dim fr = Model.FrameEngineRows
         Dim k = SseImageSpaceLaw.CompositeConstantsOf(fog.Value, lastNear, lastFar, solDir, SseLightingConstants.Cb12Eye(fr).Xyz, solColor)
         ' t5 = the frame's shadow visibility target (ShadowVisibilityTarget, in place of the game's RT 0x12: cleared to 1 and the casting lights'
         ' channels; the PS reads .x = channel 0, the main light's); t6 = the NULL SRV (SSR is not drawn: EngineTexture.SrvNull, 11c rev-42).
-        _sao.RunComposite(SharedSseEngine, compuesto,
-                          New SseSaoTargets.CompositeInputs With {.KSao = texSao, .Depth = _saoDepth.Texture, .Normals = _targets.AoNormalTexture,
-                                                                  .SnowSpecAlpha = _targets.SnowSpecAlphaTexture, .ShadowMask = ShadowVisibility.Texture,
-                                                                  .SsrSource = EngineDefaultTextureId(EngineDefaultTextureLaw.EngineTexture.SrvNull),
-                                                                  .Coverage = _targets.CoverageTexture},
-                          _targets.SceneTexture, w, h, k, fr)
+        Dim componer = Sub(escena As Integer)
+                           If conSss Then
+                               _sao.RunSnowSss(SharedSseEngine, escena, _targets.SnowSpecAlphaTexture, w, h,
+                                               SseImageSpaceLaw.SnowSssDarkColor(SseImageSpaceLaw.SnowSssCurrentColorExeDefault, solColor, SseImageSpaceLaw.SnowSssCtorColor,
+                                                                                 SseImageSpaceLaw.SnowSssCtorColor, SseImageSpaceLaw.SnowSssSettingColor),
+                                               SseImageSpaceLaw.SnowSssParameters())
+                           Else
+                               _sao.RunCopySubRegion(SharedSseEngine, escena, w, h)
+                           End If
+                           _sao.RunComposite(SharedSseEngine, compuesto,
+                                             New SseSaoTargets.CompositeInputs With {.KSao = texSao, .Depth = _saoDepth.Texture, .Normals = _targets.AoNormalTexture,
+                                                                                     .SnowSpecAlpha = _targets.SnowSpecAlphaTexture, .ShadowMask = ShadowVisibility.Texture,
+                                                                                     .SsrSource = EngineDefaultTextureId(EngineDefaultTextureLaw.EngineTexture.SrvNull),
+                                                                                     .Coverage = _targets.CoverageTexture},
+                                             escena, w, h, k, fr)
+                       End Sub
+        GpuStageClock.Mark("ssecomposite", True)
+        componer(_targets.SceneTexture)
+        GpuStageClock.Mark("ssecomposite", False)
+        ' the light the decals of the opaque stage added, composited as the scene it is part of (SceneComposition's A)
+        If _targets.AddedLightTexture <> 0 Then
+            GpuStageClock.Mark("ssecomposite-added", True)
+            componer(_targets.AddedLightTexture)
+            GpuStageClock.Mark("ssecomposite-added", False)
+        End If
 #If DEBUG Then
         If GateCompositeSnapshot Then GatePostComposite = GateReadScene()
 #End If
@@ -3206,6 +3246,11 @@ Public Class PreviewControl
 #If DEBUG Then
     ''' <summary>GATE ONLY (shadows v3 adenda 11 rev-f42): True draws every frame straight into the window, as when SceneTargets.Ensure fails (RenderScene).</summary>
     Friend Shared GateDenyOffscreenTargets As Boolean = False
+
+    ''' <summary>GATE ONLY (ShadowGate, Fo4PostLawGate.FrameHold): while a gate measures a chain it runs itself, no frame of this control is presented: the
+    ''' request stays pending (UpdateRequired) and is counted.</summary>
+    Friend GateHoldFrames As Boolean
+    Friend GateHeldFrames As Integer
 #End If
 
     ''' <summary>The frame draws into the offscreen targets (SceneTargets: the HDR target or the display target), the condition of the
@@ -3323,6 +3368,16 @@ Public Class PreviewControl
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _frameFbo)
         GL.Viewport(0, 0, Me.Width, Me.Height)
         If _frameFbo = _targets.HdrFramebuffer Then _targets.SetGroundCatcherOutputs(False)
+    End Sub
+
+    ''' <summary>Fallout 4's forward stage: the draws that follow only where the G-buffer stage left nothing (Fo4DeferredTargets.MarkNothingBehind), in the
+    ''' frame's framebuffer; EndOnlyWhereNothingBehind after them.</summary>
+    Friend Sub BeginOnlyWhereNothingBehind()
+        _fo4.MarkNothingBehind(SharedFo4Deferred, _frameFbo)
+    End Sub
+    Friend Sub EndOnlyWhereNothingBehind()
+        GL.Disable(EnableCap.StencilTest)
+        GL.StencilMask(&HFF)
     End Sub
 
     ''' <summary>THE END OF THE FRAME'S D3D-ORDER STAGE (BeginD3dRowsStage), both games, however it ended: the frame's targets turned
@@ -3516,6 +3571,33 @@ Public Class PreviewControl
         _targets.SetGroundCatcherOutputs(enabled)
     End Sub
 
+    ''' <summary>The composition outputs of the next draw and their end (SceneTargets.SetCompositionOutputs; HDR frames only).</summary>
+    Friend Sub SetCompositionOutputs(factor As Boolean, addsLight As Boolean)
+        _targets.SetCompositionOutputs(factor, addsLight)
+    End Sub
+    Friend Sub EndCompositionOutputs()
+        _targets.EndCompositionOutputs()
+    End Sub
+
+    ''' <summary>The weights of the HDR frame's composition, after its last forward draw (SceneTargets.ResolveWeights).</summary>
+    Friend Sub ResolveCompositionWeights()
+        If _frameFbo = 0 OrElse _frameFbo <> _targets.HdrFramebuffer Then Return
+        _rows.Ensure(Me.Width, Me.Height)
+#If DEBUG Then
+        GateWeights?.Invoke(False, _targets.CoverageTexture, _targets.SceneTexture)
+#End If
+        _targets.ResolveWeights(Function() SharedFo4PostApp.Weights, _bgVao, _rows.ScratchRgba8)
+#If DEBUG Then
+        GateWeights?.Invoke(True, _targets.CoverageTexture, _targets.SceneTexture)
+#End If
+    End Sub
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --background-composition [bgc-weight]): the coverage and the scene right before the frame's weights are resolved
+    ''' (False) and right after (True), in the stage's D3D rows.</summary>
+    Friend Shared GateWeights As Action(Of Boolean, Integer, Integer)
+#End If
+
     ''' <summary>THE FRAME GOES THROUGH THE GAME'S POST LAW (FO4: its image-space chain, Fo4ImageSpaceChain; SSE: 15846) unless the user
     ''' turned the post off (Rendering tab) or a shader debug view is on (a debug view shows raw values: it is drawn straight to the
     ''' display target, 8-bit exact). True when the frame of the game drawing it has the post.</summary>
@@ -3555,6 +3637,14 @@ Public Class PreviewControl
     End Sub
 
     Private Sub RenderScene()
+        ' pre-S7 paso 9, rev9-01: ONE Link per drawn NIF for the whole frame (the shadow pass, the scene bounds, RenderAll's walks), on every thread
+        Using NifLinkLaw.AmbitoDeVariosHilos(If(_Model?.meshes, New List(Of PreviewModel.RenderableMesh)()).Where(Function(m) m?.MeshData?.Shape IsNot Nothing).Select(Function(m) CType(m.MeshData.Shape.NifContent, NiflySharp.NifFile)))
+            RenderSceneEnElAmbito()
+        End Using
+    End Sub
+
+    ''' <summary><see cref="RenderScene"/>'s body, inside the frame's scope (NifLinkLaw).</summary>
+    Private Sub RenderSceneEnElAmbito()
         If _isTearingDown OrElse Me.IsDisposed OrElse Me.Disposing Then Exit Sub
         If _Model Is Nothing Then Exit Sub
         ' The context is up (OnLoad). Every program is built by its first use in the frame (CreateProgramSlots); one that does not build
@@ -4108,10 +4198,7 @@ Public Class PreviewControl
         Try
             PresentFrame()
         Catch ex As Exception
-            Try
-                Processing_Status("Render error")
-            Catch
-            End Try
+            ShowFrameError(ex)
         End Try
     End Sub
 
@@ -4122,6 +4209,7 @@ Public Class PreviewControl
     ''' tarjeta dibujada dentro del frame ya no hace el suyo, Processing_Status).</summary>
     Private Sub PresentFrame()
 #If DEBUG Then
+        If GateHoldFrames Then GateHeldFrames += 1 : UpdateRequired = True : Exit Sub
         GateSwapsInPresent = 0
 #End If
         RenderScene()
@@ -4576,10 +4664,7 @@ Public Class PreviewControl
             Try
                 PresentFrame()
             Catch ex As Exception
-                Try
-                    Processing_Status("Render error")
-                Catch
-                End Try
+                ShowFrameError(ex)
             End Try
         Else
             UpdateRequired = True
@@ -5456,6 +5541,14 @@ Public Class PreviewModel
     ''' <summary>The depth-first walk of a NIF from its parentless nodes in block order, children 0..n-1 (the census rule of
     ''' oop_census.py dfs_order, which found it equal to block order in every SSE coplanar group): block index -&gt; position.</summary>
     Private Shared Function NifWalkOrder(nif As Nifcontent_Class_Manolo) As Dictionary(Of Integer, Integer)
+        ' pre-S7 paso 9, rev9-01: one Link for the NIF's walks
+        Using NifLinkLaw.Ambito(nif)
+            Return NifWalkOrderEnElAmbito(nif)
+        End Using
+    End Function
+
+    ''' <summary><see cref="NifWalkOrder"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Shared Function NifWalkOrderEnElAmbito(nif As Nifcontent_Class_Manolo) As Dictionary(Of Integer, Integer)
         Dim order As New Dictionary(Of Integer, Integer)
         ' One walk per parentless node, in block order (NifSceneVisibility.ParentlessNodes / WalkDepthFirst: OnVisible's children 0..n-1);
         ' a block already visited from an earlier root is not visited again (a child under two parents: its first visit; a cycle cannot
@@ -5848,6 +5941,44 @@ Public Class PreviewModel
     ''' <summary>S6f: the bone matrices of <paramref name="mesh"/> after the seat changed its result, as the pose pass recomputes a dirty mesh
     ''' (PreviewControl's pose path: RecomputeGPUBoneMatrices, the CPU skin's dirty vertices, the bounds, UpdateSkinBuffers_GL,
     ''' UpdateBoneMatricesSSBO), with the world cache and the per-vertex matrices updated. On the render thread (RebuildRenderBuckets).</summary>
+    ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; P5 / P5-b): this frame's camera as the engine's NiCamera world (EngineCameraLaw.CameraWorld),
+    ''' the one a NiBillboardNode of a drawn NIF turns to (NodeRestLayer, through Nifcontent_Class_Manolo.CamaraDeDibujo). Nothing before
+    ''' the first frame.</summary>
+    Private _camaraDelCuadro As Havok.Physics.NiTransformDelMotor?
+#If DEBUG Then
+    ''' <summary>rev9-03's measurement (DEBUG ONLY): the shapes built whose NIF instance another PreviewModel already drew.</summary>
+    Friend Shared GateNifsEnDosPreviews As Integer
+#End If
+
+    ''' <summary>pre-S7 paso 9 (unidad 5): the camera of <paramref name="camera"/>'s view for this frame; when it changed in bits, the bone
+    ''' matrices of every mesh of a NIF with a NiBillboardNode are recomputed (RecomputeMovedBones_GL: the drawn worlds read the camera, as the
+    ''' engine turns the node every frame - FO4 in UpdateWorldData with a camera, SSE in OnVisible).</summary>
+    Private Sub ActualizarCamaraDelCuadro(camera As OrbitCamera)
+        Dim c = EngineCameraLaw.CameraWorld(camera.GetViewMatrix(), camera.GetEyePosition())
+        Dim igual = _camaraDelCuadro.HasValue AndAlso MismosBitsCamara(_camaraDelCuadro.Value, c)
+        _camaraDelCuadro = c
+        If igual Then Return
+        Dim resolver = ParentControl.Intent.SkeletonResolver
+        Dim conGiro = meshes.Where(Function(m) m?.MeshData?.Shape IsNot Nothing AndAlso m.NifConBillboard).ToList()
+        Using NifLinkLaw.AmbitoDeVariosHilos(conGiro.Select(Function(m) CType(m.MeshData.Shape.NifContent, NiflySharp.NifFile)))   ' rev9-01: one Link per NIF
+            For Each m In conGiro
+                RecomputeMovedBones_GL(m, resolver?.ResolveFor(m.MeshData.Shape))
+            Next
+        End Using
+    End Sub
+
+    ''' <summary>The two cameras in bits (the three rows, the eye, the scale).</summary>
+    Private Shared Function MismosBitsCamara(a As Havok.Physics.NiTransformDelMotor, b As Havok.Physics.NiTransformDelMotor) As Boolean
+        Dim v = Function(x As System.Runtime.Intrinsics.Vector128(Of Single), y As System.Runtime.Intrinsics.Vector128(Of Single)) As Boolean
+                    For i = 0 To 3
+                        If BitConverter.SingleToInt32Bits(System.Runtime.Intrinsics.Vector128.GetElement(x, i)) <> BitConverter.SingleToInt32Bits(System.Runtime.Intrinsics.Vector128.GetElement(y, i)) Then Return False
+                    Next
+                    Return True
+                End Function
+        Return v(a.F0, b.F0) AndAlso v(a.F1, b.F1) AndAlso v(a.F2, b.F2) AndAlso v(a.T, b.T) AndAlso
+               BitConverter.SingleToInt32Bits(a.S) = BitConverter.SingleToInt32Bits(b.S)
+    End Function
+
     Private Sub RecomputeMovedBones_GL(mesh As RenderableMesh, skel As SkeletonInstance)
         SkinningHelper.RecomputeGPUBoneMatrices(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, SingleBoneSkinning, skel)
         If Not Config_App.Current.Setting_GPUSkinning Then
@@ -6075,6 +6206,18 @@ Public Class PreviewModel
     End Function
 
     Public Class RenderableMesh
+        ''' <summary>pre-S7 paso 9 (unidad 5): the mesh's NIF has a NiBillboardNode (its drawn worlds may read the camera): read once.</summary>
+        Private _nifConBillboard As Boolean?
+        Friend ReadOnly Property NifConBillboard As Boolean
+            Get
+                If Not _nifConBillboard.HasValue Then
+                    Dim nif = MeshData?.Shape?.NifContent
+                    _nifConBillboard = nif IsNot Nothing AndAlso nif.Blocks.OfType(Of NiflySharp.Blocks.NiBillboardNode)().Any()
+                End If
+                Return _nifConBillboard.Value
+            End Get
+        End Property
+
         Public Class MeshData_Class
             Sub New(Parent As RenderableMesh)
                 ParentMesh = Parent
@@ -6109,6 +6252,10 @@ Public Class PreviewModel
         ''' <summary>Location 11: always a copy of MeshData.Meshgeometry.Normals, the pre-skin normals (the SSE bit-26 skinned effect VS reads
         ''' the bind pose for the SAO normals target; RE_SAO_BOTH 12.7).</summary>
         Private vboPreSkinNormal As Integer
+        ''' <summary>The shadow normal n_s of every vertex when the view skins on the CPU (VistaSkinCpu): the mesh's normal as the engine's VS reads it, through the
+        ''' vertex's skin (ShadowNormalCpu), 3 floats, in the frame of the legacy VBOs (without MeshData.Transform). Made by the first CPU-skinned upload
+        ''' (UpdateSkinBuffers_GL) and read by the feet that write the facet gradient (BindAppSurfaceNormal); 0 while the view skins on the GPU.</summary>
+        Private vboShadowNormal As Integer
         ''' <summary>This shape is a Skyrim SE eye that carries its reflection centres (SseEyeHasCentres, set when its buffers are made): the
         ''' engine's eye VS reads them (cb1[0] / cb1[1] and TEXCOORD2.x); without them the frame says so (SseEyeWithoutEyeData) and the
         ''' foot takes the app's branch (uAppEyeWithoutData, Q-ojo (b)).</summary>
@@ -6508,15 +6655,6 @@ Public Class PreviewModel
                 Return tri.VertexDesc.Value
             End Function
 
-            ''' <summary>Does the engine's geometry carry a skin: the NIF block's skin instance as loaded (the applicator writes bit 1 from it,
-            ''' 0x14216B001..009 / B05E; GetRenderPasses' SKINNED reads that bit, 0x14217844B..456). Not IRenderableShape.IsSkinned, which also
-            ''' reports the app's synthetic anchor skin (IRuntimeSkinOverride.ApplySyntheticAnchorSkin) of a rigid piece mounted on a bone - the
-            ''' robot chunks' and the Pipboy's rigid shapes, rigid geometries in the engine (RE_FO4_SKINNED_ATTACH 9.2: a connect-point part's
-            ''' geometry without a skin stays in the clone hung from the point's node, 0x14186E240 / AttachChild 0x14186E32A).</summary>
-            Friend Shared Function EngineGeometryHasSkin(geo As NiflySharp.INiShape) As Boolean
-                Return geo IsNot Nothing AndAlso geo.SkinInstanceRef IsNot Nothing AndAlso Not geo.SkinInstanceRef.IsEmpty()
-            End Function
-
             ''' <summary>The list of a Skyrim SE shadow accumulator this material's caster lands in (SseRenderPassLaw.ShadowMapList, X11).</summary>
             Friend Function SseShadowList() As SseRenderPassLaw.SseShadowList
                 Return SseRenderPassLaw.ShadowMapList(SseInputs())
@@ -6911,7 +7049,7 @@ Public Class PreviewModel
                     ' S6 P-I4-1's gate row (ShadowGate --controller-rest-wiring [rest-state-error]): this material's engine state thrown in memory
                     If GateFo4StateThrows IsNot Nothing AndAlso GateFo4StateThrows Is Me Then Throw New InvalidOperationException("gate: the engine state thrown in memory")
 #End If
-                    _fo4State = Fo4GBufferTechnique.EngineState(raw, mb, EngineGeometryHasSkin(geo), VertexDescValue(geo), lsh)
+                    _fo4State = Fo4GBufferTechnique.EngineState(raw, mb, EngineSkinLaw.HasSkin(ParentMeshData.Shape?.NifContent, geo), VertexDescValue(geo), lsh)
                     _fo4StateError = Nothing
                 Catch ex As Exception
                     ' The engine material could not be built for this shape: a preview gap (reported, the shape leaves every pass).
@@ -7665,7 +7803,7 @@ Public Class PreviewModel
                 ' A layer starts from its clone's property: the host's copy, or the new one F4EE creates (OverlayReplacesHostShaderProperty).
                 Dim raw As ULong = If(sh Is Nothing OrElse OverlayReplacesHostShaderProperty(), 0UL, CULng(CUInt(sh.ShaderFlags_F4SPF1)) Or (CULng(CUInt(sh.ShaderFlags_F4SPF2)) << 32))
                 Dim liByte = FO4UnifiedMaterial_Class.EngineEffectConstants(OpenTK.Mathematics.Vector3.Zero, 1.0F, False, mb.LightingInfluence, False).InfluenceByte
-                _fo4Eff = Fo4EffectTechnique.EngineFlags(raw, mb, EngineGeometryHasSkin(geo), VertexDescValue(geo), overlay, liByte)
+                _fo4Eff = Fo4EffectTechnique.EngineFlags(raw, mb, EngineSkinLaw.HasSkin(ParentMeshData.Shape?.NifContent, geo), VertexDescValue(geo), overlay, liByte)
                 _fo4EffFrame = frame
                 Return _fo4Eff
             End Function
@@ -8417,6 +8555,7 @@ Public Class PreviewModel
                 DeleteMeshBuffer(vboPosition)
                 DeleteMeshBuffer(vboNormal)
                 DeleteMeshBuffer(vboPreSkinNormal)
+                DeleteMeshBuffer(vboShadowNormal)
                 _sseEyeHasCentres = False
                 DeleteMeshBuffer(vboTangent)
                 DeleteMeshBuffer(vboBitangent)
@@ -8585,7 +8724,7 @@ Public Class PreviewModel
         ''' <summary>Buffers de staging del upload, UNO POR MALLA y reusados entre frames. Ver el uso.
         ''' <para>Se dimensionan al ALTA y no se achican: una malla no cambia de cantidad de vertices sin
         ''' pasar por una re-extraccion, que reconstruye el RenderableMesh entero.</para></summary>
-        Private _upPos() As Vector3, _upNrm() As Vector3, _upTan() As Vector3, _upBitan() As Vector3
+        Private _upPos() As Vector3, _upNrm() As Vector3, _upTan() As Vector3, _upBitan() As Vector3, _upShadowNrm() As Vector3
 
         ''' <summary>Separa COMPUTO de SUBIDA dentro del camino de upload completo, para decidir donde
         ''' vale la pena optimizar: si el que domina es el driver, vectorizar la aritmetica no mueve nada.
@@ -8600,7 +8739,7 @@ Public Class PreviewModel
 
         Private Sub EnsureUploadScratch(n As Integer)
             If _upPos IsNot Nothing AndAlso _upPos.Length >= n Then Exit Sub
-            ReDim _upPos(n - 1) : ReDim _upNrm(n - 1) : ReDim _upTan(n - 1) : ReDim _upBitan(n - 1)
+            ReDim _upPos(n - 1) : ReDim _upNrm(n - 1) : ReDim _upTan(n - 1) : ReDim _upBitan(n - 1) : ReDim _upShadowNrm(n - 1)
         End Sub
 
         ''' <summary>S-W: the raw UNORM8 normals of a Skyrim SE TREE_ANIM shape (IShapeGeometry.GetNormals: b / 255 * 2 - 1, the VS's own
@@ -8943,7 +9082,7 @@ Public Class PreviewModel
             Friend Mats As SkinMatricesSoA
             Friend Lv As Vector3d(), Ln As Vector3(), Lt As Vector3(), Lb As Vector3()
             Friend Msn As Boolean
-            Friend PosOut As Vector3(), NrmOut As Vector3(), TanOut As Vector3(), BitOut As Vector3()
+            Friend PosOut As Vector3(), NrmOut As Vector3(), TanOut As Vector3(), BitOut As Vector3(), ShadowOut As Vector3()
         End Class
 
         ''' <summary>One vertex of the shared CPU skin: the view's matrix and its normal matrix once (FastSkin.MatrizDeNormales), then the
@@ -8951,11 +9090,36 @@ Public Class PreviewModel
         ''' stream on the engine stage's bytes (EngineVertexPacker.PackCpuRouteBlended). PackOne(i) first: the stream reads them.</summary>
         Private Sub SkinViewAndCpuRoute(i As Integer, mats As SkinMatricesSoA, p As Vector3d, vn As Vector3, vt As Vector3, vb As Vector3,
                                         msn As Boolean, w() As Single,
-                                        ByRef pos As Vector3, ByRef nrm As Vector3, ByRef tan As Vector3, ByRef bit As Vector3)
+                                        ByRef pos As Vector3, ByRef nrm As Vector3, ByRef tan As Vector3, ByRef bit As Vector3, ByRef shadow As Vector3)
             Dim m = mats(i)
             Dim e = FastSkin.MatrizDeNormales(m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33)
             FastSkin.UnVerticeCon(m, e, p, vn, vt, vb, msn, pos, nrm, tan, bit)
+            shadow = ShadowNormalCpu(i, e)
             EngineVertexPacker.PackCpuRouteBlended(_engineCpuStage, i, _engineStage, _engineCpuInputs, m, e, w)
+        End Sub
+
+        ''' <summary>n_s of vertex <paramref name="i"/> on the CPU route: the mesh's normal as the engine's VS reads it (EngineVertexPacker.NormalAsTheVsReads, the writer
+        ''' of this shape's stage) by <paramref name="e"/>, the vertex's matrix of normals (FastSkin.Normal) - AppShadowGlsl.ShadowNormalVertexGlsl's two laws.</summary>
+        Private Function ShadowNormalCpu(i As Integer, e As FastSkin.MatrizNormal) As Vector3
+#If DEBUG Then
+            ' ShadowGate --shadow-skin-routes [routes-normal] directed mutant: the decoded NORMAL0 of the engine's vertex, absent or not (the app before 19-dec-2026)
+            If Fo4GBufferConstants.GateMutantOn("shadow-normal-vertex-desc") AndAlso _engineStage IsNot Nothing Then
+                Dim v = EngineVertexPacker.CpuRouteInputValues(_engineStage, _engineCpuInputs, i).Normal
+                Return FastSkin.Normal(e, New Vector3(v.X * 2.0F - 1.0F, v.Y * 2.0F - 1.0F, v.Z * 2.0F - 1.0F))
+            End If
+#End If
+            Return FastSkin.Normal(e, EngineVertexPacker.NormalAsTheVsReads(MeshData.Meshgeometry.Normals(i), _engineV83 IsNot Nothing))
+        End Function
+
+        ''' <summary>ShadowNormalCpu of the first <paramref name="n"/> vertices, when the upload does not share the engine stream's pass (EngineSharesViewSkin).</summary>
+        Private Sub ShadowNormalsCpu(mats As SkinMatricesSoA, n As Integer, salida As Vector3())
+            Dim rango = Sub(r As Tuple(Of Integer, Integer))
+                            For i = r.Item1 To r.Item2 - 1
+                                Dim m = mats(i)
+                                salida(i) = ShadowNormalCpu(i, FastSkin.MatrizDeNormales(m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33))
+                            Next
+                        End Sub
+            If n >= 2000 Then Parallel.ForEach(SkinningHelper.RangosDe(n), rango) Else rango(Tuple.Create(0, n))
         End Sub
 
         ''' <summary>The CPU route's cb10: the rows the GPU route binds (BindEnginePalette), from the same bones and transform. The stream is
@@ -8979,7 +9143,7 @@ Public Class PreviewModel
                                     PackOne(i)
                                     If view IsNot Nothing Then
                                         SkinViewAndCpuRoute(i, view.Mats, view.Lv(i), view.Ln(i), view.Lt(i), view.Lb(i), view.Msn, w,
-                                                            view.PosOut(i), view.NrmOut(i), view.TanOut(i), view.BitOut(i))
+                                                            view.PosOut(i), view.NrmOut(i), view.TanOut(i), view.BitOut(i), view.ShadowOut(i))
                                     ElseIf cpuSkin Then
                                         EngineVertexPacker.PackCpuRoute(_engineCpuStage, i, _engineStage, _engineCpuInputs, _cpuPaletteRows, w)
                                     End If
@@ -9143,10 +9307,12 @@ Public Class PreviewModel
         ''' MeshData.Transform: Vertex_SSE's mv_normalMatrix without the view, the rig's world frame), the normals at SSBO 15 and, on the GPU route, the palette at 0
         ''' and the bone indices and weights at 16 / 17. <paramref name="shadowNormal"/>: the draw writes the facet gradient's target - uAppShadowNormal on
         ''' (AppShadowGlsl.ShadowNormalVertexGlsl), off again with the buffers by <see cref="EndAppShadowNormal"/> after the draw (the program is shared with every
-        ''' other draw of its technique, as bEnginePosition); <paramref name="cpuStream"/>: its engine VS takes the CPU route (the stage's EffectiveCpuLayout), so
-        ''' the shadow normal is N' of the CPU stream that VS reads (engineCpuVbo at SSBO 18, uAppShadowCpuStream).</summary>
-        Private Sub BindAppSurfaceNormal(p As Shader_Base_Class, layer As OverlayMaterialLayer, shadowNormal As Boolean, Optional cpuStream As Boolean = False)
+        ''' other draw of its technique, as bEnginePosition) -, whose normal the CPU has skinned when the view skins on the CPU (vboShadowNormal at SSBO 15,
+        ''' uAppShadowCpuNormal), except on a layer with a palette of its own, whose normals are raw in both modes (AppSkinOf).</summary>
+        Private Sub BindAppSurfaceNormal(p As Shader_Base_Class, layer As OverlayMaterialLayer, shadowNormal As Boolean)
             Dim sk = AppSurfaceSkin(layer)
+            Dim cpuNormal = shadowNormal AndAlso Not sk.Gpu AndAlso VistaSkinCpu()
+            If cpuNormal Then sk.Normals = vboShadowNormal
             p.SetBool("bGPUSkinning", sk.Gpu)
             p.SetInt("uBoneCount", sk.BoneCount)
             Dim modelNormal As New OpenTK.Mathematics.Matrix3(MeshData.Transform)
@@ -9160,29 +9326,20 @@ Public Class PreviewModel
             End If
             If shadowNormal Then
                 p.SetBool("uAppShadowNormal", True)
-                p.SetBool("uAppShadowCpuStream", cpuStream)
+                p.SetBool("uAppShadowCpuNormal", cpuNormal)
                 ' the writer of the engine buffer's normal byte (AppShadowGlsl.EngineNormalByteGlsl): the v83 converter's for a converted NiTriShape
                 p.SetBool("uAppNormalBytePacker", _engineV83 IsNot Nothing)
-                If cpuStream Then GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 18, engineCpuVbo)
             End If
         End Sub
 
-        ''' <summary>shadows v3 adenda 11 rev-f37: whether this shape's Fallout 4 engine draw of <paramref name="technique"/> (a G-buffer record's, or an effect's
-        ''' when <paramref name="effect"/>) takes the CPU route - the stage's own rule (Fo4GBufferSource / Fo4EffectSource.EffectiveCpuLayout on EngineCpuRoute),
-        ''' the one its VAO follows (EngineVaoFor / EffectVaoFor): BindAppSurfaceNormal's cpuStream.</summary>
-        Private Function Fo4ShadowNormalCpuStream(technique As UInteger, effect As Boolean) As Boolean
-            If effect Then Return Fo4EffectSource.EffectiveCpuLayout(Fo4EffectSource.VertexShaderId(technique), EngineCpuRoute()) <> Fo4CpuRouteLayout.None
-            Return Fo4GBufferSource.EffectiveCpuLayout(New Fo4Technique(technique).Key().Vs, EngineCpuRoute()) <> Fo4CpuRouteLayout.None
-        End Function
-
         ''' <summary>After a draw that wrote the shadow normal (<see cref="BindAppSurfaceNormal"/> with shadowNormal): uAppShadowNormal off in <paramref name="p"/>
-        ''' (made current). <paramref name="releaseBuffers"/>: the app's vertex buffers, the CPU stream and the palette unbound too (SSBO 0, 15..18: a later draw that binds
+        ''' (made current). <paramref name="releaseBuffers"/>: the app's vertex buffers and the palette unbound too (SSBO 0, 15..17: a later draw that binds
         ''' none reads no stale buffer); False inside a draw whose own program still reads them (the translucent decals' base surface inside DrawMaterial).</summary>
         Private Sub EndAppShadowNormal(p As Shader_Base_Class, releaseBuffers As Boolean)
             p.Use()
             p.SetBool("uAppShadowNormal", False)
             If Not releaseBuffers Then Exit Sub
-            For Each b In {0, 15, 16, 17, 18}
+            For Each b In {0, 15, 16, 17}
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, b, 0)
             Next
         End Sub
@@ -9336,20 +9493,20 @@ Public Class PreviewModel
         End Function
 
         ''' <summary>DEBUG / GATE (ShadowGate --shadow-sample --shadow-normal-gate, shadows v3 adenda 11 rev-f37): the shadow normal's inputs of this shape's own
-        ''' draw on <paramref name="p"/> (BindAppSurfaceNormal with shadowNormal, the one writer; <paramref name="cpuStream"/>: its VS takes the CPU route). The
-        ''' caller releases the buffers with <see cref="GateReleaseShadowNormal"/>.</summary>
-        Friend Sub GateBindShadowNormal(p As Shader_Base_Class, cpuStream As Boolean)
-            BindAppSurfaceNormal(p, Nothing, True, cpuStream)
+        ''' draw on <paramref name="p"/> (BindAppSurfaceNormal with shadowNormal, the one writer). The
+        ''' caller releases the buffers with <see cref="GateReleaseShadowNormal"/>. <paramref name="layer"/>: an overlay layer's draw.</summary>
+        Friend Sub GateBindShadowNormal(p As Shader_Base_Class, Optional layer As OverlayMaterialLayer = Nothing)
+            BindAppSurfaceNormal(p, layer, True)
         End Sub
 
         ''' <summary>DEBUG / GATE (--shadow-normal-gate, shadows v3 adenda 13 rev-f46): THE REFERENCE OF n_s FOR A DRAW WHOSE VERTEX STAGE HANDS NO VERTEX NORMAL
         ''' (model-space normals, an effect VS without one): per vertex, the mesh buffer's normal through the CPU transcription of the law the foot runs
         ''' (AppShadowGlsl.ShadowNormalVertexGlsl), the buffers read back as the GPU reads them:
         ''' <list type="bullet">
-        ''' <item><paramref name="cpuStream"/> (the draw's VS takes the CPU route): N' of the CPU stream, rebuilt from the engine stage's bytes by
-        ''' EngineVertexPacker.PackCpuRoute over cb10's rows (EngineSkin.PaletteRows of this draw's bones and MeshData.Transform: the rows carry the
-        ''' transform, so N' is in the rig's world frame), into a scratch stream (the draw's own is not touched);</item>
-        ''' <item>else the normals buffer the foot reads at SSBO 15 (AppSurfaceSkin: vboNormal, the raw NIF's on the GPU skin, the CPU-skinned ones without it)
+        ''' <item>with CPU skinning (VistaSkinCpu): the mesh's own normals, bones, indices and weights (Meshgeometry's arrays, not the stream the app hands the
+        ''' foot: rev-p16, 19-dec-2026 - until then the reference was rebuilt from that stream, whose normal a model-space-normal vertex layout does not
+        ''' carry, and a wrong n_s agreed with itself), through the same law as the GPU route below: both routes have ONE reference;</item>
+        ''' <item>else the normals buffer the foot reads at SSBO 15 (AppSurfaceSkin: vboNormal, the raw NIF's on the GPU skin)
         ''' through the engine byte's writer (EngineVertexPacker.NormalByte, or EnginePackByte(n, -1, +1) for a converted v83 shape) and its UNORM decode
         ''' (b / 255 * 2 - 1); on the GPU skin, the game's blend (EngineSkin.Blend over cb10's rows of the palette the foot reads at SSBO 0 - read back - and
         ''' MeshData.Transform, with the bone indices and weights of SSBO 16 / 17 - read back) and the normal law of one vertex (FastSkin.MatrizDeNormales:
@@ -9357,27 +9514,21 @@ Public Class PreviewModel
         ''' foot); without it, the normal law of MeshData.Transform alone (the foot's appModelNormal).</item>
         ''' </list>
         ''' The directions only are compared (the gate normalises). Nothing without a buffer to read.</summary>
-        Friend Function GateCpuLawShadowNormals(cpuStream As Boolean) As Vector3d()
-            Dim n = MeshData.Meshgeometry.Vertices.Length
+        Friend Function GateCpuLawShadowNormals() As Vector3d()
+            Dim geo = MeshData.Meshgeometry
+            Dim n = geo.Vertices.Length
             Dim r(n - 1) As Vector3d
             Dim w(3) As Single
-            If cpuStream Then
-                If _engineStage Is Nothing OrElse _engineCpuInputs.Elements Is Nothing Then Return Nothing
-                Dim rowsCpu As Vector4() = Nothing
-                EngineSkin.PaletteRows(EnginePaletteBones(Nothing), MeshData.Transform, rowsCpu)
-                Dim stage(n * EngineVertexPacker.CpuRouteFloats - 1) As Single
-                For i = 0 To n - 1
-                    EngineVertexPacker.PackCpuRoute(stage, i, _engineStage, _engineCpuInputs, rowsCpu, w)
-                    Dim o = i * EngineVertexPacker.CpuRouteFloats
-                    r(i) = New Vector3d(stage(o + 4), stage(o + 5), stage(o + 6))
-                Next
-                Return r
-            End If
+            Dim cpu = VistaSkinCpu()
             Dim sk = AppSurfaceSkin(Nothing)
-            If sk.Normals = 0 Then Return Nothing
+            If sk.Normals = 0 AndAlso Not cpu Then Return Nothing
             Dim nrm(3 * n - 1) As Single
-            GL.BindBuffer(BufferTarget.ArrayBuffer, sk.Normals)
-            GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, nrm.Length * 4, nrm)
+            If cpu Then
+                For i = 0 To n - 1 : nrm(3 * i) = geo.Normals(i).X : nrm(3 * i + 1) = geo.Normals(i).Y : nrm(3 * i + 2) = geo.Normals(i).Z : Next
+            Else
+                GL.BindBuffer(BufferTarget.ArrayBuffer, sk.Normals)
+                GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, nrm.Length * 4, nrm)
+            End If
             Dim v83 = _engineV83 IsNot Nothing
             Dim byteDe = Function(c As Single) As Single
                              Dim b = If(v83, EngineVertexPacker.EnginePackByte(c, -1.0F, 1.0F), EngineVertexPacker.NormalByte(c))
@@ -9385,7 +9536,11 @@ Public Class PreviewModel
                          End Function
             Dim rows As Vector4() = Nothing
             Dim idx() As Byte = Nothing, wgt() As Single = Nothing
-            If sk.Gpu Then
+            Dim pielDeLaMalla = cpu AndAlso geo.GPUBoneMatrices IsNot Nothing AndAlso geo.GPUBoneIndices IsNot Nothing AndAlso geo.GPUBoneWeights IsNot Nothing
+            If pielDeLaMalla Then
+                EngineSkin.PaletteRows(geo.GPUBoneMatrices, MeshData.Transform, rows)
+                idx = geo.GPUBoneIndices : wgt = geo.GPUBoneWeights
+            ElseIf sk.Gpu Then
                 Dim pal(sk.BoneCount * 16 - 1) As Single
                 GL.BindBuffer(BufferTarget.ShaderStorageBuffer, sk.BoneSsbo)
                 GL.GetBufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, pal.Length * 4, pal)
@@ -9409,7 +9564,7 @@ Public Class PreviewModel
             For i = 0 To n - 1
                 Dim nb = New Vector3(byteDe(nrm(3 * i)), byteDe(nrm(3 * i + 1)), byteDe(nrm(3 * i + 2)))
                 Dim m = t, e = eT
-                If sk.Gpu Then
+                If rows IsNot Nothing Then
                     Dim r0, r1, r2 As Vector4, sw As Single
                     ' the bone index as the blend reads a BLENDINDICES component (UNORM8, b / 255 -> row 3 b: EngineSkin.RowIndex); SSBO 16 holds the raw byte,
                     ' the bone of the palette the foot reads (AppSkinLaw.SurfaceNormalGlsl: bones[b])
@@ -9425,14 +9580,9 @@ Public Class PreviewModel
             Return r
         End Function
 
-        ''' <summary>DEBUG / GATE (--shadow-normal-gate): the CPU-route rule of this shape's Fallout 4 engine draw of <paramref name="technique"/> (Fo4ShadowNormalCpuStream).</summary>
-        Friend Function GateFo4ShadowNormalCpuStream(technique As UInteger, effect As Boolean) As Boolean
-            Return Fo4ShadowNormalCpuStream(technique, effect)
-        End Function
-
-        ''' <summary>DEBUG / GATE (--shadow-normal-gate): the buffers GateBindShadowNormal bound, released (SSBO 0, 15..18).</summary>
+        ''' <summary>DEBUG / GATE (--shadow-normal-gate): the buffers GateBindShadowNormal bound, released (SSBO 0, 15..17).</summary>
         Friend Shared Sub GateReleaseShadowNormal()
-            For Each b In {0, 15, 16, 17, 18}
+            For Each b In {0, 15, 16, 17}
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, b, 0)
             Next
         End Sub
@@ -9673,11 +9823,27 @@ Public Class PreviewModel
             p.SetVector4Array("World", EngineGeometryWorld(Nothing))
             Dim uv = material.RestUv()
             p.SetVector4("TexcoordOffset", Fo4UtilityTechnique.TexcoordOffset(technique, uv.Offset, uv.Scale))
+            If (technique And Fo4TreeLaw.UtilityTreeBit) <> 0UI Then BindFo4TreeConstants(p)
             p.SetVector4Array("cb12_view", rows.View)
             p.SetVector4Array("cb12_viewproj", rows.ViewProj)
             p.SetVector4("cb12_35", rows.Eye)
             p.SetBool("bApplyZap", MeshData.Shape.ApplyZaps)
             BindEnginePalette(cpuRoute, Nothing)
+        End Sub
+
+        ''' <summary>The three constants a Fallout 4 tree sways with, at rest (Fo4TreeLaw), of both vertex stages that read them: the G-buffer's and the utility's (its shadow).</summary>
+        Private Sub BindFo4TreeConstants(p As Shader_Base_Class)
+#If DEBUG Then
+            ' ShadowGate --fo4-vertex-constants (c): the constants left unwritten (every tree a NaN, before 20-dec-2026)
+            If Fo4GBufferConstants.GateMutantOn("fo4-tree-no-constants") Then
+                p.SetVector4("TreeParams", Vector4.Zero) : p.SetVector4("WindVector", Vector4.Zero) : p.SetVector4("WindVectorEx", Vector4.Zero)
+                Return
+            End If
+#End If
+            Dim n = Me.ParentModel.Fo4TreeNodeOf(Me)
+            p.SetVector4("TreeParams", Fo4TreeLaw.TreeParams(n.Radius, n.Leaf))
+            p.SetVector4("WindVector", Fo4TreeLaw.WindVector(n.Leaf))
+            p.SetVector4("WindVectorEx", Fo4TreeLaw.WindVectorEx(speed:=0.0F, turbulence:=0.0F))
         End Sub
 
         ''' <summary>THIS SHAPE INTO THE DIRECTIONAL SHADOW MAP WITH FALLOUT 4'S EMITTER (ola 4; D:\WinTmp\rc\ola4\re.md 2.2): the utility
@@ -10129,6 +10295,7 @@ Public Class PreviewModel
             End If
             Dim uv = material.RestUv()
             p.SetVector4("TexcoordOffset", Fo4GBufferConstants.TexcoordOffset(uv.Offset, uv.Scale))
+            If (technique And Fo4TreeLaw.GBufferTreeBit) <> 0UI Then BindFo4TreeConstants(p)
             Dim fr = Me.ParentModel.FrameEngineRows
             p.SetVector4Array("cb12_view", fr.View)
             p.SetVector4Array("cb12_viewproj", fr.ViewProj)
@@ -10286,6 +10453,11 @@ Public Class PreviewModel
                 End If
             End If
 
+            ' The first CPU-skinned upload makes the shadow normals' buffer: every vertex, through the dense branch.
+            If VistaSkinCpu() AndAlso vboShadowNormal = 0 AndAlso MeshData.Meshgeometry.Vertices.Length > 0 Then
+                MeshData.Meshgeometry.dirtyVertexIndices.MarcarTodos(MeshData.Meshgeometry.Vertices.Length)
+                Array.Fill(MeshData.Meshgeometry.dirtyVertexFlags, True)
+            End If
             ' What the shadow maps hold changes with the upload (PreviewModel.DrawMapIfChanged).
             If MeshData.Meshgeometry.dirtyVertexIndices.Count > 0 Then Me.ParentModel.ParentControl.ShadowContentGeneration += 1L
             ' S5 F2 tramo l34: the raw streams of a layer with a palette of its own follow the shape's (LayerRawVao).
@@ -10334,11 +10506,12 @@ Public Class PreviewModel
                             ' One blend and one normal matrix per vertex for the legacy VBOs and the CPU route's stream (review note
                             ' "performance"): the engine stage is packed here, before the legacy uploads.
                             EngineVbo_All(True, New ViewSkinArrays With {.Mats = mats, .Lv = lv, .Ln = ln, .Lt = lt, .Lb = lb, .Msn = isMSN,
-                                                                         .PosOut = posF, .NrmOut = nrmF, .TanOut = tanF, .BitOut = bitanF})
+                                                                         .PosOut = posF, .NrmOut = nrmF, .TanOut = tanF, .BitOut = bitanF, .ShadowOut = _upShadowNrm})
                             engineDone = True
                         Else
                             SkinningHelper.FastSkinTransformar(mats, lv, ln, lt, lb, isMSN, vertexCount,
                                                                posF, nrmF, tanF, bitanF)
+                            ShadowNormalsCpu(mats, vertexCount, _upShadowNrm)
                         End If
                     Else
                         ' GPU skinning: upload local-space as-is (DrawStreams, the one law of the raw streams; S5 F2 tramo l34)
@@ -10364,7 +10537,15 @@ Public Class PreviewModel
                     Debug.Assert(MeshData.Meshgeometry.Normals.Length = vertexCount)
                     GL.BindBuffer(BufferTarget.ArrayBuffer, vboPreSkinNormal)
                     GL.BufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, totalBytes, MeshData.Meshgeometry.Normals)
-
+                    If cpuSkin Then
+                        If vboShadowNormal = 0 Then
+                            vboShadowNormal = GenMeshBuffer()
+                            GL.BindBuffer(BufferTarget.ArrayBuffer, vboShadowNormal)
+                            GL.BufferData(BufferTarget.ArrayBuffer, totalBytes, IntPtr.Zero, BufferUsageHint.DynamicDraw)
+                        End If
+                        GL.BindBuffer(BufferTarget.ArrayBuffer, vboShadowNormal)
+                        GL.BufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, totalBytes, _upShadowNrm)
+                    End If
 
                     GL.BindBuffer(BufferTarget.ArrayBuffer, vboTangent)
                     GL.BufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, totalBytes, tanF)
@@ -10423,6 +10604,11 @@ Public Class PreviewModel
                 Dim ptrP As IntPtr = GL.MapBufferRange(BufferTarget.ArrayBuffer, IntPtr.Zero, totalBytes, mapMask)
                 GL.BindBuffer(BufferTarget.ArrayBuffer, vboPreSkinNormal)
                 Dim ptrPre As IntPtr = GL.MapBufferRange(BufferTarget.ArrayBuffer, IntPtr.Zero, totalBytes, mapMask)
+                Dim ptrShadow As IntPtr = IntPtr.Zero
+                If cpuSkin Then
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, vboShadowNormal)
+                    ptrShadow = GL.MapBufferRange(BufferTarget.ArrayBuffer, IntPtr.Zero, totalBytes, mapMask)
+                End If
 
                 ' Un solo bucle para actualizar todos los atributos
                 Dim buf(2) As Single
@@ -10455,14 +10641,14 @@ Public Class PreviewModel
                         ' FastSkin.TransformarDirecto — pero si a la ley de UN vertice. Tenerla duplicada
                         ' hacia que la misma malla saliera con una ley u otra segun cuantos vecinos se
                         ' hubieran ensuciado ese frame (el umbral del 60 % de mas arriba).
-                        Dim pS As Vector3, nS As Vector3, tS As Vector3, bS As Vector3
+                        Dim pS As Vector3, nS As Vector3, tS As Vector3, bS As Vector3, sS As Vector3
                         If engineShares Then
                             PackOne(i)
                             SkinViewAndCpuRoute(i, sparseMats, DrawPosition(i, sparseLeaf),
                                                 Q(MeshData.Meshgeometry.Normals(i)),
                                                 Q(MeshData.Meshgeometry.Tangents(i)),
                                                 Q(MeshData.Meshgeometry.Bitangents(i)),
-                                                sparseIsMSN, engineW, pS, nS, tS, bS)
+                                                sparseIsMSN, engineW, pS, nS, tS, bS, sS)
                             MarkEngineVertex(i)
                         Else
                             SkinningHelper.FastSkinUnVertice(sparseMats(i), DrawPosition(i, sparseLeaf),
@@ -10470,7 +10656,16 @@ Public Class PreviewModel
                                                              Q(MeshData.Meshgeometry.Tangents(i)),
                                                              Q(MeshData.Meshgeometry.Bitangents(i)),
                                                              sparseIsMSN, pS, nS, tS, bS)
+                            Dim mS = sparseMats(i)
+                            sS = ShadowNormalCpu(i, FastSkin.MatrizDeNormales(mS.M11, mS.M12, mS.M13, mS.M21, mS.M22, mS.M23, mS.M31, mS.M32, mS.M33))
                         End If
+                        buf(0) = sS.X : buf(1) = sS.Y : buf(2) = sS.Z
+                        Dim escribeSombra = True
+#If DEBUG Then
+                        ' GATE: mutant of ShadowGate --shadow-skin-routes [routes-sparse]: the partial upload leaves the shadow normal of before
+                        If Fo4GBufferConstants.GateMutantOn("shadow-normal-sparse-stale") Then escribeSombra = False
+#End If
+                        If escribeSombra Then Marshal.Copy(buf, 0, ptrShadow + offsetBytes, 3)
                         buf(0) = pS.X : buf(1) = pS.Y : buf(2) = pS.Z
                         Marshal.Copy(buf, 0, baseP, 3)
                         buf(0) = nS.X : buf(1) = nS.Y : buf(2) = nS.Z
@@ -10501,6 +10696,11 @@ Public Class PreviewModel
                 Next
 
                 ' Flush y desmapear en orden inverso
+                If cpuSkin Then
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, vboShadowNormal)
+                    GL.FlushMappedBufferRange(BufferTarget.ArrayBuffer, IntPtr.Zero, New IntPtr(totalBytes))
+                    GL.UnmapBuffer(BufferTarget.ArrayBuffer)
+                End If
                 GL.BindBuffer(BufferTarget.ArrayBuffer, vboPreSkinNormal)
                 GL.FlushMappedBufferRange(BufferTarget.ArrayBuffer, IntPtr.Zero, New IntPtr(totalBytes))
                 GL.UnmapBuffer(BufferTarget.ArrayBuffer)
@@ -11788,6 +11988,11 @@ Public Class PreviewModel
             If indefinida IsNot Nothing AndAlso HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then
                 ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(indefinida), FrameNoticeId.SseGeometryUndefinedIndices)
             End If
+            ' skin sin huesos (user decision of 17-dec-2026): a skin whose bones the game reads from memory it never wrote, from the same producer
+            Dim pielIndefinida = SkinBonesUndefinedReason(shp)
+            If pielIndefinida IsNot Nothing AndAlso HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then
+                ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(pielIndefinida), FrameNoticeId.SkinBonesUndefinedNotDrawn)
+            End If
             ' S5 F2.2: a layer's material file with the layer's own visibility (LayerVisibility).
             If shp.OverlayLayers Is Nothing OrElse Not HelperShapeGate.IsLayerShown(shp, LayerVisibility()) Then Exit Sub
             For Each l In shp.OverlayLayers
@@ -11822,10 +12027,21 @@ Public Class PreviewModel
         ''' <summary>S6 audit r1 au-07 (user decision of 5-dec-2026): the shape is not drawn in any view because of what the game's model
         ''' loader does with it - it crashes the game (GeometryCrashesTheGame), its loaded triangles are undefined (GeometryUndefinedReason) or
         ''' (audit r2 au-13 (2), user decision of 5-dec-2026, "no se dibuja (vacía)", no notice) the loader builds it with no triangle while its
-        ''' file data has some (GeometryLoadedEmpty). The one test of IsDrawable, IsLayerDrawable, HasNoVertexBox, ReportUndrawn and the overlay
-        ''' layers (PreviewModel.CollectOverlayItems).</summary>
+        ''' file data has some (GeometryLoadedEmpty). Skin sin huesos (user decision of 17-dec-2026): or its skin's bones are ones the engine
+        ''' cannot use - the game crashes (GeometryCrashReason) or reads memory it never wrote (SkinBonesUndefinedReason). The one test of
+        ''' IsDrawable, IsLayerDrawable, HasNoVertexBox, ReportUndrawn and the overlay layers (PreviewModel.CollectOverlayItems).</summary>
         Friend Shared Function GeometryLoadNotDrawn(shp As IRenderableShape) As Boolean
-            Return GeometryCrashesTheGame(shp) OrElse GeometryUndefinedReason(shp) IsNot Nothing OrElse GeometryLoadedEmpty(shp)
+            Return GeometryCrashesTheGame(shp) OrElse GeometryUndefinedReason(shp) IsNot Nothing OrElse GeometryLoadedEmpty(shp) OrElse
+                   SkinBonesUndefinedReason(shp) IsNot Nothing
+        End Function
+
+        ''' <summary>Skin sin huesos (user decision of 17-dec-2026, "no se dibuja, con aviso"): the text of SkinBonesUndefinedNotDrawn - the
+        ''' game draws this shape's skin from memory it never wrote (EngineSkinLaw.BonesVerdictOf, fault Undefined: Skyrim SE's skin with no
+        ''' bone, a bone link that names no node in a piece not put on, a bone data shorter than the bones...); Nothing otherwise. The crash
+        ''' of the same law is GeometryCrashReason's.</summary>
+        Friend Shared Function SkinBonesUndefinedReason(shp As IRenderableShape) As String
+            Dim v = EngineSkinLaw.BonesVerdictOf(shp)
+            Return If(v.Fault = EngineSkinLaw.SkinBonesFault.Undefined, v.Reason, Nothing)
         End Function
 
         ''' <summary>S6 audit r2 au-13 (2): Skyrim SE's converter builds this shape with no triangle (SseLoaderLaw.LoadedWithoutTriangles, with
@@ -11880,6 +12096,11 @@ Public Class PreviewModel
             If tipo.HasValue Then
                 Return $"{If(juego.Value, "Skyrim SE", "Fallout 4")} crashes loading this model: a BSLightingShaderProperty of Shader Type {tipo.Value}, which its material factory builds no material for"
             End If
+            ' skin sin huesos (user decision of 17-dec-2026), both games: a skin whose bones the engine cannot use and the game crashes on
+            ' (EngineSkinLaw.BonesVerdictOf: Fallout 4's BSSkin::Instance with no bone or no bone data, a NiSkinInstance without NiSkinData, a
+            ' bone link that names no node in a piece put on)
+            Dim piel = EngineSkinLaw.BonesVerdictOf(shp)
+            If piel.Fault = EngineSkinLaw.SkinBonesFault.Crash Then Return piel.Reason
             If Not juego.Value Then Return Nothing
             Dim clase = o.GetType().Name
             If SseLoaderLaw.LoadedFormOf(o, nif) = SseLoaderLaw.LoadedForm.CrashesTheGame Then
@@ -11980,6 +12201,10 @@ Public Class PreviewModel
             Dim name = NoticeName(layer)
             Dim md = If(layer Is Nothing, MeshData.Material, OverlayMaterialData(layer))
             Dim precombined = layer Is Nothing AndAlso IsPrecombinedWithoutGeometry()
+            ' lista 19-dic (user decision of 19-dec-2026, "mostrarlos con aviso"): an editor's marker drawn because the app has nothing else of the file to show; not said of a marker no pass draws
+            Dim marcadorSolo = Sub()
+                                   If layer Is Nothing AndAlso vis.MarkerShown IsNot Nothing AndAlso Not shp.IsHelperShape Then pm.ReportUndrawn(name, vis.MarkerShown, FrameNoticeId.OnlyMarkersShown)
+                               End Sub
             If md?.MaterialBase IsNot Nothing Then
                 Dim alpha0 = AlphaZeroNotice(md, layer)
                 If alpha0.HasValue Then
@@ -11989,6 +12214,7 @@ Public Class PreviewModel
                                 Not md.DrawnAlphaSkipsPasses(pm.FrameIsSse) AndAlso Not sinPesos
                     If shown Then
                         pm.ReportUndrawn(name, alpha0.Value.Drawn, alpha0.Value.DrawnId)
+                        marcadorSolo()
                     Else
                         pm.ReportUndrawn(name, alpha0.Value.Undrawn, alpha0.Value.UndrawnId)
                     End If
@@ -12019,6 +12245,7 @@ Public Class PreviewModel
                 pm.ReportUndrawn(name, why, FrameNoticeId.EngineDrawsNoPass)
                 Exit Sub
             End If
+            marcadorSolo()
             ' S5 F4: what the shape's segments / partitions leave out of the draw (SegmentLaw, the seat the element buffer filters with): the
             ' file's data in its two forms, the worn law with the checkbox on. Under the base shape only: an overlay layer draws its base's
             ' triangles (its own line would repeat the base's).
@@ -12065,6 +12292,8 @@ Public Class PreviewModel
                 ' the law, without physics (GameAttachLaw.PhysicsXmlNotReadNotice).
                 Dim mv = MeshData.Meshgeometry.MovedBones
                 If mv?.PhysicsXmlNotice IsNot Nothing Then pm.ReportUndrawn(name, mv.PhysicsXmlNotice, FrameNoticeId.SmpPhysicsXmlNotRead)
+                ' pre-S7 paso 8 (rev8-01): an actor without [biped+8] where the game crashes - drawn with the identity frame
+                If mv?.BipedRootNotice IsNot Nothing Then pm.ReportUndrawn(name, mv.BipedRootNotice, FrameNoticeId.BipedRootMissing)
             End If
             ' C4: missing textures, empty slots sampled with a non-neutral default, what the preview draws differently
             ' (MaterialData.TextureNotices) - only for a shape the frame draws as the game does (the earlier exits: alpha 0,
@@ -12540,7 +12769,7 @@ Public Class PreviewModel
             BindSseUtilityStage(p, material, s, t, psBound, cpu, pm.FrameEngineRows, layer)
             ' shadows v3 adenda 11 rev-f37: the prepass's foot writes the smooth normal n_s of the drawn vertex for the facet gradient's target
             ' (AppShadowGlsl.SseShadowNormalFootGlsl), from the app's own vertex buffers with the draw's skin.
-            BindAppSurfaceNormal(p, layer, True, SseUtilitySource.EffectiveCpuLayout(SseUtilityTechnique.VertexShaderKey(t), cpu) <> Fo4CpuRouteLayout.None)
+            BindAppSurfaceNormal(p, layer, True)
 #If DEBUG Then
             ' ShadowGate --layer-placement-sse [lps-prepass] directed mutant: a layer's z-prepass draws at its base's world (the World the utility
             ' stage wrote, rewritten from the base's NiTransform).
@@ -12576,9 +12805,9 @@ Public Class PreviewModel
 
         ''' <summary>THE TECHNIQUE OF THIS SHAPE'S Z-PREPASS (slot 0x2B, mode 0xC): a lighting shape's SseUtilityTechnique.Slot2BTechnique
         ''' (0x14151B1E0), an effect's EffectSlot2BTechnique (0x14152A0A0; Ola SSE S2 F3.4) with the geometry's skin instance [geom + 0x130]
-        ''' (MaterialData.EngineGeometryHasSkin). The one owner the prepass draw and the views' cut read.</summary>
+        ''' (EngineSkinLaw.HasSkin). The one owner the prepass draw and the views' cut read.</summary>
         Private Function SsePrepassTechnique(s As SseRenderPassLaw.SseShapeInputs) As UInteger
-            If s.IsEffect Then Return SseUtilityTechnique.EffectSlot2BTechnique(s, MaterialData.EngineGeometryHasSkin(MeshData.Shape?.NifShape))
+            If s.IsEffect Then Return SseUtilityTechnique.EffectSlot2BTechnique(s, EngineSkinLaw.HasSkin(MeshData.Shape?.NifContent, MeshData.Shape?.NifShape))
             Return SseUtilityTechnique.Slot2BTechnique(s, SseUtilityTechnique.SseUtilityMode.Depth, castShadows:=True, acc12E:=False)
         End Function
 
@@ -12658,8 +12887,10 @@ Public Class PreviewModel
                 Dim b = material.Calculate_Blending()
                 keySrc = CType(b(0), BlendingFactorSrc)
                 keyDst = CType(b(1), BlendingFactorDest)
-                coverageMode = CoverageModeForSourceFactor(CType(b(0), BlendingFactor))
+                coverageMode = SceneComposition.ModeOf(CType(b(0), BlendingFactor), CType(b(1), BlendingFactor))
             End If
+            ' The fills, later passes of the same surface (SceneComposition): what they add to A, and whether the weight of their light is still to be written.
+            Dim fillMode = SceneComposition.FillMode(coverageMode), fillWeighs = SceneComposition.FillWeighs(coverageMode)
 
             Dim ids = SseLitTextures(material)
             Dim ctx = SseLitDrawContext(material, s, pass, cpu, ids, coverageMode, layer, techs(0))
@@ -12675,6 +12906,7 @@ Public Class PreviewModel
 
             ' One half: the key, then its fills.
             Dim half = Sub(writes As Boolean)
+                           Dim pesa = fillWeighs
                            For k = 0 To progs.Length - 1
                                Dim p = progs(k)
                                If p Is Nothing Then Continue For
@@ -12695,19 +12927,23 @@ Public Class PreviewModel
                                        GL.Enable(EnableCap.Blend)
                                        GL.BlendFunc(CType(keySrc, BlendingFactor), CType(keyDst, BlendingFactor))
                                        GL.BlendFuncSeparate(0, keySrc, keyDst, BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                                       If coverageMode <> 0 Then GL.BlendFunc(1, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
                                    Else
                                        GL.Disable(EnableCap.Blend)
                                    End If
+                                   BeginComposition(coverageMode)
                                Else
+                                   EndComposition()
                                    If writes Then GL.DepthFunc(DepthFunction.Equal)
                                    GL.DepthMask(False)
                                    GL.ColorMask(0, True, True, True, False)
-                                   GL.ColorMask(1, False, False, False, False)
+                                   Dim escribePeso = fillMode <> 0 AndAlso pesa
+                                   GL.ColorMask(1, escribePeso, escribePeso, escribePeso, escribePeso)
+                                   If fillMode <> 0 Then p.SetInt("uCoverageMode", fillMode) : pesa = False
                                    GL.ColorMask(3, False, False, False, False)
                                    GL.ColorMask(4, False, False, False, False)
                                    GL.Enable(EnableCap.Blend)
                                    GL.BlendFuncSeparate(0, If(blendOn, BlendingFactorSrc.SrcAlpha, BlendingFactorSrc.One), BlendingFactorDest.One, BlendingFactorSrc.Zero, BlendingFactorDest.One)
+                                   If fillMode <> 0 Then BeginComposition(fillMode)
 #If DEBUG Then
                                    ' ShadowGate --sse-rig-passes: a fill that writes the SAO normals' attachment 3 (rev-02), a fill blended over instead of added (P1).
                                    If Fo4GBufferConstants.GateMutantOn("sse-fill-writes-ao") Then GL.ColorMask(3, True, True, True, True)
@@ -12742,6 +12978,7 @@ Public Class PreviewModel
                 ApplyFaceMode(faceMode)
                 half(depthState.Write)
             End If
+            EndComposition()
 
             GL.BindVertexArray(0)
             ' SSE billboard list: every pass leaves mode 4 for the next (RestoreGeometry 0x141557FF1..8019), as DrawMaterial.
@@ -12871,7 +13108,7 @@ Public Class PreviewModel
             GL.ColorMask(3, aoWrite, aoWrite, aoWrite, aoWrite)
             GL.ColorMask(4, False, False, False, False)
             ' The blend: its factors on RGB, ZERO / ONE on alpha (the target's alpha stays, review rev-01); the coverage of the HDR target by its
-            ' source factor (CoverageModeForSourceFactor), over-accumulated ONE / ONE_MINUS_SRC_ALPHA.
+            ' pair of factors (SceneComposition).
             Dim blendOn = material.HasAlphaBlend
             Dim coverageMode = 0
             If blendOn Then
@@ -12879,11 +13116,11 @@ Public Class PreviewModel
                 GL.Enable(EnableCap.Blend)
                 GL.BlendFunc(CType(b(0), BlendingFactor), CType(b(1), BlendingFactor))
                 GL.BlendFuncSeparate(0, CType(b(0), BlendingFactorSrc), CType(b(1), BlendingFactorDest), BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                coverageMode = CoverageModeForSourceFactor(CType(b(0), BlendingFactor))
-                If coverageMode <> 0 Then GL.BlendFunc(1, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
+                coverageMode = SceneComposition.ModeOf(CType(b(0), BlendingFactor), CType(b(1), BlendingFactor))
             Else
                 GL.Disable(EnableCap.Blend)
             End If
+            BeginComposition(coverageMode)
             p.SetInt("uCoverageMode", coverageMode)
             p.SetInt("uDecalBaseMode", 0)
 #If DEBUG Then
@@ -12904,6 +13141,7 @@ Public Class PreviewModel
                 GL.DepthMask(depthState.Write)
                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
             End If
+            EndComposition()
             GL.BindVertexArray(0)
             ' SSE billboard list: every effect pass leaves mode 4 for the next (RestoreGeometry 0x141557FF1..8019).
             If pass.List = SseRenderPassLaw.SseList.Billboard Then pm.FrameBillboardEffectDrawn = True
@@ -13071,7 +13309,7 @@ Public Class PreviewModel
         ''' lights and the hemisphere with Vertex_SSE's normal - the app's vertex buffers by vertex, its GPU skin and the model's normal matrix,
         ''' SseEffectSource.AppSurfaceVertexFoot -, the lighting tail, the opacity its depth draw wrote with the engine PS into
         ''' DecalBaseTarget.AlphaTexture, tBaseAlpha at unit 2), under DecalBaseTarget.SurfaceDrawStencil (one per pixel); radiance blended by the
-        ''' opacity (SRC_ALPHA / ONE_MINUS_SRC_ALPHA, buffer 0's alpha ZERO / ONE), coverage ONE / ONE_MINUS_SRC_ALPHA (uCoverageMode 1), or
+        ''' opacity (SRC_ALPHA / ONE_MINUS_SRC_ALPHA, buffer 0's alpha ZERO / ONE), coverage SceneComposition.AlphaOver, or
         ''' unblended with coverage 1 (RenderableMesh.DecalBaseOpacity) - the blend Skyrim SE's surface had before S2.</summary>
         Private Sub DrawSseEffectBaseSurface(material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, t As UInteger, cpu As Boolean, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
@@ -13124,12 +13362,13 @@ Public Class PreviewModel
             GL.Enable(EnableCap.Blend)
             If opacity = 1 Then
                 GL.BlendFuncSeparate(0, BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                GL.BlendFunc(1, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
+                BeginComposition(SceneComposition.AlphaOver)
             Else
                 GL.BlendFuncSeparate(0, BlendingFactorSrc.One, BlendingFactorDest.Zero, BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                GL.BlendFunc(1, BlendingFactorSrc.One, BlendingFactorDest.Zero)
+                SceneComposition.SetBlendCovers()
+                BeginComposition(0)
             End If
-            p.SetInt("uCoverageMode", If(opacity = 1, 1, 0))
+            p.SetInt("uCoverageMode", If(opacity = 1, SceneComposition.AlphaOver, 0))
             ApplyFaceMode(ResolveDrawFaceMode(material))
             Dim drawSurface = Sub()
                                   GL.BindVertexArray(SseEffectVaoFor(cpu, SseEffectTechnique.VertexShaderKey(t)))
@@ -13145,6 +13384,7 @@ Public Class PreviewModel
 #Else
             target.WithAlphaBound(2, drawSurface)
 #End If
+            EndComposition()
             GL.BindVertexArray(0)
             For Each b In {0, 15, 16, 17}
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, b, 0)
@@ -13719,6 +13959,18 @@ Public Class PreviewModel
             Return mode
         End Function
 
+        ''' <summary>A decal that only adds light lays NO base (user decision 18-dec-2026, over the 7-oct-2026 one that gave every blended decal its base):
+        ''' it hides nothing, so there is no surface of its own to show where nothing is behind it, and the base - the background lit as a surface -
+        ''' darkened what the decal lights. By the blend of its colour draw (DecalColourBlend), both games. Debug mutant: decal-base-additive (the
+        ''' base for it too).</summary>
+        Friend Shared Function DecalOnlyAddsLight(material As MaterialData, gbuf As Fo4GBufferDraw?, isSse As Boolean) As Boolean
+#If DEBUG Then
+            If Fo4GBufferConstants.GateMutantOn("decal-base-additive") Then Return False
+#End If
+            Dim b = DecalColourBlend(material, gbuf, isSse)
+            Return b.Enabled AndAlso SceneComposition.OnlyAddsLight(b.Src, b.Dst)
+        End Function
+
         ''' <summary>THE OPACITY OF A DECAL'S BASE (user decisions 7-oct-2026: 3, the base follows the decal's alpha, mixing with the
         ''' background in the same proportion; review rev-06, for every blended decal whatever its factors): 0 = its colour draw
         ''' (DecalColourBlend) is unblended - opacity 1; 1 = blended - opacity = its colour-output alpha. The base is a premultiplied
@@ -13733,14 +13985,16 @@ Public Class PreviewModel
             Return If(DecalColourBlend(material, gbuf, isSse).Enabled, 1, 0)
         End Function
 
-        ''' <summary>The coverage a decal's colour draw adds, by the app's one coverage law (CoverageModeForSourceFactor of its colour
-        ''' source factor, DecalColourBlend - the law ApplyMaterial gives the forward draws; the post mixes the background by that
-        ''' coverage, ImageSpaceAppSource.Fragment_Present): 0 = unblended (coverage 1), 1 = its alpha, over-accumulated
-        ''' (SRC_ALPHA, ONE, ...), 2 = none (a source factor that is a colour: ZERO, DEST_COLOR, ...). Fallout 4's coverage draws
-        ''' (DrawDecalBaseSurface) follow it.</summary>
+        ''' <summary>What a decal's colour draw adds to the coverage of its base, by the one composition law (SceneComposition.Hides of its
+        ''' colour blend, DecalColourBlend): 0 = unblended (coverage 1), 1 = its alpha, over-accumulated (INV_SRC_ALPHA destination), 2 = none
+        ''' (an additive or a multiplicative decal hides nothing the base does not). Fallout 4's coverage draws (DrawDecalBaseSurface) follow
+        ''' it.</summary>
         Friend Shared Function DecalCoverageMode(material As MaterialData, gbuf As Fo4GBufferDraw?, isSse As Boolean) As Integer
             Dim b = DecalColourBlend(material, gbuf, isSse)
-            Return If(b.Enabled, CoverageModeForSourceFactor(b.Src), 0)
+            If Not b.Enabled Then Return 0
+            Dim mode = SceneComposition.ModeOf(b.Src, b.Dst)
+            If Not SceneComposition.Hides(mode) Then Return 2
+            Return If(b.Dst = BlendingFactor.Zero, 0, 1)
         End Function
 
         ''' <summary>After a base draw: the game shader's base switch off again (uniforms persist per program) and the colour writes back.</summary>
@@ -13782,7 +14036,7 @@ Public Class PreviewModel
         ''' source factor adds no coverage). Composite 2 hands that coverage to the post.</item>
         ''' <item>Skyrim SE: the decal's own fragment compiled as its base surface (Shader_Class_SseDecalBaseSurface) with its discards (uDecalBaseMode: the same
         ''' fragments), forward-lit, blended by its alpha - radiance SRC_ALPHA / ONE_MINUS_SRC_ALPHA, coverage ONE / ONE_MINUS_SRC_ALPHA
-        ''' (uCoverageMode 1, the forward law) - or unblended with coverage 1. Buffer 0's alpha factors are ZERO / ONE (review rev-01:
+        ''' (SceneComposition.AlphaOver, the forward law) - or unblended with coverage 1. Buffer 0's alpha factors are ZERO / ONE (review rev-01:
         ''' in the display target, post off, the frame's alpha stays; the HDR radiance target has no alpha).</item>
         ''' </list>
         ''' Gate mutants: PreviewModel.GateDecalBaseNoSurface (the surface not drawn; Fallout 4's coverage draws still are), GateDecalBaseOpaque (opacity 1), GateDecalBaseNoCoverage
@@ -13816,16 +14070,18 @@ Public Class PreviewModel
                 GL.Enable(EnableCap.Blend)
                 If opacity = 1 Then
                     GL.BlendFuncSeparate(0, BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                    GL.BlendFunc(1, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
+                    BeginComposition(SceneComposition.AlphaOver)
                 Else
                     GL.BlendFuncSeparate(0, BlendingFactorSrc.One, BlendingFactorDest.Zero, BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                    GL.BlendFunc(1, BlendingFactorSrc.One, BlendingFactorDest.Zero)
+                    SceneComposition.SetBlendCovers()
+                    BeginComposition(0)
                 End If
-                shader.SetInt("uCoverageMode", If(opacity = 1, 1, 0))
+                shader.SetInt("uCoverageMode", If(opacity = 1, SceneComposition.AlphaOver, 0))
 #If DEBUG Then
                 GateNoteDecalRaster(GateDecalDraw.BaseSurface, material)
 #End If
                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
+                EndComposition()
                 GL.Disable(EnableCap.Blend)
             Else
                 Dim superficie = True
@@ -13856,7 +14112,7 @@ Public Class PreviewModel
                     p.SetMatrix4("appInvViewProj", fr.AppInvViewProj)
                     p.SetVector4Array("cb12_view", fr.View)
                     p.SetInt("uBaseOpacity", opacity)
-                    BindAppSurfaceNormal(p, layer, True, Fo4ShadowNormalCpuStream(tq, True))   ' shadows v3 rev-f37: n_s for the facet gradient's target
+                    BindAppSurfaceNormal(p, layer, True)   ' shadows v3 rev-f37: n_s for the facet gradient's target
                     target.WithAlphaBound(2, Sub()
                                                  GL.BindVertexArray(EffectVaoFor(EngineCpuRoute(), tq))
                                                  GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
@@ -13889,7 +14145,7 @@ Public Class PreviewModel
                     p.SetBool("bModelSpace", mb.ModelSpaceNormals)
                     p.SetBool("bDoubleSided", mb.TwoSided)
                     p.SetInt("uBaseOpacity", opacity)
-                    BindAppSurfaceNormal(p, layer, True, Fo4ShadowNormalCpuStream(gbuf.Value.Technique, False))   ' shadows v3 rev-f37: n_s for the facet gradient's target
+                    BindAppSurfaceNormal(p, layer, True)   ' shadows v3 rev-f37: n_s for the facet gradient's target
                     target.WithAlphaBound(2, Sub()
                                                  GL.BindVertexArray(EngineVaoFor(EngineCpuRoute(), gbuf.Value.Technique))
                                                  GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
@@ -14040,6 +14296,7 @@ Public Class PreviewModel
             If Not If(layer Is Nothing, IsDrawable(), IsLayerDrawable()) Then Exit Sub
             If IsNothing(Me.MeshData.Shape.NifShape) Then Exit Sub
             If Not ssePrepass AndAlso EngineSkipsEffectDraw(material) Then Exit Sub
+            If decalBase <> DecalBaseStep.None AndAlso Me.ParentModel.FrameIsSse AndAlso DecalOnlyAddsLight(material, Nothing, True) Then Exit Sub
 #If DEBUG Then
             If PreviewModel.GateDrawLog IsNot Nothing Then PreviewModel.GateDrawLog.Add((Me, decalBase, ssePrepass, layer))
 #End If
@@ -14090,6 +14347,7 @@ Public Class PreviewModel
             ' technique's transcribed b05 VS (ola 3).
             Dim enginePos = layer IsNot Nothing AndAlso Not ssePrepass AndAlso LayerTakesHostPosition(material) AndAlso EnginePositions(layer)
             Dim shader = ColourDrawProgram(material, ssePrepass, decalBase, gbuf, fx)
+            If decalBase <> DecalBaseStep.None AndAlso Not Me.ParentModel.FrameIsSse AndAlso DecalOnlyAddsLight(material, gbuf, False) Then Exit Sub
 #If DEBUG Then
             ' Ola 7f tester (ShadowGate, every run: [editview-census]): a colour draw of a normal frame given the edit views' program.
             If TypeOf shader Is Shader_Class_Fo4EditView AndAlso
@@ -14142,7 +14400,7 @@ Public Class PreviewModel
             ' shadows v3 adenda 11 rev-f37: a G-buffer record's and an effect's foot write the smooth normal n_s of the drawn vertex for the facet gradient's
             ' target (AppShadowGlsl.Fo4ShadowNormalFootGlsl), from the app's own vertex buffers with the draw's skin.
             Dim shadowNormal = gbuf.HasValue OrElse fx.HasValue
-            If shadowNormal Then BindAppSurfaceNormal(shader, layer, True, Fo4ShadowNormalCpuStream(If(gbuf.HasValue, gbuf.Value.Technique, fx.Value.Technique), Not gbuf.HasValue))
+            If shadowNormal Then BindAppSurfaceNormal(shader, layer, True)
 
             '=============================== DRAW ===============================
             ' The engine buffer for a G-buffer record or an effect (their VS read the engine layout, ola 2 / ola 3); the app's VAO otherwise.
@@ -14202,6 +14460,7 @@ Public Class PreviewModel
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, 0)
             End If
             If shadowNormal Then EndAppShadowNormal(shader, True)
+            EndComposition()
 
             ' SSE billboard list: every effect pass leaves mode 4 for the next (RestoreGeometry 0x141557FF1..8019).
             If Me.ParentModel.FrameIsSse AndAlso mat IsNot Nothing AndAlso material.SsePass().List = SseRenderPassLaw.SseList.Billboard Then
@@ -14534,19 +14793,20 @@ Public Class PreviewModel
             Return (m.Enabled, m.ColorSrc, m.ColorDst, m.AlphaSrc, m.AlphaDst)
         End Function
 
-        ''' <summary>What a blended draw adds to the coverage of the HDR target, from its SOURCE blend factor
-        ''' evaluated over an EMPTY destination (colour 0; alpha 1, the R11G11B10 target has no alpha): a
-        ''' factor that is 0 there (ZERO, DST_COLOR, ONE_MINUS_DST_ALPHA, SRC_ALPHA_SATURATE) means the draw
-        ''' adds no light of its own - it only scales what is behind - so it leaves the coverage (2); any
-        ''' other factor lets its own colour in, weighted by its alpha (1).</summary>
-        Private Shared Function CoverageModeForSourceFactor(src As BlendingFactor) As Integer
-            Select Case src
-                Case BlendingFactor.Zero, BlendingFactor.DstColor, BlendingFactor.OneMinusDstAlpha, BlendingFactor.SrcAlphaSaturate
-                    Return 2
-                Case Else
-                    Return 1
-            End Select
-        End Function
+        ''' <summary>The composition attachments' state of the next draw (SceneComposition), after the draw's own blend: the blend of the
+        ''' coverage and, in the HDR frame, the outputs it needs besides: the factor on the background of a draw that lets the destination
+        ''' through by colour, the added light of an additive one (the G-buffer stage draws into its own targets).
+        ''' <see cref="EndComposition"/> after the draw.</summary>
+        Private Sub BeginComposition(mode As Integer)
+            SceneComposition.SetBlend(mode)
+            Dim pm = Me.ParentModel
+            If pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage Then pm.ParentControl.SetCompositionOutputs(SceneComposition.ScalesByColour(mode), SceneComposition.AddsLight(mode))
+        End Sub
+
+        Private Sub EndComposition()
+            Dim pm = Me.ParentModel
+            If pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage Then pm.ParentControl.EndCompositionOutputs()
+        End Sub
 
         Private Enum EffectiveFaceMode
             DrawCCW = 1
@@ -15117,7 +15377,7 @@ Public Class PreviewModel
                     GL.Enable(EnableCap.Blend)
                     GL.BlendFuncSeparate(CType(fb.ColorSrc, BlendingFactorSrc), CType(fb.ColorDst, BlendingFactorDest),
                                          CType(fb.AlphaSrc, BlendingFactorSrc), CType(fb.AlphaDst, BlendingFactorDest))
-                    coverageMode = CoverageModeForSourceFactor(fb.ColorSrc)
+                    coverageMode = SceneComposition.ModeOf(fb.ColorSrc, fb.ColorDst)
                 Else
                     GL.Disable(EnableCap.Blend)
                 End If
@@ -15136,7 +15396,7 @@ Public Class PreviewModel
                     GL.Enable(EnableCap.Blend)
                     GL.BlendFuncSeparate(CType(fl.ColorSrc, BlendingFactorSrc), CType(fl.ColorDst, BlendingFactorDest),
                                          CType(fl.AlphaSrc, BlendingFactorSrc), CType(fl.AlphaDst, BlendingFactorDest))
-                    coverageMode = CoverageModeForSourceFactor(fl.ColorSrc)
+                    coverageMode = SceneComposition.ModeOf(fl.ColorSrc, fl.ColorDst)
                 Else
                     GL.Disable(EnableCap.Blend)
                 End If
@@ -15151,7 +15411,7 @@ Public Class PreviewModel
                 ' blend of it. The HDR radiance target has no alpha (R11F_G11F_B10F); buffer 1 (coverage) is set below, buffer 3 (SAO
                 ' normals) keeps the blend above.
                 If isSSE Then GL.BlendFuncSeparate(0, CType(blend(0), BlendingFactorSrc), CType(blend(1), BlendingFactorDest), BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                coverageMode = CoverageModeForSourceFactor(CType(blend(0), BlendingFactor))
+                coverageMode = SceneComposition.ModeOf(CType(blend(0), BlendingFactor), CType(blend(1), BlendingFactor))
             ElseIf hasAlphaTest Then
                 ' Alpha test (recorte)
                 GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
@@ -15161,10 +15421,9 @@ Public Class PreviewModel
                 GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
                 GL.Disable(EnableCap.Blend)
             End If
-            ' Coverage of the HDR target (attachment 1, see SceneTargets): blended draws accumulate it
-            ' over-style (ONE, ONE_MINUS_SRC_ALPHA) whatever their colour blend is; glBlendFunc above set
-            ' every draw buffer, so attachment 1 is set again after it. Display targets have no buffer 1.
-            If coverageMode <> 0 Then GL.BlendFunc(1, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
+            ' The composition attachments of the HDR target (SceneComposition): glBlendFunc above set every draw buffer, so theirs is
+            ' set after it. Display targets have none.
+            BeginComposition(coverageMode)
             shader.SetInt("uCoverageMode", coverageMode)
 
             ' Texture sampling: the engine's sampler of each slot (SamplerLaw, game-aware).
@@ -15446,7 +15705,7 @@ Public Class PreviewModel
         End Sub
 
         ''' <summary>The geometry's world [geom + 0x70] an effect's VS reads (SG 0x14222636A..390, 0x142226260..267; the SKINNED World,
-        ''' 0x142226DA3..E2F, reads the same): for a geometry the engine skins (MaterialData.EngineGeometryHasSkin: the NIF's skin instance)
+        ''' 0x142226DA3..E2F, reads the same): for a geometry the engine skins (EngineSkinLaw.HasSkin: the NIF's skin instance)
         ''' its node's world (EngineNodeModel), not its palette's first bone - a rigid VS over a skinned geometry is an F4EE effect layer whose
         ''' .bgem did not load (LayerTakesHostPosition). An F4EE clone's world is its host's: F4EE hangs it from the biped's parent node
         ''' (AttachSkinnedObject's 3rd argument, f4ee main.cpp:424-442 -> OverlayInterface.cpp:41-46, :114-117) under two new NiNodes (local
@@ -15459,7 +15718,7 @@ Public Class PreviewModel
         ''' <para>S5 F2 tramo l34 (L3): an F4EE layer is a geometry of its own at its seat world (rootNode x the base's drawn local, PlacementOf),
         ''' skinned or not - its node's world IS that world.</para></summary>
         Friend Function EffectGeometryWorld(layer As OverlayMaterialLayer) As Matrix4
-            Dim engineSkin = MaterialData.EngineGeometryHasSkin(MeshData.Shape?.NifShape)
+            Dim engineSkin = EngineSkinLaw.HasSkin(MeshData.Shape?.NifContent, MeshData.Shape?.NifShape)
 #If DEBUG Then
             ' efx-world-node: a skinned geometry's world from its palette's first bone instead of its node's - the shape's palette, also for
             ' an overlay layer (the law before S5 F2 tramo l34: a placed layer's node world IS its seat world, so its own palette 0 would give
@@ -15753,6 +16012,17 @@ Public Class PreviewModel
             mesh.Material = New RenderableMesh.MaterialData(mesh)
 
             Dim Renderable = New RenderableMesh(mesh, Me)
+            ' pre-S7 paso 9 (unidad 5): the drawn NIF reads this preview's camera (its NiBillboardNodes turn to it; P5-b: only the drawing path)
+#If DEBUG Then
+            ' rev9-03 (revisor implementacion_paso9_r1.md «Ronda 9»): the measurement - a NIF instance another preview already draws (its
+            ' camera would be the other host's); CierreEnLoteNpcGate --mode two-batches reads this line
+            Dim previa = shape.NifContent?.CamaraDeDibujo
+            If previa IsNot Nothing AndAlso previa.Target IsNot Me Then
+                Console.WriteLine($"[rev9-03] NIF instance drawn by two previews: shape '{shape.ShapeName}'")
+                Threading.Interlocked.Increment(GateNifsEnDosPreviews)
+            End If
+#End If
+            If shape.NifContent IsNot Nothing Then shape.NifContent.CamaraDeDibujo = Function() _camaraDelCuadro
             ' S5 F2.2: the actor's skeleton skee hangs this shape's layers from, from the load on (the pose pass refreshes it).
             Renderable.SetFrameSkeleton(skel)
 
@@ -17943,8 +18213,32 @@ Public Class PreviewModel
         ''' <summary>S6 audit r1 au-07 (user decision of 5-dec-2026): a NiTriShape / BSLODTriShape whose Data is not a NiTriShapeData (a
         ''' NiTriStripsData without skin with triangles, any other class): Skyrim SE's converter copies its triangles from the wrong fields - the
         ''' result is undefined (SseLoaderLaw.LoadedForm.UndefinedIndices); not drawn in any view (RenderableMesh.GeometryUndefinedReason, the
-        ''' one producer ReportMaterialFileCrash). Last of the enum.</summary>
+        ''' one producer ReportMaterialFileCrash).</summary>
         SseGeometryUndefinedIndices
+        ''' <summary>pre-S7 paso 4 (user decision of 7-dec-2026, «Como el juego»): an Object Template piece of the actor the engine's connect
+        ''' point hangs nowhere (ConnectPointTreeLaw: no point on its search root nor on the other pieces of its list, FO4 0x14186F860 = 0 in
+        ''' every try of 0x140434F60; a worn model that hangs no piece) - the game does not draw it; the reason names the OMOD and why
+        ''' (GameAttachLaw.AttachNoticeOf, IRuntimeSkinOverride.ConnectPointNotHung). Last of the enum so the members before it keep their
+        ''' values.</summary>
+        ConnectPointNotHungNotDrawn
+        ''' <summary>pre-S7 paso 4: the same drawn by a piece view.</summary>
+        ConnectPointNotHungShown
+        ''' <summary>pre-S7 paso 8 (rev8-01; the coordinator's order: «la misma cuenta y avisá»): the actor's skeleton has no [biped+8] where the
+        ''' game dereferences it - Skyrim SE hanging a skin bone (0x14021D810..81E), both games hanging a whole model (Fallout 4
+        ''' 0x14035A5AF..5BC, Skyrim SE 0x140219C97..CA4): the game crashes; the preview draws with the identity frame
+        ''' (GameAttachLaw.BipedRootMissingNotice, the one producer RenderableMesh's moved-bones notices). Last of the enum so the members before it
+        ''' keep their values.</summary>
+        BipedRootMissing
+        ''' <summary>Skin sin huesos (user decision of 17-dec-2026, "no se dibuja, con aviso"): the game draws this shape's skin from memory it
+        ''' never wrote - Skyrim SE's skin with no bone (0x140F09CE0..CE4), a bone link that names no node in a piece not put on (the palette
+        ''' leaves its rows unwritten: Fallout 4 0x14182E362..368, Skyrim SE 0x141015B10..B16), bone data shorter than the bones the engine
+        ''' reads (EngineSkinLaw.BonesVerdictOf, fault Undefined); not drawn in any view (RenderableMesh.SkinBonesUndefinedReason, the one
+        ''' producer ReportMaterialFileCrash). The crash of the same law is SseGeometryCrashesTheGame's. Last of the enum so the members before
+        ''' it keep their values.</summary>
+        SkinBonesUndefinedNotDrawn
+        ''' <summary>lista 19-dic (user decision of 19-dec-2026, "mostrarlos con aviso"): an editor's marker, which the game hides, shown because the preview has nothing else of
+        ''' the file to show (EditorMarkerLaw.MarkerState.ShownAlone; LoadState.MarkerShown). Last of the enum so the members before it keep their values.</summary>
+        OnlyMarkersShown
     End Enum
 
     ''' <summary>THE classification of the frame's notices (ola 7e, the one owner): the kind (map and line label) and the class of
@@ -17986,9 +18280,11 @@ Public Class PreviewModel
                  FrameNoticeId.LayerSkinBoundNotDrawn, FrameNoticeId.LayerWithoutNpcRootNotDrawn, FrameNoticeId.RootNotNodeNotDrawn,
                  FrameNoticeId.SseFadeLastChildSkinnedNotDrawn, FrameNoticeId.SseFadeAlphaChildNotDrawn, FrameNoticeId.SseFadeDvpgChildNotDrawn,
                  FrameNoticeId.SseWholeWithoutTargetNotDrawn,
-                 FrameNoticeId.SkinnedWithoutSkinWeightsNotDrawn, FrameNoticeId.SseGeometryCrashesTheGame, FrameNoticeId.SseGeometryUndefinedIndices
+                 FrameNoticeId.SkinnedWithoutSkinWeightsNotDrawn, FrameNoticeId.SseGeometryCrashesTheGame, FrameNoticeId.SseGeometryUndefinedIndices,
+                 FrameNoticeId.ConnectPointNotHungNotDrawn, FrameNoticeId.SkinBonesUndefinedNotDrawn
                 Return (FrameNoticeKind.EngineUndrawn, E)                           ' wrong data (NaN, a layer's skin bound, a skeleton without
-                                                                                    ' NPC Root), a piece worn outside the attach or not put on
+                                                                                    ' NPC Root), a piece worn outside the attach or not put on;
+                                                                                    ' pre-S7 paso 4: a piece its connect point does not hang
             Case FrameNoticeId.Fo4UntracedClassNotDrawn
                 Return (FrameNoticeKind.EngineUndrawn, E)                           ' what the preview cannot draw (not traced)
             Case FrameNoticeId.AlphaZeroNotDrawn, FrameNoticeId.ScaleZeroNotDrawn, FrameNoticeId.BoundRadius0NotDrawn, FrameNoticeId.NodeRadius0NotDrawn,
@@ -18002,13 +18298,14 @@ Public Class PreviewModel
                  FrameNoticeId.Fo4UnregisteredClassShown, FrameNoticeId.Fo4UntracedClassShown, FrameNoticeId.OutsideSkinnedAttachShown,
                  FrameNoticeId.LayerSkinBoundShown, FrameNoticeId.LayerWithoutNpcRootShown, FrameNoticeId.RootNotNodeShown,
                  FrameNoticeId.SseFadeLastChildSkinnedShown, FrameNoticeId.SseFadeAlphaChildShown, FrameNoticeId.SseFadeDvpgChildShown,
-                 FrameNoticeId.SseWholeWithoutTargetShown, FrameNoticeId.SseLoaderRemovedShown
+                 FrameNoticeId.SseWholeWithoutTargetShown, FrameNoticeId.SseLoaderRemovedShown, FrameNoticeId.ConnectPointNotHungShown
                 Return (FrameNoticeKind.DrawnForEditing, E)                         ' the class of its cause
             Case FrameNoticeId.AlphaZeroShown, FrameNoticeId.ScaleZeroShown, FrameNoticeId.BoundRadius0Shown, FrameNoticeId.NodeRadius0Shown,
                  FrameNoticeId.VisControllerShown, FrameNoticeId.FaceBonesInput, FrameNoticeId.Fo4OutsideSegmentsShown,
                  FrameNoticeId.Fo4NoSegmentRangesShown, FrameNoticeId.SsePartFlagOffShown, FrameNoticeId.WornSegmentShown, FrameNoticeId.WornPartitionShown,
                  FrameNoticeId.Fo4NotInActorListShown, FrameNoticeId.Fo4HiddenStageShown, FrameNoticeId.Fo4ActorBound0Shown,
-                 FrameNoticeId.Fo4NotInRootListShown, FrameNoticeId.Fo4NestedFadeEmptyShown, FrameNoticeId.Fo4ParentSegmentShown
+                 FrameNoticeId.Fo4NotInRootListShown, FrameNoticeId.Fo4NestedFadeEmptyShown, FrameNoticeId.Fo4ParentSegmentShown,
+                 FrameNoticeId.OnlyMarkersShown
                 Return (FrameNoticeKind.DrawnForEditing, I)                         ' the class of its cause; a face input file: the editor's design;
                                                                                     ' S5 F4: the file's data (segments, PartFlag) and the worn law
                                                                                     ' shown by the checkbox (s5_propuesta F4.6: DrawnForEditing / Info)
@@ -18027,7 +18324,8 @@ Public Class PreviewModel
             Case FrameNoticeId.TextureReadInconsistently, FrameNoticeId.RecolorWithoutBase, FrameNoticeId.ParallaxUndefinedView,
                  FrameNoticeId.SseEyeWithoutEyeData, FrameNoticeId.TexturePathOverflowsBuffer, FrameNoticeId.PaletteOfPreviousDraw,
                  FrameNoticeId.Fo4LodLandscapeOutsideMaterial, FrameNoticeId.ControllerWritesOutsideMaterial,
-                 FrameNoticeId.SseTechniqueReadsOutsideMaterial
+                 FrameNoticeId.SseTechniqueReadsOutsideMaterial,
+                 FrameNoticeId.BipedRootMissing
                 Return (FrameNoticeKind.UndefinedInGame, W)                         ' what the game leaves undefined (a stack overrun: user decision 27-oct-2026;
                                                                                     ' S5 F6.2: textures read from outside the material, D-S5-5;
                                                                                     ' S6 F3.2: a controller writing outside the material, P-S6-1;
@@ -18238,6 +18536,14 @@ Public Class PreviewModel
     End Sub
 
     Public Sub RenderAll(projection As Matrix4, camera As OrbitCamera)
+        ' pre-S7 paso 9, rev9-01: ONE Link per drawn NIF for the whole frame's walks (culling, bounds, lists, drawn worlds, the camera's recompute), on every thread
+        Using NifLinkLaw.AmbitoDeVariosHilos(meshes.Where(Function(m) m?.MeshData?.Shape IsNot Nothing).Select(Function(m) CType(m.MeshData.Shape.NifContent, NiflySharp.NifFile)))
+            RenderAllEnElAmbito(projection, camera)
+        End Using
+    End Sub
+
+    ''' <summary><see cref="RenderAll"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Sub RenderAllEnElAmbito(projection As Matrix4, camera As OrbitCamera)
         _displayOverlays.Clear()
         DiscardFrameNotices()
         FrameSerial = If(FrameSerial = Integer.MaxValue, 0, FrameSerial + 1)
@@ -18289,6 +18595,9 @@ Public Class PreviewModel
             ParentControl.Processing_Status(unavailable)
             Exit Sub
         End If
+
+        ' pre-S7 paso 9 (F1-2, unidad 5): this frame's camera for the NiBillboardNodes' turn, before any world of the frame is read
+        ActualizarCamaraDelCuadro(camera)
 
         ' SOMBRAS: el shadow map se dibuja ANTES de cualquier pase iluminado y DESPUES de resolver el rig,
         ' porque la direccion de la key sale de _frameLights.KeyDir — la MISMA que va a los uniforms del
@@ -18360,9 +18669,9 @@ Public Class PreviewModel
         ' S5 F7f (P-7d-2): Fallout 4's camera planes (0x1416CFAC0) of the same view: D = the view direction (+0x70), U = (M12, M22, M32)
         ' (+0x80), R = (M11, M21, M31) (+0x90), T = the eye (+0xA0); the frustum of UpdateProjection. Read by InFrameView.
         If Not FrameIsSse Then
-            _frameEnginePlanes = EngineCameraLaw.Fo4CameraPlanes(ParentControl.FrameFrustum, EngineWorldBound.ViewDirection(viewMatrix),
-                                                                 New Vector3(viewMatrix.M12, viewMatrix.M22, viewMatrix.M32),
-                                                                 New Vector3(viewMatrix.M11, viewMatrix.M21, viewMatrix.M31), camera.GetEyePosition())
+            ' pre-S7 paso 9: the axes from their one seat (EngineCameraLaw.CameraAxes), the billboard's turn reads the same
+            Dim ejes = EngineCameraLaw.CameraAxes(viewMatrix, camera.GetEyePosition())
+            _frameEnginePlanes = EngineCameraLaw.Fo4CameraPlanes(ParentControl.FrameFrustum, ejes.D, ejes.U, ejes.R, ejes.T)
         Else
             _frameEnginePlanes = Nothing
         End If
@@ -18424,6 +18733,7 @@ Public Class PreviewModel
 #End If
                 End If
                 DrawForwardStage(projection, camera, viewMatrix, vp)
+                ParentControl.ResolveCompositionWeights()
                 ' rev-01: the refraction normals in the stage's D3D rows, against the depth the stage drew (FO4 0x1421D6540, after the
                 ' forward stage); EndD3dRowsStage turns their target to GL rows with the others.
                 DrawRefractionNormals(projection, camera)
@@ -18467,6 +18777,7 @@ Public Class PreviewModel
 
         ' FO4 forward stage (0x1421F9100), after the whole G-buffer: bucket 0 (opaque effects), then list 0xE.
         If Not FrameIsSse Then
+            DrawLightOnlyDecalsAlone(projection, camera)
             DrawSequence(_seqForwardEffect, projection, camera)
             DrawSequence(_seqBillboard, projection, camera)
         End If
@@ -18829,6 +19140,14 @@ Public Class PreviewModel
     ''' leaves water / sky shapes out): its sphere from the NIF (NifSceneVisibility.Fo4FrameSphere). Listed = the group's meshes in the list;
     ''' Undecided = a member without a sphere (a skinned one without bone spheres, an object the walk does not classify).</summary>
     Private Function Fo4ActorListOf(group As List(Of RenderableMesh)) As (Listed As HashSet(Of RenderableMesh), Spheres As List(Of EngineWorldBound.Sphere), Undecided As Boolean)
+        ' pre-S7 paso 9, rev9-01: one Link per NIF of the group for its lists and bounds
+        Using NifLinkLaw.AmbitoDeVariosHilos(group.Select(Function(x) CType(x.MeshData.Shape.NifContent, NiflySharp.NifFile)))
+            Return Fo4ActorListOfEnElAmbito(group)
+        End Using
+    End Function
+
+    ''' <summary><see cref="Fo4ActorListOf"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function Fo4ActorListOfEnElAmbito(group As List(Of RenderableMesh)) As (Listed As HashSet(Of RenderableMesh), Spheres As List(Of EngineWorldBound.Sphere), Undecided As Boolean)
         Dim listados As New HashSet(Of RenderableMesh)
         Dim spheres As New List(Of EngineWorldBound.Sphere)
         Dim indeciso = False
@@ -18880,6 +19199,8 @@ Public Class PreviewModel
         Public Decided As Boolean
         ''' <summary>The group of RefractionLaw.FadeGroupOf is an actor's.</summary>
         Public IsActor As Boolean
+        ''' <summary>The mesh is in the root's list (Fo4ActorListOf.Listed): the root is its fade node, [property+0x48]. False = the engine's default node.</summary>
+        Public InList As Boolean
         ''' <summary>The root's test (NifSceneVisibility.Fo4ActorRootCut, the law): no shape of the actor is drawn.</summary>
         Public ReadOnly Property Cut As Boolean
             Get
@@ -18904,6 +19225,7 @@ Public Class PreviewModel
                 Dim l = Fo4ActorListOf(kv.Value.Meshes)
                 Dim b As New Fo4ActorBound With {.Bound = EngineWorldBound.FadeNodeBound(l.Spheres), .Decided = Not l.Undecided, .IsActor = kv.Value.IsActor}
                 For Each m In kv.Value.Meshes
+                    b.InList = l.Listed.Contains(m)
                     _fo4Actors(m) = b
                 Next
             Next
@@ -18912,6 +19234,15 @@ Public Class PreviewModel
         Dim r As Fo4ActorBound = Nothing
         _fo4Actors.TryGetValue(mesh, r)
         Return r
+    End Function
+
+    ''' <summary>What Fallout 4's tree constants read of <paramref name="mesh"/>'s fade node (Fo4TreeLaw): the radius of its world bound - Nothing for the default node or a root without one - and the leaf
+    ''' at rest when a loose file's root is a BSLeafAnimNode or a BSTreeNode (an actor's root is neither).</summary>
+    Friend Function Fo4TreeNodeOf(mesh As RenderableMesh) As (Radius As Single?, Leaf As Fo4TreeLaw.Leaf?)
+        Dim raiz = Fo4ActorBoundOf(mesh)
+        If Not raiz.InList Then Return (Nothing, Nothing)
+        Dim hoja = Not raiz.IsActor AndAlso NifSceneVisibility.IsLeafAnimClass(mesh.MeshData.Shape.NifContent.GetRootNode())
+        Return (raiz.Bound?.Radius, If(hoja, Fo4TreeLaw.LeafAtRest, CType(Nothing, Fo4TreeLaw.Leaf?)))
     End Function
 
     ''' <summary>Skyrim SE's fade node of one group (FadeNodes; F2.3).</summary>
@@ -19245,6 +19576,7 @@ Public Class PreviewModel
     Private Sub DrawSequence(seq As List(Of OverlayItem), projection As Matrix4, camera As OrbitCamera,
                              Optional decalBase As DecalBaseStep = DecalBaseStep.None)
         For Each it In seq
+            If _drawOnlyLightDecals AndAlso Not DecalLayerOnlyAddsLight(it) Then Continue For
             If it.Layer Is Nothing Then
                 If Not InFrameView(it.Mesh, Nothing, it.Mesh.BoundsMin, it.Mesh.BoundsMax) Then Continue For
                 it.Mesh.Render(projection, camera, decalBase:=decalBase)
@@ -19402,7 +19734,7 @@ Public Class PreviewModel
 #End If
         ' THE BASE OF THE TRANSLUCENT DECALS, BOTH GAMES (user decisions 5-oct-2026 and 7-oct-2026; an app pass, neither engine has
         ' one; DecalBaseTarget): where nothing opaque is behind them, the farthest decal of group 3 that paints a pixel lays a plain
-        ' surface there - albedo = the preview's background, normal = its geometric normal - lit as any surface of its game, with that
+        ' surface there (a decal that only adds light lays none: RenderableMesh.DecalOnlyAddsLight) - albedo = the preview's background, normal = its geometric normal - lit as any surface of its game, with that
         ' decal's opacity (the base follows the decal's alpha: RenderableMesh.DecalBaseOpacity), and the decals' unchanged draws below
         ' blend over it; the post mixes the background by the coverage of base and decals. Fallout 4 also gives those pixels that
         ' decal's depth, so that the decals pass LESS_EQUAL and the lights and composites shade them; Skyrim SE keeps its depth (its
@@ -19758,6 +20090,35 @@ Public Class PreviewModel
         DrawSequence(_seqDecalBlended, projection, camera, decalBase)
     End Sub
 
+    ''' <summary>Fallout 4's translucent decals that only add light, where the G-buffer stage left nothing behind them (user decision 18-dec-2026: no base
+    ''' for them, RenderableMesh.DecalOnlyAddsLight). Their G-buffer draw adds to the surface behind; with none the composites draw nothing there
+    ''' and the light was lost. The same decals with the same programs, in the list's order, added over the preview's background and floor (the
+    ''' app's, not the engine's: there the sky covers those pixels). Skyrim SE's decals draw in the scene target itself: nothing to add.</summary>
+    Private Sub DrawLightOnlyDecalsAlone(projection As Matrix4, camera As OrbitCamera)
+        If Not FrameUsesFo4Deferred OrElse Not _seqDecalBlended.Any(Function(it) DecalLayerOnlyAddsLight(it)) Then Return
+        ParentControl.BeginOnlyWhereNothingBehind()
+        _drawOnlyLightDecals = True
+        Try
+            DrawSequence(_seqDecalBlended, projection, camera)
+#If DEBUG Then
+            ' ShadowGate --draw-order [log]: the light-only decals drawn twice past the list, not once
+            If Fo4GBufferConstants.GateMutantOn("light-only-alone-twice") Then DrawSequence(_seqDecalBlended, projection, camera)
+#End If
+        Finally
+            _drawOnlyLightDecals = False
+            ParentControl.EndOnlyWhereNothingBehind()
+            ApplyRasterBias(DepthBiasState.None)
+        End Try
+    End Sub
+    Private _drawOnlyLightDecals As Boolean
+
+    ''' <summary>An effect decal of the list that only adds light. A lighting one is not drawn here: its light is the deferred lights', which need the
+    ''' G-buffer of a surface (no installed NIF has one: the census of 18-dec-2026, 2.322 additive decals, all effects).</summary>
+    Private Shared Function DecalLayerOnlyAddsLight(it As OverlayItem) As Boolean
+        Dim m = If(it.Layer Is Nothing, it.Mesh.MeshData.Material, it.Mesh.OverlayMaterialData(it.Layer))
+        Return m?.MaterialBase IsNot Nothing AndAlso m.MaterialBase.IsBGEM() AndAlso RenderableMesh.DecalOnlyAddsLight(m, Nothing, False)
+    End Function
+
     ''' <summary>The step of the translucent decals' base pass a draw makes (RenderableMesh.Render / RenderOverlayLayer).</summary>
     Public Enum DecalBaseStep
         ''' <summary>The colour draw.</summary>
@@ -20059,8 +20420,7 @@ Public Class PreviewModel
             Dim layers = mesh.MeshData.Shape?.OverlayLayers
             If layers Is Nothing OrElse layers.Count = 0 Then Continue For
             ' S5 F2.2: a layer shares its base shape's skin (F4EE OverlayInterface.cpp:155, skee :186-187), whatever the frustum.
-            Dim skinRef = mesh.MeshData.Shape.NifShape?.SkinInstanceRef
-            If skinRef IsNot Nothing AndAlso Not skinRef.IsEmpty() Then FrameSkinnedLayer = True
+            If EngineSkinLaw.HasSkin(mesh.MeshData.Shape.NifContent, mesh.MeshData.Shape.NifShape) Then FrameSkinnedLayer = True   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
             For posicion = 0 To layers.Count - 1
                 Dim layer = layers(posicion)
                 If layer Is Nothing OrElse layer.Material Is Nothing Then Continue For
@@ -20105,7 +20465,9 @@ Public Class FloorRenderer
 
     Public Initialized As Boolean = False
     ''' <summary>Fachada sobre la unica fuente de verdad: Config_App.Settings_RenderGrid.Enabled.
-    ''' Todos los previews y todas las puertas de UI leen y escriben el mismo valor.</summary>
+    ''' Todos los previews y todas las puertas de UI leen y escriben el mismo valor. Size, StepSize y Color son
+    ''' fachadas iguales (plan pre-S7+S7, paso PISO; decision del usuario pre_s7\decisiones_usuario.md:111): el piso
+    ''' no guarda copia propia, asi que cada vista lo ve como el config desde su primer cuadro (NPC Manager incluido).</summary>
     Public Property Enabled As Boolean
         Get
             Return Config_App.Current IsNot Nothing AndAlso Config_App.Current.Settings_RenderGrid.Enabled
@@ -20117,7 +20479,27 @@ Public Class FloorRenderer
             Config_App.Current.Settings_RenderGrid = floor
         End Set
     End Property
-    Public Property Size As Single = 400.0F
+    ''' <summary>The floor's side: Config_App.Settings_RenderGrid.Size, read and written there every time (the facade of Enabled).
+    ''' No config (Config_App.Current Nothing): the config's one default, Config_App.Default_RenderGrid_Settings.</summary>
+    Public Property Size As Single
+        Get
+#If DEBUG Then
+            ' ParityGate floor-owner [floor-facade] and EstadoAbGate [piso-al-arrancar]: the floor with its own copy of the side again
+            ' (the field it had before the facade, Render.vb:20120 of the S6 base: 400).
+            If Fo4GBufferConstants.GateMutantOn("floor-own-size") Then Return _gateSizePropio
+#End If
+            Return If(Config_App.Current Is Nothing, Config_App.Default_RenderGrid_Settings(), Config_App.Current.Settings_RenderGrid).Size
+        End Get
+        Set(value As Single)
+            If Config_App.Current Is Nothing Then Return
+            Dim grid = Config_App.Current.Settings_RenderGrid
+            grid.Size = value
+            Config_App.Current.Settings_RenderGrid = grid
+        End Set
+    End Property
+#If DEBUG Then
+    Private ReadOnly _gateSizePropio As Single = 400.0F   ' the mutant floor-own-size's own side (see Size)
+#End If
     ''' <summary>THE DECLARED FLOOR'S HALF SIDE (the square the floor draws, centred on the world's origin: Render scales its unit quad by max(Size, 1)): the
     ''' one owner of the floor's extent - its edge (Floor_Shader_Class.FloorEdgeFadeGlsl) and the ground receiver's footprint and edge (shadows v3 §4.6:
     ''' AppShadowLaw.GroundFootprint, AppShadowGlsl.Fragment_GroundShadow), whether the floor is drawn or not.</summary>
@@ -20126,8 +20508,29 @@ Public Class FloorRenderer
             Return Math.Max(Size, 1.0F) * 0.5F
         End Get
     End Property
-    Public Property StepSize As Single = 10.0F
-    Public Property Color As Color = Color.FromKnownColor(KnownColor.ControlLight)
+    ''' <summary>The tile step: Config_App.Settings_RenderGrid.StepSize, as <see cref="Size"/>.</summary>
+    Public Property StepSize As Single
+        Get
+            Return If(Config_App.Current Is Nothing, Config_App.Default_RenderGrid_Settings(), Config_App.Current.Settings_RenderGrid).StepSize
+        End Get
+        Set(value As Single)
+            If Config_App.Current Is Nothing Then Return
+            Dim grid = Config_App.Current.Settings_RenderGrid
+            grid.StepSize = value
+            Config_App.Current.Settings_RenderGrid = grid
+        End Set
+    End Property
+    ''' <summary>The grout colour: Config_App.RenderGridColor, written through Setting_RenderGridColor by name, as the Rendering tab
+    ''' writes it (LightRigForm). No config: the one default colour, Config_App.Default_RenderGridColor.</summary>
+    Public Property Color As Color
+        Get
+            Return If(Config_App.Current Is Nothing, Config_App.Default_RenderGridColor(), Config_App.Current.RenderGridColor())
+        End Get
+        Set(value As Color)
+            If Config_App.Current Is Nothing Then Return
+            Config_App.Current.Setting_RenderGridColor = value.Name
+        End Set
+    End Property
 
     Public Sub New(parentControl As PreviewControl)
         Me.ParentControl = parentControl
@@ -20162,6 +20565,10 @@ Public Class FloorRenderer
 
     Public Sub Render(projection As Matrix4, camera As OrbitCamera, offsetZ As Double)
         If Not Enabled Then Exit Sub
+#If DEBUG Then
+        ' WmMismaEscenaGate --ola7g [r2-8 floor]: the visible control never draws its floor (no geometry built, no draw).
+        If Fo4GBufferConstants.GateMutantOn("floor-not-drawn") Then Exit Sub
+#End If
         If Not Initialized Then Rebuild()
         If Not Initialized Then Exit Sub
         If vao = 0 OrElse vertexCount <= 0 Then Exit Sub
@@ -20214,9 +20621,12 @@ Public Class FloorRenderer
             shader.SetVector3($"lightDirection[{i}]", lights.DirDeLuz(i))
         Next
 
+        ' it replaces the scene where it is drawn, the light added before it too (SceneComposition's A: Skyrim SE's decals go before the floor)
+        If hdr Then ParentControl.SetCompositionOutputs(False, False)
         GL.BindVertexArray(vao)
         GL.DrawArrays(PrimitiveType.Triangles, 0, vertexCount)
         GL.BindVertexArray(0)
+        If hdr Then ParentControl.EndCompositionOutputs()
 
         GL.UseProgram(0)
         GL.Enable(EnableCap.CullFace)

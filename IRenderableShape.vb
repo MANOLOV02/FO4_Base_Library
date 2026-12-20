@@ -90,9 +90,13 @@ Public Interface IRenderableShape
     ''' y el de OCLUSOR (<see cref="HelperShapeGate.IsShapeDrawable"/>, <see cref="HelperShapeGate.IsOccluderCandidate"/>). El
     ''' exporter y los botones de WM siguen con el bit propio.</para></summary>
     ReadOnly Property IsHelperShape As Boolean
+    ''' <summary>The skin's bones the app takes: each link that names a node, in order (EngineSkinLaw.ResolvedBones); with a link that names
+    ''' none its count is not ShapeBoneTransforms' - EngineSkinLaw.BonesVerdictOf says what the engine does with that skin.</summary>
     ReadOnly Property ShapeBones As IReadOnlyList(Of NiNode)
     ReadOnly Property ShapeBoneTransforms As IReadOnlyList(Of Transform_Class)
     ReadOnly Property ShapeMaterial As Nifcontent_Class_Manolo.RelatedMaterial_Class
+    ''' <summary>The shape is drawn by a skin: the engine's (EngineSkinLaw.HasSkin, the block's skin link - not the vertex desc's Skinned bit)
+    ''' or the app's synthetic anchor skin of a rigid piece mounted on a bone (IRuntimeSkinOverride, the editor's mount).</summary>
     ReadOnly Property IsSkinned As Boolean
     ReadOnly Property HasPhysics As Boolean
 

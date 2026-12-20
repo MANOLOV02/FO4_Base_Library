@@ -31,6 +31,14 @@ Friend NotInheritable Class FrameRowMirror
         _w = w : _h = h
     End Sub
 
+    ''' <summary>The RGBA8 scratch image of the frame's size (after Ensure), for a pass that rewrites an RGBA8 target of the frame whole
+    ''' (SceneTargets.ResolveWeights): its content does not outlive the next turn.</summary>
+    Public ReadOnly Property ScratchRgba8 As Integer
+        Get
+            Return _rgba8
+        End Get
+    End Property
+
     Private Shared Function Scratch(fmt As SizedInternalFormat, w As Integer, h As Integer) As Integer
         Dim t = Gl43.CreateTexture(TextureTarget.Texture2D)
         Gl43.TexStorage2D(t, TextureTarget2d.Texture2D, 1, fmt, w, h)

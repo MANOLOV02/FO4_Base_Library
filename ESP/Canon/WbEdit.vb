@@ -264,19 +264,38 @@
             If nodo Is Nothing OrElse String.IsNullOrEmpty(ruta) Then Return Nothing
             Dim ya = nodo.ByFieldPath(ruta)
             If ya IsNot Nothing Then Return ya
-            Dim pasos = ruta.Split(SEPARADOR).Where(Function(x) x.Trim().Length > 0).ToArray()
-            Return Asegurar(nodo, ctx, pasos, 0)
+            Dim pasos = PasosDe(ruta)
+            Return Asegurar(nodo, ctx, pasos, 0, ramasVigentes:=False)
         End Function
 
-        Private Function Asegurar(cur As WbNode, ctx As WbContext, pasos As String(), idx As Integer) As WbNode
+        ''' <summary>Los tramos de una ruta, sin los vacíos.</summary>
+        Private Function PasosDe(ruta As String) As String()
+            Return ruta.Split(SEPARADOR).Where(Function(x) x.Trim().Length > 0).ToArray()
+        End Function
+
+        ''' <summary>La ÚNICA resolución de una ruta de escritura: la usan <see cref="EnsureFieldPath"/> y
+        ''' <see cref="AsegurarRutaConRamasVigentes"/>.
+        ''' <para><paramref name="ramasVigentes"/>: en cada nodo al que la búsqueda LLEGA (no en la raíz, que la
+        ''' asegura quien llama) se deja puesta la rama que el decisor elige AHORA
+        ''' (<see cref="AsegurarRamaVigente"/>) antes de seguir con el tramo que viene. Es lo que
+        ''' <see cref="AsegurarRutaConRamasVigentes"/> hacía tramo por tramo; ahora lo hace sobre la ruta ENTERA,
+        ''' con el mismo backtracking que <see cref="EnsureFieldPath"/>: resolver cada tramo SUELTO elegía el primer
+        ''' miembro que el tramo nombraba sin mirar el resto de la ruta, y en un nivel con firmas repetidas
+        ''' («NNAM\Female Neck Fat Adjustments Scale\X») aterrizaba en el miembro equivocado.</para></summary>
+        Private Function Asegurar(cur As WbNode, ctx As WbContext, pasos As String(), idx As Integer,
+                                  ramasVigentes As Boolean) As WbNode
             If cur Is Nothing Then Return Nothing
+            If ramasVigentes AndAlso idx > 0 Then
+                cur = AsegurarRamaVigente(cur, ctx)
+                If cur Is Nothing Then Return Nothing
+            End If
             If idx >= pasos.Length Then Return cur
             Dim tramo = pasos(idx).Trim()
 
             ' 1) Bajar por un hijo que ya está.
             Dim hijo = cur.ByFieldPath(tramo)
             If hijo IsNot Nothing Then
-                Dim r = Asegurar(hijo, ctx, pasos, idx + 1)
+                Dim r = Asegurar(hijo, ctx, pasos, idx + 1, ramasVigentes)
                 If r IsNot Nothing Then Return r
             End If
 
@@ -284,27 +303,362 @@
             '    lista arranca nombrando al elemento, y también cuando un subrecord y la estructura que
             '    lleva adentro se llaman igual.
             If NombraA(cur, tramo) Then
-                Dim r = Asegurar(cur, ctx, pasos, idx + 1)
+                Dim r = Asegurar(cur, ctx, pasos, idx + 1, ramasVigentes)
                 If r IsNot Nothing Then Return r
             End If
 
             ' 3) Otra rama de una alternativa.
             Dim rama = ReevaluarAlternativa(cur, ctx, tramo)
             If rama IsNot Nothing Then
-                Dim r = Asegurar(rama, ctx, pasos, idx + 1)
+                Dim r = Asegurar(rama, ctx, pasos, idx + 1, ramasVigentes)
                 If r IsNot Nothing Then Return r
             End If
 
-            ' 4) Crear el miembro que falta. Si el resto de la ruta igual no llega, se deshace.
-            Dim antes = cur.Children.Count
-            Dim nuevo = CrearMiembro(cur, ctx, tramo)
-            If nuevo IsNot Nothing Then
-                Dim r = Asegurar(nuevo, ctx, pasos, idx + 1)
-                If r IsNot Nothing Then Return r
-                If cur.ChildCount > antes Then cur.QuitarHijo(nuevo)
-            End If
+            ' 4) Cada MIEMBRO declarado que el tramo nombra, por su identidad: bajar por el hijo que ya es de
+            '    ese miembro o crearlo. Si el resto de la ruta igual no llega, lo creado se deshace.
+            Return AsegurarPorMiembro(cur, ctx, pasos, idx, tramo, hijo, ramasVigentes)
+        End Function
 
+        ''' <summary>El paso 4 de <see cref="Asegurar"/>: prueba, EN EL ORDEN DE LA DECLARACIÓN, cada miembro de
+        ''' este nivel que el tramo nombra, y se queda con el primero bajo el cual el RESTO de la ruta llega.
+        '''
+        ''' <para>⛔ POR QUÉ POR MIEMBRO Y NO POR FIRMA. Un nivel puede declarar varios miembros con la MISMA firma:
+        ''' la NNAM del hombre y la de la mujer de una RACE de Fallout 4 (<c>wbDefinitionsFO4.pas:11269</c> y
+        ''' <c>:11287</c>), las dos ANAM del esqueleto, las dos WMAP, las tres NNAM de las capas de WATR en Skyrim… El
+        ''' tramo de firma («NNAM») no elige entre ellas: elige el RESTO de la ruta («Female Neck Fat Adjustments
+        ''' Scale»). Resolverlo por firma tomaba siempre el PRIMER miembro (el del hombre); el resto no llegaba, la
+        ''' escritura devolvía <c>False</c> en silencio y la NNAM de la mujer no se podía crear.</para>
+        '''
+        ''' <para>⛔ Y ROMPÍA LO QUE YA ESTABA. Después de insertar, el nodo «nuevo» se buscaba otra vez por firma
+        ''' (<c>cur.ByFieldPath(tramo)</c>), que devuelve el PRIMER hijo con esa firma: el del hombre que ya estaba.
+        ''' Al deshacer se sacaba ESE —medido el 14-dic sobre la biblioteca del paso 11: escribir la X de la NNAM de
+        ''' la mujer en una raza nueva dejaba la X de la NNAM del hombre en 0 (0,3 antes)— y en un subrecord de una
+        ''' sola hoja (la ANAM) quedaba un segundo nodo vacío del miembro del hombre. Acá el nodo que se baja y el
+        ''' que se deshace es EL QUE SE INSERTÓ.</para>
+        '''
+        ''' <para>Es la regla de xEdit: el miembro es un ÍNDICE de la definición, no una firma.
+        ''' <c>TwbMainRecord.Add</c> (<c>wbImplementation.pas:9153-9163</c>) busca el miembro por nombre o firma,
+        ''' toma el elemento de ese índice (<c>GetElementBySortOrder(i + …)</c>) y, si no está, lo crea en ese índice
+        ''' (<c>Assign(i, nil, False)</c>); la posición en el record la da el orden de los índices
+        ''' (<c>wbMergeSortPtr(…, CompareSubRecords)</c>, <c>CompareSubRecords</c> = <c>SortOrder</c>,
+        ''' <c>:2122-2135</c>). Acá la posición la da <see cref="PosicionDe"/>, que es la misma ley.</para>
+        '''
+        ''' <para>Un miembro con un hijo YA puesto no se crea dos veces: se baja por ese hijo (en un nivel ordenado
+        ''' cada miembro está a lo sumo una vez; el lector lo garantiza, <c>WbReader.vb:94-97</c> y
+        ''' <c>WbMemberDefs.vb:338-339</c>). El hijo que el paso 1 ya probó no se vuelve a probar.</para>
+        '''
+        ''' <para>El nodo creado tiene que ser uno que la LECTURA encuentre con ese mismo tramo (<see cref="NombraA"/>,
+        ''' que es la prueba de nombre y de firma de <c>WbNode.ProbarCandidatos</c>): si no —una unión de miembros
+        ''' nombrada por su nombre, cuya rama por defecto se llama de otra forma— se deshace, igual que antes. Así no
+        ''' se escribe nada que después no se pueda leer por la misma ruta.</para></summary>
+        Private Function AsegurarPorMiembro(cur As WbNode, ctx As WbContext, pasos As String(), idx As Integer,
+                                            tramo As String, yaProbado As WbNode, ramasVigentes As Boolean) As WbNode
+            Dim miembros = MiembrosDe(cur, ctx)
+            If miembros Is Nothing Then Return Nothing
+
+            Dim candidatos = CandidatosDelTramo(miembros, tramo)
+#If DEBUG Then
+            ' El mutante de ParityGate canon-writer-repeated-members: la resolucion vieja, solo el PRIMER miembro que el tramo nombra.
+            If candidatos.Count > 1 AndAlso Fo4GBufferConstants.GateMutantOn("writer-first-member") Then candidatos.RemoveRange(1, candidatos.Count - 1)
+#End If
+            For Each cand In candidatos
+                Dim existente = HijoDelMiembro(cur, miembros, cand.Indice)
+                If existente IsNot Nothing Then
+                    ' El paso 1 ya bajó por él (o por su hoja, si es un subrecord de una sola hoja).
+                    If existente Is yaProbado OrElse (yaProbado IsNot Nothing AndAlso yaProbado.Parent Is existente) Then Continue For
+                    Dim r = Asegurar(existente, ctx, pasos, idx + 1, ramasVigentes)
+                    If r IsNot Nothing Then Return r
+                    Continue For
+                End If
+
+                Dim nuevo = cand.Crear.CreateRequired(ctx)
+                If nuevo Is Nothing Then Continue For
+                ' Primero los marcadores de su seccion (RN1), para que el miembro quede detras de ellos.
+                Dim creados = AsegurarMarcadoresDeSeccion(cur, miembros, ctx, cand.Indice)
+                nuevo.Parent = cur
+                cur.InsertarHijo(PosicionDe(cur, miembros, cand.Indice), nuevo)
+                creados.Add(nuevo)
+                If NombraA(nuevo, tramo) Then
+                    Dim r = Asegurar(nuevo, ctx, pasos, idx + 1, ramasVigentes)
+                    ' La guarda de la relectura (RN2): lo creado se escribe solo si el lector lo vuelve a leer como
+                    ' el mismo miembro.
+                    If r IsNot Nothing AndAlso SeReleeComoElMismoMiembro(cur, ctx, creados) Then Return r
+                End If
+                For Each c In creados
+                    cur.QuitarHijo(c)
+                Next
+            Next
             Return Nothing
+        End Function
+
+        '==========================================================================================
+        ' RN1: las secciones de sexo de la RACE de Fallout 4 (decision del usuario del 14-dic, D-RN1).
+        '==========================================================================================
+
+        ''' <summary>Un miembro de la declaracion nombrado por su firma, el nombre de su valor y CUAL de los que
+        ''' se llaman igual es (0 = el primero): los dos NAM0 de la cabeza se llaman igual, «Head Data Marker».</summary>
+        Private Structure MiembroNombrado
+            Public ReadOnly Firma As String
+            Public ReadOnly Nombre As String
+            Public ReadOnly Vez As Integer
+            Public Sub New(firma As String, nombre As String, Optional vez As Integer = 0)
+                Me.Firma = firma : Me.Nombre = nombre : Me.Vez = vez
+            End Sub
+        End Structure
+
+        ''' <summary>Un grupo de secciones de sexo: TODOS sus marcadores, en el orden declarado, y el primer
+        ''' miembro que ya no es del grupo. Los miembros del grupo son los declarados desde el primer marcador hasta
+        ''' ese (excluido).</summary>
+        Private Structure GrupoDeSecciones
+            Public ReadOnly Juego As WbGame
+            Public ReadOnly Registro As String
+            Public ReadOnly Marcadores As MiembroNombrado()
+            Public ReadOnly Hasta As MiembroNombrado
+            Public Sub New(juego As WbGame, registro As String, marcadores As MiembroNombrado(), hasta As MiembroNombrado)
+                Me.Juego = juego : Me.Registro = registro : Me.Marcadores = marcadores : Me.Hasta = hasta
+            End Sub
+        End Structure
+
+        ''' <summary>⛔ LA TABLA UNICA de los grupos de secciones de sexo que el esquema de Fallout 4 declara APLANADOS.
+        ''' Crear cualquier miembro de un grupo crea, en su posicion, los marcadores del grupo que falten.
+        '''
+        ''' <para><b>Por que hacen falta los marcadores.</b> En esas secciones el motor no sabe de que sexo es un
+        ''' subregistro por su posicion sino por el ULTIMO marcador que leyo. <c>TESRace::Load</c>
+        ''' (<c>Fallout4.exe 0x1406870D0</c>, ts <c>0x6A727FCC</c>; tabla de saltos de las ?NAM <c>0x140688316..333</c>,
+        ''' volcado en <c>C:\RE-Tooling\docs\pre_s7_s7\re\race_nnam\tabla_sexo_race.txt</c>): MNAM pone el sexo en 0
+        ''' (<c>0x14068844A..454</c>), FNAM en 1 (<c>0x140688433..440</c>), el sexo arranca en 0 (<c>0x1406872C6</c>,
+        ''' <c>0x1406872E3</c>); la NNAM va a la estructura de ESE sexo (<c>0x14068865B</c>,
+        ''' <c>[race + sexo*8 + 0x698]</c>) y la ANAM al esqueleto de ESE sexo (<c>0x140688267..28E</c>,
+        ''' <c>[race + 0xC0 + sexo*0x30]</c>); NAM0 / NAM1 ponen el modo cabeza / cuerpo (<c>0x140687430</c>,
+        ''' <c>0x1406873D3</c>). Un miembro de la seccion de la mujer escrito sin su FNAM lo carga el motor en el sexo del
+        ''' marcador anterior, y el lector (<c>WbReader.vb:94-97</c>) y xEdit lo releen como el primer miembro de esa
+        ''' firma: el del hombre.</para>
+        '''
+        ''' <para><b>Por que TODOS los marcadores del grupo y no solo los de la seccion.</b> Es lo que declara xEdit
+        ''' donde la seccion SI es estructura, Skyrim: el esqueleto lleva <c>MNAM 'Male Marker'</c> y
+        ''' <c>FNAM 'Female Marker'</c> obligatorios (<c>wbDefinitionsTES5.pas:9374</c>, <c>:9377</c>) y la cabeza es
+        ''' una estructura con NAM0, «Male Head Data» (MNAM) y «Female Head Data» (NAM0 + FNAM), todo obligatorio
+        ''' (<c>:9470-9494</c>): crear la cabeza crea los cuatro. Fallout 4 aplana lo mismo con comentarios
+        ''' (<c>wbDefinitionsFO4.pas:11195-11200</c>, <c>:11266-11267</c> «Male head», <c>:11284-11286</c>
+        ''' «Female head»). Corpus de Fallout 4 (121 RACE del Data, 14-dic, <c>out\race_nnam\corpus_secuencias_race.txt</c>):
+        ''' el esqueleto trae los dos marcadores en 121 de 121 (<c>MNAM ANAM MODT FNAM ANAM MODT</c> 118, sin la ANAM de
+        ''' la mujer 2, sin ninguna ANAM 1) y toda cabeza es <c>NAM0 MNAM … NAM0 FNAM …</c> (17 de 17). Y es lo que
+        ''' necesita el lector: con solo <c>NAM0 FNAM</c>, ese NAM0 se relee como el del hombre (los dos se llaman igual)
+        ''' y la guarda de la relectura no lo dejaria escribir.</para>
+        '''
+        ''' <para>Skyrim no tiene filas: su esquema ya declara esos marcadores obligatorios adentro de las estructuras, y
+        ''' crear la estructura los trae.</para></summary>
+        Private ReadOnly GruposDeSecciones As GrupoDeSecciones() = {
+            New GrupoDeSecciones(WbGame.Fallout4, "RACE",
+                                 {New MiembroNombrado("MNAM", "Male Marker"), New MiembroNombrado("FNAM", "Female Marker")},
+                                 New MiembroNombrado("NAM2", "Marker NAM2 #1")),
+            New GrupoDeSecciones(WbGame.Fallout4, "RACE",
+                                 {New MiembroNombrado("NAM0", "Head Data Marker", 0), New MiembroNombrado("MNAM", "Male Data Marker"),
+                                  New MiembroNombrado("NAM0", "Head Data Marker", 1), New MiembroNombrado("FNAM", "Female Data Marker")},
+                                 New MiembroNombrado("NAM8", "Morph Race"))
+        }
+
+        ''' <summary>El indice del miembro nombrado en la declaracion, o -1.</summary>
+        Private Function IndiceDelNombrado(miembros As WbMemberDef(), m As MiembroNombrado) As Integer
+            Dim vista = 0
+            For i = 0 To miembros.Length - 1
+                Dim sd = TryCast(miembros(i), WbSubrecordDef)
+                If sd Is Nothing OrElse Not String.Equals(sd.Signature, m.Firma, StringComparison.Ordinal) Then Continue For
+                If sd.Value Is Nothing OrElse Not String.Equals(sd.Value.Name, m.Nombre, StringComparison.Ordinal) Then Continue For
+                If vista = m.Vez Then Return i
+                vista += 1
+            Next
+            Return -1
+        End Function
+
+        ''' <summary>Los indices de los marcadores del grupo de secciones al que pertenece el miembro
+        ''' <paramref name="indice"/> de la RAIZ de un record (salvo el mismo, si es un marcador), en el orden declarado;
+        ''' vacio si el miembro no es de ningun grupo de <see cref="GruposDeSecciones"/>. Es la UNICA lectura de la tabla:
+        ''' la usa el escritor y la usa el gate (ParityGate canon-writer-repeated-members) para su oraculo.
+        ''' <para>⛔ Una fila que no resuelve contra la declaracion (un esquema regenerado que cambio un nombre) TIRA:
+        ''' seguir sin marcadores seria volver al defecto en silencio.</para></summary>
+        Friend Function MarcadoresDelGrupo(game As WbGame, registro As String, miembros As WbMemberDef(), indice As Integer) As Integer()
+            For Each g In GruposDeSecciones
+                If g.Juego <> game OrElse Not String.Equals(g.Registro, registro, StringComparison.Ordinal) Then Continue For
+                Dim marcas = g.Marcadores.Select(Function(m) IndiceDelNombrado(miembros, m)).ToArray()
+                Dim hasta = IndiceDelNombrado(miembros, g.Hasta)
+                If marcas.Any(Function(k) k < 0) OrElse hasta < 0 Then
+                    Throw New InvalidOperationException(
+                        $"WbEdit.GruposDeSecciones: la fila de {g.Registro} ({String.Join(", ", g.Marcadores.Select(Function(m) m.Firma & " '" & m.Nombre & "'"))}) " &
+                        "no resuelve contra la declaracion del esquema.")
+                End If
+                If indice < marcas(0) OrElse indice >= hasta Then Continue For
+                Return marcas.Where(Function(k) k <> indice).ToArray()
+            Next
+            Return Array.Empty(Of Integer)()
+        End Function
+
+        ''' <summary>Crea, en su posicion, los marcadores que falten del grupo de secciones al que pertenece el miembro
+        ''' <paramref name="indice"/> (<see cref="MarcadoresDelGrupo"/>). Devuelve los nodos que creo, para poder
+        ''' deshacerlos. Solo en la raiz de un record; en cualquier otro nivel, nada.</summary>
+        Private Function AsegurarMarcadoresDeSeccion(cur As WbNode, miembros As WbMemberDef(), ctx As WbContext,
+                                                     indice As Integer) As List(Of WbNode)
+            Dim creados As New List(Of WbNode)
+            If Not TypeOf cur.Def Is WbRootDef OrElse ctx Is Nothing Then Return creados
+            For Each k In MarcadoresDelGrupo(ctx.Game, ctx.RecordSignature, miembros, indice)
+                If HijoDelMiembro(cur, miembros, k) IsNot Nothing Then Continue For
+                Dim marca = miembros(k).CreateRequired(ctx)
+                marca.Parent = cur
+                cur.InsertarHijo(PosicionDe(cur, miembros, k), marca)
+                creados.Add(marca)
+            Next
+            Return creados
+        End Function
+
+        '==========================================================================================
+        ' RN2: la guarda de la relectura (decision del usuario del 14-dic).
+        '==========================================================================================
+
+        ''' <summary>⛔ True si, al guardar, el LECTOR vuelve a leer el record con cada miembro donde esta.
+        '''
+        ''' <para><b>Por que.</b> Crear un miembro en su posicion no alcanza: el lector asigna cada subregistro al
+        ''' primer miembro, desde su cursor, que puede con el (<c>WbReader.vb:94-97</c>, <c>WbMemberDefs.vb:333-339</c>
+        ''' y <c>:436</c>; xEdit, <c>TwbMainRecord.DoInit</c>, lo mismo). La capa «Layer Three» de un WATR de Skyrim
+        ''' sin las dos anteriores, las variantes «Brow» de MPAV sin la «Nose», la SNAM «Marker Parameters» de TERM sin
+        ''' nada entre ella y la «Looping Sound», un sprite de LENS sin la DNAM del radio… se releen como OTRO miembro.
+        ''' Inventar los anteriores con valores por defecto seria escribir datos que nadie pidio: la decision del
+        ''' usuario (14-dic, D-RN2) es NO escribir.</para>
+        '''
+        ''' <para><b>Como.</b> No hay una segunda copia de la ley del cursor: se EMITE una copia del record
+        ''' (<c>WbMemberDef.Emit</c>, lo mismo que graba) y se la vuelve a leer con EL lector
+        ''' (<see cref="WbReader.Parse"/>). Se compara, en preorden, el MIEMBRO de cada nodo que emite algo
+        ''' (<see cref="MiembrosEnPreorden"/>). Es el record entero y no solo el nivel: un subregistro creado adentro
+        ''' de un elemento de arreglo puede hacer que el lector corte el arreglo y lo tome un miembro de ARRIBA. La copia
+        ''' es para que la emision no le toque nada al arbol (el arreglo actualiza su contador al emitir); el contexto es
+        ''' el de comparar (<see cref="WbContext.ParaComparar"/>), con los pendientes permitidos SOLO en esa copia: esos
+        ''' bytes no salen de aca.</para>
+        '''
+        ''' <para><b>Cuando corre.</b> Solo si la primera firma que emite alguno de los nodos creados la puede tomar
+        ''' OTRO miembro de su nivel o de un nivel de arriba (<see cref="PuedeTomarlaOtroMiembro"/>): si no, ningun
+        ''' lector puede asignarla a otro y la conducta y el costo quedan como estaban. Sin la raiz del record a la vista
+        ''' (un subarbol suelto) no hay que releer y no se juzga.</para></summary>
+        Private Function SeReleeComoElMismoMiembro(cur As WbNode, ctx As WbContext, creados As IList(Of WbNode)) As Boolean
+            If ctx Is Nothing Then Return True
+            Dim raiz = cur
+            While raiz.Parent IsNot Nothing
+                raiz = raiz.Parent
+            End While
+            If Not TypeOf raiz.Def Is WbRootDef Then Return True
+
+            Dim chocan = False
+            For Each c In creados
+                Dim firma = PrimeraFirma(c)
+                If firma IsNot Nothing AndAlso PuedeTomarlaOtroMiembro(c, ctx, firma) Then chocan = True : Exit For
+            Next
+            If Not chocan Then Return True
+
+            Dim def = WbSchema.Get(ctx.Game, ctx.RecordSignature)
+            If def Is Nothing Then Return False
+            Dim w = ctx.ParaComparar()
+            w.AllowPendingSubrecords = True
+            Dim copia = raiz.Clonar()
+            Dim cuerpo As Byte()
+            Using ms As New System.IO.MemoryStream()
+                Using bw As New System.IO.BinaryWriter(ms)
+                    For Each c In copia.Children
+                        CType(c.Def, WbMemberDef).Emit(c, bw, w)
+                    Next
+                End Using
+                cuerpo = ms.ToArray()
+            End Using
+
+            Dim leido As WbNode
+            Try
+                Dim rec As New PluginRecord With {
+                    .Header = New RecordHeader With {.Signature = ctx.RecordSignature, .Version = ctx.FormVersion, .Flags = ctx.RecordFlags},
+                    .Subrecords = PluginReader.ParseSubrecords(cuerpo),
+                    .SourcePluginIsLocalized = ctx.Localized,
+                    .SourcePluginTranslatableEncoding = ctx.TranslatableEncoding
+                }
+                ' El mismo resolvedor de firmas que tuvo la lectura: hay decisores que eligen rama segun A QUE apunta un FormID.
+                leido = WbReader.Parse(def, rec, New WbContext(ctx.Game) With {.ResolveSignature = ctx.ResolveSignature})
+            Catch ex As Exception
+                ' Lo que el lector no puede volver a leer tampoco se escribe.
+                Return False
+            End Try
+
+            Dim antes = MiembrosEnPreorden(raiz, ctx)
+            Dim despues = MiembrosEnPreorden(leido, ctx)
+            If antes.Count <> despues.Count Then Return False
+            For i = 0 To antes.Count - 1
+                If Not Object.Equals(antes(i), despues(i)) Then Return False
+            Next
+            Return True
+        End Function
+
+        ''' <summary>La firma del primer subregistro que emite el nodo (el mismo, o el primero de su subarbol en
+        ''' orden: la emision sigue el orden de los hijos), o Nothing si no emite ninguno.</summary>
+        Private Function PrimeraFirma(n As WbNode) As String
+            For Each x In n.Walk()
+                If TypeOf x.Def Is WbSubrecordDef OrElse TypeOf x.Def Is WbPassthroughDef Then Return x.Signature
+            Next
+            Return Nothing
+        End Function
+
+        ''' <summary>Algun miembro distinto del de este nodo, en su nivel o en uno de ARRIBA, puede tomar esa firma
+        ''' (<c>CollectSignatures</c>: lo que el miembro acepta en cualquier punto de su corrida).</summary>
+        Private Function PuedeTomarlaOtroMiembro(n As WbNode, ctx As WbContext, firma As String) As Boolean
+            Dim hijo = n
+            While hijo.Parent IsNot Nothing
+                Dim nivel = hijo.Parent
+                Dim ms = MiembrosDe(nivel, ctx)
+                If ms IsNot Nothing Then
+                    Dim propio = IndiceDelHijo(ms, hijo)
+                    For i = 0 To ms.Length - 1
+                        If i = propio Then Continue For
+                        Dim s As New HashSet(Of String)(StringComparer.Ordinal)
+                        ms(i).CollectSignatures(s)
+                        If s.Contains(firma) Then Return True
+                    Next
+                End If
+                hijo = nivel
+            End While
+            Return False
+        End Function
+
+        ''' <summary>En preorden, el MIEMBRO de la declaracion de cada nodo de miembro que emite algo: el que le da su
+        ''' nivel (<see cref="IndiceDelHijo"/>: la rama de una union de miembros cuenta como la union, porque la rama la
+        ''' decide el decisor y no la posicion), el elemento de su arreglo, o —un subregistro que la declaracion no
+        ''' ubico— su firma. Los nodos de VALOR (adentro de un subregistro) no cuentan: no los asigna el cursor.
+        ''' <para>Friend: es tambien la comparacion de ParityGate canon-create-reads-back (un record nuevo se relee igual).</para></summary>
+        Friend Function MiembrosEnPreorden(raiz As WbNode, ctx As WbContext) As List(Of Object)
+            Dim salida As New List(Of Object)
+            Dim pila As New Stack(Of WbNode)()
+            For i = raiz.ChildCount - 1 To 0 Step -1
+                pila.Push(raiz.Children(i))
+            Next
+            While pila.Count > 0
+                Dim n = pila.Pop()
+                If Not TypeOf n.Def Is WbMemberDef OrElse PrimeraFirma(n) Is Nothing Then Continue While
+                salida.Add(MiembroDe(n, ctx))
+                If TypeOf n.Def Is WbSubrecordDef OrElse TypeOf n.Def Is WbPassthroughDef Then Continue While
+                For i = n.ChildCount - 1 To 0 Step -1
+                    pila.Push(n.Children(i))
+                Next
+            End While
+            Return salida
+        End Function
+
+        ''' <summary>El miembro de la declaracion al que corresponde un nodo de miembro (ver
+        ''' <see cref="MiembrosEnPreorden"/>).</summary>
+        Private Function MiembroDe(n As WbNode, ctx As WbContext) As Object
+            If TypeOf n.Def Is WbPassthroughDef Then Return "passthrough:" & n.Signature
+            Dim p = n.Parent
+            If p IsNot Nothing Then
+                Dim ms = MiembrosDe(p, ctx)
+                If ms IsNot Nothing Then
+                    Dim k = IndiceDelHijo(ms, n)
+                    If k >= 0 Then Return ms(k)
+                End If
+                Dim arr = TryCast(p.Def, WbRArrayDef)
+                If arr IsNot Nothing Then Return arr.Element
+            End If
+            Return n.Def
         End Function
 
         ''' <summary>La <c>Def</c> de la rama que el DECISOR elige para esa union con el estado ACTUAL del
@@ -412,22 +766,24 @@
         ''' <para>Para las rutas del <c>CTDA</c> es inalcanzable, y se puede decir por qué: son de DOS
         ''' tramos, y en un <c>StructV</c> de tamaño fijo los miembros SIEMPRE están — los 263.461
         ''' <c>CTDA</c> de los dos corpus miden 32 bytes, así que el paso que crea un miembro que falta
-        ''' no se alcanza nunca. Lo mismo vale para el backtracking que se pierde al asegurar tramo por
-        ''' tramo en vez de pasarle la ruta entera a <c>Asegurar</c>: es la marcha atrás de un paso que
-        ''' no corre.</para></summary>
+        ''' no se alcanza nunca.</para>
+        '''
+        ''' <para>⛔ La ruta va ENTERA a <c>Asegurar</c> (con <c>ramasVigentes</c>), con su backtracking: hasta el
+        ''' 14-dic iba tramo por tramo, y un tramo resuelto SUELTO no puede elegir entre dos miembros de la misma
+        ''' firma —«NNAM» de «NNAM\Female Neck Fat Adjustments Scale\X» tomaba la NNAM del hombre—. La rama vigente
+        ''' se sigue dejando en cada nodo del camino, en el mismo momento: al llegar a él y antes del tramo que
+        ''' sigue. Lo que cambia es sólo que un camino que no llega se deja y se prueba el siguiente, como en
+        ''' <see cref="EnsureFieldPath"/>; lo que el camino abandonado había creado se deshace, pero una rama que
+        ''' <see cref="AsegurarRamaVigente"/> ya reemplazó en un nodo EXISTENTE del camino queda reemplazada (el
+        ''' ⛔⛔ de arriba vale igual: es la rama que el decisor elige para ese nodo, no una ajena).</para></summary>
         Public Function AsegurarRutaConRamasVigentes(raiz As WbNode, ctx As WbContext, ruta As String) As WbNode
             If raiz Is Nothing OrElse String.IsNullOrEmpty(ruta) Then Return Nothing
             Dim cur = AsegurarRamaVigente(raiz, ctx)
             If cur Is Nothing Then Return Nothing
-            For Each tramo In ruta.Split(SEPARADOR)
-                Dim t = tramo.Trim()
-                If t.Length = 0 Then Continue For
-                Dim sig = Asegurar(cur, ctx, New String() {t}, 0)
-                If sig Is Nothing Then Return Nothing
-                cur = AsegurarRamaVigente(sig, ctx)
-                If cur Is Nothing Then Return Nothing
-            Next
-            Return cur
+            ' La ruta ENTERA a la resolución única, con la rama vigente en cada nodo al que llega (ver
+            ' `Asegurar`). Antes iba tramo por tramo, cada uno resuelto SUELTO: en un nivel con dos miembros
+            ' de la misma firma el tramo de firma tomaba el primero sin mirar el resto de la ruta.
+            Return Asegurar(cur, ctx, PasosDe(ruta), 0, ramasVigentes:=True)
         End Function
 
         ''' <summary>Vuelve a decidir qué rama de una alternativa corresponde, y la cambia si hace falta.
@@ -465,23 +821,6 @@
             Return n.Def IsNot Nothing AndAlso String.Equals(n.Def.Name, tramo, StringComparison.Ordinal)
         End Function
 
-        ''' <summary>Crea bajo el nodo actual el miembro que se llama o se firma así, en la posición que
-        ''' le da la declaración. Devuelve el nodo nuevo, o Nothing si ese nivel no tiene miembros de
-        ''' subrecord o el formato no declara ese campo ahí.</summary>
-        Private Function CrearMiembro(cur As WbNode, ctx As WbContext, tramo As String) As WbNode
-            Dim miembros = MiembrosDe(cur, ctx)
-            If miembros Is Nothing Then Return Nothing
-
-            Dim idx = IndiceDeMiembro(miembros, tramo)
-            If idx < 0 Then Return Nothing
-
-            Dim nuevo = miembros(idx).CreateRequired(ctx)
-            If nuevo Is Nothing Then Return Nothing
-            nuevo.Parent = cur
-            cur.InsertarHijo(PosicionDe(cur, miembros, idx), nuevo)
-            Return cur.ByFieldPath(tramo)
-        End Function
-
         ''' <summary>Los miembros que la declaración le da a este nodo, o Nothing si no es un nodo con
         ''' miembros de subrecord.</summary>
         Private Function MiembrosDe(nodo As WbNode, ctx As WbContext) As WbMemberDef()
@@ -495,25 +834,46 @@
             Return Nothing
         End Function
 
-        ''' <summary>Índice del miembro que se llama o se firma así.</summary>
-        Private Function IndiceDeMiembro(miembros As WbMemberDef(), nombreOFirma As String) As Integer
+        ''' <summary>TODOS los miembros de este nivel que se llaman o se firman así, en el orden en que la búsqueda
+        ''' los prueba: primero los que coinciden directamente (por firma de subrecord o por nombre), en el orden
+        ''' de la declaración; después las uniones de miembros que tienen una rama con esa firma. Por cada uno, el
+        ''' índice del miembro (su posición) y la definición que se crea si falta.
+        ''' <para>El primero de la lista es el que antes era el ÚNICO (el primer índice que coincidía): en un nivel
+        ''' sin firmas repetidas no cambia nada.</para>
+        ''' <para>Una unión de miembros no crea nivel: la firma que se busca puede ser la de una de sus ramas. Lo
+        ''' que se crea es ESA rama —el nodo que deja la lectura de una unión es el de la rama elegida
+        ''' (<see cref="IndiceDelHijo"/>)—, no la rama por defecto de la unión, que puede tener otra firma.</para></summary>
+        Private Function CandidatosDelTramo(miembros As WbMemberDef(), nombreOFirma As String) As List(Of (Indice As Integer, Crear As WbMemberDef))
+            Dim salida As New List(Of (Indice As Integer, Crear As WbMemberDef))
             For i = 0 To miembros.Length - 1
                 Dim m = miembros(i)
                 Dim sd = TryCast(m, WbSubrecordDef)
-                If sd IsNot Nothing AndAlso String.Equals(sd.Signature, nombreOFirma, StringComparison.Ordinal) Then Return i
-                If Not String.IsNullOrEmpty(m.Name) AndAlso String.Equals(m.Name, nombreOFirma, StringComparison.Ordinal) Then Return i
+                If (sd IsNot Nothing AndAlso String.Equals(sd.Signature, nombreOFirma, StringComparison.Ordinal)) OrElse
+                   (Not String.IsNullOrEmpty(m.Name) AndAlso String.Equals(m.Name, nombreOFirma, StringComparison.Ordinal)) Then
+                    salida.Add((i, m))
+                End If
             Next
-            ' Una unión de miembros no crea nivel: la firma que se busca puede ser la de una de sus ramas,
-            ' y el miembro que hay que crear es la unión.
             For i = 0 To miembros.Length - 1
                 Dim un = TryCast(miembros(i), WbRUnionDef)
                 If un Is Nothing Then Continue For
                 For Each rama In un.Members
                     Dim sd = TryCast(rama, WbSubrecordDef)
-                    If sd IsNot Nothing AndAlso String.Equals(sd.Signature, nombreOFirma, StringComparison.Ordinal) Then Return i
+                    If sd IsNot Nothing AndAlso String.Equals(sd.Signature, nombreOFirma, StringComparison.Ordinal) Then
+                        salida.Add((i, rama))
+                        Exit For
+                    End If
                 Next
             Next
-            Return -1
+            Return salida
+        End Function
+
+        ''' <summary>El hijo de este nivel que es del miembro <paramref name="indice"/>, o Nothing. Es la
+        ''' identidad que usa <see cref="PosicionDe"/> (<see cref="IndiceDelHijo"/>), no la firma.</summary>
+        Private Function HijoDelMiembro(nodo As WbNode, miembros As WbMemberDef(), indice As Integer) As WbNode
+            For Each c In nodo.Children
+                If IndiceDelHijo(miembros, c) = indice Then Return c
+            Next
+            Return Nothing
         End Function
 
         ''' <summary>Dónde insertar el miembro nuevo: delante del primer hijo que venga DESPUÉS en la

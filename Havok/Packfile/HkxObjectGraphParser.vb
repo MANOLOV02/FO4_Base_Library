@@ -698,13 +698,23 @@ Partial Public Class HkxObjectGraph_Class
             Return
         End If
 
-        For Each gf In GetGlobalFixupsInRange(gen.RelativeOffset, gen.Size)
-            Dim tgt = GetObject(gf.TargetRelativeOffset)
-            If tgt IsNot Nothing AndAlso IsGeneratorClass(tgt.ClassName) Then
-                CollectGeneratorLeaves(tgt, leaves, visited, depth + 1)
-            End If
+        For Each a In Apuntados(gen)
+            If IsGeneratorClass(a.Destino.ClassName) Then CollectGeneratorLeaves(a.Destino, leaves, visited, depth + 1)
         Next
     End Sub
+
+    ''' <summary>The objects a block points at, by its global fixups in [block, next block) - the block and its arrays, which the packfile lays
+    ''' out right after it - in the order of their source offset: Campo, the pointer's offset from the block's start; Destino, the object.
+    ''' A fixup to something that is not an object is left out.</summary>
+    Public Function Apuntados(obj As HkxVirtualObjectGraph_Class) As List(Of (Campo As Integer, Destino As HkxVirtualObjectGraph_Class))
+        Dim r As New List(Of (Campo As Integer, Destino As HkxVirtualObjectGraph_Class))
+        If obj Is Nothing Then Return r
+        For Each gf In GetGlobalFixupsInRange(obj.RelativeOffset, obj.Size)
+            Dim tgt = GetObject(gf.TargetRelativeOffset)
+            If tgt IsNot Nothing Then r.Add((gf.SourceRelativeOffset - obj.RelativeOffset, tgt))
+        Next
+        Return r
+    End Function
 
     ''' <summary>
     ''' ⛔ LO DECIDE LA HERENCIA QUE DECLARA LA REFLEXION, NO EL NOMBRE.

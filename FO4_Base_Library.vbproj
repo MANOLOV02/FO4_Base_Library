@@ -193,6 +193,12 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>ViewportAjenoGate</_Parameter1>
     </AssemblyAttribute>
+    <!-- pre-S7 paso 5 (5.6, [rrl-liberty]): Tools/EstadoAbGate reads the IDLE key of the actor (BehaviorClipEnumerator.RaizDeLosIdles) and
+         the path canon the enumerator compares DNAM with (CanonHkx), both Friend, so its check uses the same key and canon as the law and
+         not a copy. NADA se vuelve Public por esto. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>EstadoAbGate</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <!-- Shared\ NO se compila dentro de esta lib: son fuentes que cada APP linkea a su propio ensamblado.

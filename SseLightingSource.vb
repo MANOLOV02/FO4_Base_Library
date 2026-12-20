@@ -93,11 +93,9 @@ uniform vec3 color;              // the shape's Wirecolor (edit view)
 uniform vec3 subColor;           // the shape's TintColor (edit view)
 uniform bool bLegacyDisplay;     // post off (RenderableMesh.ApplySseLitDraw)
 uniform float uSceneToLinear;
-uniform int uCoverageMode;       // 0 covers (1), 1 its alpha, 2 nothing (attachment 1, SceneTargets)
 uniform int uDecalBaseMode;      // Translucent-decal base depth draw (DecalBaseTarget, RenderableMesh.DecalBaseMode): 1 discards alpha <= 0, 3 all, 4 alpha >= 1
 layout(location = 0) out vec4 fragColor;
-layout(location = 1) out vec4 coverageOut;
-layout(location = 3) out vec4 aoNormalOut;
+" & SceneComposition.DrawFoot_Sse_Glsl & "layout(location = 3) out vec4 aoNormalOut;
 void main()
 {
     slitSvPosition = gl_FragCoord.xy;
@@ -112,9 +110,7 @@ void main()
     if (bLegacyDisplay) o0.rgb = legacyLitDisplay(o0.rgb, uSceneToLinear);
     fragColor = o0;
     aoNormalOut = o2;
-    if (uCoverageMode == 1) coverageOut = vec4(o0.a, o0.a, 0.0, o0.a);
-    else if (uCoverageMode == 2) coverageOut = vec4(0.0);
-    else coverageOut = vec4(1.0);
+    appCoverage(o0);
 }
 "
     Friend Const AppMain4 As String = "// APP ENTRY of the engine PS (Ola SSE S1 F3.5): SV_POSITION.xy = gl_FragCoord.xy (the frame is in D3D rows); the record's outputs to the
@@ -130,11 +126,9 @@ uniform vec3 color;              // the shape's Wirecolor (edit view)
 uniform vec3 subColor;           // the shape's TintColor (edit view)
 uniform bool bLegacyDisplay;     // post off (RenderableMesh.ApplySseLitDraw)
 uniform float uSceneToLinear;
-uniform int uCoverageMode;       // 0 covers (1), 1 its alpha, 2 nothing (attachment 1, SceneTargets)
 uniform int uDecalBaseMode;      // Translucent-decal base depth draw (DecalBaseTarget, RenderableMesh.DecalBaseMode): 1 discards alpha <= 0, 3 all, 4 alpha >= 1
 layout(location = 0) out vec4 fragColor;
-layout(location = 1) out vec4 coverageOut;
-layout(location = 3) out vec4 aoNormalOut;
+" & SceneComposition.DrawFoot_Sse_Glsl & "layout(location = 3) out vec4 aoNormalOut;
 layout(location = 4) out vec4 snowSpecAlphaOut;
 void main()
 {
@@ -151,9 +145,7 @@ void main()
     fragColor = o0;
     aoNormalOut = o2;
     snowSpecAlphaOut = o3;
-    if (uCoverageMode == 1) coverageOut = vec4(o0.a, o0.a, 0.0, o0.a);
-    else if (uCoverageMode == 2) coverageOut = vec4(0.0);
-    else coverageOut = vec4(1.0);
+    appCoverage(o0);
 }
 "
 

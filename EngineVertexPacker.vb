@@ -46,6 +46,14 @@ Friend Module EngineVertexPacker
         Return NormalByte(c) / 255.0F * 2.0F - 1.0F
     End Function
 
+    ''' <summary>A normal of the mesh as the engine's VS reads it from the stage (NORMAL0: UNORM8, b / 255 * 2 - 1): the byte of the stage's writer - the NIF writer's
+    ''' (NormalByte), or the v83 converter's (<paramref name="v83"/>: EnginePackByte(n, -1, +1)). The CPU's transcription of AppShadowGlsl.EngineNormalByteGlsl.</summary>
+    Friend Function NormalAsTheVsReads(n As Vector3, v83 As Boolean) As Vector3
+        If Not v83 Then Return RoundTrip(n)
+        Return New Vector3(EnginePackByte(n.X, -1.0F, 1.0F) / 255.0F * 2.0F - 1.0F, EnginePackByte(n.Y, -1.0F, 1.0F) / 255.0F * 2.0F - 1.0F,
+                           EnginePackByte(n.Z, -1.0F, 1.0F) / 255.0F * 2.0F - 1.0F)
+    End Function
+
     ''' <summary>The position the NIF holds: Half per component when the vertex desc is not full precision (flag 0x400 clear).</summary>
     Friend Function HalfRound(v As Vector3d, fullPrecision As Boolean) As Vector3d
         If fullPrecision Then Return v

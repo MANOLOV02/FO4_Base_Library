@@ -208,21 +208,10 @@ Public NotInheritable Class SkeletonClothOverlayHelper_Class
     End Function
 
     Private Shared Function ResolveShapeBones(shape As IRenderableShape, nifShape As INiShape) As List(Of NiNode)
-        Dim result As New List(Of NiNode)
-        If IsNothing(shape) OrElse IsNothing(nifShape) OrElse IsNothing(shape.NifContent) Then Return result
-        If IsNothing(nifShape.SkinInstanceRef) OrElse nifShape.SkinInstanceRef.Index < 0 Then Return result
-
-        Dim skin = TryCast(shape.NifContent.Blocks(nifShape.SkinInstanceRef.Index), INiSkin)
-        If IsNothing(skin) OrElse IsNothing(skin.Bones) Then Return result
-
-        For Each boneIndex In skin.Bones.Indices
-            If boneIndex < 0 OrElse boneIndex >= shape.NifContent.Blocks.Count Then Continue For
-            Dim node = TryCast(shape.NifContent.Blocks(boneIndex), NiNode)
-            If IsNothing(node) Then Continue For
-            result.Add(node)
-        Next
-
-        Return result
+        If IsNothing(shape) OrElse IsNothing(nifShape) OrElse IsNothing(shape.NifContent) Then Return New List(Of NiNode)
+        ' skin sin huesos rev-skin-01: the skin's block by its link (a link to no block of the file is no skin) and its bones by the one
+        ' reading of every host (EngineSkinLaw.ResolvedBones)
+        Return EngineSkinLaw.ResolvedBones(shape.NifContent, TryCast(shape.NifContent.GetBlock(nifShape.SkinInstanceRef), INiSkin))
     End Function
 
     Private Shared Function ResolveShapeDisplayName(shape As IRenderableShape, nifShape As INiShape) As String
@@ -284,8 +273,10 @@ Public NotInheritable Class SkeletonClothOverlayHelper_Class
             .BoneName = dictionaryKey,
             .Parent = parentBone,
             .DeltaTransform = Nothing,
-            .OriginalLocaLTransform = HkxTransformConventionHelper.ToTransform(skeleton.ReferencePose(index))
+            .OriginalLocaLTransform = HkxTransformConventionHelper.ToTransform(skeleton.ReferencePose(index)),
+            .JuegoDelMotor = targetSkeleton.JuegoDelEsqueleto   ' pre-S7 paso 10 (F1-3): the skeleton's game (read when it is a chain's root)
         }
+        nuevo.LocalDelNif = nuevo.OriginalLocaLTransform   ' pre-S7 paso 5: an injected bone has no .nif node: its creation local
 
         If IsNothing(parentBone) Then
             targetSkeleton.SkeletonStructure.Add(nuevo)

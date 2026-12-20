@@ -131,11 +131,18 @@ Friend Module EngineWorldBound
     ''' when the shape has no sphere the game would use or no geometry / palette yet, and when the bone-data list does not have the
     ''' palette's bone count (declared gap, D-L4).</summary>
     Private Function WorldBound(shape As IRenderableShape, geo As SkinnedGeometry, withRadius As Boolean) As Sphere?
+        ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for its world and skin root
+        Using NifLinkLaw.Ambito(shape?.NifContent)
+            Return WorldBoundEnElAmbito(shape, geo, withRadius)
+        End Using
+    End Function
+
+    ''' <summary><see cref="WorldBound"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function WorldBoundEnElAmbito(shape As IRenderableShape, geo As SkinnedGeometry, withRadius As Boolean) As Sphere?
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
         If nif Is Nothing OrElse ns Is Nothing Then Return Nothing
-        Dim skinRef = ns.SkinInstanceRef
-        If skinRef Is Nothing OrElse skinRef.IsEmpty() Then
+        If Not EngineSkinLaw.HasSkin(nif, ns) Then   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
             ' Unskinned or synthetic anchor: the NIF sphere placed by the matrix the app draws the vertices with (palette 0:
             ' ShapeGlobalTransform for an unskinned shape, SkinningHelper.vb:2142; the anchor bone for a synthetic skin).
             If shape.Geometry Is Nothing OrElse geo.GPUBoneMatrices Is Nothing OrElse geo.GPUBoneMatrices.Length = 0 Then Return Nothing
@@ -236,8 +243,7 @@ Friend Module EngineWorldBound
             Dim b = shape.Geometry.Bounds
             Return Place(layerWorld, New Sphere(New Vector3(b.Center.X, b.Center.Y, b.Center.Z), b.Radius))
         End If
-        Dim skinRef = ns.SkinInstanceRef
-        If skinRef Is Nothing OrElse skinRef.IsEmpty() OrElse geo.BoneWorldPose Is Nothing OrElse geo.SkinRootPose Is Nothing Then Return Nothing
+        If Not EngineSkinLaw.HasSkin(nif, ns) OrElse geo.BoneWorldPose Is Nothing OrElse geo.SkinRootPose Is Nothing Then Return Nothing   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
         Return SkinnedBound(nif, ns, geo, layerWorld, geo.SkinRootPose)
     End Function
 
@@ -273,12 +279,14 @@ Friend Module EngineWorldBound
 
     ''' <summary>The union of a Fallout 4 skin's bone spheres, each placed by its bone's world this frame (0x1416D7D50: BSSkin::Instance's
     ''' bones [+0x28], count [+0x38], the spheres [[+0x40]+0x10] stride 0x50, 0x1416D7D5A..7E4A; UnionFo4). Nothing without the bone data
-    ''' or when its list does not have the palette's bone count (WorldBound's declared rule, D-L4).</summary>
+    ''' or when its list is shorter than the palette's bone count (that skin is drawn in no view: EngineSkinLaw.BonesVerdictOf).</summary>
     Private Function Fo4BoneUnion(nif As NifFile, bsSkin As BSSkin_Instance, geo As SkinnedGeometry) As Sphere?
         Dim bd = If(bsSkin Is Nothing, Nothing, nif.GetBlock(bsSkin.Data))
-        If bd?.BoneList Is Nothing OrElse bd.BoneList.Count <> geo.BoneWorldPose.Length Then Return Nothing
+        ' skin sin huesos (17-dec-2026): the union runs on the instance's count (0x1416D7D5A, 0x1416D7E20..E38) - the palette's bones
+        ' (BoneWorldPose, cut to the engine's count by EngineSkinLaw.CutToEngineBones); a BoneData with more entries: the rest is never read
+        If bd?.BoneList Is Nothing OrElse bd.BoneList.Count < geo.BoneWorldPose.Length Then Return Nothing
         Dim u As Sphere? = Nothing
-        For i = 0 To bd.BoneList.Count - 1
+        For i = 0 To geo.BoneWorldPose.Length - 1
             Dim bs = bd.BoneList(i).BoundingSphere
             Dim p = Place(geo.BoneWorldPose(i), New Sphere(New Vector3(bs.Center.X, bs.Center.Y, bs.Center.Z), bs.Radius))
             u = If(u.HasValue, UnionFo4(u.Value, p), p)
@@ -294,7 +302,7 @@ Friend Module EngineWorldBound
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
         If nif Is Nothing OrElse ns Is Nothing Then Return Nothing
-        If ns.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return Nothing
+        If Not EngineSkinLaw.HasSkin(nif, ns) Then Return Nothing   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
         If geo.BoneWorldPose Is Nothing OrElse geo.SkinRootPose Is Nothing Then Return Nothing
         Dim bsSkin = TryCast(nif.GetBlock(ns.SkinInstanceRef), BSSkin_Instance)
         If bsSkin Is Nothing Then Return Nothing

@@ -80,7 +80,8 @@ Public Module NifSceneVisibility
     ''' <summary>El estado de una forma. El default (Nothing) = visible: sin ancestro oculto y sin descarte del culling.</summary>
     Public Structure LoadState
         ''' <summary>C-ANC: algún nodo de su cadena queda oculto tras la carga (su bit de archivo o de nodo de rango; no uno cuyo
-        ''' NiVisController escribe en reposo, pto 3a). Se muestra con la casilla "Render hidden shapes".</summary>
+        ''' NiVisController escribe en reposo, pto 3a), o el cargador la oculta por ser un marcador del editor, ella o un nodo de arriba (EditorMarkerLaw). Se muestra con la casilla "Render hidden
+        ''' shapes".</summary>
         Public ReadOnly HiddenByAncestor As Boolean
         ''' <summary>Por qué el culling del juego no la dibuja nunca, como lo dice el aviso de una vista COMPUESTA (no se dibuja): C-NAN,
         ''' un nodo de su cadena de radio de mundo 0 (pto 14) o un NiVisController que la oculta en reposo (pto 3a); Nothing = el juego
@@ -119,6 +120,9 @@ Public Module NifSceneVisibility
         ''' drawn; Nothing otherwise.</summary>
         Friend ReadOnly AttachDrawnInfo As String
         Friend ReadOnly AttachDrawnInfoId As PreviewModel.FrameNoticeId
+        ''' <summary>The notice of an editor's marker the app shows because it has nothing else of the file to show (EditorMarkerLaw.MarkerState.ShownAlone, FrameNoticeId.OnlyMarkersShown); Nothing
+        ''' otherwise.</summary>
+        Friend ReadOnly MarkerShown As String
         ''' <summary>The game does not draw it: its culling (BoundCullReason) or the biped's attach (OutsideAttachReason). The one test the
         ''' draw gate, the occluder gate and the cull registration read.</summary>
         Public ReadOnly Property GameSkips As Boolean
@@ -147,6 +151,7 @@ Public Module NifSceneVisibility
             Me.OutsideAttachByCheckbox = attach.ByCheckbox
             Me.DrawnInfo = s.DrawnInfo
             Me.DrawnInfoId = s.DrawnInfoId
+            Me.MarkerShown = s.MarkerShown
             Me.AttachDrawnInfo = attach.Info
             Me.AttachDrawnInfoId = attach.InfoId
         End Sub
@@ -165,8 +170,9 @@ Public Module NifSceneVisibility
         ''' <summary>S5 F7d: a state with the drawn shape's Info notice (DrawnInfo; Nothing when <paramref name="boundCullReason"/> is not).</summary>
         Friend Sub New(hiddenByAncestor As Boolean, boundCullReason As String, boundCullShown As String, nodeCause As NodeCullCause,
                        boundCullReasonId As PreviewModel.FrameNoticeId, boundCullShownId As PreviewModel.FrameNoticeId,
-                       drawnInfo As String, drawnInfoId As PreviewModel.FrameNoticeId)
+                       drawnInfo As String, drawnInfoId As PreviewModel.FrameNoticeId, Optional markerShown As String = Nothing)
             Me.New(hiddenByAncestor, boundCullReason, boundCullShown, nodeCause, boundCullReasonId, boundCullShownId)
+            Me.MarkerShown = markerShown
             If boundCullReason Is Nothing Then
                 Me.DrawnInfo = drawnInfo
                 Me.DrawnInfoId = drawnInfoId
@@ -510,6 +516,15 @@ Public Module NifSceneVisibility
                              origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, fo4Cull As Fo4CullPath, sseDynamicLoad As Boolean?,
                              Optional cullingEngineIsSse As Boolean? = Nothing, Optional radiusCutsDrawn As Boolean = False) As LoadState
         If nif Is Nothing OrElse shape Is Nothing Then Return Nothing
+        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the shape's walks (rv-37)
+            Return EvaluateEnElAmbito(nif, shape, bounds, origin, rootLoad, fo4Cull, sseDynamicLoad, cullingEngineIsSse, radiusCutsDrawn)
+        End Using
+    End Function
+
+    ''' <summary><see cref="Evaluate"/>'s body, inside the scope of the shape's walks (NifLinkLaw.Ambito).</summary>
+    Private Function EvaluateEnElAmbito(nif As Nifcontent_Class_Manolo, shape As INiShape, bounds As Dictionary(Of NiAVObject, NodeBound),
+                                        origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, fo4Cull As Fo4CullPath, sseDynamicLoad As Boolean?,
+                                        cullingEngineIsSse As Boolean?, radiusCutsDrawn As Boolean) As LoadState
         Dim chain = If(origin <> GameAttachLaw.NifChainOrigin.Remounted, ParentChain(nif, shape), New List(Of NiNode))
         Dim nodeOrigin = GameAttachLaw.NodeChainOrigin(origin)
 #If DEBUG Then
@@ -527,7 +542,8 @@ Public Module NifSceneVisibility
         End If
         ' C-ANC, with pto 3a: a node whose NiVisController writes at rest takes that value instead of its load bit.
         Dim anc = AncestorLaws(nif, chain, engine, nodeOrigin, rootLoad)
-        Dim hidden = anc.Hidden
+        ' the editor's markers (the shape itself or a node above it, EditorMarkerLaw): hidden bits the loader sets, so they count as the file's
+        Dim marcador = EditorMarkerLaw.StateOf(nif, shape, chain, engine), hidden = anc.Hidden OrElse marcador = EditorMarkerLaw.MarkerState.Hidden
         Dim ancestorVis = anc.Vis
         Dim own = If(engine.HasValue, VisibleAtRest(nif, TryCast(shape, NiAVObject), engine.Value), CType(Nothing, Boolean?))
         Dim cull As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId)
@@ -608,7 +624,8 @@ Public Module NifSceneVisibility
                                    PreviewModel.FrameNoticeId.Fo4UntracedClassNotDrawn)
             End Select
         End If
-        Return New LoadState(hidden, cull.Undrawn, cull.Drawn, causa, cull.UndrawnId, cull.DrawnId, info.Text, info.Id)
+        Return New LoadState(hidden, cull.Undrawn, cull.Drawn, causa, cull.UndrawnId, cull.DrawnId, info.Text, info.Id,
+                             If(marcador = EditorMarkerLaw.MarkerState.ShownAlone, EditorMarkerLaw.MarkerShownNotice(engine.Value), Nothing))
     End Function
 
     ' ================================================================= S5 F7d (D-S5-16): Fallout 4's culling of the actor's 3D
@@ -684,7 +701,7 @@ Public Module NifSceneVisibility
         If vista.Value.HasSkin Then Return (nada, NodeCullCause.None, Nothing, Nothing)
         If (vista.Value.Flags And &H800UI) <> 0UI Then Return (nada, NodeCullCause.None, Nothing, Nothing)    ' byte1: registered untested
         If Not vista.Value.Sphere.HasValue Then Return (nada, NodeCullCause.None, Nothing, Nothing)           ' the loaded sphere undecided
-        Dim g = GeometryWorldRadius(nif, vista.Value, WorldScale(nif, chain, 1.0F, RootAbs(chain, engine.Value, nodeOrigin, rootLoad), nodeOrigin), origin)
+        Dim g = GeometryWorldRadius(nif, vista.Value, WorldScale(nif, chain, RootAbs(chain, engine.Value, nodeOrigin, rootLoad), nodeOrigin), origin)
         Dim s = vista.Value.Sphere.Value
         Dim c = EngineWorldBound.Place(DrawnWorldOf(nif, vista.Value.Obj, origin), New EngineWorldBound.Sphere(s.Center, 0.0F)).Center
         If Single.IsNaN(c.X) OrElse Single.IsNaN(c.Y) OrElse Single.IsNaN(c.Z) OrElse Single.IsNaN(g.Radius) Then
@@ -757,7 +774,8 @@ Public Module NifSceneVisibility
     End Function
 
     ''' <summary>BSLeafAnimNode and BSTreeNode: slot 57 = the prelude 0x14217FA00 (BSTreeNode's 0x1421803D0 jumps to it; re_t7 3.5).</summary>
-    Private Function IsLeafAnimClass(node As NiNode) As Boolean
+    Friend Function IsLeafAnimClass(node As NiNode) As Boolean
+        If node Is Nothing Then Return False
         Dim t = node.GetType()
         Return t Is GetType(BSLeafAnimNode) OrElse t Is GetType(BSTreeNode)
     End Function
@@ -848,7 +866,7 @@ Public Module NifSceneVisibility
     ''' and of a nested fade node (0x14217F501..51F) and only the active child [+0x144] of a NiSwitchNode (0x14217F531..58C); a root the loader
     ''' converts (loaded with 0x10, not mounted) is a new BSFadeNode, no switch any more (FadeListGeometries' rule). <paramref name="chain"/> =
     ''' ParentChain (empty: the shape hangs outside its NIF, Remounted - in the list). The chain's walk is the visitor's for the tree's first
-    ''' parent of each block (NifFile.GetParentNode; a block under two parents: NOT TRACED, as FadeListGeometries).</summary>
+    ''' parent of each block - since pre-S7 paso 9 the engine's (ParentChain: NifLinkLaw, the LAST NiNode that links it).</summary>
     Friend Function Fo4InActorList(nif As NifFile, obj As NiAVObject, chain As List(Of NiNode), origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As Boolean
         If obj Is Nothing OrElse chain.Count = 0 Then Return True
         Dim nodeOrigin = GameAttachLaw.NodeChainOrigin(origin)
@@ -885,12 +903,18 @@ Public Module NifSceneVisibility
     ''' actor list and fade node list (Fo4InActorList, FadeListGeometries: 0x14217F531..58C), the culling walk of both games (NodeCull) and
     ''' the switch's bound (SwitchBound FO4 0x1416CBF20, SseSwitchBound SSE 0x140EEDC40).</summary>
     Friend Function SwitchActiveChild(nif As NifFile, sw As NiSwitchNode) As (Kind As SwitchChild, Block As Integer)
-        Dim idx As Integer = CInt(sw.Index And &H7FFFFFFFUI) Or If((sw.Index And &H80000000UI) <> 0UI, Integer.MinValue, 0)
+        ' pre-S7 paso 9 (rv-36 table C, C3; re_dospadres §1.1): the index and the slots are the LINKED ones (NifLinkLaw) - the index the link
+        ' leaves (-1 when its slot was taken by a later parent or is past the size, NiSwitchNode's DetachChild), the slots with the taken
+        ' children null; the array the engine reads [children + 8 index] in is the one SetSize allocated for the file's children
+        Dim tree = NifLinkLaw.Arbol(nif)
+        Dim si As Integer
+        If Not nif.GetBlockIndex(sw, si) OrElse tree.Slots(si) Is Nothing Then Return (SwitchChild.NoneWalked, -1)
+        Dim idx = tree.SwitchIndex(si)
         If idx < 0 Then Return (SwitchChild.NoneWalked, -1)
-        Dim kids = If(sw.Children Is Nothing, New List(Of Integer), sw.Children.Indices.ToList())
-        If idx >= kids.Count Then Return (SwitchChild.PastChildren, -1)
+        Dim kids = tree.Slots(si)
+        If idx >= kids.Length Then Return (SwitchChild.PastChildren, -1)
         Dim k = kids(idx)
-        If k < 0 OrElse k >= nif.Blocks.Count Then Return (SwitchChild.NoneWalked, -1)
+        If k < 0 Then Return (SwitchChild.NoneWalked, -1)
         ' Ola SSE S6 3.5b (P-V-1): a child Skyrim SE's model loader took out of its node is the null child it leaves (SetAt(i, null),
         ' 0x14101BB89..B94; SseLoaderLaw.RemovedByLoader) - a NIF of Fallout 4 never has one (stream 130, outside the loader's window).
         If SseLoaderLaw.RemovedByLoader(TryCast(nif.Blocks(k), NiObject), nif) Then Return (SwitchChild.NoneWalked, -1)
@@ -1008,8 +1032,8 @@ Public Module NifSceneVisibility
         ' ParityGate fo4-actor-list-law [al-radius0] / layer-cull-law [layer-fo4-list] directed mutant: C-NAN back on the actor's path.
         If Fo4GBufferConstants.GateMutantOn("al-radius-cut") Then lista = False
 #End If
-        If lista Then Return Fo4LayerListState(tri, worldScale, skinBoundRadius, own)
-        If ns.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then
+        If lista Then Return Fo4LayerListState(nif, tri, worldScale, skinBoundRadius, own)
+        If Not EngineSkinLaw.HasSkin(nif, ns) Then   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
             Dim r As Single = tri.Bounds.Radius * worldScale
             If BitConverter.SingleToInt32Bits(r) = 0 Then
                 If BitConverter.SingleToInt32Bits(tri.Bounds.Radius) = 0 Then
@@ -1031,9 +1055,9 @@ Public Module NifSceneVisibility
     ''' untested; without skin its world sphere (the model's, Fallout 4's LoadBinary keeping a NaN, x <paramref name="worldScale"/>, placed by its
     ''' world: the radius is what the test adds) - NaN cut, radius 0 drawn with the Info notice; with skin, a skin bound that is not finite
     ''' leaves the constructor's (0, 0, 0, 0) (0x1416D559C..55A7): radius 0, drawn with its Info notice; a finite one, nothing to decide.</summary>
-    Private Function Fo4LayerListState(tri As BSTriShape, worldScale As Single, skinBoundRadius As Single?, own As Boolean) As LayerState
+    Private Function Fo4LayerListState(nif As NifFile, tri As BSTriShape, worldScale As Single, skinBoundRadius As Single?, own As Boolean) As LayerState
         If (tri.Flags_ui And &H800UI) <> 0UI Then Return New LayerState(Nothing, own)
-        If tri.SkinInstanceRef Is Nothing OrElse tri.SkinInstanceRef.IsEmpty() Then
+        If Not EngineSkinLaw.HasSkin(nif, tri) Then   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
             Dim c = tri.Bounds.Center
             Dim r As Single = tri.Bounds.Radius * worldScale
             If Single.IsNaN(c.X) OrElse Single.IsNaN(c.Y) OrElse Single.IsNaN(c.Z) OrElse Single.IsNaN(r) Then
@@ -1066,6 +1090,14 @@ Public Module NifSceneVisibility
     ''' under a piece that hides the head is hidden with the head (its base's RenderHide), skee copying the face node's bit 0 to it on the
     ''' path that synchronises (OverlayInterface.cpp:571-584; the engine writes that bit, UpdateHeadState 0x1403C29C5..2A07).</summary>
     Friend Function SseLayerStateOf(skeleton As Nifcontent_Class_Manolo, skinnedLayerUnderRoot As Boolean) As LayerState
+        ' pre-S7 paso 9, rev9-01: one Link of the skeleton for NPC Root's chain and its culling walk
+        Using NifLinkLaw.Ambito(skeleton)
+            Return SseLayerStateOfEnElAmbito(skeleton, skinnedLayerUnderRoot)
+        End Using
+    End Function
+
+    ''' <summary><see cref="SseLayerStateOf"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function SseLayerStateOfEnElAmbito(skeleton As Nifcontent_Class_Manolo, skinnedLayerUnderRoot As Boolean) As LayerState
         Dim npcRoot = SseNpcRootOf(skeleton)
         If npcRoot Is Nothing Then
             Return New LayerState(CullOnly(WithIds(NoticeLayerWithoutNpcRoot(), PreviewModel.FrameNoticeId.LayerWithoutNpcRootShown,
@@ -1100,6 +1132,14 @@ Public Module NifSceneVisibility
     ''' nothing installed (rule 13) - the 56 skeleton.nif of the installed Skyrim SE that have the node name it exactly "NPC Root [Root]", 56 of 56
     ''' (out\s5f2\re\sse_capas_census.txt, S5 F2 of 19-nov-2026).</summary>
     Friend Function SseNpcRootOf(skeleton As Nifcontent_Class_Manolo) As NiNode
+        ' pre-S7 paso 9, rev9-01: one Link of the skeleton for the walk
+        Using NifLinkLaw.Ambito(skeleton)
+            Return SseNpcRootOfEnElAmbito(skeleton)
+        End Using
+    End Function
+
+    ''' <summary><see cref="SseNpcRootOf"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function SseNpcRootOfEnElAmbito(skeleton As Nifcontent_Class_Manolo) As NiNode
         If skeleton Is Nothing OrElse skeleton.Blocks.Count = 0 Then Return Nothing
         Dim visited As New HashSet(Of Integer)
         For Each root In ParentlessNodes(skeleton)
@@ -1186,30 +1226,39 @@ Public Module NifSceneVisibility
         Return r
     End Function
 
-    ''' <summary>The parents of <paramref name="obj"/>, from its direct parent to the root, by the app's parent law (NifFile.GetParentNode,
-    ''' the one Transform_Class.GetGlobalTransform walks). The cycle guard is not a threshold: a malformed NIF with a cycle of Children
-    ''' would hang the render.</summary>
+    ''' <summary>The parents of <paramref name="obj"/>, from its direct parent to the root, by the engine's link (pre-S7 paso 9, rv-36 table A:
+    ''' <see cref="NifLinkLaw"/>, the LAST NiNode that links each block, the chain Transform_Class.GetGlobalTransform walks since P9), one Link
+    ''' per chain (rv-37). The cycle guard is not a threshold: a malformed NIF with a cycle of Children would hang the render.</summary>
     Friend Function ParentChain(nif As NifFile, obj As INiObject) As List(Of NiNode)
         Dim chain As New List(Of NiNode)
-        Dim p = nif.GetParentNode(obj)
+        Dim tree = NifLinkLaw.Arbol(nif)
+        Dim p = NifLinkLaw.EngineParentNode(nif, tree, obj)
         While p IsNot Nothing AndAlso Not chain.Contains(p)
             chain.Add(p)
-            p = nif.GetParentNode(p)
+            p = NifLinkLaw.EngineParentNode(nif, tree, p)
         End While
         Return chain
     End Function
 
-    ''' <summary>The world scale of an object: its parents' scales from the root down, times its own, in Single (padre x local: SSE
-    ''' 0x140F0303C..0x140F03049, FO4 0x1416C8CAD -&gt; 0x140344966). <paramref name="chain"/> = ParentChain; <paramref name="rootAbs"/> =
-    ''' the root is a converted Fallout 4 root, whose scale enters as |s| (andps 0x14217CDC0..DCD, rev-16); <paramref name="origin"/> = where
-    ''' the chain starts (S5 F2 P1: a mounted root's scale is 1 or its controllers', written after the load's |s|, so RootAbs gives False).</summary>
-    Friend Function WorldScale(nif As NifFile, chain As List(Of NiNode), ownScale As Single, rootAbs As Boolean, origin As GameAttachLaw.NifChainOrigin) As Single
-        Dim ws As Single = 1.0F
+    ''' <summary>The world scale of <paramref name="chain"/>(0) - the direct parent of the object the chain is of (<see cref="ParentChain"/>);
+    ''' 1 for an empty chain - in Single, each level the S of its class's UpdateWorldData from the root down (pre-S7 paso 9, F1-2:
+    ''' <see cref="EngineCompositor.UpdateWorldOf"/> over a local with the drawn scale): no parent, the local's (the root: no product); SSE
+    ''' bit 9 of the flags, the parent's; else operator*'s S of the NIF's game - FO4 <c>(L.s · P.s) + 0,0</c> (<c>0x140344966</c>, through
+    ''' <c>0x1416C8CAD</c>), SSE <c>L.s · P.s</c> (<c>0x1403059B8..9CD</c>, through <c>0x140EEC042</c>; the per-frame product SSE
+    ''' 0x140F0303C..0x140F03049). <paramref name="rootAbs"/> = the root is a converted Fallout 4 root, whose scale enters as |s| (andps
+    ''' 0x14217CDC0..DCD, rev-16); <paramref name="origin"/> = where the chain starts (S5 F2 P1: a mounted root's scale is 1 or its
+    ''' controllers', written after the load's |s|, so RootAbs gives False). The object's own scale is not here: before paso 9 a caller could
+    ''' pass it as one more product; the callers that need a node's world scale pass the node in the chain.</summary>
+    Friend Function WorldScale(nif As NifFile, chain As List(Of NiNode), rootAbs As Boolean, origin As GameAttachLaw.NifChainOrigin) As Single
+        Dim sse = TracedEngine(nif)
+        Dim w As Havok.Physics.NiTransformDelMotor? = Nothing
         For i = chain.Count - 1 To 0 Step -1
             Dim s = DrawnScaleOf(nif, chain(i), origin)
-            ws = ws * If(rootAbs AndAlso i = chain.Count - 1, Math.Abs(s), s)
+            Dim l = EngineCompositor.ConstructorWorld
+            l.S = If(rootAbs AndAlso i = chain.Count - 1, Math.Abs(s), s)
+            w = EngineCompositor.UpdateWorldOf(chain(i), l, w, sse)
         Next
-        Return ws * ownScale
+        Return If(w.HasValue, w.Value.S, 1.0F)
     End Function
 
     ''' <summary>Ola 0c parte 2 (the connection): the scale <paramref name="o"/> is drawn with - what its NiTransformControllers write at
@@ -1238,20 +1287,20 @@ Public Module NifSceneVisibility
 
     ''' <summary>The depth-first walk of OnVisible from block <paramref name="root"/> (children 0..n-1: SSE 0x140EE2D10..D33, FO4
     ''' 0x1416BF910..930): each block with its parent's index (-1 for the root), in visit order. A block in <paramref name="visited"/> is
-    ''' not visited again (a child under two parents: its first visit; a malformed cycle cannot hang). The walk of the registration
+    ''' not visited again (a malformed cycle cannot hang). pre-S7 paso 9 (rv-36 C4): the children are the engine's slots (NifLinkLaw): a child
+    ''' under two parents is walked under the last one, where the link left it. The walk of the registration
     ''' order (PreviewModel.NifWalkOrder).</summary>
     Friend Iterator Function WalkDepthFirst(nif As NifFile, root As Integer, visited As HashSet(Of Integer)) As IEnumerable(Of (Block As Integer, Parent As Integer))
         Dim stack As New Stack(Of (Block As Integer, Parent As Integer))
+        Dim tree = NifLinkLaw.Arbol(nif)                                                         ' pre-S7 paso 9 (rv-36 C4): the engine's slots
         stack.Push((root, -1))
         Do While stack.Count > 0
             Dim e = stack.Pop()
             If Not visited.Add(e.Block) Then Continue Do
             Yield e
-            Dim n = TryCast(nif.Blocks(e.Block), NiNode)
-            If n?.Children Is Nothing Then Continue Do
-            Dim kids = n.Children.Indices.ToList()
+            Dim kids = NifLinkLaw.EngineChildIndices(nif, tree, nif.Blocks(e.Block))
             For j = kids.Count - 1 To 0 Step -1
-                If kids(j) >= 0 AndAlso kids(j) < nif.Blocks.Count Then stack.Push((kids(j), e.Block))
+                stack.Push((kids(j), e.Block))
             Next
         Loop
     End Function
@@ -1276,7 +1325,8 @@ Public Module NifSceneVisibility
     ''' BSFadeNodes walked (0x14217F501..51F), a NiSwitchNode walking only its active child [+0x144] (0x14217F531..58C). Each with its
     ''' parent's world scale (WorldScale's law, carried down; a converted root's scale as |s|, rev-16 - S5 F7c: only with <paramref name="rootLoad"/>
     ''' LoaderFlag10; a root loaded without 0x10 is walked as the node it is, a NiSwitchNode its active child). A block already visited is not
-    ''' visited again (the cycle guard of a malformed NIF; a block under two parents is listed once: NOT TRACED what the visitor does).
+    ''' visited again (the cycle guard of a malformed NIF). pre-S7 paso 9 (rv-36 C6): the children are the engine's slots (NifLinkLaw), so a
+    ''' block under two parents is walked under the last one, where the link left it.
     ''' HasUnclassified (rev-17): the walk met a NiAVObject that is neither a NiNode nor a BSTriShape (a particle system, a light...),
     ''' whose membership in the list is not classified.</summary>
     Friend Function FadeListGeometries(nif As NifFile, root As Integer, origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As (Items As List(Of (Block As Integer, WsParent As Single)), HasUnclassified As Boolean)
@@ -1285,6 +1335,7 @@ Public Module NifSceneVisibility
         Dim rootNode = TryCast(nif.Blocks(root), NiNode)
         Dim converted = rootNode IsNot Nothing AndAlso rootLoad = RootLoad.LoaderFlag10 AndAlso RootKindOf(rootNode) = RootKind.Converted AndAlso Not IsMountedOrigin(origin)
         Dim visited As New HashSet(Of Integer)
+        Dim tree = NifLinkLaw.Arbol(nif)                                                         ' pre-S7 paso 9 (rv-36 C6): the engine's slots
         Dim stack As New Stack(Of (Block As Integer, WsParent As Single))
         stack.Push((root, 1.0F))
         Do While stack.Count > 0
@@ -1304,14 +1355,14 @@ Public Module NifSceneVisibility
             If n.Children Is Nothing Then Continue Do
             Dim ns = DrawnScaleOf(nif, n, origin)
             Dim ws As Single = e.WsParent * If(converted AndAlso e.Block = root, Math.Abs(ns), ns)
-            Dim kids = n.Children.Indices.ToList()
+            Dim kids = NifLinkLaw.EngineChildIndices(nif, tree, n)
             Dim sw = TryCast(n, NiSwitchNode)
             If sw IsNot Nothing AndAlso Not (converted AndAlso e.Block = root) Then
                 Dim activo = SwitchActiveChild(nif, sw)
                 kids = If(activo.Kind = SwitchChild.Active, New List(Of Integer) From {activo.Block}, New List(Of Integer))
             End If
             For j = kids.Count - 1 To 0 Step -1
-                If kids(j) >= 0 AndAlso kids(j) < nif.Blocks.Count Then stack.Push((kids(j), ws))
+                stack.Push((kids(j), ws))
             Next
         Loop
         Return (out, unclassified)
@@ -1358,7 +1409,7 @@ Public Module NifSceneVisibility
         If (vista.Value.Flags And &H800UI) <> 0UI Then Return Nothing                   ' SSE 0x140FEDA9A, FO4 0x1417E1C82
         If Not vista.Value.Sphere.HasValue Then Return Nothing                          ' la esfera cargada sin decidir (EngineLoadedGeometry)
         Dim nodeOrigin = GameAttachLaw.NodeChainOrigin(origin)
-        Dim g = GeometryWorldRadius(nif, vista.Value, WorldScale(nif, chain, 1.0F, RootAbs(chain, isSse, nodeOrigin, rootLoad), nodeOrigin), origin)
+        Dim g = GeometryWorldRadius(nif, vista.Value, WorldScale(nif, chain, RootAbs(chain, isSse, nodeOrigin, rootLoad), nodeOrigin), origin)
         If BitConverter.SingleToInt32Bits(g.Radius) <> 0 Then Return Nothing           ' cmp dword ..., 0
         If g.NaNSphere Then Return WithIds(NoticeNaN(), PreviewModel.FrameNoticeId.BoundNaNShown, PreviewModel.FrameNoticeId.BoundNaNNotDrawn)
         If BitConverter.SingleToInt32Bits(vista.Value.Sphere.Value.Radius) = 0 Then
@@ -1492,7 +1543,7 @@ Public Module NifSceneVisibility
         ' ParityGate scene-visibility [loose] directed mutant (D-S5-25): the shape's own NaN not read (every NaN cut named a node's).
         If Fo4GBufferConstants.GateMutantOn("d25-own-nan-ignored") Then Return False
 #End If
-        Dim ws = WorldScale(nif, chain, 1.0F, RootAbs(chain, False, origin, rootLoad), origin)
+        Dim ws = WorldScale(nif, chain, RootAbs(chain, False, origin, rootLoad), origin)
         Return BoundOf(nif, shape, ws, chain(chain.Count - 1), False, ctx).Kind = BoundKind.NaN
     End Function
 
@@ -1593,7 +1644,9 @@ Public Module NifSceneVisibility
 #End If
             If regla AndAlso Not SwitchWalks(nif, sw, siguiente) Then
                 Dim activo = SwitchActiveChild(nif, sw)
-                Dim total = If(sw.Children Is Nothing, 0, sw.Children.Indices.Count())
+                Dim swi As Integer
+                nif.GetBlockIndex(sw, swi)
+                Dim total = NifLinkLaw.Arbol(nif).Size(swi)                                      ' pre-S7 paso 9 (rv-36 C7): the linked array's size
                 Dim sc = New NodeCut(WithIds(NoticeSwitchInactive(engine.Value, total - If(activo.Kind = SwitchChild.Active, 1, 0), total),
                                              PreviewModel.FrameNoticeId.SwitchInactiveShown, PreviewModel.FrameNoticeId.SwitchInactiveNotDrawn),
                                      NodeCullCause.SwitchInactive)
@@ -1620,6 +1673,14 @@ Public Module NifSceneVisibility
     ''' this call), whatever the earlier stages of Evaluate decide - the gate counts the shapes whose node cut a class table changes. In
     ''' Fallout 4 it is BSCullingProcess's law (Fo4CullPath.CullingProcess, 0x1417E1C60): the actor's list cuts no node by its radius (S5 F7d).</summary>
     Friend Function GateNodeCull(nif As Nifcontent_Class_Manolo, shape As INiShape, rootLoad As RootLoad) As (Cut As Boolean, Cause As NodeCullCause)
+        ' pre-S7 paso 9, rev9-01: one Link for the shape's chain and its culling walk
+        Using NifLinkLaw.Ambito(nif)
+            Return GateNodeCullEnElAmbito(nif, shape, rootLoad)
+        End Using
+    End Function
+
+    ''' <summary><see cref="GateNodeCull"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function GateNodeCullEnElAmbito(nif As Nifcontent_Class_Manolo, shape As INiShape, rootLoad As RootLoad) As (Cut As Boolean, Cause As NodeCullCause)
         If nif Is Nothing OrElse shape Is Nothing Then Return (False, NodeCullCause.None)
         ' S6 audit r1 au-05: the gate's NIFs are loose ones - the world's load of a loose NIF, byte [args+9] = 0 (TESBoundObject slot 71 0x140276430, 0x140276853; veredicto_V.md «cierre» 1)
         Dim nc = NodeCull(nif, ParentChain(nif, shape), TracedEngine(nif), Nothing, GameAttachLaw.NifChainOrigin.File, rootLoad, sseDynamicLoad:=False)
@@ -1921,10 +1982,9 @@ Public Module NifSceneVisibility
     ''' each such child in child order writes (its Culling Mode == 1) (SSE 0x140FF333D..34F, FO4 0x1417E9D22..9D37); <paramref name="f"/> when
     ''' it has none.</summary>
     Private Function MultiBoundChildrenFlag800(nif As Nifcontent_Class_Manolo, n As NiNode, f As Boolean) As Boolean
-        If n.Children Is Nothing Then Return f
-        For Each k In n.Children.Indices
-            If k < 0 OrElse k >= nif.Blocks.Count Then Continue For
-            Dim mbn = TryCast(nif.GetBlock(k), BSMultiBoundNode)
+        ' pre-S7 paso 9 (rv-36 C8): the children the engine holds (NifLinkLaw)
+        For Each k In NifLinkLaw.EngineChildIndices(nif, NifLinkLaw.Arbol(nif), n)
+            Dim mbn = TryCast(nif.Blocks(k), BSMultiBoundNode)
             If mbn IsNot Nothing Then f = CullingModeAllPass(mbn)
         Next
         Return f
@@ -1944,25 +2004,12 @@ Public Module NifSceneVisibility
         Dim skin = TryCast(ParticleSkinField.GetValue(ps), INiRef)
         If skin IsNot Nothing AndAlso Not skin.IsEmpty() Then Return UnknownBound()
         Dim b = DirectCast(ParticleBoundField.GetValue(ps), NiflySharp.Structs.NiBound)
-        Dim g As NodeBound
-        Dim mundo = ps.WorldSpace.RawValue <> 0UI
-#If DEBUG Then
-        ' ParityGate ordered-group-key [og-sphere] directed mutant: World Space ignored (the system placed by its drawn world).
-        If Fo4GBufferConstants.GateMutantOn("og-fo4-particle-placed") Then mundo = False
-#End If
-        If mundo Then
-            ' 0x1416D5EF0 with the world 0x141776E50 writes: (((c.y R1) + (c.x R0)) + (c.z R2)) s + t per row, R the identity, t = 0
-            Dim s As Single = wsParent * DrawnScaleOf(nif, ps, ctx.Origin)
-            Dim c = b.Center
-            Dim x As Single = (((c.Y * 0.0F) + (c.X * 1.0F)) + (c.Z * 0.0F)) * s + 0.0F
-            Dim y As Single = (((c.Y * 1.0F) + (c.X * 0.0F)) + (c.Z * 0.0F)) * s + 0.0F
-            Dim z As Single = (((c.Y * 0.0F) + (c.X * 0.0F)) + (c.Z * 1.0F)) * s + 0.0F
-            g = New NodeBound(BoundKind.Exact, New EngineWorldBound.Sphere(New Vector3(x, y, z), b.Radius * s))
-        Else
-            Dim s = LoadedSphere(b.Center, b.Radius, nanToZero:=False)                ' its LoadBinary 0x1416D4EA0 keeps the file's
-            g = ExactGeometrySphere(nif, ps, s.Center, s.Radius, wsParent, ctx.Origin)
-        End If
-        Return g
+        ' pre-S7 paso 9 (F1-2, P9): the world 0x141776E50 writes (World Space: R the identity, t = 0, s = the parent's world scale x the
+        ' local's) is the system's drawn world itself - EngineCompositor.UpdateWorldOf, the one seat, reached through DrawnWorldOf since
+        ' Transform_Class.GetGlobalTransform is the engine's - so 0x1416D5EF0 over the model sphere is ExactGeometrySphere with or without
+        ' World Space (the inline copy of that world before paso 9 is gone; its mutant og-fo4-particle-placed lives in the seat).
+        Dim s = LoadedSphere(b.Center, b.Radius, nanToZero:=False)                    ' its LoadBinary 0x1416D4EA0 keeps the file's
+        Return ExactGeometrySphere(nif, ps, s.Center, s.Radius, wsParent, ctx.Origin)
     End Function
 
     ''' <summary>Fallout 4's NIF classes that keep NiNode's UpdateDownwardPass and its UpdateWorldBound (slot 51 0x1416BF480; resultado5
@@ -1998,9 +2045,9 @@ Public Module NifSceneVisibility
         Dim exact As New List(Of EngineWorldBound.Sphere)
         Dim unknown = False, positive = False
         Dim nan As NodeBound? = Nothing
-        For Each k In node.Children.Indices
-            If k < 0 OrElse k >= nif.Blocks.Count Then Continue For
-            Dim child = TryCast(nif.GetBlock(k), NiAVObject)
+        ' pre-S7 paso 9 (rv-36 C9): the union over the children the engine holds (NifLinkLaw)
+        For Each k In NifLinkLaw.EngineChildIndices(nif, NifLinkLaw.Arbol(nif), node)
+            Dim child = TryCast(nif.Blocks(k), NiAVObject)
             If child Is Nothing Then Continue For
             Dim b = BoundOf(nif, child, wsNode, root, isSse, ctx)
             If b.Kind = BoundKind.NaN Then
@@ -2146,7 +2193,7 @@ Public Module NifSceneVisibility
             Dim m = ctx.MeshLeaf(tri)
             If m.HasValue Then Return New NodeBound(BoundKind.Exact, m.Value)
         End If
-        If tri.SkinInstanceRef IsNot Nothing AndAlso Not tri.SkinInstanceRef.IsEmpty() Then Return UnknownBound()
+        If EngineSkinLaw.HasSkin(nif, tri) Then Return UnknownBound()   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
         ' Ola SSE S6 3.5b: the sphere as the NIF's game loaded it (EngineLoadedGeometry; a Fallout 4 NIF keeps the file's NaN, the cross case
         ' loads by Skyrim SE's rule, P-r2-2)
         Dim vista = EngineLoadedGeometry.Of(tri, nif, ctx.SseDynamicLoad).Value
@@ -2163,20 +2210,21 @@ Public Module NifSceneVisibility
                                    origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As EngineWorldBound.Sphere?
         If nif Is Nothing OrElse obj Is Nothing Then Return Nothing
         Dim ctx As New BoundContext(True, Nothing, meshLeaf, origin, rootLoad, sseDynamicLoad:=Nothing)       ' Fallout 4: no Skyrim SE load byte (au-05)
-        Dim parent = nif.GetParentNode(obj)
-        Dim root As NiNode
-        Dim ws As Single = 1.0F
-        If parent Is Nothing Then
-            root = TryCast(obj, NiNode)
-        Else
-            Dim chain = ParentChain(nif, parent)
-            chain.Insert(0, parent)
-            root = chain(chain.Count - 1)
-            ws = WorldScale(nif, chain, 1.0F, RootAbs(chain, False, origin, rootLoad), origin)
-        End If
-        Dim b = BoundOf(nif, obj, ws, root, False, ctx)
-        If b.Kind <> BoundKind.Exact Then Return Nothing
-        Return b.Sphere
+        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
+            ' pre-S7 paso 9 (rv-36 table A): the engine's chain of obj (ParentChain: its direct parent first)
+            Dim chain = ParentChain(nif, obj)
+            Dim root As NiNode
+            Dim ws As Single = 1.0F
+            If chain.Count = 0 Then
+                root = TryCast(obj, NiNode)
+            Else
+                root = chain(chain.Count - 1)
+                ws = WorldScale(nif, chain, RootAbs(chain, False, origin, rootLoad), origin)
+            End If
+            Dim b = BoundOf(nif, obj, ws, root, False, ctx)
+            If b.Kind <> BoundKind.Exact Then Return Nothing
+            Return b.Sphere
+        End Using
     End Function
 
     ''' <summary>S5 F2.3 (P-3 / D-S5-4): THE BSOrderedNode WHOSE GROUP <paramref name="shape"/> BELONGS TO in the game <paramref name="isSse"/>
@@ -2195,6 +2243,14 @@ Public Module NifSceneVisibility
     ''' S5 F2 P1: a shape the biped's skinned attach keeps, in both games (GameAttachLaw.ChainOriginOf = Remounted: Fallout 4 0x14035EEA3,
     ''' Skyrim SE S6c 0x14021D851), has none of its NIF's nodes as its ancestor. Otherwise the chain is the file's nodes (ParentChain).</summary>
     Friend Function OrderedGroupNodeOf(shape As IRenderableShape, isSse As Boolean) As BSOrderedNode
+        ' pre-S7 paso 9, rev9-01: one Link for the shape's chain
+        Using NifLinkLaw.Ambito(shape?.NifContent)
+            Return OrderedGroupNodeOfEnElAmbito(shape, isSse)
+        End Using
+    End Function
+
+    ''' <summary><see cref="OrderedGroupNodeOf"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function OrderedGroupNodeOfEnElAmbito(shape As IRenderableShape, isSse As Boolean) As BSOrderedNode
         Dim nif = shape?.NifContent
         Dim ns = TryCast(shape?.NifShape, NiAVObject)
         If nif Is Nothing OrElse ns Is Nothing Then Return Nothing
@@ -2420,9 +2476,11 @@ Public Module NifSceneVisibility
     Private Function SseFrameWalk(nif As Nifcontent_Class_Manolo, root As NiAVObject, meshLeaf As Func(Of NiAVObject, EngineWorldBound.Sphere?),
                                   origin As GameAttachLaw.NifChainOrigin, sseDynamicLoad As Boolean?) As (Bound As NodeBound, Ctx As BoundContext)
         Dim ctx As New BoundContext(True, Nothing, meshLeaf, origin, RootLoad.AsLoaded, sseDynamicLoad)   ' Skyrim SE converts no root
-        Dim parent = nif.GetParentNode(root)
-        Dim ws = If(parent Is Nothing, 1.0F, WorldScale(nif, ParentChain(nif, parent), DrawnScaleOf(nif, parent, origin), False, origin))
-        Return (SseBoundOf(nif, root, ws, ctx), ctx)
+        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
+            ' pre-S7 paso 9 (rv-36 table A): the root's engine parent's world scale = WorldScale of the root's engine chain
+            Dim ws = WorldScale(nif, ParentChain(nif, root), False, origin)
+            Return (SseBoundOf(nif, root, ws, ctx), ctx)
+        End Using
     End Function
 
 #If DEBUG Then
@@ -2435,11 +2493,13 @@ Public Module NifSceneVisibility
         Dim w = SseFrameWalk(nif, root, meshLeaf, GameAttachLaw.NifChainOrigin.File, sseDynamicLoad:=False)    ' a loose NIF of the census: the world's 0 (au-05)
         If w.Bound.Kind = BoundKind.Exact Then Return r
         Dim ctx = w.Ctx
+        Dim tree = NifLinkLaw.Link(nif)                                                          ' pre-S7 paso 9: one Link for the walk (rv-37)
         For Each kv In ctx.Memo
             If kv.Value.Kind = BoundKind.Exact Then Continue For
             Dim nodo = TryCast(kv.Key, NiNode)
-            Dim hijoDesconocido = nodo IsNot Nothing AndAlso nodo.Children.References.Any(Function(c)
-                                                                                              Dim o = TryCast(nif.GetBlock(c), NiAVObject)
+            ' pre-S7 paso 9 (rv-36 table C, C10): the children the engine holds (NifLinkLaw), the view of the frame's walk
+            Dim hijoDesconocido = nodo IsNot Nothing AndAlso NifLinkLaw.EngineChildren(nif, tree, nodo).Any(Function(c)
+                                                                                              Dim o = TryCast(c, NiAVObject)
                                                                                               Dim b As NodeBound
                                                                                               Return o IsNot Nothing AndAlso ctx.Memo.TryGetValue(o, b) AndAlso b.Kind <> BoundKind.Exact
                                                                                           End Function)
@@ -2455,10 +2515,12 @@ Public Module NifSceneVisibility
     ''' offered; the file's chain).</summary>
     Friend Function GateSseBounds(nif As Nifcontent_Class_Manolo, root As NiAVObject, frame As Boolean) As Dictionary(Of NiAVObject, NodeBound)
         Dim ctx As New BoundContext(frame, Nothing, Nothing, GameAttachLaw.NifChainOrigin.File, RootLoad.AsLoaded, sseDynamicLoad:=False)   ' Skyrim SE converts no root; a loose NIF, the world's 0 (au-05)
-        Dim parent = nif.GetParentNode(root)
-        Dim ws = If(parent Is Nothing, 1.0F, WorldScale(nif, ParentChain(nif, parent), DrawnScaleOf(nif, parent, ctx.Origin), False, ctx.Origin))
-        SseBoundOf(nif, root, ws, ctx)
-        Return ctx.Memo
+        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
+            ' pre-S7 paso 9 (rv-36 table A): the view of the frame's walk (SseFrameWalk), the engine's chain
+            Dim ws = WorldScale(nif, ParentChain(nif, root), False, ctx.Origin)
+            SseBoundOf(nif, root, ws, ctx)
+            Return ctx.Memo
+        End Using
     End Function
 #End If
 
@@ -2531,10 +2593,12 @@ Public Module NifSceneVisibility
         If TypeOf obj Is NiNode OrElse TypeOf obj Is INiShape Then
             w = DrawnWorldOf(nif, obj, origin)
         Else
-            Dim local As New Transform_Class()
-            local.Rotation = obj.Rotation : local.Translation = obj.Translation : local.Scale = obj.Scale
-            Dim padre = nif.GetParentNode(obj)
-            w = If(padre Is Nothing, local, DrawnWorldOf(nif, padre, origin).ComposeTransforms(local))
+            ' pre-S7 paso 9 (F1-2, rv-36 table A): its engine parent's drawn world x its file local by its class's UpdateWorldData
+            ' (EngineCompositor.UpdateWorldOf, the NIF's game's operator*)
+            Dim padre = NifLinkLaw.EngineParentNode(nif, NifLinkLaw.Arbol(nif), obj)
+            Dim parW As Havok.Physics.NiTransformDelMotor? = Nothing
+            If padre IsNot Nothing Then parW = EngineCompositor.ToEngine(DrawnWorldOf(nif, padre, origin))
+            w = EngineCompositor.FromEngine(EngineCompositor.UpdateWorldOf(obj, parW, TracedEngine(nif)))
         End If
         Return New Vector3(w.Translation.X, w.Translation.Y, w.Translation.Z)
     End Function
@@ -2554,13 +2618,14 @@ Public Module NifSceneVisibility
         Dim copied = False
         Dim fadeParent = SseAsFadeNode(node)
         If node.Children Is Nothing Then Return st
-        Dim hijos As IEnumerable(Of Integer) = node.Children.Indices
+        ' pre-S7 paso 9 (rv-36 C11 / C12): the slots the engine holds (NifLinkLaw); a null slot is skipped (test rsi, rsi: 0x140EE257B /
+        ' 0x140EE260B) - a child a later parent took included
+        Dim hijos As IEnumerable(Of Integer) = NifLinkLaw.EngineChildIndices(nif, NifLinkLaw.Arbol(nif), node)
 #If DEBUG Then
         ' ShadowGate --sse-fade-node directed mutant: the children merged in reverse index order.
-        If Fo4GBufferConstants.GateMutantOn("sse-fade-children-reversed") Then hijos = node.Children.Indices.Reverse()
+        If Fo4GBufferConstants.GateMutantOn("sse-fade-children-reversed") Then hijos = hijos.Reverse().ToList()
 #End If
         For Each k In hijos
-            If k < 0 OrElse k >= nif.Blocks.Count Then Continue For             ' a null child (test rsi, rsi: 0x140EE257B / 0x140EE260B)
             Dim child = TryCast(nif.GetBlock(k), NiAVObject)
             If child Is Nothing Then Continue For
             ' Ola SSE S6 3.5b (P-V-1): a child the model loader took out of its node is the null child it leaves (SetAt(i, null),
@@ -2588,7 +2653,7 @@ Public Module NifSceneVisibility
 #If DEBUG Then
         ' ShadowGate --sse-fade-node directed mutant: NiBillboardNode's slot 47 0x140F02ED0 (off the per-frame path, F0.1) applied - with children
         ' (word [+0x124] != 0) the centre the world translation and the radius |old centre - translation| + the old radius (0x140F02EDA..F51).
-        If Fo4GBufferConstants.GateMutantOn("sse-billboard-slot47") AndAlso TypeOf node Is NiBillboardNode AndAlso st.Kind = BoundKind.Exact AndAlso node.Children.Count > 0 Then
+        If Fo4GBufferConstants.GateMutantOn("sse-billboard-slot47") AndAlso TypeOf node Is NiBillboardNode AndAlso st.Kind = BoundKind.Exact AndAlso NifLinkLaw.EngineChildIndices(nif, NifLinkLaw.Arbol(nif), node).Count > 0 Then
             Dim t = DrawnWorldTranslation(nif, node, ctx.Origin)
             Dim d = st.Sphere.Center - t
             st = New NodeBound(BoundKind.Exact, New EngineWorldBound.Sphere(t, MathF.Sqrt((d.X * d.X + d.Y * d.Y) + d.Z * d.Z) + st.Sphere.Radius), st.Cause)
@@ -2965,7 +3030,7 @@ Public Module NifSceneVisibility
             Dim m = ctx.MeshLeaf(g)
             If m.HasValue Then Return New NodeBound(BoundKind.Exact, m.Value)
         End If
-        If g.HasSkinInstance Then Return If(ctx.Frame, UnknownBound(), PositiveBound())
+        If EngineSkinLaw.HasSkin(nif, g) Then Return If(ctx.Frame, UnknownBound(), PositiveBound())   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
         Dim data = nif.GetBlock(g.DataRef)
         If data Is Nothing Then Return UnknownBound()
         Dim b = data.Bounds

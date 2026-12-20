@@ -357,6 +357,13 @@ Public Class Config_App
 
     Public Property Setting_RecalculateNormals As Boolean = True
 
+    ''' <summary>pre-S7 paso 6c (P-NIVEL, decided by the user on 4-dic; rv-87): NPC Manager's «List level», the view's preference (never
+    ''' written to a plugin): the level of the leveled lists the view rolls (P-LVLN) and of the Object Template selector's context. Default
+    ''' 1: without a reference, encounter zone or worldspace, 0x140562AA0 gives the player's level (0x140562B5E..B6A), 1 in a new game
+    ''' (Fallout4.esm:000007 / Skyrim.esm:000007 level 1, without PC Level Mult), and the list's level is never below 1 (FO4 0x140317E81..E91).
+    ''' A config without the key deserializes to 1. Only the view reads it; Bake All, the CLI and every path without a screen use 1 (rv-82).</summary>
+    Public Property Setting_ListLevel As Integer = 1
+
     ''' <summary>El rig de luces gira CON la cámara en vez de quedar fijo al mundo.
     ''' <para>EL DEFAULT ES <b>True</b> por decisión del usuario: un config sin la clave estrena el rig
     ''' pegado a la cámara. Es intencional; queda dicho acá porque es la clase de cambio que después se
@@ -754,7 +761,9 @@ Public Class Config_App
     End Sub
 
     Private _color As Color = Color.DarkGray
-    Private _colorGrod As Color = Color.White
+    ''' <summary>The floor's colour (Setting_RenderGridColor). A config without the key starts on Default_RenderGridColor; a colour the
+    ''' user saved, the factory White of an older config included, is kept: no migration (user, pre_s7\decisiones_usuario.md:112-113).</summary>
+    Private _colorGrod As Color = Default_RenderGridColor()
 
     Public Function Setting_BackColor() As Color
         If _color = Color.Empty Then _color = Color.FromName(Setting_BackColorName)
@@ -817,8 +826,15 @@ Public Class Config_App
     Public Property Settings_Camara As CameraSettings = Default_CameraSettings()
     ' Settings_Build moved to WM_Config
     Public Property Settings_RenderGrid As RenderGridSettings = Default_RenderGrid_Settings()
+    ''' <summary>THE ONE DEFAULT OF THE FLOOR (the floor has one owner, the config: FloorRenderer reads it every time). Size 2000 (user,
+    ''' pre_s7\decisiones_usuario.md:111, "Ok 2.000"; it was 400), step 20 (the config's, kept), off. Not the engine's: the game has no floor.</summary>
     Public Shared Function Default_RenderGrid_Settings() As RenderGridSettings
-        Return New RenderGridSettings With {.Enabled = False, .Size = 400, .StepSize = 20}
+        Return New RenderGridSettings With {.Enabled = False, .Size = 2000, .StepSize = 20}
+    End Function
+    ''' <summary>THE ONE DEFAULT COLOUR OF THE FLOOR: LightGray, the Rendering tab's reset (user, pre_s7\decisiones_usuario.md:112, Q17). It
+    ''' replaces the config's White and FloorRenderer's own ControlLight; LightRigForm's reset reads it.</summary>
+    Public Shared Function Default_RenderGridColor() As Color
+        Return Color.FromKnownColor(KnownColor.LightGray)
     End Function
     ' Default_Build_Settings moved to WM_Config
     Public Shared Function Default_CameraSettings() As CameraSettings

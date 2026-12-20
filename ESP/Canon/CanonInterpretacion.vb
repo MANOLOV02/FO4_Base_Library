@@ -593,6 +593,18 @@ Namespace Canon
         ''' valor plano que usan el aplicador de OMOD y el editor. <para>Value 2 no tiene rama para
         ''' texto ni para enumerado: en esos dos tipos el segundo valor no se usa y queda en
         ''' cero.</para></summary>
+        ''' <summary>El byte crudo de la OMOD que decide si su lista de includes se sortea (DATA, el segundo de los dos bytes que siguen a las
+        ''' dos cuentas; xEdit lo llama «Unknown Bool 2»). La propiedad generada lo da como Boolean (distinto de cero) y el motor mira sólo
+        ''' su bit 0 (Fallout4.exe 0x1404330FE..117): por eso se lee crudo. La ley la aplica
+        ''' <see cref="ObjectTemplateResolver.SorteaLosIncludes"/>.</summary>
+        <Extension>
+        Public Function ByteDeSorteoDeIncludes(omod As IOmod) As Long
+            If omod Is Nothing OrElse omod.Node Is Nothing Then Return 0L
+            Dim n = CanonBridge.Find(omod.Node, "DATA\Data\Unknown Bool 2")
+            If n Is Nothing OrElse n.Value Is Nothing Then Return 0L
+            Return CanonBridge.AEntero(n.Value)
+        End Function
+
         <Extension>
         Public Function LeerPropiedad(p As IBloque_Properties4) As OMOD_Property
             Dim prop As New OMOD_Property
@@ -2249,9 +2261,79 @@ Namespace Canon
             If nf IsNot Nothing Then nf.TextureLightingAlpha = c.A / 255.0F
         End Sub
 
-        ''' <summary>Los tres pesos de MWGT, con el centinela del motor traducido a "sin valor":
+        ''' <summary>El record trae MWGT (Fallout 4). Sin el subregistro la carga no escribe NPC+0x278..0x280 y queda lo del
+        ''' constructor (<see cref="PesoQueLeeElMotor"/>).</summary>
+        <Extension>
+        Public Function TienePeso(npc As INpc) As Boolean
+            Dim nf = TryCast(npc, NpcFO4)
+            Return nf IsNot Nothing AndAlso nf.WeightThinPresente
+        End Function
+
+        ''' <summary>Los tres floats del constructor del TESNPC: <c>0x14064ED10</c>, <c>0x14064ED33..5B</c>, de <c>.data 0x142F093C0</c>
+        ''' (<c>3EAAAAAB</c> x3; re\paso11\mwgt_cero.md §1.1).</summary>
+        Private ReadOnly PesoDelConstructor As Single = BitConverter.Int32BitsToSingle(&H3EAAAAAB)
+
+        ''' <summary>pre-S7 paso 11 (revisor ronda 11-2, rev11-04; decision del usuario del 14-dic): EL PESO QUE LEE EL MOTOR, la sede de la
+        ''' lectura que separa los DOS estados que el motor distingue y <see cref="PesoDelCuerpo"/> junta:
+        ''' <list type="bullet">
+        ''' <item>«ausente» (el record sin MWGT): la carga no escribe y queda el 1/3 del constructor (<c>0x14064ED33..5B</c>): devuelve ese
+        ''' valor, que el pase usa tal cual (no sortea);</item>
+        ''' <item>«Default» (el centinela: <see cref="EsPesoSinValor"/>): Nothing. El motor lo sortea por referencia (<c>0x14065A525..53A</c>);
+        ''' la app no lo hace (decision del usuario del 14-dic, capitulo 70): la vista usa el peso por omision de la raza y el bake, ninguno.</item>
+        ''' <item>un valor: tal cual.</item>
+        ''' </list>
+        ''' La usan la vista (NpcStateFactory), el bake (FaceGenBuildPipeline, su clave en HeadBakeService) y la CLI. Lo que mira el ARCHIVO
+        ''' (presets, el guardado, los editores) sigue con <see cref="PesoDelCuerpo"/> / <see cref="TienePeso"/>. Skyrim: Nothing.</summary>
+        <Extension>
+        Public Function PesoQueLeeElMotor(npc As INpc, indice As Integer) As Single?
+            If TryCast(npc, NpcFO4) Is Nothing Then Return Nothing
+            If Not TienePeso(npc) Then Return PesoDelConstructor
+            Return PesoDelCuerpo(npc, indice)
+        End Function
+
+        ''' <summary>pre-S7 paso 12 (F1-5; re\paso12\re_paso12.md §5): EL PESO QUE LEE EL BAKE DEL CREATION KIT de Fallout 4. La carga del NPC_
+        ''' del CK copia MWGT CRUDO a <c>npc+0x2F8</c> (CK <c>0x140A90CB7..CD3</c>, gemela de la del juego) y el pase de peso del bake lo usa tal
+        ''' cual (CK <c>0x140A9203B..0C2</c>): el CK no tiene el sorteo del centinela del juego, asi que el centinela llega a la formula como un
+        ''' valor. Sin el subregistro, el 1/3 del constructor del CK (CK <c>0x140A8EE43..6B</c>, <c>.data 0x143BB7FE0</c> = <c>3EAAAAAB</c> x3, los
+        ''' mismos bits que <see cref="PesoDelConstructor"/>). Con una componente FLT_MAX (o -FLT_MAX, o NaN) el CK da X = NaN en todas las filas
+        ''' <c>_skin</c> del corpus y la paleta no aplica la escala (oraculo <c>oraculos\exportar_mwgt_centinela_ck.py</c>, que corre el codigo
+        ''' del CK; ParityGate <c>bone-scale-array</c> [bsa-peso-ck]). La usa el bake (<c>FaceGenBuildPipeline.MapaDePesoDelHorneado</c>) y su
+        ''' clave (<c>HeadBakeService</c>). Skyrim: Nothing.</summary>
+        <Extension>
+        Public Function PesoQueLeeElCk(npc As INpc, indice As Integer) As Single?
+            Dim nf = TryCast(npc, NpcFO4)
+            If nf Is Nothing Then Return Nothing
+            If Not nf.WeightThinPresente Then Return PesoDelConstructor
+            Dim v As Single
+            Select Case indice
+                Case 0 : v = nf.WeightThin
+                Case 1 : v = nf.WeightMuscular
+                Case Else : v = nf.WeightFat
+            End Select
+            Return v
+        End Function
+
+        ''' <summary>pre-S7 paso 11 (rev11-04, decision del usuario del 14-dic): el MWGT de <paramref name="fuente"/> copiado TAL CUAL en
+        ''' <paramref name="destino"/>: los tres floats crudos (el centinela incluido, bit a bit) o, si la fuente no lo trae, el destino sin el
+        ''' subregistro. El motor queda igual que antes de copiar (la sede que usa el materializador de los rasgos). No hace nada fuera de
+        ''' Fallout 4.</summary>
+        <Extension>
+        Public Sub CopiarPesoCrudo(destino As INpc, fuente As INpc)
+            Dim d = TryCast(destino, NpcFO4), f = TryCast(fuente, NpcFO4)
+            If d Is Nothing OrElse f Is Nothing Then Return
+            If f.WeightThinPresente Then
+                d.WeightThin = f.WeightThin
+                d.WeightMuscular = f.WeightMuscular
+                d.WeightFat = f.WeightFat
+            Else
+                destino.QuitarSubrecord("MWGT")
+            End If
+        End Sub
+
+        ''' <summary>Los tres pesos de MWGT del ARCHIVO, con el centinela del motor traducido a "sin valor":
         ''' el campo guarda el float mas grande que existe para decir "usa el de la raza", y eso no
-        ''' es un peso. Nothing tambien cuando el record no trae MWGT o no es de Fallout 4.</summary>
+        ''' es un peso. Nothing tambien cuando el record no trae MWGT o no es de Fallout 4 (los dos estados que el motor distingue
+        ''' van por <see cref="PesoQueLeeElMotor"/>).</summary>
         <Extension>
         Public Function PesoDelCuerpo(npc As INpc, indice As Integer) As Single?
             Dim nf = TryCast(npc, NpcFO4)
@@ -2292,16 +2374,19 @@ Namespace Canon
             End Select
         End Sub
 
-        ''' <summary>Los OMOD de la PRIMERA combinacion de mods. Es la lista que usa el render de robots:
-        ''' los robots de vanilla no declaran malla en su ARMO/ARMA y sus partes salen de estos OMOD.
-        ''' Vacia cuando el record no trae combinaciones.</summary>
+        ''' <summary>Los OMOD que incluye CUALQUIER combinacion del registro: los includes de cada combinacion, en orden, sin repetir
+        ''' (pre-S7 paso 6, P6-3, decision del usuario del 9-dic, pre_s7\decisiones_usuario.md:135: la faceta «omod» del filtro de NPC
+        ''' lista todas las combinaciones, no solo la 0). Es lo que el registro TRAE, no lo que se dibuja: cual se dibuja lo elige
+        ''' ObjectTemplateSelectorLaw. Vacia cuando el record no trae combinaciones.</summary>
         <Extension>
-        Public Function OmodsDeLaPrimeraCombinacion(npc As INpc) As List(Of UInteger)
+        Public Function OmodsDeTodasLasCombinaciones(npc As INpc) As List(Of UInteger)
             Dim salida As New List(Of UInteger)
-            Dim combos = CombinacionesDelNpc(npc)
-            If combos.Count = 0 Then Return salida
-            For Each inc In combos(0).Includes
-                salida.Add(inc.IncludeMod)
+            Dim vistos As New HashSet(Of UInteger)
+            For Each c In CombinacionesDelNpc(npc)
+                If c?.Includes Is Nothing Then Continue For
+                For Each inc In c.Includes
+                    If vistos.Add(inc.IncludeMod) Then salida.Add(inc.IncludeMod)
+                Next
             Next
             Return salida
         End Function
@@ -2758,12 +2843,19 @@ Namespace Canon
             If nf IsNot Nothing Then nf.HeightMax = valor
         End Sub
 
-        ''' <summary>FMIN. Solo Fallout 4. Sin el subrecord vale 1, que es el neutro.</summary>
+        ''' <summary>FMIN como lo lee el motor. Solo Fallout 4. Sin el subrecord vale 1, que es el neutro: la lectura <c>0x140654E20</c> da su
+        ''' 1,0 por omision (<c>0x140654E2E</c>, <c>0x140654E93</c>) cuando la tabla global del NPC no tiene entrada. Con FMIN NaN tambien da 1,0:
+        ''' el guardado de la carga <c>0x140654DC0</c> hace <c>ucomiss FMIN, 1,0</c> / <c>jne</c> (<c>0x140654DCA..DE4</c>) y con 1,0 o sin orden
+        ''' (NaN: ZF = 1) BORRA la entrada (<c>0x140667430</c>). Cualquier otro valor se guarda y se lee tal cual (no hay regla «&lt;= 0 -&gt; 1»).
+        ''' Sede unica de la lectura (FMRS, la NNAM, el horneado, la CLI); gate: ParityGate <c>bone-scale-array</c> [bsa-fmin], contra el
+        ''' guardado y la lectura del exe bajo unicorn.</summary>
         <Extension>
         Public Function IntensidadDeMorfoFacial(npc As INpc) As Single
             Dim nf = TryCast(npc, NpcFO4)
             If nf Is Nothing OrElse Not nf.FacialMorphIntensityPresente Then Return 1.0F
-            Return nf.FacialMorphIntensity
+            Dim v = nf.FacialMorphIntensity
+            If Single.IsNaN(v) Then Return 1.0F
+            Return v
         End Function
 
         ''' <summary>El record trae FMIN.</summary>

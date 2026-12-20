@@ -4,11 +4,10 @@ Imports FO4_Base_Library.Canon.CanonInterpretacion
 
 ''' <summary>
 ''' Applies a CombinationResolution (from ObjectTemplateResolver) to a set of shapes by
-''' walking visual Properties in declaration order and dispatching to ShapeMaterialOverrides.
-'''
-''' Order — verified in dump v2 (vanilla 4473 NPCs / 580 ARMOs):
-'''   1. DirectProperties of every applied combination (in record declaration order).
-'''   2. Then for each IncludedOmod (in walk order), its own Properties (same dispatch).
+''' walking visual Properties IN THE ENGINE'S ORDER (pre-S7 paso 7c, rv-81: <see cref="PropiedadesEnOrdenDelMotor"/> - priorities NAM1,
+''' passes by operation type, the combination and its mothers then the included OMOD, NONE-type OMOD included) and dispatching to
+''' ShapeMaterialOverrides. Before 7c it was the combination's properties then each OMOD of the target type, in record order
+''' (pre_s7\out\r4_orden_motor.txt: 0 of 475.621 corpus branches change; 2 synthetic cases do).
 '''
 ''' SET vs ADD semantics fall out naturally from this order: each ShapeMaterialOverrides.ApplyMaterialSwap
 ''' mutates the shape's current material in place, so a later ADD acts on whatever the previous SET left
@@ -26,10 +25,8 @@ Imports FO4_Base_Library.Canon.CanonInterpretacion
 ''' Non-visual properties (Keywords, ForcedInventory, Weight, Value, Rating, etc.) are
 ''' silently skipped — they have no rendering side-effect.
 '''
-''' OMOD chunks (FormType=NPC_ with non-empty ModelPath) are NOT applied here — they need
-''' AttachPoint mounting via BSConnectPoint, which is a different path
-''' (ConnectPointMountResolver + BSConnectPointBoneInjector). They're logged with
-''' [OMOD-MESH-DEFERRED] so we can see where the shapes would have gone.
+''' OMOD chunks (an OMOD with a non-empty ModelPath) are NOT applied here — they hang by their connect point, a different path
+''' (the actor's tree, ConnectPointTreeLaw, pre-S7 F1-H0). They're logged with [OMOD-MESH-DEFERRED].
 ''' </summary>
 Public Module OmodResolutionApplier
 
@@ -54,44 +51,78 @@ Public Module OmodResolutionApplier
             Logger.LogLazy(Function() $"[OMOD-APPLY-ENTRY] ctx={formTypeContext} shapes={shapeCount} directProps={directCount} omods={omodCount}")
         End If
 
-        ' (1) DirectProperties of applied combinations — walked in the order ObjectTemplateResolver
-        ' produced them (which matches record declaration order).
-        For Each prop In res.DirectProperties
-            ApplyOneProperty(prop, formTypeContext, shapeList, pm, "DIRECT", remap)
-        Next
-
-        ' (2) Properties carried by each IncludedOmod, in walk order.
-        For Each omod In res.IncludedOmods
-            If omod Is Nothing Then Continue For
-
-            ' Skip OMODs whose target FormType doesn't match — vanilla example: OMODs targeting
-            ' NONE (workshop wrappers) reached via inventory-side chains. They contribute no
-            ' visual change to the actor.
-            Dim omodFormType = ObjectTemplateResolver.OmodFormTypeSignature(omod.DataFormType)
-            If omodFormType <> formTypeContext Then
-                If logEnabled Then
-                    Dim oL = omod
-                    Logger.LogLazy(Function() $"[OMOD-APPLY-OMOD-SKIP] omod={oL.EditorID}(0x{oL.FormID:X8}) omodFormType='{omodFormType}' ctx='{formTypeContext}' propsDropped={oL.Properties.Count}")
-                End If
-                Continue For
-            End If
-
-            If logEnabled Then
-                Dim oL2 = omod
-                Dim propsLen = omod.Properties.Count
-                Dim hasMesh = Not String.IsNullOrEmpty(omod.ModelFileName)
-                Logger.LogLazy(Function() $"[OMOD-APPLY-OMOD] omod={oL2.EditorID}(0x{oL2.FormID:X8}) hasMesh={hasMesh} props={propsLen}")
-            End If
-
-            For Each prop In omod.Properties
-                ' La misma Property se ve por dos interfaces: la del OMOD y la de FORMA, que es la que
-                ' comparte con las Properties inline de una combinación. La clase generada declara las
-                ' dos, así que el cast no puede fallar; si fallara sería un defecto del generador y
-                ' conviene que se oiga.
-                ApplyOneProperty(DirectCast(prop, Canon.IBloque_Properties4), formTypeContext, shapeList, pm, $"OMOD:{omod.FormID:X8}", remap)
-            Next
+        ' pre-S7 paso 7c (rv-81, propuesta §2.10.13 «El orden de las propiedades, un dueño»): the engine's walk (PropiedadesEnOrdenDelMotor).
+        For Each x In PropiedadesEnOrdenDelMotor(res, formTypeContext)
+            ApplyOneProperty(x.Propiedad, formTypeContext, shapeList, pm, x.Fuente, remap)
         Next
     End Sub
+
+    ''' <summary>pre-S7 paso 7c (rv-81; pre_s7\out\r4_rv75_rv81.md §2.2; propuesta §2.10.13 «El orden de las propiedades, un dueño»): THE ONE
+    ''' order in which the engine applies the properties of an Object Template instance - ARMO 0x140460510 -&gt; 0x140463930, NPC_ 0x14064E010
+    ''' -&gt; 0x140662330, the same code (both called with r9b = 1):
+    ''' <list type="number">
+    ''' <item>the priorities: {0} and the NAM1 byte ([omod+0xC5], the OMOD loader 0x140433BA0, 0x140433C54 -&gt; 0x140433F01..F11) of every
+    ''' included OMOD that is not a Mod Collection (form flag 0x80), ascending as SIGNED bytes (0x140463790 / 0x140662190: cmp cl, dil / jg,
+    ''' 0x140463897..8A3; 0x140662426..431);</item>
+    ''' <item>per priority p, the pass of operation type 0 (SET); then type 1 (MUL_ADD / REM) if any type-1 property was SEEN, then type 2
+    ''' (ADD) if any type-2 was seen (0x14066272C..775); a property is seen while scanned, before the type and target filters, and the marks
+    ''' are never reset (0x14066254B..57E);</item>
+    ''' <item>in each pass: when p = 0 the combination's properties and then its mother's, its mother's mother's... (0x1406624C8..60E,
+    ''' 0x1402478D0, 0x140254210; CombinationResolution.DirectProperties = ObjectTemplateResolver.PropiedadesDeLaCadena, in that order); then
+    ''' every included OMOD, in the list's order, whose NAM1 is p (0x1406626E2..6F4) and whose target form type is NONE or the form's
+    ''' (0x1406625AD..5BA; ARMO 0x140463EBF..ECC). The entries the list discards (phase 2) are not in the resolution; the index limit per
+    ''' form (NPC_ 6, ARMO 0xE) is ApplyOneProperty's dispatch.</item>
+    ''' </list>
+    ''' ApplyResolutionToShapes walks it, and the AddonIndex (pre-S7 7d, ArmoAddonLaw.PedidoAddon) will fold it: one owner of the order.</summary>
+    Public Function PropiedadesEnOrdenDelMotor(res As ObjectTemplateResolver.CombinationResolution, formTypeContext As String) As List(Of (Propiedad As Canon.IBloque_Properties4, Fuente As String, Include As Integer))
+        Dim out As New List(Of (Propiedad As Canon.IBloque_Properties4, Fuente As String, Include As Integer))
+        If res Is Nothing Then Return out
+        Dim prioridad = Function(o As Canon.IOmod) CInt(CSByte(If(o.Priority > 127, CInt(o.Priority) - 256, CInt(o.Priority))))
+        Dim omods = Enumerable.Range(0, res.IncludedOmods.Count).Where(Function(i) res.IncludedOmods(i) IsNot Nothing).ToList()
+#If DEBUG Then
+        ' mutant orden-sin-pasadas (pre-S7 paso 7c, ParityGate color-remap-law [ot-orden]): no passes by operation type (one pass per
+        ' priority with every operation in record order) - the defect the first synthetic case of r4_orden_motor.txt shows
+        Dim sinPasadas = Fo4GBufferConstants.GateMutantOn("orden-sin-pasadas")
+#Else
+        Dim sinPasadas = False
+#End If
+        Dim prios = New SortedSet(Of Integer) From {0}
+        For Each i In omods
+            If Not res.IncludedOmods(i).ModCollection Then prios.Add(prioridad(res.IncludedOmods(i)))
+        Next
+        Dim visto1 = False, visto2 = False
+        Dim pasada = Sub(tipo As Integer, p As Integer)
+                         Dim entra = Function(fn As Byte) As Boolean
+                                         Dim op = fn And 3
+                                         If op = 1 Then visto1 = True
+                                         If op = 2 Then visto2 = True
+                                         Return sinPasadas OrElse op = tipo
+                                     End Function
+                         If p = 0 Then
+                             For Each prop In res.DirectProperties
+                                 If entra(prop.PropertyFunctionType) Then out.Add((prop, "DIRECT", -1))
+                             Next
+                         End If
+                         For Each i In omods
+                             Dim o = res.IncludedOmods(i)
+                             If prioridad(o) <> p Then Continue For
+                             Dim tipoDeForma = ObjectTemplateResolver.OmodFormTypeSignature(o.DataFormType)
+                             For Each prop In o.Properties
+                                 Dim vista = DirectCast(prop, Canon.IBloque_Properties4)
+                                 If Not entra(vista.PropertyFunctionType) Then Continue For
+                                 If tipoDeForma <> "NONE" AndAlso tipoDeForma <> formTypeContext Then Continue For
+                                 out.Add((vista, $"OMOD:{o.FormID:X8}", i))
+                             Next
+                         Next
+                     End Sub
+        For Each p In prios
+            pasada(0, p)
+            If sinPasadas Then Continue For
+            If visto1 Then pasada(1, p)
+            If visto2 Then pasada(2, p)
+        Next
+        Return out
+    End Function
 
     ' ───────────────────────────── internals ─────────────────────────────
 

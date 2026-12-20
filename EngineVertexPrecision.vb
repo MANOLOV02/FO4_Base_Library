@@ -86,11 +86,11 @@ Public Module EngineVertexPrecision
     ''' motor en <c>0x142276051</c>;</description></item>
     ''' <item><description>declara precision completa - el bit 54 que la rutina no mira.</description></item>
     ''' </list></summary>
-    Public Function ShapeEnPrecisionCompleta(sh As INiShape) As Boolean
+    Public Function ShapeEnPrecisionCompleta(nif As NifFile, sh As INiShape) As Boolean
         Dim bts = TryCast(sh, BSTriShape)
         If bts Is Nothing Then Return False
         If TypeOf bts Is BSDynamicTriShape Then Return False
-        If Not bts.HasSkinInstance Then Return False
+        If Not EngineSkinLaw.HasSkin(nif, bts) Then Return False   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
         Return bts.IsFullPrecision
     End Function
 
@@ -100,7 +100,7 @@ Public Module EngineVertexPrecision
         If Not EsNifDeFallout4(nif) Then Return False
         Dim shapes = nif.GetShapes()
         If shapes Is Nothing Then Return False
-        Return shapes.Any(Function(sh) ShapeEnPrecisionCompleta(sh))
+        Return shapes.Any(Function(sh) ShapeEnPrecisionCompleta(nif, sh))
     End Function
 
     ''' <summary>Baja a media precision todas las shapes que lo necesiten y devuelve cuantas
@@ -120,7 +120,7 @@ Public Module EngineVertexPrecision
         If shapes Is Nothing Then Return 0
         Dim convertidas As Integer = 0
         For Each sh In shapes.ToList()
-            If Not ShapeEnPrecisionCompleta(sh) Then Continue For
+            If Not ShapeEnPrecisionCompleta(nif, sh) Then Continue For
             Dim bts = DirectCast(sh, BSTriShape)
             Dim posiciones As New List(Of SysNumerics.Vector3)(bts.VertexPositions)
             Dim bitangentes As List(Of SysNumerics.Vector3) = Nothing

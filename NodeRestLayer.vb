@@ -58,6 +58,64 @@ Friend Module NodeRestLayer
 
     Private ReadOnly Memo As New ConditionalWeakTable(Of NiTransformController, RestMemo)()
 
+    ''' <summary>pre-S7 paso 9 (F1-2, rv-36 table A): the NiNode the engine hangs <paramref name="o"/> from - <see cref="NifLinkLaw"/>, the LAST
+    ''' NiNode that links it ([obj+0x28] FO4 / [obj+0x30] SSE, re_dospadres §1.3) - read from the walk's Link (<see cref="NifLinkLaw.Arbol"/>;
+    ''' the layer's entry points open its scope, one Link per walk, rv-37).</summary>
+    Private Function Padre(nif As Nifcontent_Class_Manolo, o As NiAVObject) As NiAVObject
+        Return NifLinkLaw.EngineParentNode(nif, NifLinkLaw.Arbol(nif), o)
+    End Function
+
+    ''' <summary>pre-S7 paso 9 (F1-2, propuesta_pre_s7.md §2.5: «NodeRestLayer compone de arriba hacia abajo con Compose»): the world the
+    ''' engine's update gives <paramref name="o"/> with the local <paramref name="local"/> under <paramref name="parentWorld"/> (Nothing: no
+    ''' parent) - its class's UpdateWorldData (<see cref="EngineCompositor.UpdateWorldOf"/>: the three branches, a particle system's World
+    ''' Space, BSValueNode's BillboardWorldZ) with the product of the NIF's game (<paramref name="sse"/>, TracedEngine). Every chain of the
+    ''' layer is folded top-down through it: the root's identity local moves no bit (operator* by the identity is exact).</summary>
+    Private Function MundoDeNivel(o As NiAVObject, local As Transform_Class, parentWorld As Havok.Physics.NiTransformDelMotor?,
+                                  sse As Boolean?) As Havok.Physics.NiTransformDelMotor
+        Return EngineCompositor.UpdateWorldOf(o, EngineCompositor.ToEngine(local), parentWorld, sse)
+    End Function
+
+    ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; P5 / P5-b): one level of a DRAWN chain - a NiBillboardNode under the preview's camera
+    ''' (<paramref name="camara"/>, the drawn NIF's Nifcontent_Class_Manolo.CamaraDeDibujo) turns to it, EngineCompositor.BillboardWorld (SSE
+    ''' RotateToCamera 0x140F030A0 from OnVisible 0x140F041D0, FO4 0x1416DBC80 from UpdateWorldData 0x1416DBAE0 with a camera; mode = the
+    ''' file's Billboard Mode, FO4 [+0x140] / SSE [+0x128] &amp; 7), and its subtree composes under the turned world (FO4 inside the update;
+    ''' SSE the children's update vt+0x160 after the turn); every other level, and every level without a camera or of a NIF of no traced
+    ''' game, MundoDeNivel.</summary>
+    Private Function NivelDibujado(o As NiAVObject, local As Transform_Class, parentWorld As Havok.Physics.NiTransformDelMotor?,
+                                   sse As Boolean?, camara As Havok.Physics.NiTransformDelMotor?) As Havok.Physics.NiTransformDelMotor
+        Dim bb = TryCast(o, NiBillboardNode)
+        If bb IsNot Nothing AndAlso camara.HasValue AndAlso sse.HasValue Then
+            Return EngineCompositor.BillboardWorld(parentWorld, EngineCompositor.ToEngine(local), CUShort(bb.BillboardMode), camara.Value, sse.Value)
+        End If
+        Return MundoDeNivel(o, local, parentWorld, sse)
+    End Function
+
+    ''' <summary>pre-S7 paso 9 (unidad 5): the drawn NIF's camera (Nifcontent_Class_Manolo.CamaraDeDibujo), Nothing outside a preview.</summary>
+    Private Function CamaraDe(nif As Nifcontent_Class_Manolo) As Havok.Physics.NiTransformDelMotor?
+        Dim f = nif.CamaraDeDibujo
+        Return If(f Is Nothing, CType(Nothing, Havok.Physics.NiTransformDelMotor?), f())
+    End Function
+
+    ''' <summary>pre-S7 paso 9 (unidad 5): a block of <paramref name="o"/>'s engine chain (the block and its parents) is a NiBillboardNode.</summary>
+    Friend Function ChainHasBillboard(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Boolean
+        If o Is Nothing OrElse nif Is Nothing Then Return False
+        Using NifLinkLaw.Ambito(nif)
+            Dim cur As NiAVObject = o
+            Dim vistos As New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
+            While cur IsNot Nothing AndAlso vistos.Add(cur)
+                If TypeOf cur Is NiBillboardNode Then Return True
+                cur = Padre(nif, cur)
+            End While
+            Return False
+        End Using
+    End Function
+
+    ''' <summary><paramref name="w"/> as the engine's NiTransform, Nothing for Nothing.</summary>
+    Private Function MotorDe(w As Transform_Class) As Havok.Physics.NiTransformDelMotor?
+        If w Is Nothing Then Return Nothing
+        Return EngineCompositor.ToEngine(w)
+    End Function
+
     ''' <summary>What <paramref name="c"/> writes at rest (TransformRestLaw.TransformAtRest), from the memo while its inputs are the same.</summary>
     Private Function ControllerRest(nif As Nifcontent_Class_Manolo, c As NiTransformController, ByRef hole As String, ByRef onPath As Boolean) As TransformRestLaw.TransformRest?
         Dim interp = nif.GetBlock(c.Interpolator)
@@ -145,7 +203,13 @@ Friend Module NodeRestLayer
                 ' space): |d|^2 not &gt;= 0.001 takes the identity path every frame (FO4 0x14175DED7 / SSE 0x140F8079D) - a value. Else, away from the
                 ' axis no fixed point, on it the direction of the first update iterated (LookAtBelowRest, S5 F7h: its initial state traced).
                 Dim oI As New Transform_Class With {.Translation = localT, .Scale = localS}
-                Dim xW = If(parW Is Nothing, oI, parW.ComposeTransforms(oI)).ComposeTransforms(ChainBelow(look, o, nif, origin, cp))
+                ' pre-S7 paso 9 (F1-2): X's world as the engine's update makes it, top-down - o's with oI under its parent's, then each block of
+                ' the chain below with its drawn local (MundoDeNivel), not the app's ComposeTransforms bottom-up.
+                Dim xE = MundoDeNivel(o, oI, MotorDe(parW), motor)
+                For Each nivel In LocalesDebajo(look, o, nif, origin, cp)
+                    xE = MundoDeNivel(nivel.Obj, nivel.Local, xE, motor)
+                Next
+                Dim xW = EngineCompositor.FromEngine(xE)
                 If Not TransformRestLaw.LookAtIdentityPath(TransformRestLaw.LookAtDistance2(xW.Translation - TransformRestLaw.LookAtPosition(parW, localT))) Then
                     ' S5 F7h (out\s5f7h\re_lookat_init\re_lookat_init.md 2.6 / 3; verif_lookat 2.3): off the identity path.
                     Return LookAtBelowRest(o, look, nif, origin, tc, li, localT, localS, cp, motor.Value, hole)
@@ -177,7 +241,7 @@ Friend Module NodeRestLayer
     ''' (SkinningHelper.MountParentWorld); else DrawnGlobal of the parent from <paramref name="origin"/>; no parent: none.</summary>
     Private Function LookParentWorld(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
                                      cp As ConnectPointMount) As Transform_Class
-        Dim par = nif.GetParentNode(o)
+        Dim par = Padre(nif, o)
         If cp IsNot Nothing Then Return If(par Is Nothing, cp.ParentWorld, ConnectPointWorld(par, nif, cp))
         If origin = GameAttachLaw.NifChainOrigin.Remounted Then Return SkinningHelper.MountParentWorld()
         Return If(par Is Nothing, Nothing, DrawnGlobal(par, nif, origin))
@@ -210,23 +274,20 @@ Friend Module NodeRestLayer
                                      cp As ConnectPointMount, isSse As Boolean, ByRef hole As String) As TransformRestLaw.TransformRest?
         Const Motivo As String = "NiLookAtInterpolator: its Look At is below the object it turns"
         ' the chain from o's child down to X: each block's drawn local and its base local (top-down)
-        Dim drawn As New List(Of Transform_Class), base As New List(Of Transform_Class)
-        Dim cur As NiAVObject = look
-        While cur IsNot Nothing AndAlso cur IsNot o
-            Dim driven = False, ch = False
-            Dim h As String = Nothing, onPath As String = Nothing
-            drawn.Insert(0, If(DrawnLocalOf(cur, nif, origin, driven, h, onPath, ch, cp), New Transform_Class()))
+        Dim drawn = LocalesDebajo(look, o, nif, origin, cp)
+        Dim base As New List(Of (Obj As NiAVObject, Local As Transform_Class))
+        For Each nivel In drawn
             Dim bc = False
-            base.Insert(0, If(If(cp IsNot Nothing, ConnectPointBaseLocal(cur, nif, cp, bc), BaseLocal(cur, nif, origin, bc)), New Transform_Class()))
-            cur = nif.GetParentNode(cur)
-        End While
-        Dim motorDe = Function(t As Transform_Class) Havok.Physics.NiTransformDelMotor.DeTransform(t)
+            base.Add((nivel.Obj, If(If(cp IsNot Nothing, ConnectPointBaseLocal(nivel.Obj, nif, cp, bc), BaseLocal(nivel.Obj, nif, origin, bc)), New Transform_Class())))
+        Next
+        ' pre-S7 paso 9 (F1-2): the products are the NIF's game's operator* (EngineCompositor.Compose: Skyrim SE without Fallout 4's +0,0),
+        ' not Fallout 4's for both
         Dim componer = Function(w As Havok.Physics.NiTransformDelMotor?, l As Transform_Class) As Havok.Physics.NiTransformDelMotor
-                           Return If(w.HasValue, Havok.Physics.ConjuntoDeTransforms.ComponerNiTransform(w.Value, motorDe(l)), motorDe(l))
+                           Return If(w.HasValue, EngineCompositor.Compose(w.Value, EngineCompositor.ToEngine(l), isSse), EngineCompositor.ToEngine(l))
                        End Function
         ' (1) c in o's space, and the axis of Flags
         Dim c As Havok.Physics.NiTransformDelMotor? = Nothing
-        For Each l In drawn : c = componer(c, l) : Next
+        For Each nivel In drawn : c = componer(c, nivel.Local) : Next
         Dim fl = CInt(li.Flags)
         Dim eje = (fl >> 1) And 3
         If eje <> 3 Then
@@ -246,27 +307,28 @@ Friend Module NodeRestLayer
             End If
         End If
         ' the parent's engine world (top down from the root; a connect point's P, or the biped's mount parent, above)
-        Dim par = nif.GetParentNode(o)
+        Dim par = Padre(nif, o)
         Dim parE As Havok.Physics.NiTransformDelMotor? = Nothing
-        If cp IsNot Nothing Then parE = motorDe(cp.ParentWorld)
-        If cp Is Nothing AndAlso origin = GameAttachLaw.NifChainOrigin.Remounted Then parE = motorDe(SkinningHelper.MountParentWorld())
+        If cp IsNot Nothing Then parE = EngineCompositor.ToEngine(cp.ParentWorld)
+        If cp Is Nothing AndAlso origin = GameAttachLaw.NifChainOrigin.Remounted Then parE = EngineCompositor.ToEngine(SkinningHelper.MountParentWorld())
         If par IsNot Nothing AndAlso Not (cp Is Nothing AndAlso origin = GameAttachLaw.NifChainOrigin.Remounted) Then
             Dim arriba As New List(Of NiAVObject)
             Dim a As NiAVObject = par
             While a IsNot Nothing
                 arriba.Insert(0, a)
-                a = nif.GetParentNode(a)
+                a = Padre(nif, a)
             End While
             For Each n In arriba
                 Dim driven = False, ch = False
                 Dim h As String = Nothing, onPath As String = Nothing
-                parE = componer(parE, If(DrawnLocalOf(n, nif, origin, driven, h, onPath, ch, cp), New Transform_Class()))
+                ' pre-S7 paso 9 (F1-2): each ancestor's world by its class's UpdateWorldData (MundoDeNivel)
+                parE = MundoDeNivel(n, If(DrawnLocalOf(n, nif, origin, driven, h, onPath, ch, cp), New Transform_Class()), parE, isSse)
             Next
         End If
         Dim parT = If(parE.HasValue, parE.Value.ATransform(), Nothing)
-        Dim mundoDeX = Function(oLocal As Transform_Class, cadena As List(Of Transform_Class)) As System.Numerics.Vector3
-                           Dim w = componer(parE, oLocal)
-                           For Each l In cadena : w = Havok.Physics.ConjuntoDeTransforms.ComponerNiTransform(w, motorDe(l)) : Next
+        Dim mundoDeX = Function(oLocal As Transform_Class, cadena As List(Of (Obj As NiAVObject, Local As Transform_Class))) As System.Numerics.Vector3
+                           Dim w = MundoDeNivel(o, oLocal, parE, isSse)
+                           For Each nivel In cadena : w = MundoDeNivel(nivel.Obj, nivel.Local, w, isSse) : Next
                            Return w.ATransform().Translation
                        End Function
         ' (2) the initial state - the actor's path for a mounted piece; the reference's path for every other block, a head part or a shape of
@@ -330,28 +392,27 @@ Friend Module NodeRestLayer
 
     ''' <summary>Is <paramref name="x"/> below <paramref name="o"/> (a descendant)?</summary>
     Private Function IsBelow(x As NiAVObject, o As NiAVObject, nif As Nifcontent_Class_Manolo) As Boolean
-        Dim a = nif.GetParentNode(x)
+        Dim a = Padre(nif, x)
         While a IsNot Nothing
             If a Is o Then Return True
-            a = nif.GetParentNode(a)
+            a = Padre(nif, a)
         End While
         Return False
     End Function
 
-    ''' <summary>The drawn locals from <paramref name="x"/> up to <paramref name="o"/>'s child, composed as the layer composes a chain
-    ''' (local x the chain below it): x in o's space.</summary>
-    Private Function ChainBelow(x As NiAVObject, o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
-                                cp As ConnectPointMount) As Transform_Class
-        Dim glob As Transform_Class = Nothing
+    ''' <summary>pre-S7 paso 9 (F1-2): the blocks from <paramref name="o"/>'s child down to <paramref name="x"/> with their drawn locals,
+    ''' TOP-DOWN (the order the engine's update composes them; the callers fold them with <see cref="MundoDeNivel"/> or operator*).</summary>
+    Private Function LocalesDebajo(x As NiAVObject, o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                   cp As ConnectPointMount) As List(Of (Obj As NiAVObject, Local As Transform_Class))
+        Dim r As New List(Of (Obj As NiAVObject, Local As Transform_Class))
         Dim cur As NiAVObject = x
         While cur IsNot Nothing AndAlso cur IsNot o
             Dim driven = False, baseChanged = False
             Dim h As String = Nothing, onPath As String = Nothing
-            Dim local = If(DrawnLocalOf(cur, nif, origin, driven, h, onPath, baseChanged, cp), New Transform_Class())
-            glob = If(glob Is Nothing, local, local.ComposeTransforms(glob))
-            cur = nif.GetParentNode(cur)
+            r.Insert(0, (cur, If(DrawnLocalOf(cur, nif, origin, driven, h, onPath, baseChanged, cp), New Transform_Class())))
+            cur = Padre(nif, cur)
         End While
-        Return If(glob, New Transform_Class())
+        Return r
     End Function
 
     ''' <summary>S5 F7g (out\s5f7g\verif_lookat\verif_lookat.md 3a): the Look At's world translation the Update reads ([look+0xA0], FO4
@@ -364,7 +425,10 @@ Friend Module NodeRestLayer
         If Not t.HasValue Then Return Nothing
         Dim parW = LookParentWorld(look, nif, origin, cp)
         If parW Is Nothing Then Return t.Value
-        Return parW.ComposeTransforms(New Transform_Class With {.Translation = t.Value}).Translation
+        ' pre-S7 paso 9 (F1-2): the translation of the engine's operator* of the NIF's game (its T does not read the local's R or S)
+        Return EngineCompositor.FromEngine(EngineCompositor.Compose(EngineCompositor.ToEngine(parW),
+                                           EngineCompositor.ToEngine(New Transform_Class With {.Translation = t.Value}),
+                                           NifSceneVisibility.TracedEngine(nif))).Translation
     End Function
 
     ''' <summary>S5 F7g: the blocks whose translation is being evaluated on this thread (DrawnTranslation; a cycle through Look Ats'
@@ -438,7 +502,9 @@ Friend Module NodeRestLayer
     Friend Function DrawnLocal(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin, ByRef driven As Boolean,
                                ByRef hole As String, Optional ByRef onPath As String = Nothing, Optional ByRef cambio As Boolean = False) As Transform_Class
         Dim baseChanged = False
-        Return DrawnLocalOf(o, nif, origin, driven, hole, onPath, baseChanged, cambio:=cambio)
+        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
+            Return DrawnLocalOf(o, nif, origin, driven, hole, onPath, baseChanged, cambio:=cambio)
+        End Using
     End Function
 
     ''' <summary>S5 F2 P1 (L1, propuesta_raiz.md 3 / 5.1): the local of <paramref name="o"/> before its controllers' rest layer. The NIF
@@ -474,7 +540,7 @@ Friend Module NodeRestLayer
             changed = Not IsIdentityBits(local)
             Return New Transform_Class()
         End If
-        If origin = GameAttachLaw.NifChainOrigin.MountedFadeRoot AndAlso root IsNot Nothing AndAlso nif.GetParentNode(o) Is root Then
+        If origin = GameAttachLaw.NifChainOrigin.MountedFadeRoot AndAlso root IsNot Nothing AndAlso Padre(nif, o) Is root Then
             Dim t = local.Translation
             changed = BitConverter.SingleToInt32Bits(t.X) <> 0 OrElse BitConverter.SingleToInt32Bits(t.Y) <> 0 OrElse BitConverter.SingleToInt32Bits(t.Z) <> 0
             local.Translation = New System.Numerics.Vector3(0.0F, 0.0F, 0.0F)
@@ -502,7 +568,7 @@ Friend Module NodeRestLayer
         If fileLocal Is Nothing Then Return Nothing
         Dim root = GameAttachLaw.ModelRoot(nif)
         If o Is root Then changed = Not IsIdentityBits(fileLocal) : Return New Transform_Class()
-        If root IsNot Nothing AndAlso nif.GetParentNode(o) Is root Then
+        If root IsNot Nothing AndAlso Padre(nif, o) Is root Then
             changed = True
             Return CopyOf(cp.PointLocal)
         End If
@@ -517,22 +583,32 @@ Friend Module NodeRestLayer
     ''' <summary>S5 F7g (re_skinbound.md 1.6): THE WORLD of <paramref name="o"/> in a model Fallout 4's connect point hangs with Skinned = 1:
     ''' the point's parent P (<paramref name="cp"/>.ParentWorld, 0x14186E32A: P-&gt;AttachChild(clone)) x the chain from the root down, each
     ''' block's local by ConnectPointBaseLocal with its controllers' rest on top - composed as the layer composes every chain
-    ''' (DrawnGlobalOrNothing: local x the chain below it, up to the root). EngineWorldBound.WorldBound's geometry world and skin root of an
+    ''' (pre-S7 paso 9: top-down by the engine's update, MundoDeNivel). EngineWorldBound.WorldBound's geometry world and skin root of an
     ''' UnderPoint geometry.</summary>
     Friend Function ConnectPointWorld(o As NiAVObject, nif As Nifcontent_Class_Manolo, cp As ConnectPointMount) As Transform_Class
         If o Is Nothing OrElse nif Is Nothing OrElse cp Is Nothing Then Return Nothing
-        Dim glob As Transform_Class = Nothing
-        Dim cur As NiAVObject = o
-        While cur IsNot Nothing
-            Dim driven = False, baseChanged = False
-            Dim hole As String = Nothing, onPath As String = Nothing
-            Dim local = DrawnLocalOf(cur, nif, GameAttachLaw.NifChainOrigin.File, driven, hole, onPath, baseChanged, cp)
-            If local Is Nothing Then Exit While
-            glob = If(glob Is Nothing, local, local.ComposeTransforms(glob))
-            cur = nif.GetParentNode(cur)
-        End While
-        If glob Is Nothing Then Return Nothing
-        Return cp.ParentWorld.ComposeTransforms(glob)
+        Using NifLinkLaw.Ambito(nif)
+            ' pre-S7 paso 9 (F1-2): the chain up by the engine's parents, then folded TOP-DOWN from P's world, each level by its class's
+            ' UpdateWorldData (MundoDeNivel) - the engine's update, not the app's ComposeTransforms bottom-up
+            Dim cadena As New List(Of (Obj As NiAVObject, Local As Transform_Class))
+            Dim cur As NiAVObject = o
+            While cur IsNot Nothing
+                Dim driven = False, baseChanged = False
+                Dim hole As String = Nothing, onPath As String = Nothing
+                Dim local = DrawnLocalOf(cur, nif, GameAttachLaw.NifChainOrigin.File, driven, hole, onPath, baseChanged, cp)
+                If local Is Nothing Then Exit While
+                cadena.Insert(0, (cur, local))
+                cur = Padre(nif, cur)
+            End While
+            If cadena.Count = 0 Then Return Nothing
+            Dim sse = NifSceneVisibility.TracedEngine(nif)
+            Dim camara = CamaraDe(nif)
+            Dim w = MotorDe(cp.ParentWorld)
+            For Each nivel In cadena
+                w = NivelDibujado(nivel.Obj, nivel.Local, w, sse, camara)
+            Next
+            Return EngineCompositor.FromEngine(w.Value)
+        End Using
     End Function
 
     ''' <summary>S5 F7g (re_skinbound.md 1.4): the world of a geometry Fallout 4's connect point re-skins (GameAttachLaw.Fo4ConnectPointSkin.
@@ -543,9 +619,12 @@ Friend Module NodeRestLayer
         If o Is Nothing OrElse nif Is Nothing Then Return Nothing
         Dim driven = False, baseChanged = False
         Dim hole As String = Nothing, onPath As String = Nothing
-        Dim local = DrawnLocalOf(o, nif, GameAttachLaw.NifChainOrigin.Remounted, driven, hole, onPath, baseChanged)
-        If local Is Nothing Then Return Nothing
-        Return SkinningHelper.MountParentWorld().ComposeTransforms(local)
+        Using NifLinkLaw.Ambito(nif)
+            Dim local = DrawnLocalOf(o, nif, GameAttachLaw.NifChainOrigin.Remounted, driven, hole, onPath, baseChanged)
+            If local Is Nothing Then Return Nothing
+            ' pre-S7 paso 9 (F1-2): R's world x the local by o's UpdateWorldData (MundoDeNivel), the NIF's game's operator*
+            Return EngineCompositor.FromEngine(MundoDeNivel(o, local, MotorDe(SkinningHelper.MountParentWorld()), NifSceneVisibility.TracedEngine(nif)))
+        End Using
     End Function
 
     ''' <summary>DrawnLocal with <paramref name="baseChanged"/> = BaseLocal's changed. <paramref name="cp"/> (S5 F7g): the block is in a model a
@@ -668,8 +747,8 @@ Friend Module NodeRestLayer
     End Function
 
     ''' <summary>The world transform <paramref name="o"/> is drawn with, or Nothing when it is the file's (Transform_Class.GetGlobalTransform).
-    ''' DrawnLocal of the block x the DrawnLocal of each parent, composed as Transform_Class.GetGlobalTransform composes the file's
-    ''' (parent.ComposeTransforms(child), up to the root), from <paramref name="origin"/> (GameAttachLaw.NifChainOrigin, S5 F2 P1);
+    ''' The DrawnLocal of the block and of each engine parent (NifLinkLaw), composed as Transform_Class.GetGlobalTransform composes the
+    ''' file's since pre-S7 paso 9 (P9): top-down by the engine's update (MundoDeNivel), from <paramref name="origin"/> (GameAttachLaw.NifChainOrigin, S5 F2 P1);
     ''' Remounted: the kept shape alone under the mount's parent, SkinningHelper.MountParentWorld x its DrawnLocal, none of its NIF's
     ''' nodes (Fallout 4 0x14035EEA3, Skyrim SE 0x14021D851). <paramref name="report"/> (optional) collects the driven blocks and the holes.
     ''' <para>The contract (propuesta_raiz.md 5.1): Nothing only when the drawn world IS the file's by construction - File, or a mounted
@@ -679,58 +758,74 @@ Friend Module NodeRestLayer
     Friend Function DrawnGlobalOrNothing(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
                                          Optional report As ChainReport = Nothing) As Transform_Class
         If o Is Nothing OrElse nif Is Nothing Then Return Nothing
-        If origin = GameAttachLaw.NifChainOrigin.Remounted Then
+        Using NifLinkLaw.Ambito(nif)
+            Dim sse = NifSceneVisibility.TracedEngine(nif)
+            If origin = GameAttachLaw.NifChainOrigin.Remounted Then
 #If DEBUG Then
-            ' ParityGate biped-fate-law [fate-origin] directed mutant: the kept shape with its NIF's root and its controllers (the file's chain)
-            If Fo4GBufferConstants.GateMutantOn("bf-kept-with-root") Then Return DrawnGlobalOrNothing(o, nif, GameAttachLaw.NifChainOrigin.File, report)
+                ' ParityGate biped-fate-law [fate-origin] directed mutant: the kept shape with its NIF's root and its controllers (the file's chain)
+                If Fo4GBufferConstants.GateMutantOn("bf-kept-with-root") Then Return DrawnGlobalOrNothing(o, nif, GameAttachLaw.NifChainOrigin.File, report)
 #End If
-            Dim drivenK = False, cambioK = False
-            Dim holeK As String = Nothing
-            Dim onPathK As String = Nothing
-            Dim localK = DrawnLocal(o, nif, origin, drivenK, holeK, onPathK, cambioK)
-            If localK Is Nothing Then Return Nothing
-            NoteDriven(report, o, cambioK)
-            If holeK IsNot Nothing Then report?.Holes.Add(holeK)
-            If onPathK IsNot Nothing Then report?.Paths.Add(onPathK)
-            Return SkinningHelper.MountParentWorld().ComposeTransforms(localK)
-        End If
-        Dim siempreMundo = False
+                Dim drivenK = False, cambioK = False
+                Dim holeK As String = Nothing
+                Dim onPathK As String = Nothing
+                Dim localK = DrawnLocal(o, nif, origin, drivenK, holeK, onPathK, cambioK)
+                If localK Is Nothing Then Return Nothing
+                NoteDriven(report, o, cambioK)
+                If holeK IsNot Nothing Then report?.Holes.Add(holeK)
+                If onPathK IsNot Nothing Then report?.Paths.Add(onPathK)
+                ' pre-S7 paso 9 (F1-2): the mount's parent x the local by o's UpdateWorldData (MundoDeNivel)
+                Return EngineCompositor.FromEngine(MundoDeNivel(o, localK, MotorDe(SkinningHelper.MountParentWorld()), sse))
+            End If
+            Dim siempreMundo = False
 #If DEBUG Then
-        ' ParityGate worn-root-law [contrato]'s directed mutant (rev-L5a-2): the contract lost - a world always, never Nothing
-        siempreMundo = Fo4GBufferConstants.GateMutantOn("wr-contract-always-world")
+            ' ParityGate worn-root-law [contrato]'s directed mutant (rev-L5a-2): the contract lost - a world always, never Nothing
+            siempreMundo = Fo4GBufferConstants.GateMutantOn("wr-contract-always-world")
 #End If
-        If origin = GameAttachLaw.NifChainOrigin.File AndAlso Not ChainHasController(o, nif) AndAlso Not siempreMundo Then Return Nothing
-        Dim glob As Transform_Class = Nothing
-        Dim anyDriven = False
-        Dim cur As NiAVObject = o
-        While cur IsNot Nothing
-            Dim driven = False
-            Dim hole As String = Nothing
-            Dim onPath As String = Nothing
-            Dim baseChanged = False
-            Dim cambio = False
-            Dim local = DrawnLocalOf(cur, nif, origin, driven, hole, onPath, baseChanged, cambio:=cambio)
-            If local Is Nothing Then Exit While
-            NoteDriven(report, cur, cambio)
-            anyDriven = anyDriven OrElse driven OrElse baseChanged
-            If hole IsNot Nothing Then report?.Holes.Add(hole)
-            If onPath IsNot Nothing Then report?.Paths.Add(onPath)
-            glob = If(glob Is Nothing, local, local.ComposeTransforms(glob))
-            cur = nif.GetParentNode(cur)
-        End While
-        Return If(anyDriven OrElse siempreMundo, glob, Nothing)
+            ' pre-S7 paso 9 (unidad 5): a NiBillboardNode of the chain under the preview's camera turns: the drawn world is not the file's
+            Dim camara = CamaraDe(nif)
+            Dim giro = camara.HasValue AndAlso sse.HasValue AndAlso ChainHasBillboard(o, nif)
+            If origin = GameAttachLaw.NifChainOrigin.File AndAlso Not ChainHasController(o, nif) AndAlso Not giro AndAlso Not siempreMundo Then Return Nothing
+            ' pre-S7 paso 9 (F1-2): the chain up by the engine's parents (NifLinkLaw), then folded TOP-DOWN, each level by its class's
+            ' UpdateWorldData (MundoDeNivel) - the engine's update, not the app's ComposeTransforms bottom-up
+            Dim cadena As New List(Of (Obj As NiAVObject, Local As Transform_Class))
+            Dim anyDriven = False
+            Dim cur As NiAVObject = o
+            While cur IsNot Nothing
+                Dim driven = False
+                Dim hole As String = Nothing
+                Dim onPath As String = Nothing
+                Dim baseChanged = False
+                Dim cambio = False
+                Dim local = DrawnLocalOf(cur, nif, origin, driven, hole, onPath, baseChanged, cambio:=cambio)
+                If local Is Nothing Then Exit While
+                NoteDriven(report, cur, cambio)
+                anyDriven = anyDriven OrElse driven OrElse baseChanged
+                If hole IsNot Nothing Then report?.Holes.Add(hole)
+                If onPath IsNot Nothing Then report?.Paths.Add(onPath)
+                cadena.Insert(0, (cur, local))
+                cur = Padre(nif, cur)
+            End While
+            If Not (anyDriven OrElse giro OrElse siempreMundo) OrElse cadena.Count = 0 Then Return Nothing
+            Dim w As Havok.Physics.NiTransformDelMotor? = Nothing
+            For Each nivel In cadena
+                w = NivelDibujado(nivel.Obj, nivel.Local, w, sse, camara)
+            Next
+            Return EngineCompositor.FromEngine(w.Value)
+        End Using
     End Function
 
     ''' <summary>Does a block of <paramref name="o"/>'s chain (the block and its parents) carry a controller? The cheap test before any
     ''' evaluation: no allocation, one walk up the parents.</summary>
     Friend Function ChainHasController(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Boolean
         If o Is Nothing OrElse nif Is Nothing Then Return False
-        Dim cur As NiAVObject = o
-        While cur IsNot Nothing
-            If nif.HasLoadedOwnChain(cur) Then Return True                                       ' the loaded scene's chain (au-01)
-            cur = nif.GetParentNode(cur)
-        End While
-        Return False
+        Using NifLinkLaw.Ambito(nif)
+            Dim cur As NiAVObject = o
+            While cur IsNot Nothing
+                If nif.HasLoadedOwnChain(cur) Then Return True                                   ' the loaded scene's chain (au-01)
+                cur = Padre(nif, cur)                                                            ' pre-S7 paso 9: the engine's parent (rv-36 A)
+            End While
+            Return False
+        End Using
     End Function
 
     ''' <summary>The blocks the layer would move on <paramref name="o"/>'s chain, added to <paramref name="report"/>.Excluded: a chain the
@@ -792,8 +887,16 @@ Friend Module NodeRestLayer
     Friend Function FileGlobal(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Transform_Class
         Dim sh = TryCast(o, INiShape)
         If sh IsNot Nothing AndAlso EngineLoadedGeometry.ResetsSkinnedLocal(o, nif) Then
-            Dim par = nif.GetParentNode(o)
-            Return If(par Is Nothing, New Transform_Class(), Transform_Class.GetGlobalTransform(par, nif))
+            ' pre-S7 paso 9 (F1-2): the identity local the load leaves, under the engine's parent (NifLinkLaw), by the geometry's UpdateWorldData
+            ' (operator* of the NIF's game by the identity: the parent's world, the +0,0 of Fallout 4's scale included)
+            Using NifLinkLaw.Ambito(nif)
+                Dim tree = NifLinkLaw.Arbol(nif)
+                Dim sse = NifSceneVisibility.TracedEngine(nif)
+                Dim par = TryCast(NifLinkLaw.EngineParentNode(nif, tree, o), NiAVObject)
+                Dim parW As Havok.Physics.NiTransformDelMotor? = Nothing
+                If par IsNot Nothing Then parW = EngineCompositor.World(nif, tree, par, sse)
+                Return EngineCompositor.FromEngine(EngineCompositor.UpdateWorldOf(o, EngineCompositor.ConstructorWorld, parW, sse))
+            End Using
         End If
         If sh IsNot Nothing Then Return Transform_Class.GetGlobalTransform(sh, nif)
         Dim n = TryCast(o, NiNode)

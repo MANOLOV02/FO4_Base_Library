@@ -177,6 +177,7 @@ uniform float uSceneToLinear;
 
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 CoverageOut;
+layout(location = 6) out vec4 AddedLightOut;
 " & BackgroundFadeSource.Fade_Helper & LegacyDisplaySource.Tonemap_Glsl & FloorEdgeFadeGlsl & "
 
 vec3 lightAt(in vec3 nrm, in vec3 viewDir, in float detail)
@@ -244,7 +245,8 @@ void main()
     if (bHdrTarget)
     {
         FragColor = vec4(linearColor * floorFade, 1.0);
-        CoverageOut = vec4(floorFade, 0.0, 0.0, 1.0);
+        CoverageOut = vec4(floorFade, 0.0, floorFade, 0.0);   // W = K = its fade, no actor (SceneComposition)
+        AddedLightOut = vec4(0.0);   // it replaces the scene: none of it is added light
         return;
     }
     vec3 displayColor = legacyLitDisplay(linearColor, uSceneToLinear);
@@ -319,9 +321,11 @@ layout(location = 10) in vec4 boneWeightsIn; // normalized bone weights
 //   3. SkinningHelper.RecomputeGPUBoneMatrices (bone matrix composition -> SSBO)
 //   4. SkinningHelper.ExtractSkinnedGeometry   (GPU arrays: idx/weights)
 //   5. Render.UpdateSkinBuffers_GL             (CPU pre-skin path)
-//   + SkinBakeMath / FaceGenBuildPipeline      (the bake: the engine's weights, its own accumulation)
-// Fallout 4 (D21, user decision 12-oct-2026): view and bake use the engine's law (Fo4EngineSkin: w3 = 1 - sat(...); the view
-// blends in its order 1, 0, 2, 3, in Single), always.
+//   + CkBakeVertex / FaceGenBuildPipeline      (the bake: the FO4 Creation Kit's SkinBlend 0x142B822E0 in float32, P4-b of 2-dec:
+//      slot 3 = 1 - ((0 + w0) + w1) + w2 unsaturated, a slot enters only with weight > 0, ONE palette (the source's) inverted for the
+//      destination record; NOT the engine's law of this list)
+// Fallout 4 (D21, user decision 12-oct-2026): the VIEW uses the engine's law (Fo4EngineSkin: w3 = 1 - sat(...); it blends in its
+// order 1, 0, 2, 3, in Single), always; the bake uses the CK's (above).
 //   - N goes by the inverse-transpose of the blended 3x3 and T/B by the blended 3x3, in BOTH routes: GPU by AppSkinLaw.Glsl
 //     (this VS, the other game's VS and the transcribed engine VS), CPU by FastSkin.UnVertice / TransformarDirecto - the same law
 //     transcribed (AppSkinLaw summary).
@@ -757,7 +761,8 @@ uniform vec3 uSkinEye;
 //   4. SkinningHelper.ExtractSkinnedGeometry   (GPU arrays: idx / the engine's weights as the VS reads them - Skyrim SE: the NIF's
 //      halves, P3's for a converted v83 shape)
 //   5. Render.UpdateSkinBuffers_GL             (CPU pre-skin path: positions q = sum(w M v); the eye term is added here, sseEyeT)
-//   + SkinBakeMath / FaceGenBuildPipeline      (the bake: Fallout 4 only, Skyrim SE's bake does not skin)
+//   + CkBakeVertex / FaceGenBuildPipeline      (the bake: Fallout 4 only, the FO4 Creation Kit's SkinBlend 0x142B822E0, P4-b; not the
+//      engine's law of this list; Skyrim SE's bake does not skin)
 // Differences BY DESIGN (not drift):
 //   - GPU: float precision, the engine's order of the sum (EngineSkin.BlendRow).
 //   - CPU: EngineSkin.BlendSkin in Single, the engine's order; the eye term added by this VS on both routes.
@@ -1021,8 +1026,7 @@ in vec4 vColor;
 in vec2 vUV;
 
 layout(location = 0) out vec4 fragColor;
-layout(location = 1) out vec4 coverageOut;
-// SSE SAO normals target (o2 of the opaque MRT, RE_SAO_BOTH 7.1 / 11-12); written only while draw buffer 3 is bound (SSE + post).
+" & SceneComposition.DrawFoot_Sse_Glsl & "// SSE SAO normals target (o2 of the opaque MRT, RE_SAO_BOTH 7.1 / 11-12); written only while draw buffer 3 is bound (SSE + post).
 layout(location = 3) out vec4 aoNormalOut;
 // SSE SNOW o3 -> kSNOW_SPECALPHA (RT 0x70, R8G8_UNORM, 0x14153B87B..8A3): written only while draw buffer 4 is bound (SSE + post,
 // the opaque MRT) and only by a snow draw (Render.vb masks buffer 4 for every other draw: a PS without o3 leaves the RT as it is).
@@ -1042,9 +1046,6 @@ const bool sseDecalBaseSurface = false;
 #endif
 " & BackgroundFadeSource.Fade_Helper & "
 vec3 sseAoLitNormal = vec3(0.0, 0.0, 1.0);
-// What this draw adds to the coverage of the HDR target (see SceneTargets): 0 unblended (1),
-// 1 blended with its own light (alpha), 2 destination-only blend (0).
-uniform int uCoverageMode;
 
 // El engine RENORMALIZA el vector de vista POR PIXEL, no confia en el interpolado: todos los PS de
 // BSLightingShader abren con `dp3 r0.x, v6.xyzx, v6.xyzx ; rsq r0.x, r0.x` y recien ahi construyen
@@ -1483,12 +1484,7 @@ if (bHide)
 
 	// SAO normals target: an effect's and a lighting shape's are their engine PS's o2 (Ola SSE S1 F3, S2 F3.3); this program writes none.
 	aoNormalOut = vec4(0.0);
-	if (uCoverageMode == 1)
-		coverageOut = vec4(fragColor.a, fragColor.a, 0.0, fragColor.a);
-	else if (uCoverageMode == 2)
-		coverageOut = vec4(0.0);
-	else
-		coverageOut = vec4(1.0);
+	appCoverage(fragColor);
 }
 "
     ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>

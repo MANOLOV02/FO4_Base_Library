@@ -224,7 +224,10 @@ Public Class FO4UnifiedMaterial_Class
     ' los flags del material (ver NifShaderType), así que elegirlo cambia esos flags y ESOS sí lo marcan.
     ' GetDifferences / AreEqualTo (FaceGenComparator, diagnóstico de bake) SÍ las comparan — esa
     ' comparación quiere ver el tipo de shader. Hoy solo el shader type; ampliar con evidencia.
-    Public Shared ReadOnly NifShaderOnlyPropertyNames As String() = {NameOf(NifShaderType)}
+    ' pre-S7 (7-dic): + NifGlossiness, la glossiness CRUDA del bloque SSE (el archivo no la guarda: el .bgsm guarda Smoothness, que se compara).
+    ' Evidencia: WmMismaEscenaGate --ola7g --sse [c1 particles save] (rojo desde la ola 7g por el material de prueba reusado de WM) y
+    ' ParityGate material-shader-reuse [mat-glossiness-not-compared]. Queda Public: la grilla de propiedades de WM la muestra.
+    Public Shared ReadOnly NifShaderOnlyPropertyNames As String() = {NameOf(NifShaderType), NameOf(NifGlossiness)}
 
     ''' <summary>Los campos solo-NIF PARA ESTE material. Es <see cref="NifShaderOnlyPropertyNames"/> más
     ''' <c>CastShadows</c> cuando el material es un <b>.bgem</b>.
@@ -319,6 +322,7 @@ Public Class FO4UnifiedMaterial_Class
         copy._NifEyeEnvironmentMapping = _NifEyeEnvironmentMapping
         copy._MaterialFileApplied = _MaterialFileApplied
         copy._EnvmapMaskPath = _EnvmapMaskPath
+        copy._slot2OfSkyrim = _slot2OfSkyrim
         ' SIN ESTA LINEA UN BGEM CON Cast_Shadows QUEDA `IsDirty` DESDE LA CARGA. `ClearDirty` hace
         ' `_cleanSnapshot = Clone()` y `IsDirty` compara por reflexion TODAS las propiedades publicas — y
         ' `CastShadows` es publica y ya no lleva <BGSMOnly>. Si el clon no copia el respaldo, el original
@@ -712,6 +716,8 @@ Public Class FO4UnifiedMaterial_Class
     ' Roundtrip across .bgsm Save/Load is preserved via a sidecar `.bgsm.json` written next
     ' to the .bgsm — see Save_To_Bgsm and Deserialize(Diccionario,...).
     Private _EnvmapMaskPath As String = ""
+    ''' <summary>The material is a Skyrim shader's (read from one, or a file applied to one): GlowTexture and LightingTexture name ONE slot of its texture set, the 2.</summary>
+    Private _slot2OfSkyrim As Boolean = False
     Private Shared ReadOnly GrayscaleTextureWidthCache As New ConcurrentDictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
 
     ' Requisito C: MaskWrites es visible en el grid pero deshabilitado en v2 (gate v>=6, no persistible en
@@ -789,8 +795,13 @@ Public Class FO4UnifiedMaterial_Class
     ' Glossiness CRUDA del shader SSE (shad.Glossiness, exponente ~2..2048). NO es campo BGSM:
     ' el BGSM guarda la Smoothness normalizada (0..1). Se transporta para que el shader SSE use
     ' el exponente crudo directo (pow(NdotH, glossiness)) en vez de reconstruirlo con exp2 desde
-    ' Smoothness. Friend para que GetDifferences/AreEqualWithTrace (reflexion solo Public) no lo
-    ' dupliquen con Smoothness. Solo se usa en el path SSE; en FO4 el shader deriva de Smoothness.
+    ' Smoothness. Solo se usa en el path SSE; en FO4 el shader deriva de Smoothness.
+    ' pre-S7 (7-dic): esta nota decia «Friend para que GetDifferences/AreEqualWithTrace no lo dupliquen con Smoothness», pero es
+    ' Public desde el 9-jul («SSE BETA») y el comparador del archivo lo miraba: con el material de prueba reusado de WM
+    ' (Revisa_Material) daba el falso «Must save materials modification». Queda Public (la grilla de propiedades de WM la muestra, de
+    ' solo lectura; lectores fuera de la clase, censo del 7-dic: ControllerRest.vb:1179 y Render.vb de la biblioteca y
+    ' Tools\ShadowGate\Fo4CostBench.vb:191) y sale de la comparacion CONTRA EL ARCHIVO por el mecanismo que ya existe: esta en
+    ' NifShaderOnlyPropertyNames (CamposSoloDelNif -> AreEqualToMaterialFile / IsMaterialFileDirty), como NifShaderType.
     Private _NifGlossiness As Single = 1.0F
     Public ReadOnly Property NifGlossiness As Single
         Get
@@ -1135,7 +1146,7 @@ Public Class FO4UnifiedMaterial_Class
         Set(value As String)
             Select Case Underlying_Material.GetType
                 Case GetType(BGSM)
-                    CType(Underlying_Material, BGSM).GlowTexture = value
+                    SetGlowOrLightMask(CType(Underlying_Material, BGSM), value, esElResplandor:=True)
                 Case GetType(BGEM)
                     CType(Underlying_Material, BGEM).GlowTexture = value
             End Select
@@ -1200,7 +1211,7 @@ Public Class FO4UnifiedMaterial_Class
         Set(value As String)
             Select Case Underlying_Material.GetType
                 Case GetType(BGSM)
-                    CType(Underlying_Material, BGSM).LightingTexture = value
+                    SetGlowOrLightMask(CType(Underlying_Material, BGSM), value, esElResplandor:=False)
                 Case GetType(BGEM)
                     CType(Underlying_Material, BGEM).LightingTexture = value
             End Select
@@ -1396,7 +1407,7 @@ Public Class FO4UnifiedMaterial_Class
         Set(value As String)
             Select Case Underlying_Material.GetType
                 Case GetType(BGSM)
-                    CType(Underlying_Material, BGSM).LightingTexture = value
+                    SetGlowOrLightMask(CType(Underlying_Material, BGSM), value, esElResplandor:=False)
                 Case GetType(BGEM)
                     ' No operation
                     Exit Select
@@ -1969,7 +1980,14 @@ Public Class FO4UnifiedMaterial_Class
         Set(value As Boolean)
             Select Case Underlying_Material.GetType
                 Case GetType(BGSM)
-                    CType(Underlying_Material, BGSM).Glowmap = value
+                    Dim bg = CType(Underlying_Material, BGSM)
+                    If _slot2OfSkyrim AndAlso bg.Glowmap <> value Then
+                        ' slot 2 of a Skyrim set is one path under two names (Slot2IsLightMask): it goes to the other name with the flag
+                        Dim slot2 = SkyrimSlot2(bg)
+                        bg.Glowmap = value
+                        PutSkyrimSlot2(bg, slot2)
+                    End If
+                    bg.Glowmap = value
                 Case GetType(BGEM)
                     CType(Underlying_Material, BGEM).Glowmap = value
             End Select
@@ -4357,9 +4375,75 @@ Public Class FO4UnifiedMaterial_Class
             End If
         End If
     End Sub
+    ''' <summary>THE CLEAN STATE EVERY FILL STARTS FROM (pre-S7, 7-dic): every instance field of the class back to a new instance's value (its
+    ''' initializer), ONE list - the census of the class's instance fields (DeclaredOnly), but for <see cref="Underlying_Material"/>, which
+    ''' every fill replaces and which the no-apply path of the byte Deserialize keeps as the wrapper's type on purpose (an empty payload over a
+    ''' wrapper the caller made BGSM). The three fills - the two <c>Create_From_Shader</c> and the byte Deserialize (the other two overloads go
+    ''' through it) - call it first and then write their own, so an instance refilled keeps nothing of a previous fill: a material from a NIF
+    ''' block, a material file, a UI / bake mark of the material before (<see cref="_ultimoAjusteDeTipo"/>, <see cref="_wetnessAsBaked"/>) and its
+    ''' caches (the resolved wetness, the engine root).
+    ''' <para>The defect it closes: Wardrobe Manager's <c>Revisa_Material</c> reused ONE instance across the shapes; on Skyrim SE a lighting shape
+    ''' (barrel01, glossiness 80) left <c>_NifGlossiness = 80</c> and the next shape, an effect shader, was rebuilt with it, so the live material
+    ''' (1, the default) never matched: "Must save materials modification in GTaken first" and no save (WmMismaEscenaGate --ola7g --sse
+    ''' [c1 particles save], red since ola 7g). ParityGate <c>material-shader-reuse</c> holds it: [mat-clean-census] (every field but the
+    ''' material reset to a new instance's value: a field added to the class and left out of this list is red) and [mat-reuse] (the fills and
+    ''' their reuse, Deserialize included). Friend for that gate.</para></summary>
+    Friend Sub EstadoLimpio()
+#If DEBUG Then
+        ' ParityGate material-shader-reuse [mat-reuse] / [mat-clean-census]: the state of the previous fill kept (the defect).
+        If Fo4GBufferConstants.GateMutantOn("material-fill-state-kept") Then Return
+#End If
+        _cleanSnapshot = Nothing
+        _ultimoAjusteDeTipo = Nothing
+        _NifShaderType = NiflySharp.Enums.BSLightingShaderType.Default
+        _NifEyeEnvironmentMapping = False
+        _MaterialFileApplied = False
+        _EnvmapMaskPath = ""
+        _slot2OfSkyrim = False
+        _skinTintAlpha = 1.0F
+        _NifGlossiness = 1.0F
+        _NifGlossinessFromShader = False
+        _alphaBlendEnabled = False
+        _blendFunctionSource = NiflySharp.Enums.AlphaFunction.SRC_ALPHA
+        _blendFunctionDest = NiflySharp.Enums.AlphaFunction.INV_SRC_ALPHA
+        _suppressAutoPromotion = False
+        _nifAlphaPresent = False
+        _nifAlphaFlags = 0
+        _nifAlphaThreshold = 0
+        _materialPayloadApplied = False
+        _payloadIlegible = Nothing
+        _tipoIncorrecto = Nothing
+        _fileBlendRaw = Nothing
+        _tipoIncorrectoValor = Nothing
+        _texturasDesbordadas = Nothing
+        _coloresArchivo = Nothing
+        _flotantesDeColor = Nothing
+        _rutasDelJson = False
+        _nifIsFo4 = False
+        _applyArg3 = False
+        _castShadowsDelNif = False
+        _resolvedWetnessCache = Nothing
+        _resolvedWetnessRaw = Nothing
+        _resolvedWetnessRootPath = Nothing
+        _resolvedWetnessFacegen = False
+        _resolvedWetnessSkinTint = False
+        _resolvedWetnessValid = False
+        _wetnessAsBaked = False
+        _engineRootName = Nothing
+        _engineRootBytes = Nothing
+        _engineRootWetness = Nothing
+        ' the caller's annotations of the material (auto-properties: their fields are instance state too); NpcMaterialResolver sets them
+        ' AFTER the fill, so a fill starts them from a new instance's value
+        NpcDiffuseAlphaTest = Nothing
+        ComposeDeCaraSinBase = False
+        TintColorScale = 1.0F
+        SkinTintFromOverride = False
+    End Sub
+
     Public Sub Create_From_Shader(Nif As Nifcontent_Class_Manolo, shap As INiShape, shad As BSLightingShaderProperty)
         If Nif.Valid = False Then Exit Sub
         EnsureShaderGameType(shad, Nif)
+        EstadoLimpio()
 
         Dim mat As BGSM
 
@@ -4430,6 +4514,7 @@ Public Class FO4UnifiedMaterial_Class
                 Dim texset = TryCast(Nif.Blocks(shad.TextureSetRef.Index), BSShaderTextureSet)
                 ReadBgsmTexturesFromTextureSet(mat, texset, IsSkShader(shad), _EnvmapMaskPath)
             End If
+            _slot2OfSkyrim = IsSkShader(shad)                                                       ' also without a texture set: the writer makes it one
         Else
             mat = New BGSM
         End If
@@ -4441,18 +4526,13 @@ Public Class FO4UnifiedMaterial_Class
         ' Guard: a null shader (NIF without a BSLightingShaderProperty) must not NRE here.
         ' ShaderType_SK_FO4 is the unified accessor — same backing field as ShaderType in NiObjectNET,
         ' used consistently with Save_To_Shader.
+        ' Without a shader the values are EstadoLimpio's (the new instance's), set above.
         If Not IsNothing(shad) Then
             _NifShaderType = shad.ShaderType_SK_FO4
             _NifEyeEnvironmentMapping = ShaderHelper.HasFlagSF1(shad, EyeEnvironmentMappingFlagValue(shad))
             _skinTintAlpha = shad.SkinTintAlpha
             _NifGlossiness = shad.Glossiness
             _NifGlossinessFromShader = True
-        Else
-            _NifShaderType = NiflySharp.Enums.BSLightingShaderType.Default
-            _NifEyeEnvironmentMapping = False
-            _skinTintAlpha = 1.0F
-            _NifGlossiness = 1.0F
-            _NifGlossinessFromShader = False
         End If
         ApplyAlphaPropertyFromNif(shap, Nif)
         ' NO llamar ApplyShaderTypeToBgsm acá: los flags ya vienen FIELES del shader (Facegen/
@@ -4505,6 +4585,7 @@ Public Class FO4UnifiedMaterial_Class
     Public Sub Create_From_Shader(Nif As Nifcontent_Class_Manolo, shap As INiShape, shad As BSEffectShaderProperty)
         If Nif.Valid = False Then Exit Sub
         EnsureShaderGameType(shad, Nif)
+        EstadoLimpio()
         Dim mat As BGEM
         If Not IsNothing(shad) Then
             mat = New BGEM With {
@@ -5182,6 +5263,57 @@ Public Class FO4UnifiedMaterial_Class
     ''' Con el eje equivocado, una malla de Oldrim se rutea con slots de Fallout 4: el `_sk` cae en
     ''' GlowTexture, el detail en GreyscaleTexture y el slot 6 (facetint) no se leía nunca. MEDIDO
     ''' con `Tools\SkFlagAxisProbe`. Ver [[31-sse-nif-le-stream83-eje-equivocado]].</summary>
+    ''' <summary>SKYRIM SE'S SLOT 2 OF THE TEXTURE SET, ONE RULE for every reader and writer (dis-02): the light mask of the soft / rim light (the _sk of a skin, LightingTexture) on every material
+    ''' but a glow map's, whose own texture it is (GlowTexture). SkyrimSE.exe: BSLightingShaderMaterialBase::OnLoadTextureSet <c>0x141523D20</c> loads slot 2 into [material+0x60], the light mask, for
+    ''' every class (slots 0, 1, 2 and 7: <c>0x141523DC7..E0F</c>), without reading a flag; the Facegen class also into its subsurface [+0xB0] (<c>0x141526BAE</c>); only the Glowmap class keeps a
+    ''' texture of its own for it. Whether the shader samples it is the flags' matter (soft / rim light), not the slot's.</summary>
+    Private Shared Function Slot2IsLightMask(mat As BGSM) As Boolean
+        Return Not mat.Glowmap
+    End Function
+
+    ''' <summary>The same rule for the code that writes slot 2 from a record (a TXST's TX03, skee's texture 3): the path goes where the engine loads it.</summary>
+    Public Sub SetSkyrimSlot2(path As String)
+        Dim mat = TryCast(Underlying_Material, BGSM)
+        If mat Is Nothing Then Return
+        PutSkyrimSlot2(mat, path)
+    End Sub
+
+    Private Shared Sub PutSkyrimSlot2(mat As BGSM, path As String)
+        If Slot2IsLightMask(mat) Then
+            mat.LightingTexture = path : mat.GlowTexture = ""
+        Else
+            mat.GlowTexture = path : mat.LightingTexture = ""
+        End If
+    End Sub
+
+    ''' <summary>The path of slot 2, under the name the flag gives it. A material file saved by an older version of the app, or of Fallout 4, can carry it as GlowTexture without the flag: it is the
+    ''' slot's when nothing samples a light mask (no soft / rim light, no face), as that version wrote it.</summary>
+    Private Shared Function SkyrimSlot2(mat As BGSM) As String
+        If Not Slot2IsLightMask(mat) Then Return mat.GlowTexture
+        If String.IsNullOrEmpty(mat.LightingTexture) AndAlso Not (mat.SubsurfaceLighting OrElse mat.RimLighting OrElse mat.Facegen) Then Return mat.GlowTexture
+        Return mat.LightingTexture
+    End Function
+
+    ''' <summary>The editor's two fields, GlowTexture and LightingTexture. In a Skyrim material both write the one slot, so a path typed in either is kept and saved, whatever the order it and the
+    ''' Glow map flag are set in; a field written back with the value it shows changes nothing.</summary>
+    Private Sub SetGlowOrLightMask(mat As BGSM, value As String, esElResplandor As Boolean)
+        If Not _slot2OfSkyrim Then
+            If esElResplandor Then mat.GlowTexture = value Else mat.LightingTexture = value
+        ElseIf Not String.Equals(If(esElResplandor, mat.GlowTexture, mat.LightingTexture), value, StringComparison.Ordinal) Then
+            PutSkyrimSlot2(mat, value)
+        End If
+    End Sub
+
+    ''' <summary>Skyrim SE replaces a material's WHOLE texture set (a model's alternate textures, <c>0x1401EE24E..2B4</c>; the skin of a SkinTint geometry, <c>0x14021EED7..F10</c>): the eight
+    ''' slots are <paramref name="paths"/>' and an empty path leaves its slot empty (SetTexture <c>0x14032D910</c> writes null), as the same slots of a NIF are read.</summary>
+    Public Sub ReplaceSkyrimTextureSet(paths As IReadOnlyList(Of String))
+        Dim mat = TryCast(Underlying_Material, BGSM)
+        If mat Is Nothing OrElse paths Is Nothing Then Return
+        Dim texset As New BSShaderTextureSet With {.Textures = paths.Select(Function(p) New NiString4 With {.Content = If(p, "")}).ToList()}
+        ReadBgsmTexturesFromTextureSet(mat, texset, True, _EnvmapMaskPath)
+        _slot2OfSkyrim = True
+    End Sub
+
     Private Shared Sub ReadBgsmTexturesFromTextureSet(mat As BGSM, texset As BSShaderTextureSet, isSkyrim As Boolean, ByRef envmapMaskPath As String)
         If IsNothing(mat) OrElse IsNothing(texset) Then Exit Sub
 
@@ -5206,14 +5338,10 @@ Public Class FO4UnifiedMaterial_Class
         End If
         mat.SmoothSpecTexture = texset.Textures(textset_SmoothSpecTextureAs).Content
 
-        ' Slot 2: glow OR lightmask/subsurface (SSE dual-purpose). FaceTint (technique 4) does subsurface
-        ' UNCONDITIONALLY in the engine -- the facegen PS has NO Soft_Lighting gate (verified
-        ' sse_facegen_skin.asm) -- so include Facegen: the _sk lands on LightingTexture even when the
-        ' head's Soft_Lighting flag is not set (it often isn't).
+        ' Slot 2 (SSE): the light mask (the _sk of a skin) or the glow map, one rule: Slot2IsLightMask.
         Dim slot2 = texset.Textures(textset_GlowTexture).Content
-        If isSkyrim AndAlso Not mat.Glowmap AndAlso (mat.SubsurfaceLighting OrElse mat.RimLighting OrElse mat.Facegen) Then
-            mat.LightingTexture = slot2
-            mat.GlowTexture = ""
+        If isSkyrim Then
+            PutSkyrimSlot2(mat, slot2)
         Else
             mat.GlowTexture = slot2
             ' Slot 6: FO4 has no sampler here; BGSM.LightingTexture is the 8th binary string,
@@ -5252,13 +5380,8 @@ Public Class FO4UnifiedMaterial_Class
         End If
         texset.Textures(textset_SmoothSpecTextureAs).Content = mat.SmoothSpecTexture
 
-        ' Slot 2/6: glow vs lightmask/subsurface remapping (SSE dual-purpose). Mirror the read: facegen
-        ' ignores the Soft_Lighting flag (engine does subsurface unconditionally for technique 4).
-        If isSkyrim AndAlso Not mat.Glowmap AndAlso (mat.SubsurfaceLighting OrElse mat.RimLighting OrElse mat.Facegen) Then
-            texset.Textures(textset_GlowTexture).Content = mat.LightingTexture
-        Else
-            texset.Textures(textset_GlowTexture).Content = mat.GlowTexture
-        End If
+        ' Slot 2 (SSE): mirror the read, the same rule (Slot2IsLightMask).
+        texset.Textures(textset_GlowTexture).Content = If(isSkyrim, SkyrimSlot2(mat), mat.GlowTexture)
         ' Slot 6: SSE = InnerLayerTexture, mirror of the read. FO4 has no sampler here, so it is cleared explicitly: without this,
         ' reusing a texset from an SSE source NIF on a FO4 save would leave stale data behind.
         texset.Textures(textset_LightingTexture).Content = If(isSkyrim, mat.InnerLayerTexture, "")
@@ -5272,16 +5395,10 @@ Public Class FO4UnifiedMaterial_Class
     ''' the shape keeps what it had.</param>
     Public Sub Deserialize(Memory As Byte(), type As Type, shap As INiShape, Nif As Nifcontent_Class_Manolo,
                            Optional engineApplyArg3 As Boolean = False, Optional vacioSinAplicar As Boolean = False)
+        ' pre-S7 (7-dic): every field back to a new instance's (EstadoLimpio; it replaced the partial reset of the file's fields that was here)
+        EstadoLimpio()
         _applyArg3 = engineApplyArg3
-        _payloadIlegible = Nothing
-        _tipoIncorrecto = Nothing
-        _tipoIncorrectoValor = Nothing
-        _texturasDesbordadas = Nothing
-        _coloresArchivo = Nothing
-        _flotantesDeColor = Nothing
-        _rutasDelJson = False
         _nifIsFo4 = Nif IsNot Nothing AndAlso Nif.Header IsNot Nothing AndAlso Nif.Header.Version.IsFO4
-        _materialPayloadApplied = False
         ' LA SIEMBRA DEL BIT VA PRIMERO, ANTES DE TODO `Exit Sub`/`Return` DE ESTE METODO.
         ' Este dato NO viene del payload del material: viene del SHADER DEL NIF. Ponerlo despues de un
         ' early-return lo convierte en un LECTOR CON GUARDA contra un ESCRITOR SIN GUARDA
@@ -5295,6 +5412,7 @@ Public Class FO4UnifiedMaterial_Class
         ' Es la misma clase de defecto que este archivo ya documenta para los tres campos de alpha,
         ' vuelta a aparecer por otra puerta. Ver 00-reglas-paridad-canonica-como-no-cagarla.
         Dim shadCast = Nif?.GetShader(shap)
+        _slot2OfSkyrim = shadCast IsNot Nothing AndAlso IsSkShader(shadCast)
         If shadCast IsNot Nothing Then
             _castShadowsDelNif = ShaderHelper.HasFlagSF1(shadCast, CastShadowsFlagValue(shadCast))
 #If DEBUG Then
@@ -5862,7 +5980,8 @@ Public Class FO4UnifiedMaterial_Class
         ' Demotar una propiedad a `Friend` no rompe la compilación — la saca de esta enumeración y el
         ' diff deja de mirarla, en silencio, devolviendo "no hay diferencias" sobre un campo que cambió.
         ' Es el peor modo de falla posible para un comparador: un gate que no puede ponerse rojo.
-        ' ⇒ NO demotar propiedades de FO4UnifiedMaterial_Class sin cambiar ANTES este mecanismo.
+        ' ⇒ NO demotar propiedades de FO4UnifiedMaterial_Class sin cambiar ANTES este mecanismo. (Un campo que no vive en el archivo sale
+        ' de la comparacion contra el archivo por NifShaderOnlyPropertyNames, no demotandolo: asi NifGlossiness, pre-S7 7-dic.)
         Dim tipo As Type = GetType(FO4UnifiedMaterial_Class)
         Dim props = tipo.GetProperties(BindingFlags.Public Or BindingFlags.Instance) _
                        .Where(Function(p) p.GetIndexParameters().Length = 0).ToList()

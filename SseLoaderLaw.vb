@@ -86,12 +86,6 @@ Friend Module SseLoaderLaw
         Return If(i >= 0 AndAlso i < nif.Blocks.Count, TryCast(nif.Blocks(i), NiObject), Nothing)
     End Function
 
-    ''' <summary>A geometry with a skin instance (the converter's skin branch, 0x14101AB30).</summary>
-    Private Function HasSkin(o As NiObject) As Boolean
-        Dim s = TryCast(o, INiShape)
-        Return s IsNot Nothing AndAlso s.SkinInstanceRef IsNot Nothing AndAlso Not s.SkinInstanceRef.IsEmpty()
-    End Function
-
     ''' <summary>DOES THE CONVERTER 0x14101B070 REPLACE THIS GEOMETRY WITH ITS OWN TRIANGLES (P3, re_vertices.md 3; the law moved here from
     ''' NiTriShapeGeometry.EngineConvertsToBSTriShape, which calls it with its signature): the loader's law gives Converted (LoadedFormOf, one
     ''' answer since audit r2 au-13) - a NIF in the loader's window, a class the converter takes and a Data it reads as a NiGeometryData: a
@@ -128,7 +122,7 @@ Friend Module SseLoaderLaw
             ' no triangle (word [data+0x68] = 0) every branch copies none (the static test 0x141017BDD..BE8, the dynamic and the segmented copy
             ' 3T = 0 entries) - Converted, an empty BSTriShape (LoadedWithoutTriangles); (3) without skin with triangles - UndefinedIndices
             Dim strips = TryCast(data, NiTriStripsData)
-            If strips IsNot Nothing Then Return If(Not HasSkin(o) AndAlso strips.NumTriangles <> 0, LoadedForm.UndefinedIndices, LoadedForm.Converted)
+            If strips IsNot Nothing Then Return If(Not EngineSkinLaw.HasSkin(nif, TryCast(o, INiShape)) AndAlso strips.NumTriangles <> 0, LoadedForm.UndefinedIndices, LoadedForm.Converted)
             ' (3) a block of any other class: the link stores it with no class test (0x140F0ABCD..ABEC) and every branch reads the NiGeometryData
             ' fields (+0x10, +0x28, +0x30, +0x38, +0x40, word +0x16, 0x14101B1A1..B1FB) from an object of another layout - undefined
             Return LoadedForm.UndefinedIndices
@@ -150,7 +144,7 @@ Friend Module SseLoaderLaw
     Friend Function LoadedWithoutTriangles(o As NiObject, nif As NifFile, sseDynamicLoad As Boolean?) As Boolean?
         Dim forma = LoadedFormOf(o, nif)
         If forma <> LoadedForm.Converted AndAlso forma <> LoadedForm.UndefinedIndices Then Return False
-        If HasSkin(o) Then Return False
+        If EngineSkinLaw.HasSkin(nif, TryCast(o, INiShape)) Then Return False
         Dim strips = TryCast(DataBlockOf(o, nif), NiTriStripsData)
         If strips Is Nothing Then Return False
         If strips.NumTriangles = 0 Then Return True
@@ -189,7 +183,7 @@ Friend Module SseLoaderLaw
         Dim data = TryCast(DataOf(o, nif), NiGeometryData)
         If data Is Nothing OrElse data.NumVertices = 0 OrElse data.HasVertices Then Return Nothing
         If forma = LoadedForm.EmitterMeshRebuilt OrElse EmitterMeshes(nif).Contains(o) Then Return True
-        Dim piel = HasSkin(o)
+        Dim piel = EngineSkinLaw.HasSkin(nif, TryCast(o, INiShape))
         If Not piel AndAlso TypeOf o Is BSSegmentedTriShape Then Return True
         Dim estatica As Boolean? = Not piel AndAlso data.NumTriangles <> 0
         Const dinamica As Boolean = True
@@ -241,6 +235,7 @@ Friend Module SseLoaderLaw
         Dim vistos As New HashSet(Of NiObject)(ReferenceEqualityComparer.Instance)
         Dim pila As New Stack(Of NiObject)
         Dim raices = GameAttachLaw.LoaderRootObjects(nif)
+        Dim arbol = NifLinkLaw.Arbol(nif)
         For i = raices.Count - 1 To 0 Step -1                                   ' the stack pops them in the new node's order
             pila.Push(raices(i))
         Next
@@ -259,11 +254,11 @@ Friend Module SseLoaderLaw
                 Next
             End If
             Dim n = TryCast(o, NiNode)
-            If n?.Children Is Nothing Then Continue While
-            Dim hijos = n.Children.References.ToList()
+            If n Is Nothing Then Continue While
+            ' pre-S7 paso 9 (rv-36 table C): the loader walks the NiStream's linked scene - the children the engine holds (NifLinkLaw)
+            Dim hijos = NifLinkLaw.EngineChildren(nif, arbol, n)
             For i = hijos.Count - 1 To 0 Step -1                                ' the stack pops them in the children's order
-                Dim c = TryCast(nif.GetBlock(hijos(i)), NiObject)
-                If c IsNot Nothing Then pila.Push(c)
+                If hijos(i) IsNot Nothing Then pila.Push(hijos(i))
             Next
         End While
         Return r

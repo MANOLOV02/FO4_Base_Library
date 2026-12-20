@@ -189,9 +189,11 @@ Partial Public Class Nifcontent_Class_Manolo
         Dim porTarget As New Dictionary(Of NiObject, List(Of NiTimeController))(System.Collections.Generic.ReferenceEqualityComparer.Instance)
         If Blocks Is Nothing OrElse Blocks.Count = 0 Then Return porTarget
         Dim enCamino As New HashSet(Of NiObject)(System.Collections.Generic.ReferenceEqualityComparer.Instance)
-        For Each raiz In GameAttachLaw.LoaderRootObjects(Me)
-            VisitarPorTarget(raiz, porTarget, enCamino)
-        Next
+        Using NifLinkLaw.Ambito(Me)                                                              ' pre-S7 paso 9: one Link for the walk (rv-37)
+            For Each raiz In GameAttachLaw.LoaderRootObjects(Me)
+                VisitarPorTarget(raiz, porTarget, enCamino)
+            Next
+        End Using
         Return porTarget
     End Function
 
@@ -212,9 +214,10 @@ Partial Public Class Nifcontent_Class_Manolo
             If alp IsNot Nothing Then CorrerCadenaPorTarget(alp, porTarget)
         End If
         Dim nd = TryCast(o, NiNode)
-        If nd?.Children IsNot Nothing Then
-            For Each r In nd.Children.References
-                VisitarPorTarget(GetBlock(Of NiObject)(r), porTarget, enCamino)
+        If nd IsNot Nothing Then
+            ' pre-S7 paso 9 (rv-36 table C): the engine's update walks the linked scene - the children it holds (NifLinkLaw)
+            For Each c In NifLinkLaw.EngineChildren(Me, NifLinkLaw.Arbol(Me), nd)
+                VisitarPorTarget(c, porTarget, enCamino)
             Next
         End If
         enCamino.Remove(o)

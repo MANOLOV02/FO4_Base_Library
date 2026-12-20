@@ -82,16 +82,16 @@ Friend Module EngineLoadedGeometry
         If tri IsNot Nothing Then
             Dim b = tri.Bounds
             If Not engine.HasValue Then
-                Return New LoadedGeometry(obj, False, HasSkinOf(tri), New EngineWorldBound.Sphere(New Vector3(b.Center.X, b.Center.Y, b.Center.Z), b.Radius), False, True)
+                Return New LoadedGeometry(obj, False, EngineSkinLaw.HasSkin(nif, tri), New EngineWorldBound.Sphere(New Vector3(b.Center.X, b.Center.Y, b.Center.Z), b.Radius), False, True)
             End If
             Dim s = NifSceneVisibility.LoadedSphere(b.Center, b.Radius, engine.Value)
-            Return New LoadedGeometry(obj, False, HasSkinOf(tri), New EngineWorldBound.Sphere(s.Center, s.Radius), s.NaN, True)
+            Return New LoadedGeometry(obj, False, EngineSkinLaw.HasSkin(nif, tri), New EngineWorldBound.Sphere(s.Center, s.Radius), s.NaN, True)
         End If
         If Not engine.HasValue OrElse Not engine.Value Then Return Nothing
         Dim forma = SseLoaderLaw.LoadedFormOf(obj, nif)
         If forma <> SseLoaderLaw.LoadedForm.Converted AndAlso forma <> SseLoaderLaw.LoadedForm.EmitterMeshRebuilt Then Return Nothing
         Dim shape = DirectCast(obj, INiShape)
-        Dim conPiel = HasSkinOf(shape)
+        Dim conPiel = EngineSkinLaw.HasSkin(nif, shape)
         If conPiel Then Return New LoadedGeometry(obj, True, True, Nothing, False, False)
         Return New LoadedGeometry(obj, True, False, ConvertedSphere(obj, nif, forma, sseDynamicLoad), False, False)
     End Function
@@ -154,8 +154,7 @@ Friend Module EngineLoadedGeometry
     ''' too: user decision rv-68 of 5-dic-2026); never the paths that edit, save or build the NIF (they read the file's local).</summary>
     Friend Function ResetsSkinnedLocal(o As NiAVObject, nif As NifFile) As Boolean
         Dim sh = TryCast(o, INiShape)
-        If sh Is Nothing OrElse nif Is Nothing OrElse Not HasSkinOf(sh) Then Return False
-        If nif.GetBlock(sh.SkinInstanceRef) Is Nothing Then Return False                    ' the link resolves to null: no skin, no write
+        If sh Is Nothing OrElse Not EngineSkinLaw.HasSkin(nif, sh) Then Return False         ' a link that resolves to null: no skin, no write
         Dim engine = NifSceneVisibility.TracedEngine(nif)
         If Not engine.HasValue OrElse engine.Value Then Return False
 #If DEBUG Then
@@ -163,10 +162,6 @@ Friend Module EngineLoadedGeometry
         If Fo4GBufferConstants.GateMutantOn("sk-file-local") Then Return False
 #End If
         Return True
-    End Function
-
-    Private Function HasSkinOf(s As INiShape) As Boolean
-        Return s.SkinInstanceRef IsNot Nothing AndAlso Not s.SkinInstanceRef.IsEmpty()
     End Function
 
 End Module

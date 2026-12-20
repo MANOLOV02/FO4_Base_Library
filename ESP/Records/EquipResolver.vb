@@ -128,25 +128,25 @@ Public Module EquipResolver
     ''' sólo ocluye si es <c>Arma</c>. Así la diferencia entre los dos es una LECTURA declarada y no dos
     ''' implementaciones que se desincronizan.</para>
     ''' <para>El orden —género pedido, el otro género, y recién después el ARMO— es el del colector, que
-    ''' es el que dibuja.</para></summary>
+    ''' es el que dibuja.</para>
+    ''' <para><c>Alternas</c>: las texturas alternativas del MODELO ELEGIDO (Skyrim SE: ARMA MO2S / MO3S, ARMO MO2S / MO4S; Nothing en Fallout 4, donde ese subregistro es el swap de material). La
+    ''' lista es del modelo, no del actor: Skyrim SE <c>0x14027CD90</c> toma modelo y lista del mismo sexo, y con el de mujer vacío los dos del sexo 0 (<c>0x14027CE23..27</c>). Las otras dos caídas de acá, del
+    ''' hombre a la mujer y al modelo de mundo del ARMO, son de la app y no del juego: ahí también va la lista del modelo que se dibuja.</para></summary>
     Public Function ResolverMalla(arma As Canon.IArma, armo As Canon.IArmo,
-                                  isFemale As Boolean) As (Ruta As String, Fuente As FuenteDeMalla)
+                                  isFemale As Boolean) As (Ruta As String, Fuente As FuenteDeMalla, Alternas As IEnumerable(Of Canon.IBloque_AlternateTextures))
         If arma IsNot Nothing Then
-            Dim deLaArma = If(isFemale, arma.FemaleModelFilename, arma.MaleModelFilename)
-            If deLaArma = "" Then
-                deLaArma = If(arma.MaleModelFilename <> "", arma.MaleModelFilename, arma.FemaleModelFilename)
-            End If
-            If deLaArma <> "" Then Return (deLaArma, FuenteDeMalla.Arma)
+            Dim mujer = If(isFemale, arma.FemaleModelFilename <> "", arma.MaleModelFilename = "")
+            Dim deLaArma = If(mujer, arma.FemaleModelFilename, arma.MaleModelFilename)
+            Dim sse = TryCast(arma, Canon.ArmaSSE)
+            If deLaArma <> "" Then Return (deLaArma, FuenteDeMalla.Arma, If(sse Is Nothing, Nothing, If(mujer, DirectCast(sse.AlternateTextures2, IEnumerable(Of Canon.IBloque_AlternateTextures)), sse.AlternateTextures)))
         End If
         If armo IsNot Nothing Then
-            Dim delArmo = If(isFemale, armo.WorldModelModelFilename2, armo.WorldModelModelFilename)
-            If delArmo = "" Then
-                delArmo = If(armo.WorldModelModelFilename <> "",
-                             armo.WorldModelModelFilename, armo.WorldModelModelFilename2)
-            End If
-            If delArmo <> "" Then Return (delArmo, FuenteDeMalla.Armo)
+            Dim mujer = If(isFemale, armo.WorldModelModelFilename2 <> "", armo.WorldModelModelFilename = "")
+            Dim delArmo = If(mujer, armo.WorldModelModelFilename2, armo.WorldModelModelFilename)
+            Dim sse = TryCast(armo, Canon.ArmoSSE)
+            If delArmo <> "" Then Return (delArmo, FuenteDeMalla.Armo, If(sse Is Nothing, Nothing, If(mujer, DirectCast(sse.AlternateTextures2, IEnumerable(Of Canon.IBloque_AlternateTextures)), sse.AlternateTextures)))
         End If
-        Return ("", FuenteDeMalla.Ninguna)
+        Return ("", FuenteDeMalla.Ninguna, Nothing)
     End Function
 
     ''' <summary>Resultado por armature del recorrido único. El render lo consume para NO volver a decidir
@@ -374,14 +374,46 @@ Public Module EquipResolver
         If npcRaceFormID = 0UI Then Return True
         Dim razas As New List(Of UInteger)
         If razasAdicionales IsNot Nothing Then razas.AddRange(razasAdicionales)
-        If armaRace = npcRaceFormID OrElse razas.Contains(npcRaceFormID) Then Return True
-        If effectiveArmorRaces IsNot Nothing Then
-            For Each r In effectiveArmorRaces
-                If r <> npcRaceFormID AndAlso
-                   (armaRace = r OrElse razas.Contains(r)) Then Return True
-            Next
-        End If
+        ' pre-S7 paso 7e (user decision of 13-dic): the ARMA fits when its race or one of its additional races is one of THE RACES THE ENGINE
+        ' TESTS (RazasQuePruebaElMotor, the caller's EquipContext.EffectiveArmorRaces): FO4 the race and its Armor Race chain, SSE the Armor
+        ' Race alone when it is set. No other race: in Skyrim the actor's own race is not tested when it has an Armor Race (0x14027CA80).
+        Dim prueba As IEnumerable(Of UInteger) = If(effectiveArmorRaces, CType({npcRaceFormID}, IEnumerable(Of UInteger)))
+        For Each r In prueba
+            If armaRace = r OrElse razas.Contains(r) Then Return True
+        Next
         Return False
+    End Function
+
+    ''' <summary>pre-S7 paso 7e (user decision of 13-dic, «la prueba de raza de SSE pasa a la del exe de SSE»): THE RACES THE ENGINE TESTS an
+    ''' ARMA against for an actor of <paramref name="raza"/> (its race, or one of its additional races, has to be one of them:
+    ''' <see cref="ArmaMatchesRace"/>), by game - the one seat (NpcRenderContext.GetEffectiveArmorRaces / WalkArmorRaceChain asks it):
+    ''' <list type="bullet">
+    ''' <item>Fallout 4, 0x14045EF70 (pre_s7_s7\re\paso4\d_fo4_14045EF70.txt; called by 0x1404629D0 at 0x140462A3A / 0x140462AC9): the race
+    ''' and, if the ARMA does not take it, its Armor Race [raza+0x608] again (0x14045EFA8..B4): ADDITIVE and in CHAIN - the race and every
+    ''' Armor Race down the chain;</item>
+    ''' <item>Skyrim SE, 0x14027CA80 (pre_s7_s7\re\paso7e\d_sse_14027CA80.txt, re.md; called by 0x14027EAE0 at 0x14027EB2B): the Armor Race
+    ''' [race+0x440] when it is set, else the race itself (0x14027CA88..94), and that one only: NO chain and NOT the race itself when it has
+    ''' an Armor Race.</item>
+    ''' </list>
+    ''' <paramref name="armorRaceDe"/> gives a race's Armor Race (RACE.RNAM; 0 = none). The visited guard of the chain is the app's (only a
+    ''' cycle in the data would need it). Debug mutant raza-sse-como-fo4: Skyrim with Fallout 4's law.</summary>
+    Public Function RazasQuePruebaElMotor(raza As UInteger, armorRaceDe As Func(Of UInteger, UInteger), juego As Config_App.Game_Enum) As HashSet(Of UInteger)
+        Dim razas As New HashSet(Of UInteger)()
+        If raza = 0UI Then Return razas
+        Dim comoFo4 = (juego <> Config_App.Game_Enum.Skyrim)
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("raza-sse-como-fo4") Then comoFo4 = True
+#End If
+        If Not comoFo4 Then
+            Dim ar = armorRaceDe(raza)
+            razas.Add(If(ar <> 0UI, ar, raza))
+            Return razas
+        End If
+        Dim cur = raza
+        While cur <> 0UI AndAlso razas.Add(cur)
+            cur = armorRaceDe(cur)
+        End While
+        Return razas
     End Function
 
     ' ════════════════════════════════════════════════════════════════════════════════════════════════

@@ -126,4 +126,34 @@ Friend Module EngineCameraLaw
         End If
         Return p
     End Function
+
+    ''' <summary>pre-S7 paso 9 (F1-2, unidad 5): THE AXES OF THE ENGINE'S NiCamera for the view the app draws (a design input of the app, rig
+    ''' aware, propuesta_pre_s7.md §2.1.6 «La cámara es la de la vista de la app»), the one seat both readers take them from (the frustum planes
+    ''' of Fallout 4 and the billboard's turn): the view direction (<see cref="EngineWorldBound.ViewDirection"/>), up = (M12, M22, M32), right =
+    ''' (M11, M21, M31) of <paramref name="view"/>, and the eye. The engine's layout of them (<see cref="CameraWorld"/>).</summary>
+    Friend Function CameraAxes(view As Matrix4, eye As Vector3) As (D As Vector3, U As Vector3, R As Vector3, T As Vector3)
+        Return (EngineWorldBound.ViewDirection(view), New Vector3(view.M12, view.M22, view.M32), New Vector3(view.M11, view.M21, view.M31), eye)
+    End Function
+
+    ''' <summary>pre-S7 paso 9 (F1-2, unidad 5): NiCamera's world as the engine holds it, for <see cref="EngineCompositor.BillboardWorld"/>:
+    ''' the rotation's three rows of the app's M (NiTransformDelMotor F0 / F1 / F2) = the direction, up, right of <see cref="CameraAxes"/>, the
+    ''' translation the eye, scale 1. Fallout 4: the planes builder reads the world's rows +0x70 (direction), +0x80 (up), +0x90 (right) and
+    ''' +0xA0 (the eye) (<c>0x1416CFAC0</c>, <see cref="Fo4CameraPlanes"/>) - F0, F1, F2 and T of the struct (LoadBinary's rows, EngineCompositor.
+    ''' LocalOf). Skyrim SE: NiCamera's world-to-camera (<c>0x140EF1310</c>) takes the depth row from column 0 of the world rotation
+    ''' (<c>[+0x7C]</c>, <c>[+0x88]</c>, <c>[+0x94]</c> against the eye <c>[+0xA0..A8]</c>, negated: <c>0x140EF138F..1488</c>), pairs column 2
+    ''' (<c>[+0x84]</c>, <c>[+0x90]</c>, <c>[+0x9C]</c>) with the frustum's left / right (<c>[+0x150]</c> / <c>[+0x154]</c>) and column 1
+    ''' (<c>[+0x80]</c>, <c>[+0x8C]</c>, <c>[+0x98]</c>) with its top / bottom (<c>[+0x158]</c> / <c>[+0x15C]</c>): direction, right, up - and Skyrim
+    ''' SE's row-major NiMatrix3 is the app's M transposed (EngineCompositor.Packed: packed[3i + j] = M(j, i)), so its column k is the app's row k
+    ''' (RE: C:\RE-Tooling\docs\pre_s7_s7\re\paso9\re_camara_sse.md, with the sweep and the dumps of 0x140EF1310 and 0x141577A10, the same split):
+    ''' the same F0 / F1 / F2 as Fallout 4.</summary>
+    Friend Function CameraWorld(view As Matrix4, eye As Vector3) As Havok.Physics.NiTransformDelMotor
+        Dim a = CameraAxes(view, eye)
+        Dim w As Havok.Physics.NiTransformDelMotor
+        w.F0 = System.Runtime.Intrinsics.Vector128.Create(a.D.X, a.D.Y, a.D.Z, 0.0F)
+        w.F1 = System.Runtime.Intrinsics.Vector128.Create(a.U.X, a.U.Y, a.U.Z, 0.0F)
+        w.F2 = System.Runtime.Intrinsics.Vector128.Create(a.R.X, a.R.Y, a.R.Z, 0.0F)
+        w.T = System.Runtime.Intrinsics.Vector128.Create(a.T.X, a.T.Y, a.T.Z, 0.0F)
+        w.S = 1.0F
+        Return w
+    End Function
 End Module
