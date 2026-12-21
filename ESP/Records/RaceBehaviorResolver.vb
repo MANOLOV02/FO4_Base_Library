@@ -98,7 +98,7 @@ Public NotInheritable Class RaceBehaviorResolver
             Dim cub As CubetasDeSubgrafos = Nothing
             Dim idles As New Dictionary(Of UInteger, IdleDelMotor)
             If Config_App.Current.Game = Config_App.Game_Enum.Fallout4 Then
-                fem = ObjetoPorDefecto(pm, "FemaleKeyword_DO")
+                fem = AjustesDelJuego.ObjetoPorDefecto(pm, "FemaleKeyword_DO", "KYWD")   ' registered as a KYWD at 0x14008BA6B..A7C
                 cub = CubetasDeSubgrafos.Armar(pm, kt)
                 For Each rec In pm.GetRecordsOfType("IDLE")
                     Dim idle As Canon.IdleFO4 = Nothing
@@ -119,17 +119,6 @@ Public NotInheritable Class RaceBehaviorResolver
             Threading.Volatile.Write(_kwMapsPm, pm)
         End SyncLock
     End Sub
-
-    ''' <summary>Un objeto por defecto de Fallout 4 (DFOB): el registro con ese EDID que gana en el orden de carga y su DATA\Object. Lo lee
-    ''' el motor por su BGSDefaultObject (FemaleKeyword_DO: objeto 0x1431F11E8, lector 0x14064E460; adenda §1.2).</summary>
-    Private Shared Function ObjetoPorDefecto(pm As PluginManager, edid As String) As UInteger
-        For Each rec In pm.GetRecordsOfType("DFOB")
-            If Not String.Equals(rec.EditorID, edid, StringComparison.OrdinalIgnoreCase) Then Continue For
-            Dim d = Canon.CanonRecords.Dfob(rec, pm)
-            If d IsNot Nothing Then Return d.[Object]
-        Next
-        Return 0UI
-    End Function
 
     ''' <summary>Tipo (TNAM) de una keyword; 0 ('None') si no se conoce. Requiere EnsureKeywordMaps previo.</summary>
     Public Shared Function KeywordType(fid As UInteger) As UInteger

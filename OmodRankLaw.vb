@@ -74,7 +74,7 @@ Public Module OmodRankLaw
             If r.MinNivelParaRangos = 0 AndAlso versionDelForm >= &H5BUS Then r.MinNivelParaRangos = cb.ObjectModTemplateItemMinLevelForRanks
             If r.NivelesPorGradoAlternativo = 0 AndAlso versionDelForm >= &H5BUS Then r.NivelesPorGradoAlternativo = cb.ObjectModTemplateItemAltLevelsPerTier
         Next
-        Dim kwEpica = AjustesDelJuego.ObjetoPorDefecto(pm, "Fallout4.esm", &H5F42EUI)
+        Dim kwEpica = AjustesDelJuego.ObjetoPorDefecto(pm, "EpicLootEpicKeyword", "KYWD")   ' registered as a KYWD at 0x14006A64B..65C
         r.Epica = kwEpica <> 0UI AndAlso contexto IsNot Nothing AndAlso contexto.ChanceDe(kwEpica, pm) <> 0
         Return r
     End Function

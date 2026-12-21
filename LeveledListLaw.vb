@@ -215,8 +215,8 @@ Public NotInheritable Class LeveledListLaw
                 _gm(s.Item1) = AjustesDelJuego.SettingFlotante(pm, s.Item1, s.Item2)
             Next
             _iEpicKwChance = AjustesDelJuego.SettingEntero(pm, "iEpicLootEpicKeywordChance", 20)   ' 0x142EDCC40
-            ' EpicLootEpicKeyword ([0x1430EBF70], DFOB Fallout4.esm:05F42E -> KYWD if_Epic_Restricted)
-            _kwEpica = AjustesDelJuego.ObjetoPorDefecto(pm, "Fallout4.esm", &H5F42EUI)
+            ' EpicLootEpicKeyword ([0x1430EBF70], registered as a KYWD at 0x14006A64B..65C)
+            _kwEpica = AjustesDelJuego.ObjetoPorDefecto(pm, "EpicLootEpicKeyword", "KYWD")
         End If
     End Sub
 
@@ -225,11 +225,11 @@ Public NotInheritable Class LeveledListLaw
         Return If(TypeOf lvln Is Canon.LvlnSSE, Juego.SkyrimSE, Juego.Fallout4)
     End Function
 
-    ''' <summary>FO4: the default object the spawn puts when the lists give no leaf (0x140309F2E: FallBackLeveledActorBase_DO, DFOB
-    ''' Fallout4.esm:0EEF4C -> EncRadRoach); SSE: 0, «no actor» (the reference is deleted, 0x1401DCEE0).</summary>
+    ''' <summary>FO4: the default object the spawn puts when the lists give no leaf (0x140309F2E: FallBackLeveledActorBase_DO, registered as
+    ''' an NPC_ at 0x140069E9B..EAC); SSE: 0, «no actor» (the reference is deleted, 0x1401DCEE0).</summary>
     Public Shared Function HojaPorDefecto(pm As PluginManager, juego As Juego) As UInteger
         If juego = Juego.SkyrimSE Then Return 0UI
-        Return AjustesDelJuego.ObjetoPorDefecto(pm, "Fallout4.esm", &HEEF4CUI)
+        Return AjustesDelJuego.ObjetoPorDefecto(pm, "FallBackLeveledActorBase_DO", "NPC_")
     End Function
 
     ''' <summary>pre-S7 paso 6c (rv-83): the game of the session's load order (Config_App), for the callers that hold no list record yet.

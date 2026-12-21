@@ -67,6 +67,8 @@ Public Module PluginConstants
     ' global, LVLG, and FO4's epic chance, LVSG: 0x1403170A0, 0x140317190), GMST (the Settings the laws read, from the winning plugin:
     ' iLootJoyEpicCollectionLevelsAllowedBelow, iDefaultObjectModKeywordChance, the fEpicLoot* of 0x14031A210; AjustesDelJuego) and DFOB
     ' (FallBackLeveledActorBase_DO 0EEF4C, 0x140309F2E; EpicLootEpicKeyword 05F42E, 0x14031A2C7). Small types; their cost is measured.
+    ' FURN (the power armor, propuesta_servoarmadura.md): NPC_.PFRN names a stand whose CNTO the entry equips (0x14098A339..38B -> 0x14098FC20),
+    ' and the stands the user can choose are the FURN with plates (LeyDeServoarmadura.MueblesConPlacas).
     Public ReadOnly SIGS_NPC_RENDERING As New HashSet(Of String)(
         {"NPC_", "RACE", "ARMO", "ARMA", "OTFT", "HDPT", "TXST", "CLFM", "LVLN", "LVLI", "FLST", "MSWP",
          "CELL", "WRLD", "BPTD", "OMOD", "KYWD", "IDLE", "AACT", "ACHR",
@@ -75,7 +77,8 @@ Public Module PluginConstants
          "WEAP", "ALCH", "AMMO", "MISC", "BOOK", "KEYM", "NOTE", "INGR",
          "PERK", "SPEL", "AVIF",
          "QUST",
-         "GLOB", "GMST", "DFOB"},
+         "GLOB", "GMST", "DFOB",
+         "FURN"},
         StringComparer.Ordinal)
     ' QUST: NOT for quests as such — it is where a Papyrus script's PROPERTIES live (VMAD). Some behaviour a mod
     ' relies on exists only as a script that mutates game state at runtime, and its only static trace is the script
