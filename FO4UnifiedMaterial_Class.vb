@@ -4370,11 +4370,57 @@ Public Class FO4UnifiedMaterial_Class
             alp.Threshold = Underlying_Material.AlphaTestRef
             WriteBlendFlagsToAlphaProperty(alp)
         Else
+            ' E1 (23-dic): con un archivo FO4 que no pide blend ni test el motor conserva el bloque del NIF que mezcla (0x1421718F5..1902), y la vista lo
+            ' dibuja asi (EngineAlphaLaw): ese bloque no se borra. Una transcripcion con archivo ya salio arriba.
+            Dim conserva = ArchivoFo4Aplicado() AndAlso ResolveEngineAlpha().Present
+#If DEBUG Then
+            ' WmMismaEscenaGate --mode editor-errors [e1 save]: the block the game keeps is dropped by a save with nothing edited.
+            If Fo4GBufferConstants.GateMutantOn("ed10-alpha-block-dropped") Then conserva = False
+#End If
+            If conserva Then Return
             If shap.AlphaPropertyRef IsNot Nothing AndAlso shap.AlphaPropertyRef.Index <> -1 Then
                 Nif.RemoveBlock(shap.AlphaPropertyRef.Index)
             End If
         End If
     End Sub
+    ''' <summary>E6, E7 (23-dic): una propiedad de transparencia editada (<see cref="AlphaStatePropertyNames"/>) con un archivo FO4 aplicado va al
+    ''' bloque del NIF en el acto. El archivo no puede llevar todo ese estado y, cuando no pide nada, el motor dibuja el bloque
+    ''' (<see cref="EngineAlphaLaw"/>): sin escribirlo la vista seguia igual y la relectura de «Mat Save» deshacia la edicion.
+    ''' <para>Escribe SOLO el campo editado (AlphaBlendMode, los tres del blend): los demas campos del material pueden no ser los del bloque que el
+    ''' motor conserva. El bloque no se borra aca - lo hace el guardado si nadie lo pide -, asi que la edicion se puede deshacer
+    ''' (Nifcontent_Class_Manolo.ReponerAlpha). Sin archivo aplicado los campos SON el estado y no hay nada que escribir antes del guardado.</para></summary>
+    Public Sub EscribirAlphaEditada(propiedad As String, shap As INiShape, Nif As Nifcontent_Class_Manolo)
+        If shap Is Nothing OrElse Not ArchivoFo4Aplicado() Then Return
+        Dim alp = Nif.GetBlock(Of NiAlphaProperty)(shap.AlphaPropertyRef)
+        If alp Is Nothing Then
+            If Not NecesitaBloqueAlpha() Then Return
+            alp = EngineAlphaProperty.NewBlockFor(Nif)
+            shap.AlphaPropertyRef = New NiBlockRef(Of NiAlphaProperty) With {.Index = Nif.AddBlock(alp)}
+        End If
+        Select Case propiedad
+            Case NameOf(AlphaBlendMode) : WriteBlendFlagsToAlphaProperty(alp)
+            Case NameOf(AlphaBlendEnabled) : alp.Flags.AlphaBlend = _alphaBlendEnabled
+            Case NameOf(BlendFunctionSource) : alp.Flags.SourceBlendMode = _blendFunctionSource
+            Case NameOf(BlendFunctionDest) : alp.Flags.DestinationBlendMode = _blendFunctionDest
+            Case NameOf(AlphaTest) : alp.Flags.AlphaTest = Underlying_Material.AlphaTest
+            Case NameOf(AlphaTestRef) : alp.Threshold = Underlying_Material.AlphaTestRef
+            Case Else : Throw New ArgumentException($"{propiedad} is not an alpha property of the material.", NameOf(propiedad))
+        End Select
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode editor-errors [e1 threshold]: the blend fields too, which are not the ones of the block the game keeps.
+        If Fo4GBufferConstants.GateMutantOn("ed10-alpha-all-fields") Then WriteBlendFlagsToAlphaProperty(alp)
+#End If
+        CopiarAlphaDelNif(alp)
+    End Sub
+
+    ''' <summary>La copia del NiAlphaProperty del NIF que lee ResolveEngineAlpha (el motor conserva el bloque cuando el BGSM no pide ni blend ni test:
+    ''' Fallout4.exe 0x1421718F5..1902).</summary>
+    Private Sub CopiarAlphaDelNif(alp As NiAlphaProperty)
+        _nifAlphaPresent = alp IsNot Nothing
+        _nifAlphaFlags = If(alp Is Nothing, 0US, alp.Flags.Value)
+        _nifAlphaThreshold = If(alp Is Nothing, CByte(0), alp.Threshold)
+    End Sub
+
     ''' <summary>THE CLEAN STATE EVERY FILL STARTS FROM (pre-S7, 7-dic): every instance field of the class back to a new instance's value (its
     ''' initializer), ONE list - the census of the class's instance fields (DeclaredOnly), but for <see cref="Underlying_Material"/>, which
     ''' every fill replaces and which the no-apply path of the byte Deserialize keeps as the wrapper's type on purpose (an empty payload over a
@@ -4550,11 +4596,7 @@ Public Class FO4UnifiedMaterial_Class
         If shap IsNot Nothing AndAlso Not IsNothing(shap.AlphaPropertyRef) AndAlso shap.AlphaPropertyRef.Index <> -1 Then
             alp = TryCast(Nif.Blocks(shap.AlphaPropertyRef.Index), NiAlphaProperty)
         End If
-        ' Snapshot crudo para ResolveEngineAlpha (el motor conserva el NiAlphaProperty del NIF cuando el BGSM no
-        ' pide ni blend ni test: Fallout4.exe 0x1421718F5..1902).
-        _nifAlphaPresent = alp IsNot Nothing
-        _nifAlphaFlags = If(alp Is Nothing, 0US, alp.Flags.Value)
-        _nifAlphaThreshold = If(alp Is Nothing, CByte(0), alp.Threshold)
+        CopiarAlphaDelNif(alp)
         If alp Is Nothing Then
             Underlying_Material.AlphaTest = False
             Underlying_Material.AlphaTestRef = 128
@@ -4980,28 +5022,40 @@ Public Class FO4UnifiedMaterial_Class
         FijarJuegoDelDestino(shad, Nif)
         Dim sk = IsSkShader(shad)
         Dim tipo = TipoDelBloque(transcription, sk)
+        ' E2 (23-dic): lo que el bloque de Skyrim trae ANTES de escribirlo. Un guardado que no cambia el tipo no le agrega la marca del tipo a un
+        ' bloque que no la tenia: el motor lee la marca, no el tipo, y la pieza se dibujaba distinta (un decal HairTint, 0x14151B38D..3C0).
+        Dim marcasNuevas = transcription OrElse shad.ShaderType_SK_FO4 <> tipo
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode editor-errors [e2 save] [e2 save skin]: the type's flags asserted by every save.
+        If Fo4GBufferConstants.GateMutantOn("ed10-marks-always") Then marcasNuevas = True
+#End If
+        Dim traia1 = shad.ShaderFlags_SSPF1, traia2 = shad.ShaderFlags_SSPF2
         shad.ShaderType_SK_FO4 = tipo
         shad.HasEnvironmentMapping = Mat.EnvironmentMapping
         ' Convenciones tipo→flag de Skyrim (sweep SSE: ~99-100% en 73.128 shapes
         ' vanilla): sin su flag el engine SK no aplica el comportamiento del tipo (un SkinTint
         ' sin FaceGen_RGB_Tint no tintea). Assert-on solamente — nunca se apaga nada. Miembros
         ' verificados en Bitflags.SkyrimShaderPropertyFlags{1,2}.g.cs. Path FO4 intocado.
+        ' E2: con el tipo cambiado (o en una transcripcion) se prende la marca; sin cambio, solo la que el bloque ya traia.
         If sk Then
+            Dim marca1 As NiflySharp.Enums.SkyrimShaderPropertyFlags1 = 0, marca2 As NiflySharp.Enums.SkyrimShaderPropertyFlags2 = 0
             Select Case tipo
                 Case NiflySharp.Enums.BSLightingShaderType.FaceTint
-                    shad.ShaderFlags_SSPF1 = shad.ShaderFlags_SSPF1 Or NiflySharp.Enums.SkyrimShaderPropertyFlags1.Facegen_Detail_Map
-                    shad.ShaderFlags_SSPF2 = shad.ShaderFlags_SSPF2 Or NiflySharp.Enums.SkyrimShaderPropertyFlags2.Soft_Lighting
+                    marca1 = NiflySharp.Enums.SkyrimShaderPropertyFlags1.Facegen_Detail_Map
+                    marca2 = NiflySharp.Enums.SkyrimShaderPropertyFlags2.Soft_Lighting
                 Case NiflySharp.Enums.BSLightingShaderType.SkinTint
-                    shad.ShaderFlags_SSPF1 = shad.ShaderFlags_SSPF1 Or NiflySharp.Enums.SkyrimShaderPropertyFlags1.FaceGen_RGB_Tint
+                    marca1 = NiflySharp.Enums.SkyrimShaderPropertyFlags1.FaceGen_RGB_Tint
                 Case NiflySharp.Enums.BSLightingShaderType.HairTint
-                    shad.ShaderFlags_SSPF1 = shad.ShaderFlags_SSPF1 Or NiflySharp.Enums.SkyrimShaderPropertyFlags1.Hair_Soft_Lighting
+                    marca1 = NiflySharp.Enums.SkyrimShaderPropertyFlags1.Hair_Soft_Lighting
                 Case NiflySharp.Enums.BSLightingShaderType.GlowShader
-                    shad.ShaderFlags_SSPF2 = shad.ShaderFlags_SSPF2 Or NiflySharp.Enums.SkyrimShaderPropertyFlags2.Glow_Map
+                    marca2 = NiflySharp.Enums.SkyrimShaderPropertyFlags2.Glow_Map
                 Case NiflySharp.Enums.BSLightingShaderType.EnvironmentMap
-                    shad.ShaderFlags_SSPF1 = shad.ShaderFlags_SSPF1 Or NiflySharp.Enums.SkyrimShaderPropertyFlags1.Environment_Mapping
+                    marca1 = NiflySharp.Enums.SkyrimShaderPropertyFlags1.Environment_Mapping
                 Case NiflySharp.Enums.BSLightingShaderType.EyeEnvmap
-                    shad.ShaderFlags_SSPF1 = shad.ShaderFlags_SSPF1 Or NiflySharp.Enums.SkyrimShaderPropertyFlags1.Eye_Environment_Mapping
+                    marca1 = NiflySharp.Enums.SkyrimShaderPropertyFlags1.Eye_Environment_Mapping
             End Select
+            shad.ShaderFlags_SSPF1 = shad.ShaderFlags_SSPF1 Or If(marcasNuevas, marca1, traia1 And marca1)
+            shad.ShaderFlags_SSPF2 = shad.ShaderFlags_SSPF2 Or If(marcasNuevas, marca2, traia2 And marca2)
         End If
         ' DESPUES de las convenciones de SSE, en el orden de siempre: en Skyrim Glow_Map y Eye_Environment_Mapping quedan los del
         ' material aunque el tipo los afirme (asi escribia Save_To_Shader: el bloque tipo->flag antes, estos bits despues).

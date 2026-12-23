@@ -1078,6 +1078,53 @@ Partial Public Class Nifcontent_Class_Manolo
         Return False
     End Function
 
+    ''' <summary>E10 (23-dic): lo que el editor de Wardrobe Manager escribe en los bloques de una shape antes de guardar - el Shader Type y sus flags
+    ''' (EscribirTipoEnBloque) y la transparencia (FO4UnifiedMaterial_Class.EscribirAlphaEditada) -, anotado para poder descartarlo. Los bloques se
+    ''' guardan por referencia: si despues son otros (Convert shader), no se escribe en ellos.</summary>
+    Public NotInheritable Class BloquesAnotados
+        Friend Shape As INiShape
+        Friend Shader As BSLightingShaderProperty
+        Friend Tipo As NiflySharp.Enums.BSLightingShaderType
+        Friend Flags As (SF1 As UInteger, SF2 As UInteger)
+        Friend Alpha As NiAlphaProperty
+        Friend AlphaFlags As UShort
+        Friend AlphaUmbral As Byte
+    End Class
+
+    Public Function AnotarBloques(shape As INiShape) As BloquesAnotados
+        If shape Is Nothing Then Return Nothing
+        Dim a As New BloquesAnotados With {.Shape = shape, .Shader = TryCast(GetShader(shape), BSLightingShaderProperty), .Alpha = GetBlock(Of NiAlphaProperty)(shape.AlphaPropertyRef)}
+        If a.Shader IsNot Nothing Then
+            a.Tipo = a.Shader.ShaderType_SK_FO4
+            a.Flags = LeerPalabrasDeFlags(a.Shader, Vocabulario() = VocabularioDeShader.Skyrim)
+        End If
+        If a.Alpha IsNot Nothing Then
+            a.AlphaFlags = a.Alpha.Flags.Value
+            a.AlphaUmbral = a.Alpha.Threshold
+        End If
+        Return a
+    End Function
+
+    ''' <summary>El Shader Type y los flags como estaban al anotar.</summary>
+    Public Sub ReponerTipo(a As BloquesAnotados)
+        If a?.Shader Is Nothing OrElse GetShader(a.Shape) IsNot a.Shader Then Return
+        a.Shader.ShaderType_SK_FO4 = a.Tipo
+        EscribirPalabrasDeFlags(a.Shader, Vocabulario() = VocabularioDeShader.Skyrim, a.Flags.SF1, a.Flags.SF2)
+    End Sub
+
+    ''' <summary>La transparencia como estaba al anotar; un bloque que la edicion creo se quita.</summary>
+    Public Sub ReponerAlpha(a As BloquesAnotados)
+        If a Is Nothing Then Return
+        Dim actual = GetBlock(Of NiAlphaProperty)(a.Shape.AlphaPropertyRef)
+        If actual Is Nothing Then Return
+        If a.Alpha Is Nothing Then
+            RemoveBlock(actual)
+        ElseIf actual Is a.Alpha Then
+            actual.Flags.Value = a.AlphaFlags
+            actual.Threshold = a.AlphaUmbral
+        End If
+    End Sub
+
     ''' <summary>Escribe el material en el bloque de shader segun su clase. ⛔ SEDE UNICA del despacho: la usan
     ''' <see cref="SetRelatedMaterial"/> (rama Skyrim) y la conversion de familia.</summary>
     Friend Sub EscribirMaterialEnShader(shap As INiShape, shad As INiShader, mat As FO4UnifiedMaterial_Class)
