@@ -182,7 +182,7 @@ Friend Module EngineCompositor
         Dim idx As Integer
         While cur IsNot Nothing
             chain.Add(cur)
-            If Not nif.GetBlockIndex(cur, idx) OrElse Not seen.Add(idx) Then Exit While
+            If Not tree.IndexOf(cur, idx) OrElse Not seen.Add(idx) Then Exit While
             Dim p = tree.Parent(idx)
             If p < 0 OrElse seen.Contains(p) Then Exit While
             If root IsNot Nothing AndAlso ReferenceEquals(nif.Blocks(p), root) Then Exit While

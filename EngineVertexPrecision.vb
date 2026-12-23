@@ -114,6 +114,24 @@ Public Module EngineVertexPrecision
     ''' razonar sobre el aliasing para saber que esta bien.</para>
     ''' <para><c>SetBitangents</c> prende <c>HasTangents</c>, asi que solo se llama cuando la shape
     ''' YA las tenia: una shape sin tangentes no las gana por pasar por aca.</para></summary>
+    ''' <summary>Sube a precision completa una shape de Fallout 4 de la familia BSTriShape que no es dinamica (en esa el bit 54 es del tipo),
+    ''' moviendo los datos como <see cref="BajarAMediaPrecision"/> en sentido inverso: las posiciones y las bitangentes se LEEN antes de cambiar
+    ''' el flag (los getters eligen el campo por <c>IsFullPrecision</c>). Es la forma de una shape SIN skin del juego (el censo de arriba:
+    ''' 1.087.624 con precision completa, ninguna con skin): la usa Export Model sin skin (NPC Manager, SceneNifExporter), que hornea posiciones
+    ''' de mundo que la media precision de la fuente skinneada redondearia. False si no aplica (otro juego, otra clase, ya completa).</summary>
+    Public Function SubirAPrecisionCompleta(nif As NifFile, sh As INiShape) As Boolean
+        If Not EsNifDeFallout4(nif) Then Return False
+        Dim bts = TryCast(sh, BSTriShape)
+        If bts Is Nothing OrElse TypeOf bts Is BSDynamicTriShape OrElse bts.IsFullPrecision Then Return False
+        Dim posiciones As New List(Of SysNumerics.Vector3)(bts.VertexPositions)
+        Dim bitangentes As List(Of SysNumerics.Vector3) = Nothing
+        If bts.HasTangents Then bitangentes = New List(Of SysNumerics.Vector3)(bts.Bitangents)
+        bts.IsFullPrecision = True
+        bts.SetVertexPositions(posiciones)
+        If bitangentes IsNot Nothing Then bts.SetBitangents(bitangentes)
+        Return True
+    End Function
+
     Public Function BajarAMediaPrecision(nif As NifFile) As Integer
         If Not EsNifDeFallout4(nif) Then Return 0
         Dim shapes = nif.GetShapes()

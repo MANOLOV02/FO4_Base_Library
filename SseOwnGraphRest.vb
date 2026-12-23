@@ -487,52 +487,43 @@ Friend Module SseOwnGraphLaw
         Friend OnPath As Boolean
     End Class
 
-    Friend Enum Answer
-        NotAsked
-        Yes
-        No
-    End Enum
-
     Friend NotInheritable Class ModelRest
-        Friend Blocks As Object
-        Friend Count As Integer
         Friend Project As String
         ''' <summary>Why the model keeps its file's state (Nothing: its graph speaks).</summary>
         Friend Reason As String
         Friend Graph As GraphRest
-        ''' <summary>With the graph nothing of the file is there to see, and without it something is (LeavesLooseEmpty). One word, written whole: two threads that ask at once write the same.</summary>
-        Friend LeavesEmpty As Answer
         ''' <summary>The active sequences of the model (weight, time), in activation order.</summary>
         Friend ReadOnly Active As New List(Of (Sequence As NiControllerSequence, Weight As Single, Time As Single))
         Friend ReadOnly Items As New Dictionary(Of NiBlendInterpolator, List(Of ActiveItem))(ReferenceEqualityComparer.Instance)
         Friend ReadOnly Transforms As New Dictionary(Of NiAVObject, TransformWrite)(ReferenceEqualityComparer.Instance)
     End Class
 
-    Private ReadOnly _models As New ConditionalWeakTable(Of Nifcontent_Class_Manolo, ModelRest)
-
-    ''' <summary>How this thread reads the graphs while it asks what a piece shows with and without its own (ShowsWith).</summary>
-    Private Enum GraphReading
+    ''' <summary>How a reader reads the model's own graph (propuesta_rendimiento_nif.md §3.10, rni-06: an argument, never the thread's state): AsTheLaw - the law's
+    ''' answer, the graph unless it leaves a loose piece with nothing to see (the seat's NifStaticState.GraphLeavesLooseEmpty); Always - with the graph; Never -
+    ''' without it (the file's state). The two readings LeavesLooseEmpty and TurnsOff compare.</summary>
+    Friend Enum GraphReading
         AsTheLaw
         Always
         Never
     End Enum
-    <ThreadStatic> Private _reading As GraphReading
 
-    ''' <summary>The rest the model's own graph gives, as the laws read it: Nothing for a NIF that is not Skyrim SE's (TracedEngine), and for a loose piece its graph leaves
-    ''' empty (<see cref="ShownAsFile"/>).</summary>
-    Friend Function RestOfModel(nif As Nifcontent_Class_Manolo) As ModelRest
-        If _reading = GraphReading.Never Then Return Nothing
-        Dim m = ModelRestOf(nif)
-        If m Is Nothing OrElse _reading = GraphReading.Always OrElse Not LeavesLooseEmpty(nif, m) Then Return m
+    ''' <summary>The rest the model's own graph gives in <paramref name="lectura"/>: Nothing for a NIF that is not Skyrim SE's (TracedEngine), Never, and - as the law
+    ''' reads - for a loose piece its graph leaves empty (<see cref="ShownAsFile"/>).</summary>
+    Friend Function RestOfModel(nif As Nifcontent_Class_Manolo, Optional lectura As GraphReading = GraphReading.AsTheLaw) As ModelRest
+        If nif Is Nothing OrElse lectura = GraphReading.Never Then Return Nothing
+        If Not NifSceneVisibility.TracedEngine(nif).GetValueOrDefault(False) Then Return Nothing     ' no own graph outside Skyrim SE (BuildModelRestOf's first test), without asking the scope
+        Dim e = NifStaticState.De(nif)
+        Dim m = e.ModelRest
+        If m Is Nothing OrElse lectura = GraphReading.Always OrElse Not e.GraphLeavesLooseEmpty Then Return m
         Return Nothing
     End Function
 
     ''' <summary>A LOOSE piece its own graph leaves with nothing to see - the blood of a dragon that is not hurt - is shown as the file has it, with a notice (user decision of
     ''' 20-dec-2026, "Mostrarlos con aviso"); put on an actor (GameAttachLaw.IsActorPiece, Nifcontent_Class_Manolo.PutOnAnActor) it stays empty, as in the game.</summary>
     Friend Function ShownAsFile(nif As Nifcontent_Class_Manolo) As Boolean
-        If _reading <> GraphReading.AsTheLaw Then Return False
-        Dim m = ModelRestOf(nif)
-        Return m IsNot Nothing AndAlso LeavesLooseEmpty(nif, m)
+        If nif Is Nothing Then Return False
+        Dim e = NifStaticState.De(nif)
+        Return e.ModelRest IsNot Nothing AndAlso e.GraphLeavesLooseEmpty
     End Function
 
     ''' <summary>The notice of ShownAsFile (LoadState.MarkerShown).</summary>
@@ -542,59 +533,47 @@ Friend Module SseOwnGraphLaw
         End Get
     End Property
 
-    Private Function LeavesLooseEmpty(nif As Nifcontent_Class_Manolo, m As ModelRest) As Boolean
-        If nif.PutOnAnActor OrElse (m.Items.Count = 0 AndAlso m.Transforms.Count = 0) Then Return False
-        If m.LeavesEmpty = Answer.NotAsked Then
-            m.LeavesEmpty = If(Not ShowsWith(GraphReading.Always, Function() ShowsAnything(nif)) AndAlso ShowsWith(GraphReading.Never, Function() ShowsAnything(nif)), Answer.Yes, Answer.No)
-        End If
-        Return m.LeavesEmpty = Answer.Yes
+    ''' <summary>NifStaticState's builder of GraphLeavesLooseEmpty: with the graph nothing of the file is there to see (NifStaticState.SomethingToShow, Always), and without it
+    ''' something is (Never). A piece put on an actor, or one whose graph writes nothing, is not.</summary>
+    Friend Function LeavesLooseEmpty(nif As Nifcontent_Class_Manolo, m As ModelRest) As Boolean
+        If m Is Nothing OrElse nif.PutOnAnActor OrElse (m.Items.Count = 0 AndAlso m.Transforms.Count = 0) Then Return False
+        Dim e = NifStaticState.De(nif)
+        Return Not e.SomethingToShow(True, GraphReading.Always) AndAlso e.SomethingToShow(True, GraphReading.Never)
     End Function
 
-    Private Function ShowsWith(reading As GraphReading, question As Func(Of Boolean)) As Boolean
-        Dim before = _reading
-        _reading = reading
-        Try
-            Return question()
-        Finally
-            _reading = before
-        End Try
-    End Function
-
-    Private Function ShowsAnything(nif As Nifcontent_Class_Manolo) As Boolean
-        Return nif.GetShapes().Any(Function(s)
-                                       Dim c = NifSceneVisibility.ParentChain(nif, s)
-                                       Return Not EditorMarkerLaw.IsMarked(nif, s, c, True) AndAlso ShapePaintLaw.ShowsAtRest(nif, s, c, True)      ' an editor's marker is nothing to see
-                                   End Function)
-    End Function
-
-    ''' <summary>The piece's own graph turns <paramref name="shape"/> off: there would be something of it to see without the graph, and with it there is not. The export of the
-    ''' scene leaves it out, like the editor's markers (HelperShapeGate.IsHelperOrMarker).</summary>
+    ''' <summary>The piece's own graph turns <paramref name="shape"/> off: there would be something of it to see without the graph, and with it there is not
+    ''' (NifStaticState.TurnedOffByGraph, made once). The export of the scene leaves it out, like the editor's markers (HelperShapeGate.IsHelperOrMarker).</summary>
     Friend Function TurnsOff(nif As Nifcontent_Class_Manolo, shape As INiShape) As Boolean
-        Dim m = If(nif Is Nothing OrElse shape Is Nothing, Nothing, RestOfModel(nif))
-        If m Is Nothing OrElse (m.Items.Count = 0 AndAlso m.Transforms.Count = 0) Then Return False
-        Dim chain = NifSceneVisibility.ParentChain(nif, shape), shows = Function() ShapePaintLaw.ShowsAtRest(nif, shape, chain, True)
-        Return Not ShowsWith(GraphReading.Always, shows) AndAlso ShowsWith(GraphReading.Never, shows)
+        If nif Is Nothing OrElse shape Is Nothing Then Return False
+        Return NifStaticState.De(nif).TurnedOffByGraph(shape)
     End Function
 
-    ''' <summary>The model's rest, whoever asks. Once per loaded file: the graph, the sequences and their keys have no writer in the app; a load, or an edit that adds or takes
-    ''' blocks, makes it again.</summary>
-    Private Function ModelRestOf(nif As Nifcontent_Class_Manolo) As ModelRest
+    ''' <summary>NifStaticState's builder of TurnedOffByGraph: the shapes that show without the graph and not with it.</summary>
+    Friend Function ShapesTurnedOff(nif As Nifcontent_Class_Manolo, m As ModelRest) As HashSet(Of INiShape)
+        Dim r As New HashSet(Of INiShape)(ReferenceEqualityComparer.Instance)
+        If m Is Nothing OrElse (m.Items.Count = 0 AndAlso m.Transforms.Count = 0) Then Return r
+        For Each s In nif.GetShapes()
+            Dim chain = NifSceneVisibility.ParentChain(nif, s)
+            If Not ShapePaintLaw.ShowsAtRest(nif, s, chain, True, GraphReading.Always) AndAlso ShapePaintLaw.ShowsAtRest(nif, s, chain, True, GraphReading.Never) Then r.Add(s)
+        Next
+        Return r
+    End Function
+
+    ''' <summary>NifStaticState's builder of ModelRest: the model's rest - the graph, the sequences and their keys have no writer in the app; an edit makes the seat
+    ''' again (NifStaticState.Editado). Nothing for a NIF that is not Skyrim SE's.</summary>
+    Friend Function BuildModelRestOf(nif As Nifcontent_Class_Manolo) As ModelRest
         If nif Is Nothing OrElse nif.Blocks Is Nothing OrElse Not NifSceneVisibility.TracedEngine(nif).GetValueOrDefault(False) Then Return Nothing
 #If DEBUG Then
         ' ParityGate own-graph-rest's directed mutant: the model's own graph not read, as before this law
         If Fo4GBufferConstants.GateMutantOn("og-not-read") Then Return Nothing
 #End If
-        Dim m As ModelRest = Nothing
-        If _models.TryGetValue(nif, m) AndAlso m.Blocks Is nif.Blocks AndAlso m.Count = nif.Blocks.Count Then Return m
-        m = BuildModelRest(nif, AddressOf GraphOf)
-        _models.AddOrUpdate(nif, m)
-        Return m
+        Return BuildModelRest(nif, AddressOf GraphOf)
     End Function
 
 #If DEBUG Then
-    ''' <summary>DEBUG ONLY (ParityGate own-graph-rest): the rest a gate built for a NIF in memory, read by the laws as the model's own.</summary>
+    ''' <summary>DEBUG ONLY (ParityGate own-graph-rest): the rest a gate built for a NIF in memory, read by the laws as the model's own (a new version of its seat).</summary>
     Friend Sub PlaceForGate(nif As Nifcontent_Class_Manolo, m As ModelRest)
-        _models.AddOrUpdate(nif, m)
+        NifStaticState.PlaceModelRestForGate(nif, m)
     End Sub
 #End If
 
@@ -602,7 +581,7 @@ Friend Module SseOwnGraphLaw
     ''' <paramref name="variables"/> its initial values when a gate sets them.</summary>
     Friend Function BuildModelRest(nif As Nifcontent_Class_Manolo, graphOfProject As Func(Of String, OwnGraph),
                                    Optional variables As Func(Of OwnGraph, Integer()) = Nothing) As ModelRest
-        Dim m As New ModelRest With {.Blocks = nif.Blocks, .Count = nif.Blocks.Count}
+        Dim m As New ModelRest()
         Dim bged = TryCast(nif.ExtraDataDeRaizCargada("BGED"), BSBehaviorGraphExtraData)              ' on the root, one, in the 1,320 of the installed corpus
         If bged Is Nothing Then m.Reason = "no graph of its own" : Return m
         m.Project = If(bged.BehaviourGraphFile?.String, "")
@@ -714,17 +693,17 @@ Friend Module SseOwnGraphLaw
     End Function
 
     ''' <summary>The items the active sequences put in <paramref name="bl"/>, in activation order; Nothing = none (the blend writes nothing).</summary>
-    Friend Function ActiveItems(nif As NiflySharp.NifFile, bl As NiBlendInterpolator) As List(Of ActiveItem)
-        Dim m = RestOfModel(TryCast(nif, Nifcontent_Class_Manolo))
+    Friend Function ActiveItems(nif As NiflySharp.NifFile, bl As NiBlendInterpolator, Optional lectura As GraphReading = GraphReading.AsTheLaw) As List(Of ActiveItem)
+        Dim m = RestOfModel(TryCast(nif, Nifcontent_Class_Manolo), lectura)
         Dim l As List(Of ActiveItem) = Nothing
         If m Is Nothing OrElse m.Items.Count = 0 OrElse Not m.Items.TryGetValue(bl, l) Then Return Nothing
         Return l
     End Function
 
     ''' <summary>What the model's graph writes on <paramref name="o"/>'s local transform; Nothing = nothing.</summary>
-    Friend Function TransformWriteOf(nif As Nifcontent_Class_Manolo, o As NiAVObject) As TransformWrite
+    Friend Function TransformWriteOf(nif As Nifcontent_Class_Manolo, o As NiAVObject, Optional lectura As GraphReading = GraphReading.AsTheLaw) As TransformWrite
         If o Is Nothing Then Return Nothing
-        Dim m = RestOfModel(nif)
+        Dim m = RestOfModel(nif, lectura)
         Dim w As TransformWrite = Nothing
         If m Is Nothing OrElse m.Transforms.Count = 0 OrElse Not m.Transforms.TryGetValue(o, w) Then Return Nothing
         Return w

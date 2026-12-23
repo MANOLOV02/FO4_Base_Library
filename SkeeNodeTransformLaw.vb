@@ -44,7 +44,7 @@ Public Module SkeeNodeTransformLaw
                                            nif.Load_Manolo(b)
                                            Dim raiz = TryCast(nif.GetRootNode(), NiAVObject)
                                            If raiz IsNot Nothing Then
-                                               Using NifLinkLaw.Ambito(nif)                                     ' pre-S7 paso 9: one Link for the walk (rv-37)
+                                               Using NifStaticState.Ambito(nif)                                     ' pre-S7 paso 9: one Link for the walk (rv-37)
                                                    Visitar(nif, raiz, s, New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance))
                                                End Using
                                            End If

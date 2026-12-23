@@ -85,11 +85,16 @@ Public Interface IRenderableShape
     ''' <para>Y por eso NO se puede partir este predicado por intención: el bit no guarda POR QUÉ está
     ''' oculta. Distinguir "pelo bajo casco" de "sangre de arma" exigiría contexto que el archivo no
     ''' tiene (y que Wardrobe Manager, abriendo un NIF suelto, nunca va a tener).</para>
-    ''' <para>⛔ Es el bit PROPIO. Un nodo ancestro oculto (o un nodo de rango fuera de rango) y un bound de radio 0 también hacen
+    ''' <para>⛔ Es la mitad «para el motor» de la forma misma (pre-S7 T2, propuesta_pre_s7.md §3.7, NifSceneVisibility.HelperParaElMotor): sin shader, o
+    ''' el bit 0 que el motor le deja - el de su NiVisController en reposo si escribe, si no el del archivo o el de la ligadura de su propiedad primaria
+    ''' (Skyrim SE el slot 39, Fallout 4 la ranura 42). Un nodo ancestro oculto (o un nodo de rango fuera de rango) y un bound de radio 0 también hacen
     ''' que el motor no la dibuje, pero eso NO entra acá: lo decide <see cref="NifSceneVisibility"/> y lo aplican el gate de DIBUJO
     ''' y el de OCLUSOR (<see cref="HelperShapeGate.IsShapeDrawable"/>, <see cref="HelperShapeGate.IsOccluderCandidate"/>). El
-    ''' exporter y los botones de WM siguen con el bit propio.</para></summary>
+    ''' exporter y los botones de WM siguen con la mitad «en el archivo», <see cref="IsHiddenInFile"/>.</para></summary>
     ReadOnly Property IsHelperShape As Boolean
+    ''' <summary>La mitad «en el archivo» (NifSceneVisibility.OcultaEnElArchivo): sin shader, o el bit 0 de las banderas de NiAVObject del bloque. La editan
+    ''' los botones «Convert to renderable» / «Make helper» de Wardrobe Manager y la sigue «Save scene NIF» (HelperShapeGate.IsHelperOrMarker).</summary>
+    ReadOnly Property IsHiddenInFile As Boolean
     ''' <summary>The skin's bones the app takes: each link that names a node, in order (EngineSkinLaw.ResolvedBones); with a link that names
     ''' none its count is not ShapeBoneTransforms' - EngineSkinLaw.BonesVerdictOf says what the engine does with that skin.</summary>
     ReadOnly Property ShapeBones As IReadOnlyList(Of NiNode)

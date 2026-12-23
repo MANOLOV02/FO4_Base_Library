@@ -132,7 +132,7 @@ Friend Module EngineWorldBound
     ''' palette's bone count (declared gap, D-L4).</summary>
     Private Function WorldBound(shape As IRenderableShape, geo As SkinnedGeometry, withRadius As Boolean) As Sphere?
         ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for its world and skin root
-        Using NifLinkLaw.Ambito(shape?.NifContent)
+        Using NifStaticState.Ambito(shape?.NifContent)
             Return WorldBoundEnElAmbito(shape, geo, withRadius)
         End Using
     End Function

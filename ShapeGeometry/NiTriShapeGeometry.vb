@@ -219,6 +219,14 @@ Public Class NiTriShapeGeometry
     End Property
 
     ' ─────────────── Read ───────────────
+    ''' <summary>How many positions the data block holds (what GetVertexPositions would copy), without the copy: EngineVertexPacker.V83BindDesc.</summary>
+    Friend ReadOnly Property PositionCount As Integer
+        Get
+            Dim d = GetData()
+            Return If(d?.Vertices Is Nothing, 0, d.Vertices.Count)
+        End Get
+    End Property
+
     Public Function GetVertexPositions() As List(Of SysNumerics.Vector3) Implements IShapeGeometry.GetVertexPositions
         Dim d = GetData()
         If d Is Nothing OrElse d.Vertices Is Nothing Then Return New List(Of SysNumerics.Vector3)()

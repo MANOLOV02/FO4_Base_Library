@@ -320,6 +320,166 @@ Public Class SkinningHelper
         Return PaletaDelMotor(TryCast(shape, IRuntimeSkinOverride)?.EscalaPorHueso, k, poseT, localT, EngineSkin.LawGame())
     End Function
 
+    ''' <summary>B2 (user decision 22-dec-2026): THE ONE COUNT of how much a skeleton moves a skinned shape from the bind pose its file
+    ''' declares, in units. Bound to the skeleton it was made for, a mesh has world(bone k) x skinToBone(k) = the SAME transform R for every
+    ''' bone k (the shape's space to the model's); with another skeleton the R_k differ and the mesh deforms. Per vertex v (the file's
+    ''' position): the vertex as drawn, the blend of R_k(v) by its weights, against v moved rigidly by R of the shape's bone of most total
+    ''' weight; the largest distance over the vertices. <paramref name="mundos"/>(k): bone k's world (a caller's choice: the view's rest world,
+    ''' or the chosen rig's / the file's for a census); a bone with no world (Nothing) or beyond the lists takes no part. 0 for no vertex.</summary>
+    Public Shared Function DesplazamientoDelEsqueleto(mundos As IReadOnlyList(Of Transform_Class), datos As IReadOnlyList(Of Transform_Class),
+                                                      posiciones As IReadOnlyList(Of System.Numerics.Vector3), piel As ShapeSkinningData) As Double
+        If mundos Is Nothing OrElse datos Is Nothing OrElse posiciones Is Nothing OrElse posiciones.Count = 0 Then Return 0
+        Dim n = Math.Min(mundos.Count, datos.Count)
+        If n = 0 Then Return 0
+        Dim r(n - 1) As Matrix4d, usable(n - 1) As Boolean, peso(n - 1) As Double
+        For k = 0 To n - 1
+            If mundos(k) Is Nothing OrElse datos(k) Is Nothing Then Continue For
+            r(k) = mundos(k).ComposeTransforms(datos(k)).ToMatrix4d()
+            usable(k) = True
+        Next
+        For i = 0 To posiciones.Count - 1
+            Dim ids = piel.GetBoneIndices(i), ws = piel.GetBoneWeights(i)
+            For j = 0 To Math.Min(ids.Length, ws.Length) - 1
+                If ids(j) < n AndAlso usable(ids(j)) Then peso(ids(j)) += CDbl(CSng(ws(j)))
+            Next
+        Next
+        Dim ref = -1
+        For k = 0 To n - 1
+            If usable(k) AndAlso (ref < 0 OrElse peso(k) > peso(ref)) Then ref = k
+        Next
+        If ref < 0 Then Return 0
+        Dim maxD As Double = 0
+        For i = 0 To posiciones.Count - 1
+            Dim v As New Vector3d(posiciones(i).X, posiciones(i).Y, posiciones(i).Z)
+            Dim ids = piel.GetBoneIndices(i), ws = piel.GetBoneWeights(i)
+            Dim a As Vector3d = Vector3d.Zero, sw As Double = 0
+            For j = 0 To Math.Min(ids.Length, ws.Length) - 1
+                Dim wj = CDbl(CSng(ws(j)))
+                If wj <= 0 OrElse ids(j) >= n OrElse Not usable(ids(j)) Then Continue For
+#If DEBUG Then
+                If Fo4GBufferConstants.GateMutantOn("skel-offset-weights-ignored") Then wj = 1
+#End If
+                a += Vector3d.TransformPosition(v, r(ids(j))) * wj : sw += wj
+            Next
+            If sw <= 0 Then Continue For
+            Dim d = (a / sw - Vector3d.TransformPosition(v, r(ref))).Length
+            If d > maxD Then maxD = d
+        Next
+        Return maxD
+    End Function
+
+    ''' <summary>B2: <see cref="DesplazamientoDelEsqueleto"/> of a drawn skinned geometry, with the bind worlds of its bones as the view places
+    ''' them (<see cref="MundosDeReposo"/> with <see cref="CapasDelHueso.Montaje"/>: the chosen skeleton's bind with the mount, the seat's, a NIF-own
+    ''' bone's drawn rest or the file's world), the shape's bone data and its file's vertices and weights. Computed each time it is asked (the
+    ''' Editor asks on a selection and on each load, PreviewControl.GeometriaCargada): nothing is kept, so no edit leaves it stale. Nothing for a
+    ''' geometry with no skin of the file. <paramref name="skeleton"/>: the shape's skeleton (the view's resolver), Nothing = the default.</summary>
+    Public Shared Function DesplazamientoDelEsqueletoDe(shape As IRenderableShape, geo As SkinnedGeometry, skeleton As SkeletonInstance) As Double?
+        If shape Is Nothing OrElse Not shape.IsSkinned OrElse shape.Geometry Is Nothing Then Return Nothing
+        Dim anclada = TryCast(shape, IRuntimeSkinOverride)
+        If anclada IsNot Nothing AndAlso anclada.HasSyntheticSkin Then Return Nothing
+        Dim reposo = MundosDeReposo(shape, geo, skeleton, CapasDelHueso.Montaje)
+        If Not reposo.HasValue OrElse reposo.Value.Huesos Is Nothing Then Return Nothing
+        Dim mundos As IReadOnlyList(Of Transform_Class) = reposo.Value.Huesos
+#If DEBUG Then
+        ' WmMismaEscenaGate [skeleton-offset]'s directed mutants: the file's world of every bone instead of the view's (the wiring of the worlds);
+        ' every influence of a vertex weighed alike (the count itself)
+        If Fo4GBufferConstants.GateMutantOn("skel-offset-file-worlds") Then mundos = shape.ShapeBones.Select(Function(b) If(b Is Nothing, Nothing, Transform_Class.GetGlobalTransform(b, shape.NifContent))).ToList()
+#End If
+        Return DesplazamientoDelEsqueleto(mundos, shape.ShapeBoneTransforms, shape.Geometry.GetVertexPositions(), shape.Geometry.GetSkinning())
+    End Function
+
+    ''' <summary>Export Model assembled as the view (user decisions 22-dec-2026: «the view, assembled»; rev-202 «with the NPC's bone deformations,
+    ''' at rest, without the Pose layer») and B2's datum: THE REST WORLD of each palette bone of <paramref name="shape"/> as the view places it, by
+    ''' the view's one decision of each bone (RecomputeGPUBoneMatrices' multi-bone loop, <see cref="MundoDeReposoDelHueso"/>): a bone of the
+    ''' skeleton by name - its world with the layers <paramref name="capas"/> (<see cref="HierarchiBone_class.MundoConCapas"/>); else the S6f seat's
+    ''' (<see cref="MundoDelAsiento"/>: the anchor's world with those layers x the seat's chain); else a NIF-own bone's drawn rest or its file's
+    ''' world (<see cref="NifOwnWorld"/>). The palette is the engine's (EngineSkinLaw.CutToEngineBones, as the passes). With it, the rest world of
+    ''' a geometry the view draws without the file's palette: a rigid piece hung from a bone (<see cref="GeometriaAncladaEnReposo"/>) or an
+    ''' unskinned shape (<see cref="ShapeGlobalTransform"/>, Huesos Nothing). Computed when asked (an export, the Editor's datum) from the live
+    ''' state - nothing is written per frame. Nothing for a geometry no placement of the game places (SinColocar) or a skin without its bones.
+    ''' <paramref name="skeleton"/>: the shape's skeleton (the view's resolver), Nothing = the default, as the passes.</summary>
+    Public Shared Function MundosDeReposo(shape As IRenderableShape, geo As SkinnedGeometry, skeleton As SkeletonInstance, capas As CapasDelHueso) As (Huesos As Transform_Class(), Geometria As Matrix4d?)?
+        If shape Is Nothing OrElse geo.SinColocar Then Return Nothing
+        Dim effectiveSkel As SkeletonInstance = If(skeleton, SkeletonInstance.Default)
+        Dim report As New NodeRestLayer.ChainReport()   ' the rest layer's notices are the view's passes'; this reading keeps none
+        If Not shape.IsSkinned Then Return (Nothing, ShapeGlobalTransform(shape, geo.ChainOrigin, report))
+        Dim bones = shape.ShapeBones
+        Dim boneTrans = shape.ShapeBoneTransforms
+        EngineSkinLaw.CutToEngineBones(If(geo.HuesosDelMotor, -1), bones, boneTrans)
+        If bones.Count = 0 OrElse boneTrans.Count <> bones.Count Then Return Nothing
+        Dim ownDrawn = NifOwnDrawn(shape, bones, effectiveSkel)
+        Dim origen = GameAttachLaw.NodeChainOrigin(geo.ChainOrigin)
+        Dim mundos(bones.Count - 1) As Transform_Class
+        For k = 0 To bones.Count - 1
+            Dim hb As HierarchiBone_class = Nothing
+            If effectiveSkel.SkeletonDictionary.TryGetValue(bones(k).Name.String, hb) Then
+                mundos(k) = hb.MundoConCapas(capas)
+            Else
+                mundos(k) = If(MundoDelAsiento(geo.MovedBones, bones(k), effectiveSkel, capas), NifOwnWorld(bones(k), shape.NifContent, ownDrawn, report, origen, geo.RestTrace))
+            End If
+        Next
+        Return (mundos, GeometriaAncladaEnReposo(shape, mundos, boneTrans))
+    End Function
+
+    ''' <summary>Export Model skinned, Fallout 4's per-bone scale array (user decision 22-dec-2026: «correct the vertices, so the file at rest
+    ''' is identical to the view»). The engine scales each bone's palette entry per axis in the bone's space by the skin's array (weight map,
+    ''' NNAM, sculpt: <see cref="BoneScaleArray"/>, read by the palette 0x14182E190, <see cref="PaletaDelMotor"/>); a NIF has no field for it
+    ''' (a skin's bone data and a node carry one uniform scale). Per vertex, the view draws it with A = the engine's blend (EngineSkin.BlendSkin,
+    ''' <see cref="FillPerVertexSkinMatrix"/>) of the palette WITH the array at the rest worlds <paramref name="mundos"/>; the file, with C = the
+    ''' same blend of the palette WITHOUT it. The vertex the file must hold is v' with v' C = v A, so X = A C^-1 (row vectors, OpenTK:
+    ''' v' = v X); a normal goes by X's normal matrix, a tangent or bitangent by X's 3x3, both normalized. Returns X per vertex (Nothing when
+    ''' the shape has no array or the array moves no palette entry: nothing to correct); a vertex whose C has no inverse is a failure with its
+    ''' name (<see cref="ArregloSinInversa"/>), never a value chosen. Both blends are the view's functions: nothing of the law is written twice.</summary>
+    Public Shared Function CorreccionDelArreglo(shape As IRenderableShape, geo As SkinnedGeometry, mundos As Transform_Class()) As Matrix4d()
+        Dim arreglo = TryCast(shape, IRuntimeSkinOverride)?.EscalaPorHueso
+        If arreglo Is Nothing OrElse mundos Is Nothing OrElse geo.Vertices Is Nothing Then Return Nothing
+        Dim datos = shape.ShapeBoneTransforms
+        Dim n = Math.Min(mundos.Length, datos.Count)
+        Dim juego = EngineSkin.LawGame()
+        Dim conA(n - 1) As Matrix4d, sinA(n - 1) As Matrix4d
+        Dim mueve = False
+        For k = 0 To n - 1
+            If mundos(k) Is Nothing OrElse datos(k) Is Nothing Then Continue For
+            conA(k) = PaletaDelMotor(arreglo, k, mundos(k), datos(k), juego)
+            sinA(k) = PaletaDelMotor(Nothing, k, mundos(k), datos(k), juego)
+            If Not conA(k).Equals(sinA(k)) Then mueve = True
+        Next
+        If Not mueve Then Return Nothing
+        Dim vc = geo.Vertices.Length
+        Dim mA As New SkinMatricesSoA(vc), mC As New SkinMatricesSoA(vc)
+        Dim piel = DrawSkinning(geo)
+        FillPerVertexSkinMatrix(mA, piel, conA)
+        FillPerVertexSkinMatrix(mC, piel, sinA)
+        Dim r(vc - 1) As Matrix4d
+        For i = 0 To vc - 1
+            Dim a = mA.ComoMatrix4d(i), c = mC.ComoMatrix4d(i)
+            If a.Equals(c) Then r(i) = Matrix4d.Identity : Continue For
+            Dim det = c.Determinant
+            If det = 0.0 OrElse Double.IsNaN(det) OrElse Double.IsInfinity(det) Then Throw New ArregloSinInversa(i)
+            r(i) = a * Matrix4d.Invert(c)
+        Next
+        Return r
+    End Function
+
+    ''' <summary><see cref="CorreccionDelArreglo"/>: the blend of a vertex's palette without the array has no inverse - the vertex cannot be
+    ''' corrected (a failure of the shape, by name).</summary>
+    Public NotInheritable Class ArregloSinInversa
+        Inherits Exception
+        Public Sub New(vertice As Integer)
+            MyBase.New($"vertex {vertice}: the blend of its bones' palette without the scale array has no inverse - the array cannot be baked into it")
+        End Sub
+    End Class
+
+    ''' <summary>Export Model assembled: the rest world of a rigid piece the app hangs from a bone (the synthetic anchor,
+    ''' <see cref="IRuntimeSkinOverride.HasSyntheticSkin"/>): the pose entry of its bone 0 (<see cref="EntradaDePose"/>: the engine's operator*,
+    ''' scale and all) at that bone's rest world; Nothing for any other geometry (a skin of the file: its bones carry it).</summary>
+    Private Shared Function GeometriaAncladaEnReposo(shape As IRenderableShape, reposo As Transform_Class(), locales As IReadOnlyList(Of Transform_Class)) As Matrix4d?
+        Dim anclada = TryCast(shape, IRuntimeSkinOverride)
+        If anclada Is Nothing OrElse Not anclada.HasSyntheticSkin OrElse reposo Is Nothing OrElse reposo.Length = 0 OrElse reposo(0) Is Nothing OrElse
+           locales Is Nothing OrElse locales.Count = 0 Then Return Nothing
+        Return EntradaDePose(shape, 0, reposo(0), locales(0))
+    End Function
+
     ''' <summary>THE ONE SEAT of a pose entry of the view (the extraction's and the recompute's, posed and drawn, multi-bone and single-bone):
     ''' what the engine places the geometry with under bone <paramref name="k"/> at the world <paramref name="poseT"/>.
     ''' <list type="bullet">
@@ -721,13 +881,13 @@ Public Class SkinningHelper
     ''' meshes it changes), kept in the geometry (SkinnedGeometry.MovedBones).</summary>
     Friend Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, skeleton As SkeletonInstance,
                                                   geometriaSinNormales As Boolean, moved As GameAttachLaw.ShapeMovedBones) As SkinnedGeometry
-        ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the whole extraction (every bone's and the shape's world, NifLinkLaw.Ambito)
-        Using NifLinkLaw.Ambito(shape?.NifContent)
+        ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the whole extraction (every bone's and the shape's world, NifStaticState.Ambito)
+        Using NifStaticState.Ambito(shape?.NifContent)
             Return ExtractSkinnedGeometryEnElAmbito(shape, singleboneskinning, RecalculateNormals, skeleton, geometriaSinNormales, moved)
         End Using
     End Function
 
-    ''' <summary><see cref="ExtractSkinnedGeometry"/>'s body, inside the scope of the shape's NIF (NifLinkLaw.Ambito).</summary>
+    ''' <summary><see cref="ExtractSkinnedGeometry"/>'s body, inside the scope of the shape's NIF (NifStaticState.Ambito).</summary>
     Private Shared Function ExtractSkinnedGeometryEnElAmbito(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, skeleton As SkeletonInstance,
                                                   geometriaSinNormales As Boolean, moved As GameAttachLaw.ShapeMovedBones) As SkinnedGeometry
         Dim effectiveSkel As SkeletonInstance = If(skeleton, SkeletonInstance.Default)
@@ -1612,6 +1772,22 @@ Public Class SkinningHelper
         Return r
     End Function
 
+    ''' <summary>The normals, tangents or bitangents <paramref name="v"/> of <paramref name="geom"/> as the game's vertex shader reads them when the game
+    ''' converts the shape on load - a Skyrim LE (v83) one: each component by the converter's own byte (Skyrim SE 0x141019090, EngineVertexPacker.
+    ''' NormalAsTheVsReads: truncated, not clamped - a component below -1,00784 comes back as +1, 0x1410190E5..F1, as the view draws it). Every other
+    ''' shape: <paramref name="v"/> itself (its file holds the bytes). <paramref name="xEnFloat"/>: the X stays raw (a bitangent's X is a float of the
+    ''' vertex, not a byte). For Export Model, which writes such a shape converted.</summary>
+    Public Shared Function MarcoQueLeeElVs(geom As IShapeGeometry, v As Vector3(), Optional xEnFloat As Boolean = False) As Vector3()
+        Dim tri = TryCast(geom, NiTriShapeGeometry)
+        If v Is Nothing OrElse tri Is Nothing OrElse EngineSkin.LawGame() <> Config_App.Game_Enum.Skyrim OrElse Not tri.EngineConvertsToBSTriShape() Then Return v
+        Dim r(v.Length - 1) As Vector3
+        For i = 0 To v.Length - 1
+            r(i) = EngineVertexPacker.NormalAsTheVsReads(v(i), True)
+            If xEnFloat Then r(i).X = v(i).X
+        Next
+        Return r
+    End Function
+
     ''' <summary>pre-S7 paso 14: the per-vertex skin the game reads to draw <paramref name="geom"/> (<see cref="EngineDrawSkinOf"/>: Skinning,
     ''' or what the engine converts a v83 shape's partitions to), with the palette indices of its skin.</summary>
     Public Shared Function PielQueDibujaElJuego(geom As IShapeGeometry) As ShapeSkinningData
@@ -1630,30 +1806,45 @@ Public Class SkinningHelper
                                           cache As SkeletonGlobalTransformCache, singleBone As Boolean, report As NodeRestLayer.ChainReport,
                                           ByRef bindT As Transform_Class, ByRef poseT As Transform_Class) As Boolean
         Dim mb As GameAttachLaw.MovedBone = Nothing
-        If moved Is Nothing OrElse bone Is Nothing OrElse Not moved.Bones.TryGetValue(bone, mb) OrElse mb.Kind <> GameAttachLaw.MovedBoneKind.Law Then Return False
         Dim anchor As HierarchiBone_class = Nothing
-        If mb.AnchorName IsNot Nothing AndAlso skel IsNot Nothing Then skel.SkeletonDictionary.TryGetValue(mb.AnchorName, anchor)
-        If anchor Is Nothing Then
-            bindT = mb.Chain
-            poseT = mb.Chain
-        ElseIf mb.Pasos Is Nothing Then
-            ' a placement that is not a chain (a directed mutant of ParityGate moved-bones): the anchor's world x it
-            Dim sse = skel.JuegoDelEsqueleto
-            Dim cadena = EngineCompositor.ToEngine(mb.Chain)
-            bindT = EngineCompositor.FromEngine(EngineCompositor.Compose(EngineCompositor.ToEngine(CachedBindMount(anchor, cache)), cadena, sse))
-            poseT = If(singleBone, bindT, EngineCompositor.FromEngine(EngineCompositor.Compose(EngineCompositor.ToEngine(CachedDisplay(anchor, cache)), cadena, sse)))
-        Else
-            ' pre-S7 paso 14 (decision of the user of 17-dic): the live tree top-down from the anchor (GameAttachLaw.MovedBone: UpdateWorldData
-            ' FO4 0x1416C8BD6 / SSE 0x140EEBFE2 from the parent's world, the hung node's parent being the anchor)
-            bindT = MundoDeLaCadena(CachedBindMount(anchor, cache), mb)
-            poseT = If(singleBone, bindT, MundoDeLaCadena(CachedDisplay(anchor, cache), mb))
-        End If
+        If Not AsientoDe(moved, bone, skel, mb, anchor) Then Return False
+        bindT = MundoDesdeElAncla(mb, If(anchor Is Nothing, Nothing, CachedBindMount(anchor, cache)), skel)
+        poseT = If(singleBone OrElse anchor Is Nothing, bindT, MundoDesdeElAncla(mb, CachedDisplay(anchor, cache), skel))
         If report IsNot Nothing Then
             report.Driven.AddRange(mb.Report.Driven)
             report.Holes.AddRange(mb.Report.Holes)
             report.Paths.AddRange(mb.Report.Paths)
         End If
         Return True
+    End Function
+
+    ''' <summary>S6f: the seat's entry of <paramref name="bone"/> (a bone of a shape the skinned attach mounts, placed by the law) and its anchor in
+    ''' <paramref name="skel"/> (Nothing: [biped+8], the actor's frame, the preview's identity, re.md H6). False: the seat does not place it.</summary>
+    Private Shared Function AsientoDe(moved As GameAttachLaw.ShapeMovedBones, bone As NiNode, skel As SkeletonInstance,
+                                      ByRef mb As GameAttachLaw.MovedBone, ByRef anchor As HierarchiBone_class) As Boolean
+        mb = Nothing : anchor = Nothing
+        If moved Is Nothing OrElse bone Is Nothing OrElse Not moved.Bones.TryGetValue(bone, mb) OrElse mb.Kind <> GameAttachLaw.MovedBoneKind.Law Then Return False
+        If mb.AnchorName IsNot Nothing AndAlso skel IsNot Nothing Then skel.SkeletonDictionary.TryGetValue(mb.AnchorName, anchor)
+        Return True
+    End Function
+
+    ''' <summary>S6f: the world of the seat's bound node <paramref name="mb"/> from its anchor's world <paramref name="anclaMundo"/> (Nothing: no anchor
+    ''' in the skeleton, the seat's chain alone): a chain of steps, the live tree top-down from the anchor (pre-S7 paso 14, decision of the user
+    ''' of 17-dic: GameAttachLaw.MovedBone, UpdateWorldData FO4 0x1416C8BD6 / SSE 0x140EEBFE2 from the parent's world, the hung node's parent being
+    ''' the anchor); a placement that is not a chain (a directed mutant of ParityGate moved-bones): the anchor's world x it.</summary>
+    Private Shared Function MundoDesdeElAncla(mb As GameAttachLaw.MovedBone, anclaMundo As Transform_Class, skel As SkeletonInstance) As Transform_Class
+        If anclaMundo Is Nothing Then Return mb.Chain
+        If mb.Pasos Is Nothing Then Return EngineCompositor.FromEngine(EngineCompositor.Compose(EngineCompositor.ToEngine(anclaMundo), EngineCompositor.ToEngine(mb.Chain), skel.JuegoDelEsqueleto))
+        Return MundoDeLaCadena(anclaMundo, mb)
+    End Function
+
+    ''' <summary>S6f, the seat's world of <paramref name="bone"/> with the anchor's layers <paramref name="capas"/> (<see cref="MundosDeReposo"/>); Nothing
+    ''' when the seat does not place it.</summary>
+    Private Shared Function MundoDelAsiento(moved As GameAttachLaw.ShapeMovedBones, bone As NiNode, skel As SkeletonInstance, capas As CapasDelHueso) As Transform_Class
+        Dim mb As GameAttachLaw.MovedBone = Nothing
+        Dim anchor As HierarchiBone_class = Nothing
+        If Not AsientoDe(moved, bone, skel, mb, anchor) Then Return Nothing
+        Return MundoDesdeElAncla(mb, If(anchor Is Nothing, Nothing, anchor.MundoConCapas(capas)), skel)
     End Function
 
     ''' <summary>pre-S7 paso 14: the world of <paramref name="mb"/>'s bound node in the live tree, top-down from <paramref name="anchorWorld"/>
@@ -2921,8 +3112,8 @@ Public Class SkinningHelper
     ''' recursivo por hueso si falta en la cache.</param>
     Public Shared Sub RecomputeGPUBoneMatrices(shape As IRenderableShape, ByRef geo As SkinnedGeometry, singleboneskinning As Boolean, Optional skeleton As SkeletonInstance = Nothing, Optional updateWorldCache As Boolean = True, Optional updatePerVertexSkin As Boolean = True, Optional globalCache As SkeletonGlobalTransformCache = Nothing)
         ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the recompute (per frame: every bone's and the shape's world read it), or
-        ' the pose pass's (NifLinkLaw.AmbitoDeVariosHilos, Render)
-        Using NifLinkLaw.Ambito(shape?.NifContent)
+        ' the pose pass's (NifStaticState.AmbitoDeVariosHilos, Render)
+        Using NifStaticState.Ambito(shape?.NifContent)
             RecomputeGPUBoneMatricesEnElAmbito(shape, geo, singleboneskinning, skeleton, updateWorldCache, updatePerVertexSkin, globalCache)
         End Using
     End Sub

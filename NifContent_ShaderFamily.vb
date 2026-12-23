@@ -124,6 +124,21 @@ Partial Public Class Nifcontent_Class_Manolo
         Return cadena
     End Function
 
+    ''' <summary>Takes <paramref name="quitar"/> out of <paramref name="dueno"/>'s controller chain; the others keep their order.</summary>
+    Friend Sub SacarControladores(dueno As NiObjectNET, quitar As HashSet(Of NiTimeController))
+        If dueno?.Controller Is Nothing OrElse quitar.Count = 0 Then Return
+        Dim quedan As New List(Of (C As NiTimeController, Indice As Integer))
+        Dim r = dueno.Controller
+        For Each c In CadenaDeControllers(dueno.Controller)
+            If Not quitar.Contains(c) Then quedan.Add((c, r.Index))
+            r = c.NextController
+        Next
+        dueno.Controller = New NiBlockRef(Of NiTimeController) With {.Index = If(quedan.Count = 0, -1, quedan(0).Indice)}
+        For k = 0 To quedan.Count - 1
+            quedan(k).C.NextController = New NiBlockRef(Of NiTimeController) With {.Index = If(k + 1 < quedan.Count, quedan(k + 1).Indice, -1)}
+        Next
+    End Sub
+
     ''' <summary>S6 audit r1 au-01: <paramref name="o"/>'s OWN controller chain as the loaded scene has it - its file chain (CadenaDeControllers),
     ''' empty for a geometry Skyrim SE's loader built, whose new object carries no chain (SseLoaderLaw.OwnChainAndExtraAfterLoad, V10 c). The one
     ''' read of an object's own chain by the laws of the loaded scene (VisitarPorTarget, NifSceneVisibility.VisibleAtRest, NodeRestLayer).</summary>
@@ -183,13 +198,13 @@ Partial Public Class Nifcontent_Class_Manolo
     ''' FO4 46 of [+0x108]) is set by PostLinkObject on every geometry loaded from the file whose property has controllers (SSE BSGeometry
     ''' 0x140EFCB91 / BAE, NiGeometry 0x140F0B9E1 / 9FE; FO4 BSGeometry 0x1416D5990 / 59AA and NiGeometry 0x1416E95FB / 9615, lot V5). A
     ''' controller that runs more than once in a frame (a property two geometries share) is kept at its last run: the value the frame ends
-    ''' with is the last write of each variable. Depends only on the NIF's blocks: the PreviewModel keeps it per NIF and frame
-    ''' (FrameControllersByTarget); a caller with no frame (RestDump, the gates) calls it directly.</summary>
+    ''' with is the last write of each variable. Depends only on the NIF's blocks: its readers read it from the NIF's seat, made once
+    ''' (NifStaticState.ControllersByTarget, propuesta_rendimiento_nif unit 2); this is its one writer (the gates call it for the law alone).</summary>
     Public Function ControladoresPorTarget() As Dictionary(Of NiObject, List(Of NiTimeController))
         Dim porTarget As New Dictionary(Of NiObject, List(Of NiTimeController))(System.Collections.Generic.ReferenceEqualityComparer.Instance)
         If Blocks Is Nothing OrElse Blocks.Count = 0 Then Return porTarget
         Dim enCamino As New HashSet(Of NiObject)(System.Collections.Generic.ReferenceEqualityComparer.Instance)
-        Using NifLinkLaw.Ambito(Me)                                                              ' pre-S7 paso 9: one Link for the walk (rv-37)
+        Using NifStaticState.Ambito(Me)                                                              ' pre-S7 paso 9: one Link for the walk (rv-37)
             For Each raiz In GameAttachLaw.LoaderRootObjects(Me)
                 VisitarPorTarget(raiz, porTarget, enCamino)
             Next
@@ -251,25 +266,6 @@ Partial Public Class Nifcontent_Class_Manolo
         Return (ls, la)
     End Function
 
-    ''' <summary>S6 F3.1: the seat of one frame, one map per NIF (the PreviewModel's FrameControllersByTarget, as SceneBoundMemo keeps the
-    ''' node bounds): a new frame serial clears it, so the app's edits between frames are read on the next one.</summary>
-    Friend NotInheritable Class ControladoresPorTargetMemo
-        Private _serial As Integer = Integer.MinValue
-        Private ReadOnly _porNif As New Dictionary(Of Nifcontent_Class_Manolo, Dictionary(Of NiObject, List(Of NiTimeController)))(System.Collections.Generic.ReferenceEqualityComparer.Instance)
-        Friend Function ForFrame(serial As Integer, nif As Nifcontent_Class_Manolo) As Dictionary(Of NiObject, List(Of NiTimeController))
-            If serial <> _serial Then
-                _porNif.Clear()
-                _serial = serial
-            End If
-            Dim m As Dictionary(Of NiObject, List(Of NiTimeController)) = Nothing
-            If Not _porNif.TryGetValue(nif, m) Then
-                m = nif.ControladoresPorTarget()
-                _porNif(nif) = m
-            End If
-            Return m
-        End Function
-    End Class
-
     ''' <summary>C10, S6 F3.2 (the one contract of the two games, ronda 2 rv-01): THE MATERIAL AT REST - what the controllers whose Target is
     ''' the shape's shader property (<paramref name="shaderControllers"/>) and its NiAlphaProperty (<paramref name="alphaControllers"/>) write at
     ''' the clock's origin (ControllerRestLaw), in the frame's order (ControladoresPorTarget: the shader property's run first, 0x140EFC7BD /
@@ -293,26 +289,26 @@ Partial Public Class Nifcontent_Class_Manolo
     ''' and LoadBinary reads through the null (Skyrim SE 0x14151894E, Fallout 4 0x142178CD6): no Update ever runs on it (the shape is not drawn, user decision P-I3-1).</item>
     ''' </list> Friend: MaterialRest is the library's.</summary>
     Friend Function MaterialAtRest(shaderControllers As List(Of NiTimeController), alphaControllers As List(Of NiTimeController),
-                                   target As RestTarget, isSse As Boolean) As MaterialRest
+                                   target As RestTarget, isSse As Boolean, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As MaterialRest
         Dim sinShader = shaderControllers Is Nothing OrElse shaderControllers.Count = 0
         Dim sinAlpha = alphaControllers Is Nothing OrElse alphaControllers.Count = 0
         If sinShader AndAlso sinAlpha Then Return MaterialRest.None
         Dim r As New MaterialRest()
         If Not sinShader Then
-            For Each c In shaderControllers : ReposoDeUnControlador(r, c, target, isSse) : Next
+            For Each c In shaderControllers : ReposoDeUnControlador(r, c, target, isSse, lectura) : Next
         End If
         If Not sinAlpha Then
             Dim alfa As New RestTarget(RestTargetKind.AlphaProperty, NameOf(NiAlphaProperty), -1)
-            For Each c In alphaControllers : ReposoDeUnControlador(r, c, alfa, isSse) : Next
+            For Each c In alphaControllers : ReposoDeUnControlador(r, c, alfa, isSse, lectura) : Next
         End If
         Return r
     End Function
 
     ''' <summary>MaterialAtRest's law for one controller <paramref name="c"/> whose Target is <paramref name="target"/>.</summary>
-    Private Sub ReposoDeUnControlador(r As MaterialRest, c As NiTimeController, target As RestTarget, isSse As Boolean)
+    Private Sub ReposoDeUnControlador(r As MaterialRest, c As NiTimeController, target As RestTarget, isSse As Boolean, lectura As SseOwnGraphLaw.GraphReading)
         Dim tr = TryCast(c, BSNiAlphaPropertyTestRefController)
         If tr IsNot Nothing Then
-            Dim tv = ControllerRestLaw.FloatAtRest(tr, GetBlock(tr.Interpolator), Me)
+            Dim tv = ControllerRestLaw.FloatAtRest(tr, GetBlock(tr.Interpolator), Me, lectura)
             If Not tv.HasValue Then Return
             If target.Kind = RestTargetKind.AlphaProperty Then
                 r.SetValue(RestVariable.AlphaTestRef, ControllerRestLaw.TestRefAtRest(tv.Value))
@@ -339,11 +335,11 @@ Partial Public Class Nifcontent_Class_Manolo
         Dim interp = GetBlock(sc.Interpolator)
         Dim valores As Single()
         If esColor Then
-            Dim p = ControllerRestLaw.Point3AtRest(sc, interp, Me)
+            Dim p = ControllerRestLaw.Point3AtRest(sc, interp, Me, lectura)
             If Not p.HasValue Then Return
             valores = {p.Value.X, p.Value.Y, p.Value.Z}
         Else
-            Dim f = ControllerRestLaw.FloatAtRest(sc, interp, Me)
+            Dim f = ControllerRestLaw.FloatAtRest(sc, interp, Me, lectura)
             If Not f.HasValue Then Return
             valores = {f.Value}
         End If
@@ -403,7 +399,7 @@ Partial Public Class Nifcontent_Class_Manolo
             Dim objetivo As New RestTarget(RestTargetKind.Other, t.GetType().Name, -1)
             For Each c In kv.Value
                 Dim m As New MaterialRest()
-                ReposoDeUnControlador(m, c, objetivo, isSse)
+                ReposoDeUnControlador(m, c, objetivo, isSse, SseOwnGraphLaw.GraphReading.AsTheLaw)
                 If m.OutsideWrites.Count = 0 Then Continue For
                 Dim bloque = -1
                 GetBlockIndex(c, bloque)

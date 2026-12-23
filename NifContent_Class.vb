@@ -1189,31 +1189,8 @@ Public Class Nifcontent_Class_Manolo
                 destParentInverse.Invert()
                 Dim newLocalMat As Matrix4d = shapeWithoutRoot * destParentInverse
                 Dim newLocal As New Transform_Class(newLocalMat)
-                destShape.Translation = newLocal.Translation
-
-                ' ⛔ NUNCA escribir `destShape.Rotation = newLocal.Rotation` + `.Scale = newLocal.Scale`:
-                ' pierde la escala per-eje ENTERA y en silencio. New(Matrix4d) NORMALIZA las columnas
-                ' —saca la escala de la 3x3 y la pone en ScaleVector— y deja Scale = 1.0F EXACTO cuando
-                ' el resultado no es uniforme, o sea que ese par guarda la matriz sin su escala más un 1.
-                '
-                ' La pérdida NO la impone el formato: `destShape.Rotation` es una MATRIZ 3x3, y la
-                ' parte lineal de un transform es R·diag(e), que entra entera ahí. Los NIF del corpus
-                ' que traen escala per-eje la guardan exactamente así, con las columnas de largo
-                ' distinto. Se escribe entonces la parte lineal COMPLETA en la 3x3 y en Scale queda
-                ' sólo el factor uniforme que New(Matrix4d) haya separado. Es la misma recomposición
-                ' por columna que hace ToMatrix4d, o sea la convención única de la clase.
-                '
-                ' Para el caso uniforme —el único que aparece en FO4 y SSE: medido, 0 de 181.964
-                ' NiNode con escala no uniforme, los 14 que hay son ruido de un esqueleto de Oblivion—
-                ' ScaleVector es (1,1,1) exacto y esto es BIT-IDÉNTICO a escribir Rotation/Scale a secas.
-                Dim svLocal = newLocal.ScaleVector
-                Dim rLocal = newLocal.Rotation
-                destShape.Rotation = New Matrix33 With {
-                    .M11 = rLocal.M11 * svLocal.X, .M12 = rLocal.M12 * svLocal.Y, .M13 = rLocal.M13 * svLocal.Z,
-                    .M21 = rLocal.M21 * svLocal.X, .M22 = rLocal.M22 * svLocal.Y, .M23 = rLocal.M23 * svLocal.Z,
-                    .M31 = rLocal.M31 * svLocal.X, .M32 = rLocal.M32 * svLocal.Y, .M33 = rLocal.M33 * svLocal.Z
-                }
-                destShape.Scale = newLocal.Scale
+                ' The full linear part in the 3x3, the uniform factor in Scale: Transform_Class.EscribirComoLocal (the one writer; why there).
+                newLocal.EscribirComoLocal(DirectCast(destShape, NiAVObject))
             End If
         End If
 

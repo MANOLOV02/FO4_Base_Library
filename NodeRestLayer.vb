@@ -99,7 +99,7 @@ Friend Module NodeRestLayer
     ''' <summary>pre-S7 paso 9 (unidad 5): a block of <paramref name="o"/>'s engine chain (the block and its parents) is a NiBillboardNode.</summary>
     Friend Function ChainHasBillboard(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Boolean
         If o Is Nothing OrElse nif Is Nothing Then Return False
-        Using NifLinkLaw.Ambito(nif)
+        Using NifStaticState.Ambito(nif)
             Dim cur As NiAVObject = o
             Dim vistos As New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
             While cur IsNot Nothing AndAlso vistos.Add(cur)
@@ -506,7 +506,7 @@ Friend Module NodeRestLayer
     Friend Function DrawnLocal(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin, ByRef driven As Boolean,
                                ByRef hole As String, Optional ByRef onPath As String = Nothing, Optional ByRef cambio As Boolean = False) As Transform_Class
         Dim baseChanged = False
-        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
+        Using NifStaticState.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
             Return DrawnLocalOf(o, nif, origin, driven, hole, onPath, baseChanged, cambio:=cambio)
         End Using
     End Function
@@ -591,7 +591,7 @@ Friend Module NodeRestLayer
     ''' UnderPoint geometry.</summary>
     Friend Function ConnectPointWorld(o As NiAVObject, nif As Nifcontent_Class_Manolo, cp As ConnectPointMount) As Transform_Class
         If o Is Nothing OrElse nif Is Nothing OrElse cp Is Nothing Then Return Nothing
-        Using NifLinkLaw.Ambito(nif)
+        Using NifStaticState.Ambito(nif)
             ' pre-S7 paso 9 (F1-2): the chain up by the engine's parents, then folded TOP-DOWN from P's world, each level by its class's
             ' UpdateWorldData (MundoDeNivel) - the engine's update, not the app's ComposeTransforms bottom-up
             Dim cadena As New List(Of (Obj As NiAVObject, Local As Transform_Class))
@@ -623,7 +623,7 @@ Friend Module NodeRestLayer
         If o Is Nothing OrElse nif Is Nothing Then Return Nothing
         Dim driven = False, baseChanged = False
         Dim hole As String = Nothing, onPath As String = Nothing
-        Using NifLinkLaw.Ambito(nif)
+        Using NifStaticState.Ambito(nif)
             Dim local = DrawnLocalOf(o, nif, GameAttachLaw.NifChainOrigin.Remounted, driven, hole, onPath, baseChanged)
             If local Is Nothing Then Return Nothing
             ' pre-S7 paso 9 (F1-2): R's world x the local by o's UpdateWorldData (MundoDeNivel), the NIF's game's operator*
@@ -777,7 +777,7 @@ Friend Module NodeRestLayer
     Friend Function DrawnGlobalOrNothing(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
                                          Optional report As ChainReport = Nothing) As Transform_Class
         If o Is Nothing OrElse nif Is Nothing Then Return Nothing
-        Using NifLinkLaw.Ambito(nif)
+        Using NifStaticState.Ambito(nif)
             Dim sse = NifSceneVisibility.TracedEngine(nif)
             If origin = GameAttachLaw.NifChainOrigin.Remounted Then
 #If DEBUG Then
@@ -837,7 +837,7 @@ Friend Module NodeRestLayer
     ''' evaluation: no allocation, one walk up the parents.</summary>
     Friend Function ChainHasController(o As NiAVObject, nif As Nifcontent_Class_Manolo) As Boolean
         If o Is Nothing OrElse nif Is Nothing Then Return False
-        Using NifLinkLaw.Ambito(nif)
+        Using NifStaticState.Ambito(nif)
             Dim cur As NiAVObject = o
             While cur IsNot Nothing
                 If nif.HasLoadedOwnChain(cur) OrElse SseOwnGraphLaw.TransformWriteOf(nif, cur) IsNot Nothing Then Return True    ' the loaded scene's chain (au-01)
@@ -908,7 +908,7 @@ Friend Module NodeRestLayer
         If sh IsNot Nothing AndAlso EngineLoadedGeometry.ResetsSkinnedLocal(o, nif) Then
             ' pre-S7 paso 9 (F1-2): the identity local the load leaves, under the engine's parent (NifLinkLaw), by the geometry's UpdateWorldData
             ' (operator* of the NIF's game by the identity: the parent's world, the +0,0 of Fallout 4's scale included)
-            Using NifLinkLaw.Ambito(nif)
+            Using NifStaticState.Ambito(nif)
                 Dim tree = NifLinkLaw.Arbol(nif)
                 Dim sse = NifSceneVisibility.TracedEngine(nif)
                 Dim par = TryCast(NifLinkLaw.EngineParentNode(nif, tree, o), NiAVObject)

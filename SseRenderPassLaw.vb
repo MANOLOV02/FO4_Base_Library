@@ -1,4 +1,7 @@
-﻿''' <summary>HOW SKYRIM SE DRAWS ONE SHAPE IN THE WORLD RENDER: its pass group, whether its depth goes into the z-prepass and
+﻿Imports NiflySharp
+Imports NiflySharp.Blocks
+
+''' <summary>HOW SKYRIM SE DRAWS ONE SHAPE IN THE WORLD RENDER: its pass group, whether its depth goes into the z-prepass and
 ''' with which alpha test, the depth function and write of its colour pass, the main-pass alpha test and the cb12[42].z its
 ''' lighting tail sees. One pure law (gate ParityGate `sse-pass-law`), read by RenderAll / Render / the prepass.
 ''' Sources (SkyrimSE.exe 1.7.104.0): Tools/re-docs/RE_SSE_PASS_GROUPS_DEPTH_2026-10-03.md (groups 1-2, lists and finishes
@@ -1252,7 +1255,7 @@ Friend Module SseRenderPassLaw
     ''' The fade-node walk 0x1415191F4..21B only names the log line's object. The preview's own properties are not bound through this
     ''' slot today (informe_s5f3.md: a finding for the coordinator, outside list 2).</summary>
     Friend Sub LightingPropertyBind(ByRef p As SseLightingPropertyState, ByRef g As SseBindGeometry)
-        PropertySetFlag(p, 37, ((CUInt(g.VertexDesc And &HFFFFFFFFUL) >> 22) And &H3CUI) <> 0UI)
+        BindVertexColours(p, g)
         If (g.VertexDesc And &H80200000000000UL) = 0UL Then
             g.LoggedNoTexcoords = True
             g.AvFlags = g.AvFlags Or 1UI
@@ -1270,6 +1273,169 @@ Friend Module SseRenderPassLaw
     ''' <summary>ucomiss x, 0 followed by jne: not taken when equal or unordered.</summary>
     Private Function ZeroOrUnordered(x As Single) As Boolean
         Return x = 0.0F OrElse Single.IsNaN(x)
+    End Function
+
+    ''' <summary>The first step of slot 39 of BSLightingShaderProperty (0x1415191D4..1EF) and of BSEffectShaderProperty (0x141529B86..B9E), the same
+    ''' test: bit 37 (SLSF2 5) := the vertex desc's colour nibble ((low dword &gt;&gt; 22) AND 0x3C) != 0, through SetFlag (0x1414E7EF0).</summary>
+    Private Sub BindVertexColours(ByRef p As SseLightingPropertyState, g As SseBindGeometry)
+        PropertySetFlag(p, 37, ((CUInt(g.VertexDesc And &HFFFFFFFFUL) >> 22) And &H3CUI) <> 0UI)
+    End Sub
+
+    ''' <summary>SLOT 39 (+0x138) of BSEffectShaderProperty, 0x141529B40 (propuesta_pre_s7.md §3.1), in its order: (1) bit 37 from the vertex desc
+    ''' (0x141529B86..B9E); (2) with bit 62 and [prop+0x70] null, an object of 0x28 bytes in [prop+0x70] (0x141529BA3..BFF) - a runtime object, no flag;
+    ''' (3) a walk of the geometry's parents whose result is not read (0x141529C03..C28); (4) the texture fill of a missing file
+    ''' (0x141529C2A..C8A), which is EngineDefaultTextureLaw.SseEffect's. Only (1) writes what the app reads. It never writes the geometry's bit 0.</summary>
+    Friend Sub EffectPropertyBind(ByRef p As SseLightingPropertyState, g As SseBindGeometry)
+        BindVertexColours(p, g)
+    End Sub
+
+    ''' <summary>What SLOT 40 (+0x140) of BSLightingShaderProperty, FinishSetupGeometry 0x141519360 -&gt; 0x1415195D0, leaves on the material after the
+    ''' texture fill (vt+0x50 at 0x14151968F, EngineDefaultTextureLaw.SseLighting), over the flags every slot-39 bind of the file left (BSGeometry::
+    ''' PostLinkObject 0x140EFCB70, jmp [vt+0x140] at 0x140EFCBC8, after the whole LinkObject loop; the v83 converter 0x14101B60A after 0x14101B5BF).</summary>
+    Friend Structure SseLightingFinish
+        ''' <summary>(a) SLSF1 20 (0x100000): the texture at +0x48, the diffuse, := BSShader_DefHeightMap ([0x143336410], 0x14101DB23) and +0x70 := 3
+        ''' (0x141519693..6D5).</summary>
+        Public DiffuseDefHeightMap As Boolean
+        ''' <summary>(c) bit 0 (Specular) and 0.0 &gt;= Glossiness (+0x88, comiss: a NaN does not enter): Glossiness := 1.0 (0x141519707..71B).</summary>
+        Public GlossinessOne As Boolean
+    End Structure
+
+    ''' <summary>Slot 40 of BSLightingShaderProperty over <paramref name="flags"/> (the bound word) and the material's <paramref name="glossiness"/>. Its (b),
+    ''' SLSF2 25 with +0x60 null -&gt; DefHeightMap (0x1415196DC..703), is never reached: the fill before it (0x141523F36..F72, every lighting material
+    ''' class, census_matvf10_sse.txt) already gives +0x60 DefNormalMap with Rim or Soft (propuesta_pre_s7.md §3.4 F2-0).</summary>
+    Friend Function LightingFinishSetup(flags As ULong, glossiness As Single) As SseLightingFinish
+        Return New SseLightingFinish With {.DiffuseDefHeightMap = (flags And &H100000UL) <> 0UL,
+                                           .GlossinessOne = (flags And 1UL) <> 0UL AndAlso 0.0F >= glossiness}
+    End Function
+
+    ''' <summary>The binding of a shape's primary property on load (SsePrimaryBind).</summary>
+    Friend Structure SsePrimaryBound
+        ''' <summary>The engine binds it: a shape of the BSTriShape family (the classes of 0x140EFC290: BSGeometry::LinkObject, slot 39 at
+        ''' 0x140EFC308) or a v83 shape the converter takes (0x14101B5BF), with a BSLightingShaderProperty or a BSEffectShaderProperty (the
+        ''' other primaries' slot 39 is `mov al,1; ret`, census_prop39_sse.txt).</summary>
+        Public Bound As Boolean
+        Public IsLighting As Boolean
+        ''' <summary>[prop+0x38] after every bind of the file up to this shape, in block order.</summary>
+        Public Flags As ULong
+        ''' <summary>This shape's bind set the geometry's bit 0 ([geo+0xF4]): no texture coordinates (0x14151921D..24C, the log line) or no
+        ''' tangents and no model-space normals (0x14151925A..274).</summary>
+        Public HidesGeometry As Boolean
+        Public NoTexcoords As Boolean
+        Public Finish As SseLightingFinish
+    End Structure
+
+    ''' <summary>The state slot 39 reads of a primary property: the flags of the block as loaded, with the bits the material holds
+    ''' (FO4UnifiedMaterial_Class: Specular 0, Model_Space_Normals 12, Eye_Environment_Mapping 17, Tree_Anim 61 - what Create_From_Shader reads and
+    ''' Save_To_Shader writes, so an edit in Wardrobe Manager is the state the engine would load), and the specular strength and colour step 6 reads
+    ''' (0x1415192DC..2F0: [[prop+0x78]+0x8C] and +0x38..0x40), the material's as the draw reads them (SpecularMult, ColorDelMotor).</summary>
+    Friend Function SsePropertyStateOf(shader As INiShader, m As FO4UnifiedMaterial_Class) As SseLightingPropertyState
+        Dim p As New SseLightingPropertyState With {.IsLighting = TypeOf shader Is BSLightingShaderProperty}
+        Dim l = TryCast(shader, BSLightingShaderProperty), e = TryCast(shader, BSEffectShaderProperty)
+        If l IsNot Nothing Then p.Flags = CULng(CUInt(l.ShaderFlags_SSPF1)) Or (CULng(CUInt(l.ShaderFlags_SSPF2)) << 32)
+        If e IsNot Nothing Then p.Flags = CULng(CUInt(e.ShaderFlags_SSPF1)) Or (CULng(CUInt(e.ShaderFlags_SSPF2)) << 32)
+        If l IsNot Nothing Then
+            If m IsNot Nothing Then
+                p.Flags = SetFlagBit(p.Flags, 0, m.SpecularEnabled)
+                p.Flags = SetFlagBit(p.Flags, 12, m.ModelSpaceNormals)
+                p.Flags = SetFlagBit(p.Flags, 17, m.EyeEnvironmentMapping)
+                p.Flags = SetFlagBit(p.Flags, 61, m.Tree)
+                p.SpecularStrength = m.SpecularMult
+                p.SpecularColor = m.ColorDelMotor(FO4UnifiedMaterial_Class.ColorDelArchivo.Specular)
+            Else
+                p.SpecularStrength = l.SpecularStrength
+                p.SpecularColor = New OpenTK.Mathematics.Vector3(l.SpecularColor.R, l.SpecularColor.G, l.SpecularColor.B)
+            End If
+        End If
+        Return p
+    End Function
+
+    Private Function SetFlagBit(f As ULong, bit As Integer, v As Boolean) As ULong
+        Return If(v, f Or (1UL << bit), f And Not (1UL << bit))
+    End Function
+
+    ''' <summary>The vertex desc slot 39 reads for <paramref name="shape"/>: a BSTriShape's as its block holds it (the engine copies it raw, 0x14100B530);
+    ''' a v83 shape the converter takes, the packer's (EngineVertexPacker.V83BindDesc, P3's layout); Nothing when the engine binds no BSTriShape for it.</summary>
+    Private Function BindDescOf(nif As Nifcontent_Class_Manolo, shape As INiShape) As ULong?
+        Dim tri = TryCast(shape, BSTriShape)
+        If tri IsNot Nothing Then Return If(tri.VertexDesc Is Nothing, 0UL, tri.VertexDesc.Value)
+        If Not SseLoaderLaw.Converts(TryCast(shape, NiObject), nif) Then Return Nothing
+        Return EngineVertexPacker.V83BindDesc(New NiTriShapeGeometry(shape, nif))
+    End Function
+
+    ''' <summary>THE BINDING of <paramref name="shape"/>'s primary property in Skyrim SE (propuesta_pre_s7.md §3.4 F2-1, §3.7): slot 39 of its class
+    ''' (LightingPropertyBind / EffectPropertyBind) over the property's state (SsePropertyStateOf with <paramref name="m"/>, the material the caller draws
+    ''' or edits; Nothing = the block's own), replayed over the shapes of the file that share the property, in block order (the LinkObject loop
+    ''' 0x140EE64E1), up to this one; then slot 40 of a lighting property (LightingFinishSetup). <paramref name="m"/> is applied to the shared state
+    ''' once, before the first bind. The skeleton's skin: EngineSkinLaw.HasSkin.</summary>
+    ''' <remarks>SseBindHides (the geometry's bit 0 of this shape's bind alone): steps 2 and 3 read this shape's desc and bit 12 (SLSF1
+    ''' Model_Space_Normals), which no step of slot 39 writes (steps 1, 4, 5, 6: bits 37, 61, 17, 0), so the binds of the shapes before it do not
+    ''' change it - no replay; a property of another class does not hide (EffectPropertyBind: step 1 only).</remarks>
+    Friend Function SseBindHides(nif As Nifcontent_Class_Manolo, shape As INiShape, m As FO4UnifiedMaterial_Class) As (Hides As Boolean, NoTexcoords As Boolean)
+#If DEBUG Then
+        NifStaticState.GateContar("SseBindHides")
+#End If
+        If nif Is Nothing OrElse shape Is Nothing Then Return (False, False)
+        Return NifStaticState.De(nif).Material(shape, m).SseHides                    ' the seat's, once per shape and material (unit 4)
+    End Function
+
+    ''' <summary>NifStaticState's builder of SseBindHides: the law above, from the file and <paramref name="m"/>.</summary>
+    Friend Function SseBindHidesOfFile(nif As Nifcontent_Class_Manolo, shape As INiShape, m As FO4UnifiedMaterial_Class) As (Hides As Boolean, NoTexcoords As Boolean)
+        If nif Is Nothing OrElse shape Is Nothing Then Return (False, False)
+        Dim sh = TryCast(nif.GetShader(shape), BSLightingShaderProperty)
+        If sh Is Nothing Then Return (False, False)
+        Dim d = BindDescOf(nif, shape)
+        If d Is Nothing Then Return (False, False)
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("primary-bind-skipped") Then Return (False, False)
+#End If
+        Dim p = SsePropertyStateOf(sh, m)
+        Dim g As New SseBindGeometry With {.VertexDesc = d.Value, .SkinInstance = EngineSkinLaw.HasSkin(nif, shape)}
+        LightingPropertyBind(p, g)
+        Return ((g.AvFlags And 1UI) <> 0UI, g.LoggedNoTexcoords)
+    End Function
+
+    ''' <summary>THE BINDING of <paramref name="shape"/>'s primary property with the material <paramref name="m"/> (see SsePrimaryBindOfFile): the NIF's seat keeps it, made
+    ''' once per shape and material instance (NifStaticState.Material, propuesta_rendimiento_nif unit 4).</summary>
+    Friend Function SsePrimaryBind(nif As Nifcontent_Class_Manolo, shape As INiShape, m As FO4UnifiedMaterial_Class) As SsePrimaryBound
+#If DEBUG Then
+        NifStaticState.GateContar("SsePrimaryBind")
+#End If
+        If nif Is Nothing OrElse shape Is Nothing Then Return New SsePrimaryBound
+        Return NifStaticState.De(nif).Material(shape, m).SseBound
+    End Function
+
+    ''' <summary>NifStaticState's builder of SsePrimaryBind: the law, from the file and <paramref name="m"/>; the shapes that share the property, in block order, are the
+    ''' seat's (NifStaticState.ShapesOfProperty).</summary>
+    Friend Function SsePrimaryBindOfFile(nif As Nifcontent_Class_Manolo, shape As INiShape, m As FO4UnifiedMaterial_Class) As SsePrimaryBound
+        Dim r As New SsePrimaryBound
+        If nif Is Nothing OrElse shape Is Nothing Then Return r
+        Dim sh = nif.GetShader(shape)
+        If TypeOf sh IsNot BSLightingShaderProperty AndAlso TypeOf sh IsNot BSEffectShaderProperty Then Return r
+        If BindDescOf(nif, shape) Is Nothing Then Return r
+        Dim p = SsePropertyStateOf(sh, m)
+#If DEBUG Then
+        ' ParityGate sse-primary-bind [spb-corpus] directed mutant: no binding - the readers take the property's flags as loaded (the app before T2)
+        If Fo4GBufferConstants.GateMutantOn("primary-bind-skipped") Then Return New SsePrimaryBound With {.Bound = True, .IsLighting = p.IsLighting, .Flags = p.Flags}
+#End If
+        Dim brillo = If(p.IsLighting, If(m IsNot Nothing, m.NifGlossiness, DirectCast(sh, BSLightingShaderProperty).Glossiness), 0.0F)
+        Dim antes As New List(Of SseBindGeometry)
+        For Each s In NifStaticState.De(nif).ShapesOfProperty(shape, sh)
+            Dim d = BindDescOf(nif, s)
+            If d Is Nothing Then Continue For
+            antes.Add(New SseBindGeometry With {.VertexDesc = d.Value, .SkinInstance = EngineSkinLaw.HasSkin(nif, s)})
+            If Object.ReferenceEquals(s, shape) Then Exit For
+        Next
+        For i = 0 To antes.Count - 1
+            Dim g = antes(i)
+            If p.IsLighting Then LightingPropertyBind(p, g) Else EffectPropertyBind(p, g)
+            If i = antes.Count - 1 Then
+                r.HidesGeometry = (g.AvFlags And 1UI) <> 0UI
+                r.NoTexcoords = g.LoggedNoTexcoords
+            End If
+        Next
+        r.Bound = True : r.IsLighting = p.IsLighting : r.Flags = p.Flags
+        If p.IsLighting Then r.Finish = LightingFinishSetup(p.Flags, brillo)
+        Return r
     End Function
 
     ''' <summary>The context of the attach walk 0x141534900 (0x141533FC0 builds it, 0x141534006..018): the MATO's data, the fade node (the

@@ -267,7 +267,7 @@ Public Module GameAttachLaw
     ''' the selectors) is NotApplied and is drawn as its file. Its Outside is only a notice (LooseAttachNoticeOf, Q1).</para></summary>
     Friend Function BipedAttachFateOf(shape As IRenderableShape) As BipedAttach
         ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for its fate's walks (DirectChildren, TreeHasSkin, Padre)
-        Using NifLinkLaw.Ambito(shape?.NifContent)
+        Using NifStaticState.Ambito(shape?.NifContent)
             Return BipedAttachFateOfEnElAmbito(shape)
         End Using
     End Function
@@ -454,7 +454,7 @@ Public Module GameAttachLaw
         ' slot here - SetParent's DetachChild, re_dospadres §1.1), slot by slot at the file's index
         Dim tree = NifLinkLaw.Arbol(nif)
         Dim ni As Integer
-        Dim linked = If(nif.GetBlockIndex(node, ni), tree.Slots(ni), Nothing)
+        Dim linked = If(tree.IndexOf(node, ni), tree.Slots(ni), Nothing)
         Dim refs = node.Children.Indices.ToList()
         For i = 0 To refs.Count - 1
             Dim k = If(linked Is Nothing, -1, linked(i))
@@ -659,7 +659,7 @@ Public Module GameAttachLaw
     ''' EngineWorldBound.WorldBound (UnderPoint).</summary>
     Friend Function Fo4ConnectPointSkinOf(shape As IRenderableShape) As Fo4ConnectPointSkin
         ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the walk
-        Using NifLinkLaw.Ambito(shape?.NifContent)
+        Using NifStaticState.Ambito(shape?.NifContent)
             Return Fo4ConnectPointSkinOfEnElAmbito(shape)
         End Using
     End Function
@@ -864,7 +864,7 @@ Public Module GameAttachLaw
     ''' (0x14035DCF9..DD5C); without it no group node is built (0x14035EC94 is reached only with it).</summary>
     Friend Function Fo4BipedResultOf(nif As Nifcontent_Class_Manolo, hasAttachParent As Boolean) As (Kind As Fo4BipedResult, Skinned As List(Of NiAVObject))
         ' pre-S7 paso 9, rev9-01: one Link of the model's NIF for TreeHasSkin and DirectChildren
-        Using NifLinkLaw.Ambito(nif)
+        Using NifStaticState.Ambito(nif)
             Return Fo4BipedResultOfEnElAmbito(nif, hasAttachParent)
         End Using
     End Function
@@ -1446,7 +1446,7 @@ Public Module GameAttachLaw
 
     Friend Function MovedBoneWorlds(shapes As IReadOnlyList(Of IRenderableShape), skeletonOf As Func(Of IRenderableShape, SkeletonInstance),                                     dataRoot As String) As Dictionary(Of IRenderableShape, ShapeMovedBones)
         ' pre-S7 paso 9, rev9-01: ONE Link per NIF of the pieces for the whole seat (FindLive, FindInSubtree, PlaceOf, NoteMovedPiece)
-        Using NifLinkLaw.AmbitoDeVariosHilos(shapes.Where(Function(x) x IsNot Nothing).Select(Function(x) CType(x.NifContent, NifFile)))
+        Using NifStaticState.AmbitoDeVariosHilos(shapes.Where(Function(x) x IsNot Nothing).Select(Function(x) CType(x.NifContent, NifFile)))
             Return MovedBoneWorldsEnElAmbito(shapes, skeletonOf, dataRoot)
         End Using
     End Function

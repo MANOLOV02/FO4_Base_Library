@@ -128,6 +128,29 @@ Public Class Transform_Class
         Return e.X
     End Function
 
+    ''' <summary>THE ONE WRITER of this transform as the local of <paramref name="destino"/> (its Translation, Rotation and Scale): the
+    ''' translation, the FULL linear part R x diag(ScaleVector) in the 3x3 and, in Scale, only the uniform factor.
+    ''' <para>Never `Rotation = Me.Rotation` + `Scale = Me.Scale`: that loses the per-axis scale whole and in silence. New(Matrix4d)
+    ''' NORMALIZES the columns - it takes the scale out of the 3x3 into ScaleVector - and leaves Scale = 1 EXACTLY when the result is not
+    ''' uniform, so that pair stores the matrix without its scale plus a 1. The format does not impose the loss: Rotation is a 3x3 MATRIX, and
+    ''' the linear part R x diag(e) fits in it whole; the corpus NIFs with a per-axis scale store it exactly so, columns of different lengths.
+    ''' It is the same recomposition by column as ToMatrix4d, the class's one convention. For the uniform case - the only one in FO4 and SSE:
+    ''' measured, 0 of 181.964 NiNode with a non-uniform scale, the 14 there are are noise of an Oblivion skeleton - ScaleVector is (1,1,1)
+    ''' exactly and this is BIT-IDENTICAL to writing Rotation / Scale plainly.</para>
+    ''' <para>Writers: NifContent_Class.CloneShape_Original (the baked chain of a cross-file unskinned clone) and NPC Manager's SceneNifExporter
+    ''' (Export Model assembled as the view, 22-dec-2026).</para></summary>
+    Public Sub EscribirComoLocal(destino As NiflySharp.Blocks.NiAVObject)
+        Dim sv = ScaleVector
+        Dim r = Rotation
+        destino.Translation = Translation
+        destino.Rotation = New Matrix33 With {
+            .M11 = r.M11 * sv.X, .M12 = r.M12 * sv.Y, .M13 = r.M13 * sv.Z,
+            .M21 = r.M21 * sv.X, .M22 = r.M22 * sv.Y, .M23 = r.M23 * sv.Z,
+            .M31 = r.M31 * sv.X, .M32 = r.M32 * sv.Y, .M33 = r.M33 * sv.Z
+        }
+        destino.Scale = Scale
+    End Sub
+
     Public Overrides Function ToString() As String
         Return "Translation: " + Translation.ToString + vbCrLf + "Rotation:" + PrintMatrix33(Rotation) + vbCrLf + "Scale:" + Scale.ToString + vbCrLf + "ScaleVector:" + ScaleVector.ToString
     End Function

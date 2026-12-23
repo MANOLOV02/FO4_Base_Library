@@ -32,7 +32,7 @@ Public Module EditorMarkerLaw
     ''' <summary>The app hides <paramref name="shape"/> as an editor's marker, as the game does: it has something else of the file to show.</summary>
     Public Function Hides(nif As Nifcontent_Class_Manolo, shape As INiShape) As Boolean
         If nif Is Nothing OrElse shape Is Nothing Then Return False
-        Using NifLinkLaw.Ambito(nif)
+        Using NifStaticState.Ambito(nif)
             Return StateOf(nif, shape, NifSceneVisibility.ParentChain(nif, shape), NifSceneVisibility.TracedEngine(nif)) = MarkerState.Hidden
         End Using
     End Function
@@ -49,18 +49,22 @@ Public Module EditorMarkerLaw
     ''' <summary>The same inside the scope of the shape's walks, with its <paramref name="chain"/> (its parents that stay with it) and the NIF's game.</summary>
     Friend Function StateOf(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean?) As MarkerState
         If Not isSse.HasValue OrElse Not IsMarked(nif, shape, chain, isSse.Value) Then Return MarkerState.NotMarker
-        ' a file with only markers: what counts as something to show is ShapePaintLaw.ShowsAtRest's, and another marker does not
-        For Each other In nif.GetShapes()
-            If other Is shape Then Continue For
-            Dim c = NifSceneVisibility.ParentChain(nif, other)
-            If Not IsMarked(nif, other, c, isSse.Value) AndAlso ShapePaintLaw.ShowsAtRest(nif, other, c, isSse.Value) Then Return MarkerState.Hidden
-        Next
-        Return MarkerState.ShownAlone
+        ' only a LOOSE piece shows its markers when its file has nothing else to show (user decisions of 19-dec-2026: the loose view's exception, with its notice);
+        ' put on an actor (Nifcontent_Class_Manolo.PutOnAnActor, the fact SseOwnGraphLaw.LeavesLooseEmpty reads) a marker is hidden, as in the game
+        Dim puesta = nif.PutOnAnActor
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode parallel-load [grafo-vacio-puesta] directed mutant: the marker of a piece put on shown alone (the law before 22-dec)
+        If Fo4GBufferConstants.GateMutantOn("marker-shown-put-on") Then puesta = False
+#End If
+        If puesta Then Return MarkerState.Hidden
+        ' a file with only markers: what counts as something to show is ShapePaintLaw.ShowsAtRest's, and another marker does not - the NIF's one
+        ' answer, made once (NifStaticState.SomethingToShow, propuesta_rendimiento_nif unit 3: <paramref name="shape"/> is a marker, so it is not among them)
+        Return If(NifStaticState.De(nif).SomethingToShow(isSse.Value, SseOwnGraphLaw.GraphReading.AsTheLaw), MarkerState.Hidden, MarkerState.ShownAlone)
     End Function
 
     ''' <summary>The shape is one of the editor's markers of the NIF, whatever else the file has to show.</summary>
-    Friend Function IsMarked(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean) As Boolean
-        If Not IsNamed(nif, TryCast(shape, NiAVObject), isSse) AndAlso Not chain.Any(Function(n) IsNamed(nif, n, isSse)) Then Return False
+    Friend Function IsMarked(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As Boolean
+        If Not IsNamed(nif, TryCast(shape, NiAVObject), isSse, lectura) AndAlso Not chain.Any(Function(n) IsNamed(nif, n, isSse, lectura)) Then Return False
         Dim root = nif.GetRootNode()
         Dim bsx = If(root Is Nothing, Nothing, TryCast(Nifcontent_Class_Manolo.ExtraDataDeNombre(nif, root, "BSX"), BSXFlags))
 #If DEBUG Then
@@ -70,14 +74,14 @@ Public Module EditorMarkerLaw
     End Function
 
     ''' <summary><paramref name="obj"/> has the marker's name and nothing at rest writes its visibility.</summary>
-    Private Function IsNamed(nif As Nifcontent_Class_Manolo, obj As NiAVObject, isSse As Boolean) As Boolean
+    Private Function IsNamed(nif As Nifcontent_Class_Manolo, obj As NiAVObject, isSse As Boolean, lectura As SseOwnGraphLaw.GraphReading) As Boolean
         Dim name = If(obj?.Name?.String, "")
         Dim exact = isSse
 #If DEBUG Then
         If Fo4GBufferConstants.GateMutantOn("marker-contains-in-sse") Then exact = False
 #End If
         If Not If(exact, String.Equals(name, MarkerName, StringComparison.OrdinalIgnoreCase), name.Contains(MarkerName, StringComparison.OrdinalIgnoreCase)) Then Return False
-        Return Not NifSceneVisibility.VisibleAtRest(nif, obj, isSse).HasValue
+        Return Not NifSceneVisibility.VisibleAtRest(nif, obj, isSse, lectura).HasValue
     End Function
 
 End Module

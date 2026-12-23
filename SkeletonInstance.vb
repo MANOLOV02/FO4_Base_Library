@@ -1,6 +1,16 @@
 ﻿' Version Uploaded of Fo4Library 3.2.0
 Imports NiflySharp.Blocks
 
+''' <summary>The layers of a bone's world (<see cref="HierarchiBone_class.MundoConCapas"/>), from the bind outwards: Montaje = Original x Mount
+''' (the bind with the chunk mount, <see cref="HierarchiBone_class.OriginalGetGlobalTransform"/>); SinPose = x Morph (the NPC's bone deformations,
+''' at rest: user decision 22-dec-2026, rev-202, Export Model «with the NPC's bone deformations, at rest, without the Pose layer»); Vista = x Morph
+''' x Pose x Physics (what the view draws, <see cref="HierarchiBone_class.GetGlobalTransform"/>).</summary>
+Public Enum CapasDelHueso
+    Montaje
+    SinPose
+    Vista
+End Enum
+
 ''' <summary>
 ''' Single bone in a <see cref="SkeletonInstance"/>'s hierarchy. Carries bind transform
 ''' (<see cref="OriginalLocaLTransform"/>) and an optional pose <see cref="DeltaTransform"/>
@@ -143,6 +153,29 @@ Public Class HierarchiBone_class
         End Get
     End Property
 
+    ''' <summary>This bone's world with the layers <paramref name="capas"/> (<see cref="CapasDelHueso"/>): the engine's world top-down from the
+    ''' chain's root (<see cref="MundoDelMotor"/>) over each level's local with those layers (<see cref="LocalConCapas"/>).</summary>
+    Public Function MundoConCapas(capas As CapasDelHueso) As Transform_Class
+        Dim sse As Boolean? = Nothing
+        Return EngineCompositor.FromEngine(MundoDelMotor(capas, sse))
+    End Function
+
+    ''' <summary>The local of one level with the layers <paramref name="capas"/>, composed in the order of <see cref="LocaLTransformWithoutPhysics"/>
+    ''' (Original, Mount, Morph, Pose) and then the physics (<see cref="LocaLTransform"/>): Montaje = <see cref="LocalDeMontaje"/>, SinPose = it x
+    ''' Morph, Vista = <see cref="LocaLTransform"/>.</summary>
+    Friend Function LocalConCapas(capas As CapasDelHueso) As Transform_Class
+        Select Case capas
+            Case CapasDelHueso.Montaje
+                Return LocalDeMontaje
+            Case CapasDelHueso.SinPose
+                Dim r = LocalDeMontaje
+                If MorphDeltaTransform IsNot Nothing Then r = r.ComposeTransforms(MorphDeltaTransform)
+                Return r
+            Case Else
+                Return LocaLTransform
+        End Select
+    End Function
+
     ''' <summary>The local of the bind with the mount (Original × Mount, the app's arithmetic: role (e)): what
     ''' <see cref="OriginalGetGlobalTransform"/> and SkeletonInstance.BuildGlobalTransformCacheForRenderPass compose.</summary>
     Friend ReadOnly Property LocalDeMontaje As Transform_Class
@@ -162,9 +195,14 @@ Public Class HierarchiBone_class
 
     ''' <summary><see cref="MundoDelMotor"/> and the game of the chain (its root's <see cref="JuegoDelMotor"/>).</summary>
     Friend Function MundoDelMotor(vista As Boolean, ByRef sse As Boolean?) As Havok.Physics.NiTransformDelMotor
+        Return MundoDelMotor(If(vista, CapasDelHueso.Vista, CapasDelHueso.Montaje), sse)
+    End Function
+
+    ''' <summary><see cref="MundoDelMotor"/> with the layers <paramref name="capas"/> of each level (<see cref="LocalConCapas"/>).</summary>
+    Friend Function MundoDelMotor(capas As CapasDelHueso, ByRef sse As Boolean?) As Havok.Physics.NiTransformDelMotor
         Dim padre As Havok.Physics.NiTransformDelMotor? = Nothing
-        If Parent Is Nothing Then sse = JuegoDelMotor Else padre = Parent.MundoDelMotor(vista, sse)
-        Return MundoDeNivel(padre, If(vista, LocaLTransform, LocalDeMontaje), sse)
+        If Parent Is Nothing Then sse = JuegoDelMotor Else padre = Parent.MundoDelMotor(capas, sse)
+        Return MundoDeNivel(padre, LocalConCapas(capas), sse)
     End Function
 
     ''' <summary>pre-S7 paso 10 (F1-3, propuesta §2.1.3): ONE level of the engine's flattened bone tree - the one law of the bone's world, read
@@ -620,11 +658,11 @@ Public Class SkeletonInstance
 
     ''' <summary>pre-S7 paso 10 (F1-3, rv-36 table B row B2 and table C row C13): the bone tree of the skeleton .nif as the ENGINE links it
     ''' (<see cref="NifLinkLaw"/>: a block hangs from the LAST NiNode that links it, the former parent's slot null), ONE Link per assembly
-    ''' (rv-37: <see cref="NifLinkLaw.Ambito"/>): the parent of each node is the link's (it was the last writer of a map of the file's
+    ''' (rv-37: <see cref="NifStaticState.Ambito"/>): the parent of each node is the link's (it was the last writer of a map of the file's
     ''' references) and the walk down goes through the slots the engine holds (<see cref="NifLinkLaw.EngineChildIndices"/>; it went down the
     ''' file's references, and a block under two parents was built twice). The choice of the roots is the one of before.</summary>
     Private Function BuildSkeletonStructure() As Boolean
-        Using NifLinkLaw.Ambito(Skeleton)
+        Using NifStaticState.Ambito(Skeleton)
             Return BuildSkeletonStructureEnElAmbito(NifLinkLaw.Arbol(Skeleton))
         End Using
     End Function
@@ -701,7 +739,7 @@ Public Class SkeletonInstance
             ' merge (rv-37): the parent of each node is the link's (it was the last writer of a map of the file's references) and the walk
             ' down goes through the slots the engine holds (it went down the file's references: a block under two parents was visited twice
             ' and the first visit gave its parent)
-            Using NifLinkLaw.Ambito(faceNif)
+            Using NifStaticState.Ambito(faceNif)
                 Return MergeAdditionalSkeletonEnElAmbito(faceNif, NifLinkLaw.Arbol(faceNif))
             End Using
         End SyncLock
@@ -1089,7 +1127,7 @@ Public Class SkeletonInstance
 
     ''' <summary>The NiNode the engine hangs the skeleton .nif's node <paramref name="boneName"/> from (pre-S7 paso 10, rv-36 table B row B1 and
     ''' table C row C14: <see cref="NifLinkLaw.EngineParentNode"/>, the LAST NiNode that links it; it was a copy of NiflySharp's first parent).
-    ''' The node is the first block of that name (NiflySharp FindBlockByName). One Link per call, or the open <see cref="NifLinkLaw.Ambito"/>'s
+    ''' The node is the first block of that name (NiflySharp FindBlockByName). One Link per call, or the open <see cref="NifStaticState.Ambito"/>'s
     ''' of <see cref="Skeleton"/>: a caller that climbs the chain opens it once (rv-37).</summary>
     Public Function GetParentNodeSkeleton(boneName As String) As NiNode
         If Not HasSkeleton Then Return Nothing

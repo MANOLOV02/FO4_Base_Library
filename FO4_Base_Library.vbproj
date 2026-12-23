@@ -132,6 +132,12 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>TexCodecPerfProbe</_Parameter1>
     </AssemblyAttribute>
+    <!-- Tools/WmMismaEscenaGate: the modes edits and parallel-load (propuesta_rendimiento_nif §4, the acceptance battery of the scope per operation) read the
+         drawing path's world (NodeRestLayer.DrawnGlobal), the load's degree (PreviewModel.GateGradoDeCarga, Debug) and a shape's LoadState, which are
+         `Friend`. NADA se vuelve Public por esto y el gate no se distribuye. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>WmMismaEscenaGate</_Parameter1>
+    </AssemblyAttribute>
     <!-- Tools/PreflightScanProbe: gate del POOL DE READERS de archives. Necesita LeaseReader / ReturnReader
          (`Friend`) para poner un lease EN VUELO de forma determinista —lease → UnregisterArchive → Return en
          un solo hilo— y observar que el reader de la generacion vieja no vuelve al pool. Sin esa costura el

@@ -145,10 +145,14 @@ Public Class NifRenderableShape
     ''' (Morrowind) — FO4 (130), SSE (100) y Oldrim (83) van todos por el uint32.</summary>
     Public ReadOnly Property IsHelperShape As Boolean Implements IRenderableShape.IsHelperShape
         Get
-            If _shape Is Nothing Then Return False
-            If NifShader Is Nothing Then Return True
-            Dim avo = TryCast(_shape, NiAVObject)
-            Return avo IsNot Nothing AndAlso (avo.Flags_ui And 1UI) <> 0UI
+            Return NifSceneVisibility.HelperParaElMotor(Me)
+        End Get
+    End Property
+
+    ''' <summary>Ver <see cref="IRenderableShape.IsHiddenInFile"/>.</summary>
+    Public ReadOnly Property IsHiddenInFile As Boolean Implements IRenderableShape.IsHiddenInFile
+        Get
+            Return NifSceneVisibility.OcultaEnElArchivo(_shape, NifShader)
         End Get
     End Property
 

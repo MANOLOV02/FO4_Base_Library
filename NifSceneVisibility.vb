@@ -519,12 +519,12 @@ Public Module NifSceneVisibility
                              origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, fo4Cull As Fo4CullPath, sseDynamicLoad As Boolean?,
                              Optional cullingEngineIsSse As Boolean? = Nothing, Optional radiusCutsDrawn As Boolean = False) As LoadState
         If nif Is Nothing OrElse shape Is Nothing Then Return Nothing
-        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the shape's walks (rv-37)
+        Using NifStaticState.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the shape's walks (rv-37)
             Return EvaluateEnElAmbito(nif, shape, bounds, origin, rootLoad, fo4Cull, sseDynamicLoad, cullingEngineIsSse, radiusCutsDrawn)
         End Using
     End Function
 
-    ''' <summary><see cref="Evaluate"/>'s body, inside the scope of the shape's walks (NifLinkLaw.Ambito).</summary>
+    ''' <summary><see cref="Evaluate"/>'s body, inside the scope of the shape's walks (NifStaticState.Ambito).</summary>
     Private Function EvaluateEnElAmbito(nif As Nifcontent_Class_Manolo, shape As INiShape, bounds As Dictionary(Of NiAVObject, NodeBound),
                                         origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, fo4Cull As Fo4CullPath, sseDynamicLoad As Boolean?,
                                         cullingEngineIsSse As Boolean?, radiusCutsDrawn As Boolean) As LoadState
@@ -548,7 +548,11 @@ Public Module NifSceneVisibility
         ' the editor's markers (the shape itself or a node above it, EditorMarkerLaw): hidden bits the loader sets, so they count as the file's
         Dim marcador = EditorMarkerLaw.StateOf(nif, shape, chain, engine), hidden = anc.Hidden OrElse marcador = EditorMarkerLaw.MarkerState.Hidden
         Dim ancestorVis = anc.Vis
-        Dim own = If(engine.HasValue, VisibleAtRest(nif, TryCast(shape, NiAVObject), engine.Value), CType(Nothing, Boolean?))
+        ' pre-S7 T2 §3.7 (N17): the shape's own NiVisController through the one rule's seat (MotorOculta: it wins over the file's bit and the
+        ' binding's); the file's bit and the binding are IsHelperShape's, read by the draw gate (HelperShapeGate)
+        ' (Por = Controlador: the rule's controller half alone, ControladorDeLaRegla - it reads no material, so no binding is made for it)
+        Dim porControlador = If(engine.HasValue, ControladorDeLaRegla(nif, shape, SseOwnGraphLaw.GraphReading.AsTheLaw), CType(Nothing, Boolean?))
+        Dim own = If(porControlador.HasValue AndAlso Not porControlador.Value, CType(False, Boolean?), CType(Nothing, Boolean?))
         Dim cull As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId)
         Dim causa = NodeCullCause.None
         Dim info As (Text As String, Id As PreviewModel.FrameNoticeId) = (Nothing, Nothing)
@@ -912,7 +916,7 @@ Public Module NifSceneVisibility
         ' children null; the array the engine reads [children + 8 index] in is the one SetSize allocated for the file's children
         Dim tree = NifLinkLaw.Arbol(nif)
         Dim si As Integer
-        If Not nif.GetBlockIndex(sw, si) OrElse tree.Slots(si) Is Nothing Then Return (SwitchChild.NoneWalked, -1)
+        If Not tree.IndexOf(sw, si) OrElse tree.Slots(si) Is Nothing Then Return (SwitchChild.NoneWalked, -1)
         Dim idx = tree.SwitchIndex(si)
         If idx < 0 Then Return (SwitchChild.NoneWalked, -1)
         Dim kids = tree.Slots(si)
@@ -929,7 +933,7 @@ Public Module NifSceneVisibility
     Friend Function SwitchWalks(nif As NifFile, sw As NiSwitchNode, child As NiAVObject) As Boolean
         Dim a = SwitchActiveChild(nif, sw)
         Dim ci As Integer
-        Return a.Kind = SwitchChild.Active AndAlso nif.GetBlockIndex(child, ci) AndAlso ci = a.Block
+        Return a.Kind = SwitchChild.Active AndAlso NifLinkLaw.Arbol(nif).IndexOf(child, ci) AndAlso ci = a.Block
     End Function
 
     ' ================================================================= S5 F2.2: the cull of an OVERLAY LAYER (re\hueco_capas.md)
@@ -1008,7 +1012,9 @@ Public Module NifSceneVisibility
         ' S5 F2.2 directed mutant (ShadowGate --layer-cull [layer-fo4]): the layer takes its base shape's state (the law before S5 F2.2).
         If Fo4GBufferConstants.GateMutantOn("layer-base-state") Then Return New LayerState(baseVis, shape.IsHelperShape)
 #End If
-        Dim own = (avo.Flags_ui And 1UI) <> 0UI
+        ' pre-S7 T2 §3.7 (N18): the clone copies the template's [+0x108] whole (NiAVObject CopyMembers 0x1416C80BD..0C4), with the bit 0 the
+        ' template's load left - its file's, its own controller's or the slot-42 fixer's (MotorOculta; censo_t2_21dic.md §2.4)
+        Dim own = MotorOculta(nif, shape.NifShape, shape.ShapeMaterial?.material).Oculta
         If baseVis.OutsideAttachReason IsNot Nothing Then Return New LayerState(AttachOnly(baseVis), own)
         Dim ns = shape.NifShape
         Dim cls = Fo4GeometryClassOf(ns)
@@ -1095,7 +1101,7 @@ Public Module NifSceneVisibility
     ''' path that synchronises (OverlayInterface.cpp:571-584; the engine writes that bit, UpdateHeadState 0x1403C29C5..2A07).</summary>
     Friend Function SseLayerStateOf(skeleton As Nifcontent_Class_Manolo, skinnedLayerUnderRoot As Boolean) As LayerState
         ' pre-S7 paso 9, rev9-01: one Link of the skeleton for NPC Root's chain and its culling walk
-        Using NifLinkLaw.Ambito(skeleton)
+        Using NifStaticState.Ambito(skeleton)
             Return SseLayerStateOfEnElAmbito(skeleton, skinnedLayerUnderRoot)
         End Using
     End Function
@@ -1137,7 +1143,7 @@ Public Module NifSceneVisibility
     ''' (out\s5f2\re\sse_capas_census.txt, S5 F2 of 19-nov-2026).</summary>
     Friend Function SseNpcRootOf(skeleton As Nifcontent_Class_Manolo) As NiNode
         ' pre-S7 paso 9, rev9-01: one Link of the skeleton for the walk
-        Using NifLinkLaw.Ambito(skeleton)
+        Using NifStaticState.Ambito(skeleton)
             Return SseNpcRootOfEnElAmbito(skeleton)
         End Using
     End Function
@@ -1211,6 +1217,127 @@ Public Module NifSceneVisibility
         Return (node.Flags_ui And 1UI) <> 0UI
     End Function
 
+    ''' <summary>Why the engine hides a shape (MotorOculta).</summary>
+    Friend Enum OcultaPor
+        Nada
+        ''' <summary>Its own NiVisController writes it hidden at rest.</summary>
+        Controlador
+        ''' <summary>Bit 0 of its NiAVObject flags in the file.</summary>
+        Archivo
+        ''' <summary>The binding of its primary property: no texture coordinates.</summary>
+        LigaduraSinUv
+        ''' <summary>The binding of its primary property: no tangents and no model-space normals.</summary>
+        LigaduraSinTangentes
+    End Enum
+
+    ''' <summary>THE ONE RULE «hidden for the engine» (propuesta_pre_s7.md §3.7 point 5), the bit 0 of the geometry the frame reads: the value its own
+    ''' NiVisController writes at rest when one does (VisibleAtRest; it writes after the load - its first Update, lastTime -FLT_MAX from the ctor; the
+    ''' lists after the load are a single `ret 0`, Skyrim SE 0x140F71BB0 / Fallout 4 0x14174F100: §3.7 point 2, censo_t2_21dic.md §2.1, §2.4);
+    ''' else the file's bit 0 or the binding's: Skyrim SE, slot 39 of a lighting primary (SseRenderPassLaw.SseBindHides); Fallout 4, slot 42
+    ''' (Fo4BindHides). <paramref name="m"/> = the shape's material as the caller draws or edits it (Nothing: the block's). One seat for
+    ''' IsHelperShape (both hosts), ShapePaintLaw.ShowsAtRest, Evaluate and Fo4LayerStateOf; the file's half alone is OcultaEnElArchivo.</summary>
+    Friend Function MotorOculta(nif As Nifcontent_Class_Manolo, shape As INiShape, m As FO4UnifiedMaterial_Class, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As (Oculta As Boolean, Por As OcultaPor, TambienArchivo As Boolean)
+#If DEBUG Then
+        NifStaticState.GateContar("MotorOculta")
+#End If
+        If nif IsNot Nothing AndAlso shape IsNot Nothing AndAlso lectura = SseOwnGraphLaw.GraphReading.AsTheLaw Then Return NifStaticState.De(nif).Material(shape, m).Motor()     ' the seat's (unit 5)
+        Return MotorOcultaOfFile(nif, shape, m, lectura)
+    End Function
+
+    ''' <summary>NifStaticState's builder of MotorOculta: the rule above in <paramref name="lectura"/>, its parts from the seat (VisibleAtRest, the binding).</summary>
+    Friend Function MotorOcultaOfFile(nif As Nifcontent_Class_Manolo, shape As INiShape, m As FO4UnifiedMaterial_Class, lectura As SseOwnGraphLaw.GraphReading) As (Oculta As Boolean, Por As OcultaPor, TambienArchivo As Boolean)
+        Dim o = TryCast(shape, NiAVObject)
+        If nif Is Nothing OrElse o Is Nothing Then Return (False, OcultaPor.Nada, False)
+        Dim archivo = (o.Flags_ui And 1UI) <> 0UI
+        Dim v = ControladorDeLaRegla(nif, shape, lectura)
+        If v.HasValue Then Return (Not v.Value, If(v.Value, OcultaPor.Nada, OcultaPor.Controlador), archivo)
+        Dim juego = TracedEngine(nif)
+        Dim porLigadura = OcultaPor.Nada
+        If juego.HasValue AndAlso juego.Value Then
+            Dim b = SseRenderPassLaw.SseBindHides(nif, shape, m)
+            If b.Hides Then porLigadura = If(b.NoTexcoords, OcultaPor.LigaduraSinUv, OcultaPor.LigaduraSinTangentes)
+        ElseIf juego.HasValue Then
+            porLigadura = Fo4BindHides(nif, shape, m)
+        End If
+        If archivo Then Return (True, OcultaPor.Archivo, True)
+        Return (porLigadura <> OcultaPor.Nada, porLigadura, False)
+    End Function
+
+    ''' <summary>The controller half of the one rule (MotorOcultaOfFile): what the shape's own NiVisController writes at rest in the NIF's traced game
+    ''' (VisibleAtRest), True shown / False hidden - it wins over the file's bit and the binding, so it reads no material -; Nothing when no controller of its
+    ''' chain writes or the game is not traced. Evaluate (N17) reads this half alone.</summary>
+    Friend Function ControladorDeLaRegla(nif As Nifcontent_Class_Manolo, shape As INiShape, lectura As SseOwnGraphLaw.GraphReading) As Boolean?
+        Dim o = TryCast(shape, NiAVObject)
+        If nif Is Nothing OrElse o Is Nothing Then Return Nothing
+        Dim juego = TracedEngine(nif)
+        If Not juego.HasValue Then Return Nothing
+        Return VisibleAtRest(nif, o, juego.Value, lectura)
+    End Function
+
+    ''' <summary>The notice of a shape the binding of its primary property hides (MotorOculta: OcultaPor.LigaduraSinUv / LigaduraSinTangentes; a shape
+    ''' the file or its controller hides has its own reasons), in the words of Skyrim SE's log line 0x1401C9850 ([0x141B3EA60]: "has no texcoords and will
+    ''' not render (use the effect shader for an object with no texture)"); an editor's marker the marker law hides too says both causes in one line
+    ''' (EditorMarkerLaw.Hides). <paramref name="shown"/>: drawn by the checkbox (FrameNoticeId.BindHiddenShown, else BindHiddenNotDrawn, the caller's). Nothing: none.</summary>
+    Friend Function BindHiddenNotice(shape As IRenderableShape, shown As Boolean) As String
+        If shape?.NifShape Is Nothing OrElse shape.NifShader Is Nothing Then Return Nothing
+        Dim nif = shape.NifContent
+        Dim mo = MotorOculta(nif, shape.NifShape, shape.ShapeMaterial?.material)
+        If mo.Por <> OcultaPor.LigaduraSinUv AndAlso mo.Por <> OcultaPor.LigaduraSinTangentes Then Return Nothing
+        Dim juego = If(TracedEngine(nif) = True, "Skyrim SE", "Fallout 4")
+        Dim causa = If(mo.Por = OcultaPor.LigaduraSinUv, "no texture coordinates (use an effect shader)", "no tangents and no model-space normals")
+        Dim quien = If(EditorMarkerLaw.Hides(nif, shape.NifShape), "editor's marker, and the engine also hides it", "the engine hides this shape")
+        Dim estado = If(shown, "drawn because ""Render hidden shapes"" is on", "not drawn")
+        Return $"{juego}: {quien}: {causa}; {estado}"
+    End Function
+
+    ''' <summary>The file's half of the rule (the half Wardrobe Manager's «Convert to renderable» / «Make helper» edit and «Save scene NIF» follows,
+    ''' propuesta_pre_s7.md §3.4 F2-2, rv-41 D8): no shader, or bit 0 of the NiAVObject flags.</summary>
+    Public Function OcultaEnElArchivo(shape As INiShape, shader As INiShader) As Boolean
+        If shape Is Nothing Then Return False
+        If shader Is Nothing Then Return True
+        Dim avo = TryCast(shape, NiAVObject)
+        Return avo IsNot Nothing AndAlso (avo.Flags_ui And 1UI) <> 0UI
+    End Function
+
+    ''' <summary>IRenderableShape.IsHelperShape of every host: the engine does not draw the shape - no shader (nothing to draw it with), or
+    ''' MotorOculta over its material (ShapeMaterial).</summary>
+    Public Function HelperParaElMotor(shape As IRenderableShape) As Boolean
+        If shape Is Nothing OrElse shape.NifShape Is Nothing Then Return False
+        If shape.NifShader Is Nothing Then Return True
+        Return MotorOculta(shape.NifContent, shape.NifShape, shape.ShapeMaterial?.material).Oculta
+    End Function
+
+    ''' <summary>Fallout 4: the slot-42 fixer's SetAppCulled on a lighting shape of the BSGeometry family, run twice on a load (censo_t2_21dic.md
+    ''' §2.5): LinkObject with the block's flags (0x1416D4F5C; with no material file, the material in memory owns the bits it reads, InlineMaterialBits:
+    ''' EngineState), and after a material file is applied with the file's (the model loader 0x1417B39B0: ApplyMaterialsToTree 0x1417B3DB6 -&gt;
+    ''' ApplyMaterialData 0x1421715E0, applicator 0x14217167F then the fixer 0x1421716B8). SetAppCulled(true) only sets: either hides.</summary>
+    Private Function Fo4BindHides(nif As Nifcontent_Class_Manolo, shape As INiShape, m As FO4UnifiedMaterial_Class) As OcultaPor
+#If DEBUG Then
+        NifStaticState.GateContar("Fo4BindHides")
+#End If
+        Return NifStaticState.De(nif).Material(shape, m).Fo4Hides                    ' the seat's, once per shape and material (unit 4)
+    End Function
+
+    ''' <summary>NifStaticState's builder of Fo4BindHides: the law above, from the file and <paramref name="m"/>.</summary>
+    Friend Function Fo4BindHidesOfFile(nif As Nifcontent_Class_Manolo, shape As INiShape, m As FO4UnifiedMaterial_Class) As OcultaPor
+        Dim l = TryCast(nif.GetShader(shape), BSLightingShaderProperty), tri = TryCast(shape, BSTriShape)
+        If l Is Nothing OrElse tri Is Nothing Then Return OcultaPor.Nada
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("primary-bind-skipped") Then Return OcultaPor.Nada
+#End If
+        Dim desc = If(tri.VertexDesc Is Nothing, 0UL, tri.VertexDesc.Value)
+        Dim raw = CULng(CUInt(l.ShaderFlags_F4SPF1)) Or (CULng(CUInt(l.ShaderFlags_F4SPF2)) << 32)
+        Dim conArchivo = m IsNot Nothing AndAlso m.ArchivoFo4Aplicado()
+        Dim enCarga = If(m Is Nothing OrElse conArchivo, raw, Fo4GBufferTechnique.AppliedFlags(raw, m, EngineSkinLaw.HasSkin(nif, shape), desc))
+        Dim c = Fo4GBufferTechnique.Slot42HidesGeometry(desc, enCarga)
+        If c = Fo4GBufferTechnique.Slot42Cull.None AndAlso conArchivo Then c = Fo4GBufferTechnique.Slot42HidesGeometry(desc, Fo4GBufferTechnique.AppliedFlags(raw, m, EngineSkinLaw.HasSkin(nif, shape), desc))
+        Select Case c
+            Case Fo4GBufferTechnique.Slot42Cull.NoTexcoords : Return OcultaPor.LigaduraSinUv
+            Case Fo4GBufferTechnique.Slot42Cull.NoTangents : Return OcultaPor.LigaduraSinTangentes
+            Case Else : Return OcultaPor.Nada
+        End Select
+    End Function
+
     ''' <summary>Pto 3a: the visibility a NiVisController of <paramref name="obj"/>'s controller chain writes at the preview's rest (FO4
     ''' Update 0x141744FD0, vt 0x14268E038 slot 42: SetAppCulled(!value), bit 0 of [obj+0x108]; SSE 0x140F8A340, vt 0x141A5C0E0 slot 39:
     ''' bit 0 of [obj+0xF4] = !value, 0x140F8A407..426): True = shown (value &lt;&gt; 0), False = hidden (value 0); Nothing when no
@@ -1218,13 +1345,19 @@ Public Module NifSceneVisibility
     ''' DEDUCED as in ControllerRestLaw). The chain is the object's own, the one its update walks (as MaterialAtRest reads the
     ''' property's); the controller's Target field is not read. A geometry Skyrim SE's loader built has no chain after the load
     ''' (NifContent.LoadedOwnChain, SseLoaderLaw.OwnChainAndExtraAfterLoad, V10 c): Nothing.</summary>
-    Friend Function VisibleAtRest(nif As Nifcontent_Class_Manolo, obj As NiAVObject, isSse As Boolean) As Boolean?
+    Friend Function VisibleAtRest(nif As Nifcontent_Class_Manolo, obj As NiAVObject, isSse As Boolean, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As Boolean?
+        If obj Is Nothing OrElse nif Is Nothing Then Return Nothing
+        Return NifStaticState.De(nif).VisibleAtRest(obj, isSse, lectura)          ' propuesta_rendimiento_nif unit 2: once per NIF, object, game and reading
+    End Function
+
+    ''' <summary>NifStaticState's builder of VisibleAtRest: the law above, from the file, in <paramref name="lectura"/> (Always or Never: the seat resolves AsTheLaw).</summary>
+    Friend Function VisibleAtRestOfFile(nif As Nifcontent_Class_Manolo, obj As NiAVObject, isSse As Boolean, lectura As SseOwnGraphLaw.GraphReading) As Boolean?
         If obj Is Nothing Then Return Nothing
         Dim r As Boolean? = Nothing
         For Each c In nif.LoadedOwnChain(obj)
             Dim vc = TryCast(c, NiVisController)
             If vc Is Nothing Then Continue For
-            Dim v = ControllerRestLaw.BoolAtRest(vc, nif.GetBlock(vc.Interpolator), nif, isSse)
+            Dim v = ControllerRestLaw.BoolAtRest(vc, nif.GetBlock(vc.Interpolator), nif, isSse, lectura)
             If v.HasValue Then r = (v.Value <> 0)
         Next
         Return r
@@ -1649,8 +1782,9 @@ Public Module NifSceneVisibility
             If regla AndAlso Not SwitchWalks(nif, sw, siguiente) Then
                 Dim activo = SwitchActiveChild(nif, sw)
                 Dim swi As Integer
-                nif.GetBlockIndex(sw, swi)
-                Dim total = NifLinkLaw.Arbol(nif).Size(swi)                                      ' pre-S7 paso 9 (rv-36 C7): the linked array's size
+                Dim arbolSw = NifLinkLaw.Arbol(nif)
+                arbolSw.IndexOf(sw, swi)
+                Dim total = arbolSw.Size(swi)                                      ' pre-S7 paso 9 (rv-36 C7): the linked array's size
                 Dim sc = New NodeCut(WithIds(NoticeSwitchInactive(engine.Value, total - If(activo.Kind = SwitchChild.Active, 1, 0), total),
                                              PreviewModel.FrameNoticeId.SwitchInactiveShown, PreviewModel.FrameNoticeId.SwitchInactiveNotDrawn),
                                      NodeCullCause.SwitchInactive)
@@ -1678,7 +1812,7 @@ Public Module NifSceneVisibility
     ''' Fallout 4 it is BSCullingProcess's law (Fo4CullPath.CullingProcess, 0x1417E1C60): the actor's list cuts no node by its radius (S5 F7d).</summary>
     Friend Function GateNodeCull(nif As Nifcontent_Class_Manolo, shape As INiShape, rootLoad As RootLoad) As (Cut As Boolean, Cause As NodeCullCause)
         ' pre-S7 paso 9, rev9-01: one Link for the shape's chain and its culling walk
-        Using NifLinkLaw.Ambito(nif)
+        Using NifStaticState.Ambito(nif)
             Return GateNodeCullEnElAmbito(nif, shape, rootLoad)
         End Using
     End Function
@@ -2138,7 +2272,7 @@ Public Module NifSceneVisibility
     ''' (0x14217EE60 writes the radius 0; the centre it leaves is not read here).</summary>
     Private Function FadeRootBound(nif As Nifcontent_Class_Manolo, root As NiNode, ctx As BoundContext) As NodeBound
         Dim rootIndex As Integer
-        If Not nif.GetBlockIndex(root, rootIndex) Then Return UnknownBound()
+        If Not NifLinkLaw.Arbol(nif).IndexOf(root, rootIndex) Then Return UnknownBound()
         Dim lista = FadeListGeometries(nif, rootIndex, ctx.Origin, ctx.RootLoad)
         If ctx.Frame Then
             If lista.HasUnclassified Then Return UnknownBound()
@@ -2214,7 +2348,7 @@ Public Module NifSceneVisibility
                                    origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As EngineWorldBound.Sphere?
         If nif Is Nothing OrElse obj Is Nothing Then Return Nothing
         Dim ctx As New BoundContext(True, Nothing, meshLeaf, origin, rootLoad, sseDynamicLoad:=Nothing)       ' Fallout 4: no Skyrim SE load byte (au-05)
-        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
+        Using NifStaticState.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
             ' pre-S7 paso 9 (rv-36 table A): the engine's chain of obj (ParentChain: its direct parent first)
             Dim chain = ParentChain(nif, obj)
             Dim root As NiNode
@@ -2248,7 +2382,7 @@ Public Module NifSceneVisibility
     ''' Skyrim SE S6c 0x14021D851), has none of its NIF's nodes as its ancestor. Otherwise the chain is the file's nodes (ParentChain).</summary>
     Friend Function OrderedGroupNodeOf(shape As IRenderableShape, isSse As Boolean) As BSOrderedNode
         ' pre-S7 paso 9, rev9-01: one Link for the shape's chain
-        Using NifLinkLaw.Ambito(shape?.NifContent)
+        Using NifStaticState.Ambito(shape?.NifContent)
             Return OrderedGroupNodeOfEnElAmbito(shape, isSse)
         End Using
     End Function
@@ -2480,7 +2614,7 @@ Public Module NifSceneVisibility
     Private Function SseFrameWalk(nif As Nifcontent_Class_Manolo, root As NiAVObject, meshLeaf As Func(Of NiAVObject, EngineWorldBound.Sphere?),
                                   origin As GameAttachLaw.NifChainOrigin, sseDynamicLoad As Boolean?) As (Bound As NodeBound, Ctx As BoundContext)
         Dim ctx As New BoundContext(True, Nothing, meshLeaf, origin, RootLoad.AsLoaded, sseDynamicLoad)   ' Skyrim SE converts no root
-        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
+        Using NifStaticState.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
             ' pre-S7 paso 9 (rv-36 table A): the root's engine parent's world scale = WorldScale of the root's engine chain
             Dim ws = WorldScale(nif, ParentChain(nif, root), False, origin)
             Return (SseBoundOf(nif, root, ws, ctx), ctx)
@@ -2519,7 +2653,7 @@ Public Module NifSceneVisibility
     ''' offered; the file's chain).</summary>
     Friend Function GateSseBounds(nif As Nifcontent_Class_Manolo, root As NiAVObject, frame As Boolean) As Dictionary(Of NiAVObject, NodeBound)
         Dim ctx As New BoundContext(frame, Nothing, Nothing, GameAttachLaw.NifChainOrigin.File, RootLoad.AsLoaded, sseDynamicLoad:=False)   ' Skyrim SE converts no root; a loose NIF, the world's 0 (au-05)
-        Using NifLinkLaw.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
+        Using NifStaticState.Ambito(nif)                                                             ' pre-S7 paso 9: one Link for the walk (rv-37)
             ' pre-S7 paso 9 (rv-36 table A): the view of the frame's walk (SseFrameWalk), the engine's chain
             Dim ws = WorldScale(nif, ParentChain(nif, root), False, ctx.Origin)
             SseBoundOf(nif, root, ws, ctx)

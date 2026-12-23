@@ -82,36 +82,94 @@ Public Module LeyDeServoarmadura
         Return defecto
     End Function
 
-    ''' <summary>The inventory of the second dressing, in its order (re_segunda_vestida.md §1, steps 1, 2 and 9): the outfit and the plates without
-    ''' repeats; when the outfit went in BEFORE the entry (<paramref name="atuendoAntes"/>: the base's own CNTO has a leveled list,
-    ''' 0x140504DF1..E54) the outfit and then the plates the outfit does not already hold; else the plates, then the last outfit piece in the
-    ''' place the old frame left and the rest after it; the elected frame last (0x140988504).</summary>
-    Public Function InventarioDeLaSegunda(atuendo As IList(Of Pieza), placas As IList(Of Pieza), marco As Pieza, atuendoAntes As Boolean) As List(Of Pieza)
-        Dim at = SinRepetir(atuendo), pl = SinRepetir(placas)
-        Dim inv As List(Of Pieza)
+    ''' <summary>svi-01: what the actor wears when its inventory is built and the entry runs (reader 1, 0x140504D80) - nothing: the outfit is put
+    ''' on after, by the dressing (0x140CA8D43); the emulated exe enters with a frame in the outfit (oraculos\tsv\ley_pa.jsonl.gz, the «entrada»
+    ''' cases). The view starts from the base record, with no reference.</summary>
+    Public ReadOnly PuestoAlArmarElInventario As IReadOnlyList(Of Pieza) = Array.Empty(Of Pieza)()
+
+    ''' <summary>The provisional frame the entry adds to the inventory (re_segunda_vestida.md §1 step 2): 0x140989D90 calls 0x140987EF0 with dl = 0
+    ''' (0x140989EF1..EF6); the actor is not inside yet, so it takes the election branch (0x140987F18 / 0x140987F28 -&gt; 0x140987FC5), the same as
+    ''' <see cref="ElegirMarco"/>, over what is worn then (<see cref="PuestoAlArmarElInventario"/>). Measured: with the outfit's frame already in
+    ''' the inventory (the base's CNTO with a leveled list) the entry still adds the elected one, not the outfit's (svi-01 probe over the emulated
+    ''' exe, re\servoarmadura\re_svi01_paso9.md).</summary>
+    Public Function MarcoDeLaEntrada(marcos As IList(Of Pieza), defecto As Pieza, directos As IEnumerable(Of Pieza), kwMarco As UInteger) As Pieza
+        Return ElegirMarco(marcos, defecto, PuestoAlArmarElInventario, directos, kwMarco)
+    End Function
+
+    ''' <summary>The inventory of the second dressing, in its order (re_segunda_vestida.md §1 steps 1, 2, 6, 9 and 11; re_svi01_paso9.md), built with
+    ''' the inventory list's own two operations over its entries (BGSInventoryList: [+0x58] the entries, 16 bytes each, [+0x68] how many):
+    ''' <list type="bullet">
+    ''' <item>adding a piece (0x14034F290): an entry of the same form takes it (0x14034F2E0..2FB compares [entry] with the form, in index order); only
+    ''' when none does is a new entry pushed at the end (0x14034F758 -&gt; 0x141659940 at 0x14034F798, filled at 0x14034F7DD);</item>
+    ''' <item>removing one (vt+0x368 = 0x140C9ACD0 -&gt; 0x14034E020, count 1): the entry of that form gives one up (0x14034E09D); when it is left
+    ''' with none (0x14034E0CF..0DE) the entry goes (0x14034E0F6 -&gt; 0x14034F170): the LAST entry is copied into its place (0x14034F1F0..22C,
+    ''' 0x1416598A0 -&gt; memcpy) and the count drops by one (0x14034F231).</item>
+    ''' </list>
+    ''' In order: when the outfit went in BEFORE the entry (<paramref name="atuendoAntes"/>: the base's own CNTO has a leveled list, 0x140504DF1..E54)
+    ''' the outfit, the plates and the entry's frame (<paramref name="marcoDeLaEntrada"/>); else the plates, the entry's frame and then the outfit
+    ''' (step 6, 0x140CA8D20..38). Step 9: the FIRST entry, in index order, of an ARMO with isPowerArmorFrame (<paramref name="kwMarco"/>: 0x140987F6C
+    ''' -&gt; 0x1405078F0 -&gt; 0x14051F380 walks the entries 0x14051F3BC..46A, worn or not, r9b = 0 at 0x140987F7C; the first one is taken,
+    ''' 0x140987F8C..A5) gives one up (0x1409884B9). Step 11: the elected frame (<paramref name="marco"/>) is added (0x140988504 -&gt; 0x140502C70 -&gt;
+    ''' 0x14034F290).</summary>
+    Public Function InventarioDeLaSegunda(atuendo As IList(Of Pieza), placas As IList(Of Pieza), marcoDeLaEntrada As Pieza, marco As Pieza,
+                                          atuendoAntes As Boolean, kwMarco As UInteger) As List(Of Pieza)
+        Dim inv As New List(Of Pieza), cuenta As New List(Of Integer)
+        Dim agregar = Sub(p As Pieza)
+                          Dim i = inv.FindIndex(Function(x) x.Clave() = p.Clave())
+                          If i >= 0 Then
+                              cuenta(i) += 1
+                          Else
+                              inv.Add(p) : cuenta.Add(1)
+                          End If
+                      End Sub
         If atuendoAntes Then
-            Dim enAt As New HashSet(Of String)(at.Select(Function(x) x.Clave()))
-            inv = at.Concat(pl.Where(Function(x) Not enAt.Contains(x.Clave()))).ToList()
-        Else
-            Dim enPl As New HashSet(Of String)(pl.Select(Function(x) x.Clave()))
-            Dim r = at.Where(Function(x) Not enPl.Contains(x.Clave())).ToList()
-            inv = pl.Concat(r.Skip(Math.Max(0, r.Count - 1))).Concat(r.Take(Math.Max(0, r.Count - 1))).ToList()
+            For Each p In atuendo : agregar(p) : Next
         End If
-        inv.Add(marco)
+        For Each p In placas : agregar(p) : Next
+        If marcoDeLaEntrada IsNot Nothing Then agregar(marcoDeLaEntrada)
+        If Not atuendoAntes Then
+            For Each p In atuendo : agregar(p) : Next
+        End If
+        Dim k = inv.FindIndex(Function(x) x.Keywords.Contains(kwMarco))
+        If k >= 0 Then
+            cuenta(k) -= 1
+            If cuenta(k) = 0 Then
+                Dim ultimo = inv.Count - 1
+                inv(k) = inv(ultimo) : cuenta(k) = cuenta(ultimo)
+                inv.RemoveAt(ultimo) : cuenta.RemoveAt(ultimo)
+            End If
+        End If
+        agregar(marco)
         Return inv
     End Function
 
     ''' <summary>RULE 2 of §10.1, the order the pieces are put on: the outfit (0x140CA8D43), the frame (0x14098859A) and every ARMO ArmorTypePower of
     ''' the inventory in its order (0x1409885E1 -> 0x140990060). A piece put on again while still worn changes nothing (0x140CAD357..35F), and one
     ''' taken off in between is put back: each piece keeps its LAST place (Puestas reads the sequence in this order).</summary>
-    Public Function Secuencia(atuendo As IList(Of Pieza), placas As IList(Of Pieza), marco As Pieza, atuendoAntes As Boolean, kwArmadura As UInteger) As List(Of Pieza)
-        Dim inv = InventarioDeLaSegunda(atuendo, placas, marco, atuendoAntes)
+    Public Function Secuencia(atuendo As IList(Of Pieza), placas As IList(Of Pieza), marcoDeLaEntrada As Pieza, marco As Pieza, atuendoAntes As Boolean,
+                              kwArmadura As UInteger, kwMarco As UInteger) As List(Of Pieza)
+        Dim inv = InventarioDeLaSegunda(atuendo, placas, marcoDeLaEntrada, marco, atuendoAntes, kwMarco)
         Dim todo = SinRepetir(atuendo).Concat({marco}).Concat(inv.Where(Function(p) p.Keywords.Contains(kwArmadura))).ToList()
         Dim ultima As New Dictionary(Of String, Integer)
         For i = 0 To todo.Count - 1
             ultima(todo(i).Clave()) = i
         Next
         Return todo.Where(Function(p, i) ultima(p.Clave()) = i).ToList()
+    End Function
+
+    ''' <summary>svi-01: the entry's condition on what is WORN (re.md §1, reader 1 0x140505006..084): with PFRN on the base (the caller's
+    ''' question, MuebleDelNpc), the actor enters only if it wears no ARMO with isPowerArmorFrame - PowerArmorFrameKeyword_DO (0x14050502D -&gt;
+    ''' 0x140374890) asked of the worn items (0x140505052 -&gt; 0x14051F380, the count tested at 0x140505057..05B). What is worn is the actor's
+    ''' state when the reader runs, while the inventory is built: the outfit is not on yet - the emulated exe enters with the frame in the outfit
+    ''' (oraculos\tsv\ley_pa.jsonl.gz, the 8 «entrada» cases). The third condition, the reference's LinkPowerArmor link (0x140505064..07A),
+    ''' does not apply: the app shows base records, with no reference.</summary>
+    Public Function EntraAlArmarElInventario(puestoAlLeer As IEnumerable(Of Pieza), kwMarco As UInteger) As Boolean
+        Dim lleva = puestoAlLeer.Any(Function(p) p.Keywords.Contains(kwMarco))
+#If DEBUG Then
+        ' mutant pa-entra-con-marco-puesto (ParityGate power-armor-law [pal-entrada]): the worn frame is not asked
+        If Fo4GBufferConstants.GateMutantOn("pa-entra-con-marco-puesto") Then lleva = False
+#End If
+        Return Not lleva
     End Function
 
     ''' <summary>THE ONE PLACE the app's «extended underarmor» rule is turned off: inside the power armor (sv-12; re_segunda_vestida.md §8). Outside it
