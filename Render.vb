@@ -314,6 +314,7 @@ Public Class PreviewControl
     Private _floor As LazyProgram(Of Floor_Shader_Class)
     Private _background As LazyProgram(Of Background_Shader_Class)
     Private _sseDecalBaseMark As LazyProgram(Of Shader_Base_Class)
+    Private _sseDecalBaseDepth As LazyProgram(Of Shader_Class_SseDecalBaseDepth)
     Private _sseDecalBaseSurface As LazyProgram(Of Shader_Class_SseDecalBaseSurface)
     Private _groundShadow As LazyProgram(Of Ground_Shadow_Shader_Class)
     Private _shadowVisibility As LazyProgram(Of ShadowVisibility_Shader_Class)
@@ -360,6 +361,15 @@ Public Class PreviewControl
         End Get
         Set(value As Shader_Base_Class)
             _sseDecalBaseMark?.SetProgram(value)
+        End Set
+    End Property
+    ''' <summary>Skyrim SE's translucent decals' base depth (Shader_Class_SseDecalBaseDepth; RenderableMesh.ApplyDecalBaseState).</summary>
+    Friend Property SharedSseDecalBaseDepthShader As Shader_Class_SseDecalBaseDepth
+        Get
+            Return _sseDecalBaseDepth?.GetProgram()
+        End Get
+        Set(value As Shader_Class_SseDecalBaseDepth)
+            _sseDecalBaseDepth?.SetProgram(value)
         End Set
     End Property
     ''' <summary>Skyrim SE's translucent decals' base surface (Shader_Class_SseDecalBaseSurface: Fragment_SSE with SSE_DECAL_BASE_SURFACE;
@@ -601,6 +611,7 @@ Public Class PreviewControl
     Private Shared ReadOnly RowFloor As New SlotRow(Of Floor_Shader_Class)("SharedFloorShader", Floor_Shader_Class.Spec, Function(id) New Floor_Shader_Class(id))
     Private Shared ReadOnly RowBackground As New SlotRow(Of Background_Shader_Class)("SharedBackgroundShader", Background_Shader_Class.Spec, Function(id) New Background_Shader_Class(id))
     Private Shared ReadOnly RowSseDecalBaseMark As New SlotRow(Of Shader_Base_Class)("SharedSseDecalBaseMark", DecalBase_Mark_Shader_Class.Spec, Function(id) New DecalBase_Mark_Shader_Class(id))
+    Private Shared ReadOnly RowSseDecalBaseDepth As New SlotRow(Of Shader_Class_SseDecalBaseDepth)("SharedSseDecalBaseDepthShader", Shader_Class_SseDecalBaseDepth.Spec, Function(id) New Shader_Class_SseDecalBaseDepth(id))
     Private Shared ReadOnly RowSseDecalBaseSurface As New SlotRow(Of Shader_Class_SseDecalBaseSurface)("SharedSseDecalBaseSurfaceShader", Shader_Class_SseDecalBaseSurface.Spec, Function(id) New Shader_Class_SseDecalBaseSurface(id))
     Private Shared ReadOnly RowGroundShadow As New SlotRow(Of Ground_Shadow_Shader_Class)("SharedGroundShadowShader", Ground_Shadow_Shader_Class.Spec, Function(id) New Ground_Shadow_Shader_Class(id))
     Private Shared ReadOnly RowShadowVisibility As New SlotRow(Of ShadowVisibility_Shader_Class)("SharedShadowVisibilityShader", ShadowVisibility_Shader_Class.Spec, Function(id) New ShadowVisibility_Shader_Class(id))
@@ -611,7 +622,8 @@ Public Class PreviewControl
     Friend Shared Function ControlSlotSpecs() As (Name As String, Spec As ProgramSpec)()
         Return {(RowFo4EditView.Name, RowFo4EditView.Spec), (RowSse.Name, RowSse.Spec), (RowFloor.Name, RowFloor.Spec),
                 (RowBackground.Name, RowBackground.Spec),
-                (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowSseDecalBaseSurface.Name, RowSseDecalBaseSurface.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
+                (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowSseDecalBaseDepth.Name, RowSseDecalBaseDepth.Spec),
+                (RowSseDecalBaseSurface.Name, RowSseDecalBaseSurface.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
                 (RowShadowVisibility.Name, RowShadowVisibility.Spec),
                 (RowAppAoBlur.Name, RowAppAoBlur.Spec), (RowShadowVisibilityView.Name, RowShadowVisibilityView.Spec)}
     End Function
@@ -802,6 +814,7 @@ Public Class PreviewControl
         _floor = ProgramSlot(RowFloor)
         _background = ProgramSlot(RowBackground)
         _sseDecalBaseMark = ProgramSlot(RowSseDecalBaseMark)
+        _sseDecalBaseDepth = ProgramSlot(RowSseDecalBaseDepth)
         _sseDecalBaseSurface = ProgramSlot(RowSseDecalBaseSurface)
         _groundShadow = ProgramSlot(RowGroundShadow)
         _shadowVisibility = ProgramSlot(RowShadowVisibility)
@@ -836,7 +849,7 @@ Public Class PreviewControl
     ''' <summary>Every slot of the control's own programs and of its holder of the post app passes; Fallout 4's deferred programs are
     ''' their holder's (Fo4DeferredPrograms) and Skyrim SE's engine programs, the SAO's records included, SseEnginePrograms'.</summary>
     Private Iterator Function ProgramSlots() As IEnumerable(Of IProgramSlot)
-        For Each s As IProgramSlot In {_fo4EditView, _sseShader, _floor, _background, _sseDecalBaseMark, _sseDecalBaseSurface, _groundShadow, _shadowVisibility,
+        For Each s As IProgramSlot In {_fo4EditView, _sseShader, _floor, _background, _sseDecalBaseMark, _sseDecalBaseDepth, _sseDecalBaseSurface, _groundShadow, _shadowVisibility,
                                        _appAoBlur, _shadowVisibilityView}
             If s IsNot Nothing Then Yield s
         Next
@@ -864,6 +877,7 @@ Public Class PreviewControl
         _floor = Nothing
         _background = Nothing
         _sseDecalBaseMark = Nothing
+        _sseDecalBaseDepth = Nothing
         _sseDecalBaseSurface = Nothing
         _groundShadow = Nothing
         _shadowVisibility = Nothing
@@ -2421,7 +2435,7 @@ Public Class PreviewControl
                     ' Pose is implicit in the SkeletonInstance: the caller applied it via ApplyPose.
                     SkinningHelper.RecomputeGPUBoneMatrices(
                         mesh.MeshData.Shape, mesh.MeshData.Meshgeometry,
-                        Model.SingleBoneSkinning, meshSkel, updateWorldCache, updatePerVertexSkin, meshGlobalCache)
+                        Model.SingleBoneSkinning, SkinArith.VistaFtzDaz, meshSkel, updateWorldCache, updatePerVertexSkin, meshGlobalCache)
 
                     If cpuSkinMode Then
                         ' ESTA ES LA LINEA CALIENTE del conjunto de sucios: corre por frame y por malla
@@ -6003,7 +6017,7 @@ Public Class PreviewModel
     End Function
 
     Private Sub RecomputeMovedBones_GL(mesh As RenderableMesh, skel As SkeletonInstance)
-        SkinningHelper.RecomputeGPUBoneMatrices(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, SingleBoneSkinning, skel)
+        SkinningHelper.RecomputeGPUBoneMatrices(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, SingleBoneSkinning, SkinArith.VistaFtzDaz, skel)
         If Not Config_App.Current.Setting_GPUSkinning Then
             mesh.MeshData.Meshgeometry.dirtyVertexIndices.MarcarTodos(mesh.MeshData.Meshgeometry.Vertices.Length)
             Array.Fill(mesh.MeshData.Meshgeometry.dirtyVertexFlags, True)
@@ -8984,7 +8998,9 @@ Public Class PreviewModel
             Dim cpu = EngineCpuRoute()
             If cpu Then RefreshCpuPaletteRows()
             Dim w(3) As Single
-            For i = 0 To n - 1 : EngineVbo_One(i, cpu, w) : Next
+            Using New SkinArithScope(AritmeticaDeLaEtapa(cpu))
+                For i = 0 To n - 1 : EngineVbo_One(i, cpu, w) : Next
+            End Using
             EngineVbo_Flush()
         End Sub
 
@@ -9045,6 +9061,12 @@ Public Class PreviewModel
             GL.BindVertexArray(0)
             GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
             Return v
+        End Function
+
+        ''' <summary>The arithmetic of a pass that packs the engine stage: the view's skin's when the pass skins (<paramref name="skinnea"/>), else the thread's own - the
+        ''' stage the GPU route reads is only packed.</summary>
+        Private Shared Function AritmeticaDeLaEtapa(skinnea As Boolean) As SkinArith
+            Return If(skinnea, SkinArith.VistaFtzDaz, SkinArith.Ieee)
         End Function
 
         ''' <summary>Vertex <paramref name="i"/> from the app's live arrays (3.7: what the app's VBOs read today) into the engine stage,
@@ -9184,7 +9206,7 @@ Public Class PreviewModel
                                 salida(i) = ShadowNormalCpu(i, FastSkin.MatrizDeNormales(m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33))
                             Next
                         End Sub
-            If n >= 2000 Then Parallel.ForEach(SkinningHelper.RangosDe(n), rango) Else rango(Tuple.Create(0, n))
+            SkinningHelper.PorRangos(n, 2000, SkinArith.VistaFtzDaz, rango)
         End Sub
 
         ''' <summary>The CPU route's cb10: the rows the GPU route binds (BindEnginePalette), from the same bones and transform. The stream is
@@ -9214,11 +9236,7 @@ Public Class PreviewModel
                                     End If
                                 Next
                             End Sub
-            If n >= 2000 Then
-                Parallel.ForEach(SkinningHelper.RangosDe(n), packRange)
-            Else
-                packRange(Tuple.Create(0, n))
-            End If
+            SkinningHelper.PorRangos(n, 2000, AritmeticaDeLaEtapa(cpuSkin), packRange)
             _engineMin = 0 : _engineMax = g.Vertices.Length - 1
             EngineVbo_Flush()
         End Sub
@@ -10512,6 +10530,18 @@ Public Class PreviewModel
         ''' El nombre difiere de ComputeBounds a proposito: VB es case-insensitive y un parametro homonimo
         ''' sombrearia al metodo.</param>
         Public Sub UpdateSkinBuffers_GL(Optional recomputeBounds As Boolean = True)
+#If DEBUG Then
+            ' ShadowGate --edit-skin-twin-ftz mutant "twin-ftz-caller": the scope opened around the upload instead of inside each range.
+            If Fo4GBufferConstants.GateMutantOn("twin-ftz-caller") AndAlso SkinArithScope.Estado() = 0UI Then
+                SkinArithScope.Poner(SkinArithScope.DnFlush)
+                Try
+                    UpdateSkinBuffers_GL(recomputeBounds)
+                Finally
+                    SkinArithScope.Poner(0UI)
+                End Try
+                Exit Sub
+            End If
+#End If
             UpdateUvBuffer_GL()
             ' Actualiza VBOs de Normales, Tangentes, Bitangentes y Posiciones
             ' Detect skinning mode change: if the toggle changed since last upload, force ALL dirty
@@ -10589,7 +10619,7 @@ Public Class PreviewModel
                             engineDone = True
                         Else
                             SkinningHelper.FastSkinTransformar(mats, lv, ln, lt, lb, isMSN, vertexCount,
-                                                               posF, nrmF, tanF, bitanF)
+                                                               posF, nrmF, tanF, bitanF, SkinArith.VistaFtzDaz)
                             ShadowNormalsCpu(mats, vertexCount, _upShadowNrm)
                         End If
                     Else
@@ -10707,72 +10737,75 @@ Public Class PreviewModel
                 ' causaba que las normales del medio usaran el nm3 del vertex 0. El shader
                 ' GPU siempre computa skinNormalMat per-vertex; alineamos el CPU path.
 
-                For Each i As Integer In MeshData.Meshgeometry.dirtyVertexIndices
-                    Dim offsetBytes As Int64 = CLng(i) * elementSize
-                    Dim baseN As IntPtr = ptrN + offsetBytes
-                    Dim baseT As IntPtr = ptrT + offsetBytes
-                    Dim baseB As IntPtr = ptrB + offsetBytes
-                    Dim baseP As IntPtr = ptrP + offsetBytes
+                ' The skin of this loop runs in the view's arithmetic (the dense branch's), and nothing else does: the maps and the flushes stay outside.
+                Using New SkinArithScope(AritmeticaDeLaEtapa(cpuSkin OrElse engineCpu))
+                    For Each i As Integer In MeshData.Meshgeometry.dirtyVertexIndices
+                        Dim offsetBytes As Int64 = CLng(i) * elementSize
+                        Dim baseN As IntPtr = ptrN + offsetBytes
+                        Dim baseT As IntPtr = ptrT + offsetBytes
+                        Dim baseB As IntPtr = ptrB + offsetBytes
+                        Dim baseP As IntPtr = ptrP + offsetBytes
 
-                    If cpuSkin Then
-                        ' LA MISMA LEY QUE EL CAMINO DENSO, no una copia. Este bucle escribe por
-                        ' Marshal.Copy a un buffer mapeado, indice por indice, asi que no puede llamar a
-                        ' FastSkin.TransformarDirecto — pero si a la ley de UN vertice. Tenerla duplicada
-                        ' hacia que la misma malla saliera con una ley u otra segun cuantos vecinos se
-                        ' hubieran ensuciado ese frame (el umbral del 60 % de mas arriba).
-                        Dim pS As Vector3, nS As Vector3, tS As Vector3, bS As Vector3, sS As Vector3
-                        If engineShares Then
-                            PackOne(i)
-                            SkinViewAndCpuRoute(i, sparseMats, DrawPosition(i, sparseLeaf),
-                                                Q(MeshData.Meshgeometry.Normals(i)),
-                                                Q(MeshData.Meshgeometry.Tangents(i)),
-                                                Q(MeshData.Meshgeometry.Bitangents(i)),
-                                                sparseIsMSN, engineW, pS, nS, tS, bS, sS)
-                            MarkEngineVertex(i)
-                        Else
-                            SkinningHelper.FastSkinUnVertice(sparseMats(i), DrawPosition(i, sparseLeaf),
-                                                             Q(MeshData.Meshgeometry.Normals(i)),
-                                                             Q(MeshData.Meshgeometry.Tangents(i)),
-                                                             Q(MeshData.Meshgeometry.Bitangents(i)),
-                                                             sparseIsMSN, pS, nS, tS, bS)
-                            Dim mS = sparseMats(i)
-                            sS = ShadowNormalCpu(i, FastSkin.MatrizDeNormales(mS.M11, mS.M12, mS.M13, mS.M21, mS.M22, mS.M23, mS.M31, mS.M32, mS.M33))
-                        End If
-                        buf(0) = sS.X : buf(1) = sS.Y : buf(2) = sS.Z
-                        Dim escribeSombra = True
+                        If cpuSkin Then
+                            ' LA MISMA LEY QUE EL CAMINO DENSO, no una copia. Este bucle escribe por
+                            ' Marshal.Copy a un buffer mapeado, indice por indice, asi que no puede llamar a
+                            ' FastSkin.TransformarDirecto — pero si a la ley de UN vertice. Tenerla duplicada
+                            ' hacia que la misma malla saliera con una ley u otra segun cuantos vecinos se
+                            ' hubieran ensuciado ese frame (el umbral del 60 % de mas arriba).
+                            Dim pS As Vector3, nS As Vector3, tS As Vector3, bS As Vector3, sS As Vector3
+                            If engineShares Then
+                                PackOne(i)
+                                SkinViewAndCpuRoute(i, sparseMats, DrawPosition(i, sparseLeaf),
+                                                    Q(MeshData.Meshgeometry.Normals(i)),
+                                                    Q(MeshData.Meshgeometry.Tangents(i)),
+                                                    Q(MeshData.Meshgeometry.Bitangents(i)),
+                                                    sparseIsMSN, engineW, pS, nS, tS, bS, sS)
+                                MarkEngineVertex(i)
+                            Else
+                                SkinningHelper.FastSkinUnVertice(sparseMats(i), DrawPosition(i, sparseLeaf),
+                                                                 Q(MeshData.Meshgeometry.Normals(i)),
+                                                                 Q(MeshData.Meshgeometry.Tangents(i)),
+                                                                 Q(MeshData.Meshgeometry.Bitangents(i)),
+                                                                 sparseIsMSN, pS, nS, tS, bS)
+                                Dim mS = sparseMats(i)
+                                sS = ShadowNormalCpu(i, FastSkin.MatrizDeNormales(mS.M11, mS.M12, mS.M13, mS.M21, mS.M22, mS.M23, mS.M31, mS.M32, mS.M33))
+                            End If
+                            buf(0) = sS.X : buf(1) = sS.Y : buf(2) = sS.Z
+                            Dim escribeSombra = True
 #If DEBUG Then
-                        ' GATE: mutant of ShadowGate --shadow-skin-routes [routes-sparse]: the partial upload leaves the shadow normal of before
-                        If Fo4GBufferConstants.GateMutantOn("shadow-normal-sparse-stale") Then escribeSombra = False
+                            ' GATE: mutant of ShadowGate --shadow-skin-routes [routes-sparse]: the partial upload leaves the shadow normal of before
+                            If Fo4GBufferConstants.GateMutantOn("shadow-normal-sparse-stale") Then escribeSombra = False
 #End If
-                        If escribeSombra Then Marshal.Copy(buf, 0, ptrShadow + offsetBytes, 3)
-                        buf(0) = pS.X : buf(1) = pS.Y : buf(2) = pS.Z
-                        Marshal.Copy(buf, 0, baseP, 3)
-                        buf(0) = nS.X : buf(1) = nS.Y : buf(2) = nS.Z
-                        Marshal.Copy(buf, 0, baseN, 3)
-                        buf(0) = tS.X : buf(1) = tS.Y : buf(2) = tS.Z
-                        Marshal.Copy(buf, 0, baseT, 3)
-                        buf(0) = bS.X : buf(1) = bS.Y : buf(2) = bS.Z
-                        Marshal.Copy(buf, 0, baseB, 3)
-                        Dim nPre = MeshData.Meshgeometry.Normals(i) : buf(0) = nPre.X : buf(1) = nPre.Y : buf(2) = nPre.Z : Marshal.Copy(buf, 0, ptrPre + offsetBytes, 3)
-                    Else
-                        Dim v = DrawPosition(i, sparseLeaf)
-                        buf(0) = v.X : buf(1) = v.Y : buf(2) = v.Z
-                        Marshal.Copy(buf, 0, baseP, 3)
-                        Dim n = Q(MeshData.Meshgeometry.Normals(i))
-                        buf(0) = n.X : buf(1) = n.Y : buf(2) = n.Z
-                        Marshal.Copy(buf, 0, baseN, 3)
-                        Dim t = Q(MeshData.Meshgeometry.Tangents(i))
-                        buf(0) = t.X : buf(1) = t.Y : buf(2) = t.Z
-                        Marshal.Copy(buf, 0, baseT, 3)
-                        Dim b = Q(MeshData.Meshgeometry.Bitangents(i))
-                        buf(0) = b.X : buf(1) = b.Y : buf(2) = b.Z
-                        Marshal.Copy(buf, 0, baseB, 3)
-                        Dim nPre = MeshData.Meshgeometry.Normals(i) : buf(0) = nPre.X : buf(1) = nPre.Y : buf(2) = nPre.Z : Marshal.Copy(buf, 0, ptrPre + offsetBytes, 3)
-                    End If
+                            If escribeSombra Then Marshal.Copy(buf, 0, ptrShadow + offsetBytes, 3)
+                            buf(0) = pS.X : buf(1) = pS.Y : buf(2) = pS.Z
+                            Marshal.Copy(buf, 0, baseP, 3)
+                            buf(0) = nS.X : buf(1) = nS.Y : buf(2) = nS.Z
+                            Marshal.Copy(buf, 0, baseN, 3)
+                            buf(0) = tS.X : buf(1) = tS.Y : buf(2) = tS.Z
+                            Marshal.Copy(buf, 0, baseT, 3)
+                            buf(0) = bS.X : buf(1) = bS.Y : buf(2) = bS.Z
+                            Marshal.Copy(buf, 0, baseB, 3)
+                            Dim nPre = MeshData.Meshgeometry.Normals(i) : buf(0) = nPre.X : buf(1) = nPre.Y : buf(2) = nPre.Z : Marshal.Copy(buf, 0, ptrPre + offsetBytes, 3)
+                        Else
+                            Dim v = DrawPosition(i, sparseLeaf)
+                            buf(0) = v.X : buf(1) = v.Y : buf(2) = v.Z
+                            Marshal.Copy(buf, 0, baseP, 3)
+                            Dim n = Q(MeshData.Meshgeometry.Normals(i))
+                            buf(0) = n.X : buf(1) = n.Y : buf(2) = n.Z
+                            Marshal.Copy(buf, 0, baseN, 3)
+                            Dim t = Q(MeshData.Meshgeometry.Tangents(i))
+                            buf(0) = t.X : buf(1) = t.Y : buf(2) = t.Z
+                            Marshal.Copy(buf, 0, baseT, 3)
+                            Dim b = Q(MeshData.Meshgeometry.Bitangents(i))
+                            buf(0) = b.X : buf(1) = b.Y : buf(2) = b.Z
+                            Marshal.Copy(buf, 0, baseB, 3)
+                            Dim nPre = MeshData.Meshgeometry.Normals(i) : buf(0) = nPre.X : buf(1) = nPre.Y : buf(2) = nPre.Z : Marshal.Copy(buf, 0, ptrPre + offsetBytes, 3)
+                        End If
 
-                    If engineVbo > 0 AndAlso Not engineShares Then EngineVbo_One(i, engineCpu, engineW)
-                    MeshData.Meshgeometry.dirtyVertexFlags(i) = False
-                Next
+                        If engineVbo > 0 AndAlso Not engineShares Then EngineVbo_One(i, engineCpu, engineW)
+                        MeshData.Meshgeometry.dirtyVertexFlags(i) = False
+                    Next
+                End Using
 
                 ' Flush y desmapear en orden inverso
                 If cpuSkin Then
@@ -14481,8 +14514,11 @@ Public Class PreviewModel
             gbuf = Nothing : fx = Nothing
             Dim pm = Me.ParentModel
             If prepass Then Return pm.ParentControl.CurrentShader
-            ' Skyrim SE's translucent decals' base surface: its own program (Fragment_SSE with SSE_DECAL_BASE_SURFACE, Ola SSE S1 F4).
-            If decalBase = DecalBaseStep.Surface AndAlso pm.FrameIsSse Then Return pm.ParentControl.SharedSseDecalBaseSurfaceShader
+            ' Skyrim SE's translucent decals' base: its own two programs over one vertex stage (Shader_Class_SSE.Vertex_SseDecalBase) - the depth draw's
+            ' (Fragment_SSE) and the surface's (Fragment_SSE with SSE_DECAL_BASE_SURFACE, Ola SSE S1 F4).
+            If decalBase <> DecalBaseStep.None AndAlso pm.FrameIsSse Then
+                Return If(decalBase = DecalBaseStep.Depth, DirectCast(pm.ParentControl.SharedSseDecalBaseDepthShader, Shader_Base_Class), pm.ParentControl.SharedSseDecalBaseSurfaceShader)
+            End If
             If md.MaterialBase.IsBGEM() Then
                 If Not pm.FrameUsesFo4Deferred OrElse MeshData.Shape.Wireframe Then Return pm.ParentControl.CurrentShader
                 fx = md.Fo4EffectPass(pm.ParentControl.SharedFo4Deferred)
@@ -16223,7 +16259,7 @@ Public Class PreviewModel
 #End If
             If Not tomaSumidero Then Return Nothing
             Dim skel As SkeletonInstance = resolver?.ResolveFor(shape)
-            Dim geom = SkinningHelper.ExtractSkinnedGeometry(shape, SingleBoneSkinning, RecalculateNormals, skel)
+            Dim geom = SkinningHelper.ExtractSkinnedGeometry(shape, SingleBoneSkinning, RecalculateNormals, SkinArith.VistaFtzDaz, skel)
             ' Recalculate normals off: the frame the stage compares with (RenderableMesh.PackOne). Here, before the pipeline's morphs (RunRenderPipeline: extraction, morphs, modifiers, Setup_GL),
             ' and not in the extraction, which the bake and the export also call.
             Dim tomaMarco = Not RecalculateNormals

@@ -801,7 +801,7 @@ Partial Public Class Nifcontent_Class_Manolo
         Dim activarT = q.FaltanTangentes AndAlso Not q.SinUVs
         If Not q.FaltanNormales AndAlso Not activarT Then Return aviso
         geom.EnsureNormalChannels(q.FaltanNormales, activarT)
-        Dim g = SkinningHelper.ExtractSkinnedGeometry(autor, singleboneskinning:=False, RecalculateNormals:=q.FaltanNormales,
+        Dim g = SkinningHelper.ExtractSkinnedGeometry(autor, singleboneskinning:=False, RecalculateNormals:=q.FaltanNormales, aritmetica:=SkinArith.Ieee,
                                                       geometriaSinNormales:=q.FaltanNormales)
         SkinningHelper.InjectNormalsToTrishape(g)
         UpdateSkinPartitions(autor.NifShape)

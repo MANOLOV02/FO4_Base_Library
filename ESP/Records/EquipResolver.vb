@@ -131,22 +131,23 @@ Public Module EquipResolver
     ''' es el que dibuja.</para>
     ''' <para><c>Alternas</c>: las texturas alternativas del MODELO ELEGIDO (Skyrim SE: ARMA MO2S / MO3S, ARMO MO2S / MO4S; Nothing en Fallout 4, donde ese subregistro es el swap de material). La
     ''' lista es del modelo, no del actor: Skyrim SE <c>0x14027CD90</c> toma modelo y lista del mismo sexo, y con el de mujer vacío los dos del sexo 0 (<c>0x14027CE23..27</c>). Las otras dos caídas de acá, del
-    ''' hombre a la mujer y al modelo de mundo del ARMO, son de la app y no del juego: ahí también va la lista del modelo que se dibuja.</para></summary>
+    ''' hombre a la mujer y al modelo de mundo del ARMO, son de la app y no del juego: ahí también va la lista del modelo que se dibuja.</para>
+    ''' <para><c>Mujer</c>: el sexo del MODELO ELEGIDO, que no es siempre el del actor: lo que el registro declara por modelo (las marcas MO2F / MO3F) se lee de ese lado.</para></summary>
     Public Function ResolverMalla(arma As Canon.IArma, armo As Canon.IArmo,
-                                  isFemale As Boolean) As (Ruta As String, Fuente As FuenteDeMalla, Alternas As IEnumerable(Of Canon.IBloque_AlternateTextures))
+                                  isFemale As Boolean) As (Ruta As String, Fuente As FuenteDeMalla, Alternas As IEnumerable(Of Canon.IBloque_AlternateTextures), Mujer As Boolean)
         If arma IsNot Nothing Then
             Dim mujer = If(isFemale, arma.FemaleModelFilename <> "", arma.MaleModelFilename = "")
             Dim deLaArma = If(mujer, arma.FemaleModelFilename, arma.MaleModelFilename)
             Dim sse = TryCast(arma, Canon.ArmaSSE)
-            If deLaArma <> "" Then Return (deLaArma, FuenteDeMalla.Arma, If(sse Is Nothing, Nothing, If(mujer, DirectCast(sse.AlternateTextures2, IEnumerable(Of Canon.IBloque_AlternateTextures)), sse.AlternateTextures)))
+            If deLaArma <> "" Then Return (deLaArma, FuenteDeMalla.Arma, If(sse Is Nothing, Nothing, If(mujer, DirectCast(sse.AlternateTextures2, IEnumerable(Of Canon.IBloque_AlternateTextures)), sse.AlternateTextures)), mujer)
         End If
         If armo IsNot Nothing Then
             Dim mujer = If(isFemale, armo.WorldModelModelFilename2 <> "", armo.WorldModelModelFilename = "")
             Dim delArmo = If(mujer, armo.WorldModelModelFilename2, armo.WorldModelModelFilename)
             Dim sse = TryCast(armo, Canon.ArmoSSE)
-            If delArmo <> "" Then Return (delArmo, FuenteDeMalla.Armo, If(sse Is Nothing, Nothing, If(mujer, DirectCast(sse.AlternateTextures2, IEnumerable(Of Canon.IBloque_AlternateTextures)), sse.AlternateTextures)))
+            If delArmo <> "" Then Return (delArmo, FuenteDeMalla.Armo, If(sse Is Nothing, Nothing, If(mujer, DirectCast(sse.AlternateTextures2, IEnumerable(Of Canon.IBloque_AlternateTextures)), sse.AlternateTextures)), mujer)
         End If
-        Return ("", FuenteDeMalla.Ninguna, Nothing)
+        Return ("", FuenteDeMalla.Ninguna, Nothing, isFemale)
     End Function
 
     ''' <summary>Resultado por armature del recorrido único. El render lo consume para NO volver a decidir

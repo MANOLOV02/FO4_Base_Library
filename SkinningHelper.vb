@@ -220,6 +220,9 @@ Public Structure SkinnedGeometry
     ''' EnsurePerVertexSkinMatrix: FillPerVertexSkinMatrix's result). The engine stage's CPU route reuses it instead of blending again
     ''' (RenderableMesh.EngineSharesViewSkin).</summary>
     Public PerVertexIsEngineBlend As Boolean
+    ''' <summary>The arithmetic PerVertexSkinMatrix is filled with: its last eager writer's (ExtractSkinnedGeometry, RecomputeGPUBoneMatrices), and so the
+    ''' lazy one's (EnsurePerVertexSkinMatrix).</summary>
+    Friend SkinArithmetic As SkinArith
 End Structure
 Public Structure MorphData
     Public index As UInteger
@@ -261,6 +264,23 @@ Public Class SkinningHelper
         If n <= 0 Then Return Partitioner.Create(Array.Empty(Of Tuple(Of Integer, Integer))())
         Return Partitioner.Create(0, n)
     End Function
+
+    ''' <summary>THE LOOP OF THE CPU'S SKIN: <paramref name="cuerpo"/> over 0 .. <paramref name="n"/> - 1 by ranges, on the pool from
+    ''' <paramref name="umbral"/> elements on and on this thread below it, each range in the arithmetic <paramref name="aritmetica"/> - whichever thread runs it
+    ''' (SkinArithScope: the state is the thread's, so it is opened inside the range).</summary>
+    Friend Shared Sub PorRangos(n As Integer, umbral As Integer, aritmetica As SkinArith, cuerpo As Action(Of Tuple(Of Integer, Integer)))
+        Dim enSuAritmetica As Action(Of Tuple(Of Integer, Integer)) =
+            Sub(rango)
+                Using New SkinArithScope(aritmetica)
+                    cuerpo(rango)
+                End Using
+            End Sub
+        If n >= umbral Then
+            Parallel.ForEach(RangosDe(n), enSuAritmetica)
+        Else
+            enSuAritmetica(Tuple.Create(0, n))
+        End If
+    End Sub
 
     ' SYNC: CPU/GPU skinning — blend de bone matrices del lado CPU.
     '   Fórmula, piel de 4 ranuras de los dos juegos (EngineSkin.UsesEngineLaw): la del motor, Σ(bones[idx[j]] · w[j]) con los pesos
@@ -448,8 +468,8 @@ Public Class SkinningHelper
         Dim vc = geo.Vertices.Length
         Dim mA As New SkinMatricesSoA(vc), mC As New SkinMatricesSoA(vc)
         Dim piel = DrawSkinning(geo)
-        FillPerVertexSkinMatrix(mA, piel, conA)
-        FillPerVertexSkinMatrix(mC, piel, sinA)
+        FillPerVertexSkinMatrix(mA, piel, conA, SkinArith.Ieee)
+        FillPerVertexSkinMatrix(mC, piel, sinA, SkinArith.Ieee)
         Dim r(vc - 1) As Matrix4d
         For i = 0 To vc - 1
             Dim a = mA.ComoMatrix4d(i), c = mC.ComoMatrix4d(i)
@@ -871,24 +891,25 @@ Public Class SkinningHelper
     ''' bones with DeltaTransform=Nothing collapse to bind. Callers that want a "render bind
     ''' regardless of stored pose" call <see cref="SkeletonInstance.Reset"/> on the instance
     ''' first (they are responsible for the side effect on shared instances).</param>
-    Public Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, Optional skeleton As SkeletonInstance = Nothing,
+    ''' <param name="aritmetica">The arithmetic of the per-vertex matrices: the view's (its GPU twin's) or IEEE.</param>
+    Public Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, aritmetica As SkinArith, Optional skeleton As SkeletonInstance = Nothing,
                                                   Optional geometriaSinNormales As Boolean = False) As SkinnedGeometry
-        Return ExtractSkinnedGeometry(shape, singleboneskinning, RecalculateNormals, skeleton, geometriaSinNormales, Nothing)
+        Return ExtractSkinnedGeometry(shape, singleboneskinning, RecalculateNormals, aritmetica, skeleton, geometriaSinNormales, Nothing)
     End Function
 
     ''' <summary>ExtractSkinnedGeometry with the S6f seat's result for the shape (<paramref name="moved"/>, GameAttachLaw.MovedBoneWorlds;
     ''' Nothing for a geometry the seat has not seen yet - a load: the seat runs at the next bucket rebuild and recomputes the matrices of the
     ''' meshes it changes), kept in the geometry (SkinnedGeometry.MovedBones).</summary>
-    Friend Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, skeleton As SkeletonInstance,
+    Friend Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, aritmetica As SkinArith, skeleton As SkeletonInstance,
                                                   geometriaSinNormales As Boolean, moved As GameAttachLaw.ShapeMovedBones) As SkinnedGeometry
         ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the whole extraction (every bone's and the shape's world, NifStaticState.Ambito)
         Using NifStaticState.Ambito(shape?.NifContent)
-            Return ExtractSkinnedGeometryEnElAmbito(shape, singleboneskinning, RecalculateNormals, skeleton, geometriaSinNormales, moved)
+            Return ExtractSkinnedGeometryEnElAmbito(shape, singleboneskinning, RecalculateNormals, aritmetica, skeleton, geometriaSinNormales, moved)
         End Using
     End Function
 
     ''' <summary><see cref="ExtractSkinnedGeometry"/>'s body, inside the scope of the shape's NIF (NifStaticState.Ambito).</summary>
-    Private Shared Function ExtractSkinnedGeometryEnElAmbito(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, skeleton As SkeletonInstance,
+    Private Shared Function ExtractSkinnedGeometryEnElAmbito(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, aritmetica As SkinArith, skeleton As SkeletonInstance,
                                                   geometriaSinNormales As Boolean, moved As GameAttachLaw.ShapeMovedBones) As SkinnedGeometry
         Dim effectiveSkel As SkeletonInstance = If(skeleton, SkeletonInstance.Default)
         Dim shapeGeom = shape.Geometry
@@ -1076,10 +1097,6 @@ Public Class SkinningHelper
         ' Se guarda en Single y en SoA: ver SkinMatricesSoA.
         Dim perVertexMtot As New SkinMatricesSoA(vertexCount)
 
-        ' O2.4: Parallel options — use regular For for small meshes, bound parallelism for large ones
-        Dim useParallel As Boolean = vertexCount >= 500
-        Dim parallelOpts As New ParallelOptions With {.MaxDegreeOfParallelism = Environment.ProcessorCount}
-
         ' GPU Skinning: allocate flat arrays for per-vertex bone data
         Dim gpuBoneIdx(vertexCount * 4 - 1) As Byte
         Dim gpuBoneWgt(vertexCount * 4 - 1) As Single
@@ -1183,21 +1200,14 @@ Public Class SkinningHelper
                                                              perVertexMtot.EstablecerDesde(i, Mtot)
                                                          End Sub
 
-                If useParallel Then
-                    ' Por RANGOS: el scratch se toma una vez por rango en vez de alocar por vertice.
-                    Parallel.ForEach(RangosDe(vertexCount),
-                        Sub(rango As Tuple(Of Integer, Integer))
-                            Dim scE = GetBlendScratch(Math.Max(skinWpv, EngineSkin.Slots))
-                            For i = rango.Item1 To rango.Item2 - 1
-                                skinningBody(i, scE)
-                            Next
-                        End Sub)
-                Else
-                    Dim scE = GetBlendScratch(Math.Max(skinWpv, EngineSkin.Slots))
-                    For i As Integer = 0 To vertexCount - 1
-                        skinningBody(i, scE)
-                    Next
-                End If
+                ' Por RANGOS: el scratch se toma una vez por rango en vez de alocar por vertice.
+                PorRangos(vertexCount, 500, aritmetica,
+                    Sub(rango As Tuple(Of Integer, Integer))
+                        Dim scE = GetBlendScratch(Math.Max(skinWpv, EngineSkin.Slots))
+                        For i = rango.Item1 To rango.Item2 - 1
+                            skinningBody(i, scE)
+                        Next
+                    End Sub)
                 ' D4: t = 1 - S of every vertex for the eye term, from the engine's weights just written (EngineSkin.EyeTs; both games).
                 If motorVista Then eyeT = EngineSkin.EyeTs(gpuBoneWgt, vertexCount)
 
@@ -1343,6 +1353,7 @@ Public Class SkinningHelper
              .WorldCacheValid = False,
              .PerVertexMatrixValid = True,
              .PerVertexIsEngineBlend = perVertexEsMotor,
+             .SkinArithmetic = aritmetica,
              .ZapTopologyDirty = True
         }
         ' 7) The world box (Minv / Maxv / Boundingcenter) of the referenced vertices, through PerVertexSkinMatrix: the one seat.
@@ -1433,11 +1444,11 @@ Public Class SkinningHelper
                                           ln() As Vector3, lt() As Vector3, lb() As Vector3,
                                           msn As Boolean, n As Integer,
                                           posOut() As Vector3, nrmOut() As Vector3,
-                                          tanOut() As Vector3, bitOut() As Vector3)
+                                          tanOut() As Vector3, bitOut() As Vector3, aritmetica As SkinArith)
         If FastSkin.UsarStaging Then
-            FastSkin.Transformar(mats, lv, ln, lt, lb, msn, n, posOut, nrmOut, tanOut, bitOut)
+            FastSkin.Transformar(mats, lv, ln, lt, lb, msn, n, posOut, nrmOut, tanOut, bitOut, aritmetica)
         Else
-            FastSkin.TransformarDirecto(mats, lv, ln, lt, lb, msn, n, posOut, nrmOut, tanOut, bitOut)
+            FastSkin.TransformarDirecto(mats, lv, ln, lt, lb, msn, n, posOut, nrmOut, tanOut, bitOut, aritmetica)
         End If
     End Sub
 
@@ -2563,7 +2574,7 @@ Public Class SkinningHelper
         ' "por las dudas": hoy seria un no-op demostrable, y codigo especulativo en un camino que
         ' corre por frame es ruido. Si algun dia esos dos valores pudieran diferir, lo que hace falta
         ' es un TEST que lo detecte, no una escritura preventiva.
-        geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(mats, DrawSkinning(geo), BuildPosePalette(poseMats, geo.ParentGlobalTransform))
+        geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(mats, DrawSkinning(geo), BuildPosePalette(poseMats, geo.ParentGlobalTransform), geo.SkinArithmetic)
         geo.PerVertexMatrixValid = True
     End Sub
 
@@ -2574,7 +2585,7 @@ Public Class SkinningHelper
                                     wpv As Integer, palette() As Matrix4d)
         Dim sk As New ShapeSkinningData With {.BoneIndices = idx, .BoneWeights = wgt,
                                               .WeightsPerVertex = wpv, .VertexCount = mats.Length}
-        FillPerVertexSkinMatrix(mats, sk, palette)
+        FillPerVertexSkinMatrix(mats, sk, palette, SkinArith.Ieee)
     End Sub
 #End If
 
@@ -2590,7 +2601,7 @@ Public Class SkinningHelper
     ''' sin datos de skin per-vértice el world-cache, los bounds, el picking y el export leen matrices
     ''' rancias.</para>
     ''' </summary>
-    Friend Shared Function FillPerVertexSkinMatrix(mats As SkinMatricesSoA, skinning As ShapeSkinningData, palette() As Matrix4d) As Boolean
+    Friend Shared Function FillPerVertexSkinMatrix(mats As SkinMatricesSoA, skinning As ShapeSkinningData, palette() As Matrix4d, aritmetica As SkinArith) As Boolean
         If mats Is Nothing OrElse palette Is Nothing Then Return False
         Dim vc = mats.Length
         If vc = 0 Then Return False
@@ -2615,11 +2626,7 @@ Public Class SkinningHelper
                         mats.EstablecerDesdeFilas(i, r0, r1, r2)
                     Next
                 End Sub
-            If vc >= 500 Then
-                Parallel.ForEach(RangosDe(vc), motor)
-            Else
-                motor(Tuple.Create(0, vc))
-            End If
+            PorRangos(vc, 500, aritmetica, motor)
             Return True
         End If
         ' Paleta plana para el blend vectorial: una vez por shape, no por vértice. Ver FastGeom.
@@ -2667,11 +2674,7 @@ Public Class SkinningHelper
                     Next
                 End If
             End Sub
-        If vc >= 500 Then
-            Parallel.ForEach(RangosDe(vc), cuerpo)
-        Else
-            cuerpo(Tuple.Create(0, vc))
-        End If
+        PorRangos(vc, 500, aritmetica, cuerpo)
         Return False
     End Function
 
@@ -3106,21 +3109,23 @@ Public Class SkinningHelper
     ''' PerVertexMatrixValid=False → EnsurePerVertexSkinMatrix la recompone lazy si un lector la pide.
     ''' Invariante del caller: updatePerVertexSkin = cpuSkin OrElse updateWorldCache (la pasada 3 lee
     ''' PerVertexSkinMatrix, así que si la 3 corre, la 2 también). La pasada 1 (matrices→SSBO) siempre.</param>
+    ''' <param name="aritmetica">The arithmetic of the per-vertex matrices, now and in the lazy refill (SkinnedGeometry.SkinArithmetic).</param>
     ''' <param name="globalCache">Memoización #3: cache de globals construida una vez por instancia
     ''' antes del loop de meshes. Si se pasa, los globals de hueso se leen de ahí (O(1) lookup) en vez
     ''' de recursar la cadena de padres. Nothing = recursivo (comportamiento original). Fallback
     ''' recursivo por hueso si falta en la cache.</param>
-    Public Shared Sub RecomputeGPUBoneMatrices(shape As IRenderableShape, ByRef geo As SkinnedGeometry, singleboneskinning As Boolean, Optional skeleton As SkeletonInstance = Nothing, Optional updateWorldCache As Boolean = True, Optional updatePerVertexSkin As Boolean = True, Optional globalCache As SkeletonGlobalTransformCache = Nothing)
+    Public Shared Sub RecomputeGPUBoneMatrices(shape As IRenderableShape, ByRef geo As SkinnedGeometry, singleboneskinning As Boolean, aritmetica As SkinArith, Optional skeleton As SkeletonInstance = Nothing, Optional updateWorldCache As Boolean = True, Optional updatePerVertexSkin As Boolean = True, Optional globalCache As SkeletonGlobalTransformCache = Nothing)
         ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the recompute (per frame: every bone's and the shape's world read it), or
         ' the pose pass's (NifStaticState.AmbitoDeVariosHilos, Render)
         Using NifStaticState.Ambito(shape?.NifContent)
-            RecomputeGPUBoneMatricesEnElAmbito(shape, geo, singleboneskinning, skeleton, updateWorldCache, updatePerVertexSkin, globalCache)
+            RecomputeGPUBoneMatricesEnElAmbito(shape, geo, singleboneskinning, aritmetica, skeleton, updateWorldCache, updatePerVertexSkin, globalCache)
         End Using
     End Sub
 
     ''' <summary><see cref="RecomputeGPUBoneMatrices"/>'s body, inside the scope of the shape's NIF.</summary>
-    Private Shared Sub RecomputeGPUBoneMatricesEnElAmbito(shape As IRenderableShape, ByRef geo As SkinnedGeometry, singleboneskinning As Boolean, skeleton As SkeletonInstance, updateWorldCache As Boolean, updatePerVertexSkin As Boolean, globalCache As SkeletonGlobalTransformCache)
+    Private Shared Sub RecomputeGPUBoneMatricesEnElAmbito(shape As IRenderableShape, ByRef geo As SkinnedGeometry, singleboneskinning As Boolean, aritmetica As SkinArith, skeleton As SkeletonInstance, updateWorldCache As Boolean, updatePerVertexSkin As Boolean, globalCache As SkeletonGlobalTransformCache)
         If geo.GPUBoneMatrices Is Nothing Then Exit Sub
+        geo.SkinArithmetic = aritmetica
         Dim effectiveSkel As SkeletonInstance = If(skeleton, SkeletonInstance.Default)
 
         ' Capture the bone palette ONCE (per-frame hot path). Do NOT re-read shape.ShapeBones/
@@ -3232,7 +3237,7 @@ Public Class SkinningHelper
 
             If updatePerVertexSkin Then
                 ' UN SOLO cuerpo, compartido con la recomposición perezosa. Ver FillPerVertexSkinMatrix.
-                geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(perVertexSkinMatrix, localSkinning, precomputedBoneMatrices)
+                geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(perVertexSkinMatrix, localSkinning, precomputedBoneMatrices, aritmetica)
                 geo.PerVertexMatrixValid = True
             Else
                 ' GPU-skin + animación + opaco: el shader skinnea del SSBO (GPUBoneMatrices ya

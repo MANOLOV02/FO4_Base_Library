@@ -530,11 +530,11 @@ Public Class SkeletonInstance
         If data Is Nothing OrElse data.Length = 0 Then Return False
         SyncLock _lock
             Try
-                Skeleton = New Nifcontent_Class_Manolo
                 SkeletonStructure.Clear()
                 SkeletonDictionary.Clear()
-                Skeleton.Load_Manolo(data)
-                Return BuildSkeletonStructure()
+                Dim nif As New Nifcontent_Class_Manolo
+                nif.Load_Manolo(data)
+                Return LoadFromNif(nif)
             Catch ex As Exception
                 ' Mismo motivo que el Catch de LoadFromConfig: devolver False deja a la app renderizando
                 ' SIN esqueleto, y sin log el sintoma aparece lejisimos de la causa.
@@ -545,6 +545,17 @@ Public Class SkeletonInstance
                 InjectedBones.Clear()
                 Return False
             End Try
+        End SyncLock
+    End Function
+
+    ''' <summary>The node tree of a NIF that is already loaded, read once (its blocks are not written).</summary>
+    Public Function LoadFromNif(nif As Nifcontent_Class_Manolo) As Boolean
+        If nif Is Nothing Then Return False
+        SyncLock _lock
+            Skeleton = nif
+            SkeletonStructure.Clear()
+            SkeletonDictionary.Clear()
+            Return BuildSkeletonStructure()
         End SyncLock
     End Function
 

@@ -45,12 +45,16 @@ Public Module EngineSkin
         Next
     End Sub
 
-    ''' <summary>The same rows from the view's pose palette in Double (SkinningHelper.BuildPosePalette): each bone rounded to Single as
-    ''' GPUBoneMatrices is (SkinningHelper.AMatrix4), then PaletteRows with no transform.</summary>
+    ''' <summary>The rows of the view's pose palette in Double (SkinningHelper.BuildPosePalette): the numbers of each bone rounded to Single
+    ''' (SkinningHelper.AMatrix4), the very ones GPUBoneMatrices hands the GPU. No product by an identity transform, which is not neutral
+    ''' (inf * 0 = NaN, -0 + 0 = +0; pre-S7 T3, D10).</summary>
     Friend Sub PaletteRows(palette As Matrix4d(), ByRef rows As Vector4())
-        Dim bones(palette.Length - 1) As Matrix4
-        For k = 0 To palette.Length - 1 : bones(k) = SkinningHelper.AMatrix4(palette(k)) : Next
-        PaletteRows(bones, Matrix4.Identity, rows)
+        Dim n = palette.Length
+        If rows Is Nothing OrElse rows.Length <> 3 * n Then ReDim rows(3 * n - 1)
+        For k = 0 To n - 1
+            Dim m = SkinningHelper.AMatrix4(palette(k))
+            rows(3 * k) = m.Column0 : rows(3 * k + 1) = m.Column1 : rows(3 * k + 2) = m.Column2
+        Next
     End Sub
 
     ''' <summary>Skyrim SE's cb10 rows 3 * bones .. 239 (a bone index between the skin's bone count and 80): THE ENGINE HAS NO WRITER for
