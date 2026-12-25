@@ -29,12 +29,41 @@ Public Class PluginManager
     ' Guards the record / plugin / FileID-slot collections (AllRecords, RecordsByType, Plugins,
     ' _pluginIndex and the four slot dicts) against concurrent read+write. Multiple reader threads
     ' (overlapping preview renders and FaceGen bakes run their record lookups on Task.Run background
-    ' threads) read concurrently under the read lock; the only post-load mutation, MergeOverridePlugin
-    ' (Save read-back, on the UI thread), takes the write lock — so a reader can never observe a
+    ' threads) read concurrently under the read lock; the post-load mutations - MergeOverridePlugin
+    ' (Save read-back, on the UI thread), RevertAppOverride and DropRecordsOfType (the census of rev6-52 at
+    ' _versionDeRegistros) - take the write lock — so a reader can never observe a
     ' half-rebuilt RecordsByType (BuildTypeIndex does Clear()+repopulate) or a torn slot reassignment.
     ' SupportsRecursion so a public reader may call another public reader, and MergeRecords (running
     ' under the write lock) may call the public ResolveFormID, without deadlocking.
     Private ReadOnly _rwLock As New System.Threading.ReaderWriterLockSlim(System.Threading.LockRecursionPolicy.SupportsRecursion)
+
+    ''' <summary>pre-S7 paso 6, rev6-52 (revisor implementacion_paso6_r1.md:306-311): the version of the record store. Every writer of
+    ''' <see cref="AllRecords"/> / <see cref="RecordsByType"/> / <c>_recordBeforeAppOverride</c> / <see cref="Plugins"/> raises it under the
+    ''' write lock, by <see cref="SubirVersionDeRegistrosNoLock"/>. The writers, censused by symbol (11-dic, avance Paso 6 §3y): the four
+    ''' public ones that take the write lock - <see cref="LoadAllPlugins"/>, <see cref="MergeOverridePlugin"/> (MainForm.ApplyPostSaveReadback,
+    ''' the Save read-back), <see cref="DropRecordsOfType"/> (NpcSessionCatalogs, QUST) and <see cref="RevertAppOverride"/>
+    ''' (MainForm.RevertAppOverrideInMemory) - and the private ones they alone call (IndexAndMergePlugin, MergeRecords, PurgeRecordsOwnedBySlot,
+    ''' BuildTypeIndex); no code outside this class writes the store, and no loaded PluginRecord is changed in place after PluginReader
+    ''' parses it. A reader that keeps something computed from records (MainForm.OutfitComboEntry, a realization of the outfit) compares
+    ''' the version it saw with this one to know whether a record may have changed since. Decision of the app (the engine has no such
+    ''' gesture): the reviewer's condition rev6-52.</summary>
+    Private _versionDeRegistros As Long
+
+    ''' <summary>rev6-52: the current version of the record store (see <c>_versionDeRegistros</c>); read without the lock (atomic).</summary>
+    Public ReadOnly Property VersionDeRegistros As Long
+        Get
+            Return System.Threading.Interlocked.Read(_versionDeRegistros)
+        End Get
+    End Property
+
+    ''' <summary>rev6-52: THE one place the version goes up; every writer calls it under the write lock once it changed the store. Debug
+    ''' mutant <c>version-sin-subir</c> (EstadoAbGate --selector [atuendo-nivel]): the version never goes up.</summary>
+    Private Sub SubirVersionDeRegistrosNoLock()
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("version-sin-subir") Then Return
+#End If
+        System.Threading.Interlocked.Increment(_versionDeRegistros)
+    End Sub
 
     ''' <summary>Global FormID -> final PluginRecord (last override wins).</summary>
     Public Property AllRecords As New Dictionary(Of UInteger, PluginRecord)
@@ -187,6 +216,7 @@ Public Class PluginManager
             Next
 
             BuildTypeIndex()
+            SubirVersionDeRegistrosNoLock()   ' rev6-52
         Finally
             _rwLock.ExitWriteLock()
         End Try
@@ -467,6 +497,7 @@ Public Class PluginManager
                 IndexAndMergePlugin(reader)
             End If
             BuildTypeIndex()
+            SubirVersionDeRegistrosNoLock()   ' rev6-52
         Finally
             _rwLock.ExitWriteLock()
         End Try
@@ -1002,6 +1033,7 @@ Public Class PluginManager
             Next
             Dim n = recs.Count
             RecordsByType.Remove(sig)
+            SubirVersionDeRegistrosNoLock()   ' rev6-52
             Logger.LogLazy(Function() $"[PLUGINS] dropped {n} {sig} records from memory (consumed at load, not needed at runtime).")
         Finally
             _rwLock.ExitWriteLock()
@@ -1162,6 +1194,7 @@ Public Class PluginManager
                 AllRecords(fid) = prior
                 _recordBeforeAppOverride.Remove(fid)
                 BuildTypeIndex()
+                SubirVersionDeRegistrosNoLock()   ' rev6-52
                 Return True
             End If
             ' No captured predecessor. Only remove if the CURRENT winner is actually an app-authored record (an
@@ -1171,6 +1204,7 @@ Public Class PluginManager
             If AllRecords.TryGetValue(fid, current) AndAlso RecordIsAppAuthoredNoLock(current) Then
                 AllRecords.Remove(fid)
                 BuildTypeIndex()
+                SubirVersionDeRegistrosNoLock()   ' rev6-52
                 Return True
             End If
             Return False

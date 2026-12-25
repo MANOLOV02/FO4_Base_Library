@@ -7,7 +7,7 @@ Friend Module ImageSpaceAppSource
     ''' <summary>THE ENGINE'S SCENE FROM THE PREVIEW'S (decisions of the PLAN, ola 4, P3 / P5 of D:\WinTmp\rc\ola4\post\post.md 6): the
     ''' scene target holds the radiance premultiplied by the composite's coverage (r) and the actor's coverage (g) (SceneTargets,
     ''' rev-19); the engine's RT 1 is the radiance itself. o0 = RT 1 = radiance / coverage (0 where nothing was drawn: the background
-    ''' is UI, composited after the post); o1 = RT 1 x the actor's coverage and o2 = the actor's coverage (g, g, g): the two inputs of
+    ''' is UI, composited after the post); o1 = RT 1 x the actor's coverage and o2 = the actor's coverage (actorInputs): the two inputs of
     ''' the luminance pyramids the mean of the actor's pixels is the ratio of (decision P3: "only the actor, with the engine's box
     ''' pyramid"). Every pixel of the target is written (texelFetch at gl_FragCoord: the same texel whatever the clip origin).
     ''' <para>turnRows (S4 F4.5, D-S4-5 / D-S4-5b and the SSE chain): the scene and the coverage reach the post in GL rows (EndD3dRowsStage)
@@ -28,25 +28,27 @@ void main()
     vec4 cov = texelFetch(texCoverage, p, 0);
     vec3 c = cov.r > 0.0 ? texelFetch(texScene, p, 0).rgb / cov.r : vec3(0.0);
     oScene = vec4(c, 1.0);
-    actorInputs(c, cov.g, oActor, oWeight);
+    actorInputs(c, cov.ga, oActor, oWeight);
 }
 "
 
     ''' <summary>THE ACTOR'S INPUTS OF THE LUMINANCE PYRAMIDS OVER ANY HDR SOURCE (decision P3, S4 F4.5: Skyrim SE's mean is taken after
-    ''' ISRefraction, from the HDR source of the chain - RT 2 or RT 1): actorInputs(src, g) = (src x g, g) with g the actor's coverage.
+    ''' ISRefraction, from the HDR source of the chain - RT 2 or RT 1): actorInputs(src, g) = (src x g.y, g.x) with g.x the actor's coverage
+    ''' and g.y = g.x x the pixel's final weight / its accumulated one (SceneComposition.Weights_Glsl; equal but in a partly covered pixel with
+    ''' light added over it), so the light the mean takes is the scene's x g / W whatever weight the pixel is divided by.
     ''' One function, the app's, used by Fragment_ActorInputs (Skyrim SE, over its RT) and Fragment_Unpremultiply (Fallout 4, over c in
     ''' float before the R11G11B10 of RT 1: user decision P-S4-6 "dejar FO4 como hoy"), as BackgroundFadeSource.Fade_Helper is a function
     ''' the passes include.</summary>
     Friend Const ActorInputs_Helper As String = "
-void actorInputs(vec3 src, float g, out vec4 actor, out vec4 weight)
+void actorInputs(vec3 src, vec2 g, out vec4 actor, out vec4 weight)
 {
-    actor = vec4(src * g, 1.0);
-    weight = vec4(vec3(g), 1.0);
+    actor = vec4(src * g.y, 1.0);
+    weight = vec4(g.x, g.y, g.x, 1.0);   // r and g: the 6-bit mantissas of R11F_G11F_B10F, the same bits when equal
 }
 "
 
-    ''' <summary>The pass that writes the two pyramid inputs from the chain's HDR source (t0) and the composite's coverage (t1, g = the
-    ''' actor's): o0 = src x g, o1 = (g, g, g) (actorInputs). Every pixel written (texelFetch at gl_FragCoord).</summary>
+    ''' <summary>The pass that writes the two pyramid inputs from the chain's HDR source (t0) and the composite's coverage (t1 = Fragment_Unpremultiply's
+    ''' o2, r and g = actorInputs' g.x and g.y): o0 and o1 of actorInputs. Every pixel written (texelFetch at gl_FragCoord).</summary>
     Friend Const Fragment_ActorInputs As String = "#version 430
 layout(binding = 0) uniform sampler2D texSource;
 layout(binding = 1) uniform sampler2D texCoverage;
@@ -56,7 +58,7 @@ layout(location = 1) out vec4 oWeight;
 void main()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    actorInputs(texelFetch(texSource, p, 0).rgb, texelFetch(texCoverage, p, 0).g, oActor, oWeight);
+    actorInputs(texelFetch(texSource, p, 0).rgb, texelFetch(texCoverage, p, 0).rg, oActor, oWeight);
 }
 "
 
@@ -77,8 +79,8 @@ void main()
 "
 
     ''' <summary>THE PREVIEW'S COMPOSITE (declared, not engine: the background is UI): the presented image of the post - display values
-    ''' in an RGBA8 target as the engine's presentation RT (post.md 2.6) - mixed over the preview's background (with the ground
-    ''' catcher's factor, target 2 of SceneTargets) by the composite's coverage. turnRows: the presented image is in the chain's D3D
+    ''' in an RGBA8 target as the engine's presentation RT (post.md 2.6) - over the preview's background (with target 2 of SceneTargets:
+    ''' the ground's shadow and the draws that multiply by colour) by the one composition law (SceneComposition.Present_Glsl). turnRows: the presented image is in the chain's D3D
     ''' rows (Fragment_Unpremultiply's turn) and the display, the coverage and the background in GL rows - display row y reads the
     ''' presented row H - 1 - y.</summary>
     Friend Const Fragment_Present As String = "#version 430
@@ -88,15 +90,16 @@ layout(binding = 0) uniform sampler2D texPresent;
 layout(binding = 1) uniform sampler2D texCoverage;
 layout(binding = 2) uniform sampler2D texBgShadow;
 uniform bool turnRows;
+" & SceneComposition.Present_Glsl & "
 void main()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    float cov = texelFetch(texCoverage, p, 0).r;
+    vec4 cov = texelFetch(texCoverage, p, 0);
     vec3 bg = backgroundAt(gl_FragCoord.xy) * texelFetch(texBgShadow, p, 0).rgb;
     ivec2 q = p;
     if (turnRows) q.y = textureSize(texPresent, 0).y - 1 - q.y;
     vec3 o = texelFetch(texPresent, q, 0).rgb;
-    FragColor = vec4(cov <= 0.0 ? bg : mix(bg, o, cov), 1.0);
+    FragColor = vec4(appCompose(bg, o, cov), 1.0);
 }
 "
 End Module
@@ -294,9 +297,10 @@ Friend NotInheritable Class ImageSpaceAppPrograms
         Return {("FO4 post Unpremultiply", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, ImageSpaceAppSource.Fragment_Unpremultiply)),
                 ("FO4 post ActorMean", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, ImageSpaceAppSource.Fragment_ActorMean)),
                 ("FO4 post Present", Shader_Base_Class.SpecOf(BackgroundFadeSource.Vertex_Background, ImageSpaceAppSource.Fragment_Present)),
-                ("post ActorInputs", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, ImageSpaceAppSource.Fragment_ActorInputs))}
+                ("post ActorInputs", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, ImageSpaceAppSource.Fragment_ActorInputs)),
+                ("post Weights", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, SceneComposition.Weights_Glsl))}
     End Function
-    Private ReadOnly _unpremultiply, _actorMean, _present, _actorInputs As LazyProgram(Of Fo4_Deferred_Shader_Class)
+    Private ReadOnly _unpremultiply, _actorMean, _present, _actorInputs, _weights As LazyProgram(Of Fo4_Deferred_Shader_Class)
 
     ''' <param name="builder">The builder of the control these passes are drawn in (mandatory, F9 r4 rev-19).</param>
     Friend Sub New(builder As ProgramBuilder)
@@ -306,6 +310,7 @@ Friend NotInheritable Class ImageSpaceAppPrograms
         _actorMean = slot(1)
         _present = slot(2)
         _actorInputs = slot(3)
+        _weights = slot(4)
     End Sub
 
     ''' <summary>F9 (r2 "Pedidos juntos"): the passes asked from the builder at once.</summary>
@@ -337,10 +342,17 @@ Friend NotInheritable Class ImageSpaceAppPrograms
             Return _actorInputs.GetProgram()
         End Get
     End Property
+    ''' <summary>The weights of the composition (SceneComposition.Weights_Glsl; only a frame with added light draws it).</summary>
+    Friend ReadOnly Property Weights As Fo4_Deferred_Shader_Class
+        Get
+            RequestAll()
+            Return _weights.GetProgram()
+        End Get
+    End Property
     ''' <summary>The slots (the control's program census and its release).</summary>
     Friend ReadOnly Property Slots As IReadOnlyList(Of IProgramSlot)
         Get
-            Return {_unpremultiply, _actorMean, _present, _actorInputs}
+            Return {_unpremultiply, _actorMean, _present, _actorInputs, _weights}
         End Get
     End Property
     ''' <summary>Deletes the programs built so far; the next use builds them again.</summary>

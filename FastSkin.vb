@@ -314,7 +314,7 @@ Friend Module FastSkin
             tan = New Vector3(e.E21, e.E22, e.E23)
             bit = New Vector3(e.E31, e.E32, e.E33)
         Else
-            nrm = Rotar(vn.X, vn.Y, vn.Z, e.E11, e.E12, e.E13, e.E21, e.E22, e.E23, e.E31, e.E32, e.E33)
+            nrm = Normal(e, vn)
             ' T Y B VAN CON LA MATRIZ CRUDA, NO CON LA DE NORMALES. Son direcciones SOBRE
             ' la superficie: se mueven como se mueve la geometria. La inversa-transpuesta es la
             ' ley de la NORMAL y solo de ella — aplicarsela a la tangente la saca del plano
@@ -326,6 +326,13 @@ Friend Module FastSkin
             bit = Rotar(vb.X, vb.Y, vb.Z, m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33)
         End If
     End Sub
+
+    ''' <summary>THE NORMAL LAW of <see cref="UnVertice"/>, on one vector: the matrix of normals (MatrizDeNormales), normalised. The vertex itself and the shadow
+    ''' normal of the CPU route (RenderableMesh.vboShadowNormal).</summary>
+    <Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)>
+    Friend Function Normal(e As MatrizNormal, vn As Vector3) As Vector3
+        Return Rotar(vn.X, vn.Y, vn.Z, e.E11, e.E12, e.E13, e.E21, e.E22, e.E23, e.E31, e.E32, e.E33)
+    End Function
 
     ''' <summary>THE POSITION LAW of <see cref="UnVertice"/>, on one point: the local point rounded to Single, then accumulated in
     ''' Single (rows of OpenTK's Matrix4). One place for every point that has to land where the CPU-skinned vertices land: the
@@ -355,7 +362,7 @@ Friend Module FastSkin
                                   ln() As Vector3, lt() As Vector3, lb() As Vector3,
                                   msn As Boolean, n As Integer,
                                   posOut() As Vector3, nrmOut() As Vector3,
-                                  tanOut() As Vector3, bitOut() As Vector3)
+                                  tanOut() As Vector3, bitOut() As Vector3, aritmetica As SkinArith)
         If n <= 0 Then Exit Sub
         ' LAS 12 SECCIONES SE TOMAN UNA VEZ, FUERA DEL BUCLE. Cada `a0(i)` es entonces una lectura
         ' secuencial sobre un array plano: el prefetcher la ve venir. Con el `Matrix4()` anterior cada
@@ -399,11 +406,7 @@ Friend Module FastSkin
                     End If
                 Next
             End Sub
-        If n >= 500 Then
-            Parallel.ForEach(SkinningHelper.RangosDe(n), cuerpo)
-        Else
-            cuerpo(Tuple.Create(0, n))
-        End If
+        SkinningHelper.PorRangos(n, 500, aritmetica, cuerpo)
     End Sub
 
     ''' <summary>PUNTO DE ENTRADA. Recorre la malla por bloques; cada bloque se aplana a SoA y se resuelve
@@ -414,7 +417,7 @@ Friend Module FastSkin
                            ln() As Vector3, lt() As Vector3, lb() As Vector3,
                            msn As Boolean, n As Integer,
                            posOut() As Vector3, nrmOut() As Vector3,
-                           tanOut() As Vector3, bitOut() As Vector3)
+                           tanOut() As Vector3, bitOut() As Vector3, aritmetica As SkinArith)
         If n <= 0 Then Exit Sub
         Dim nBloques = (n + Bloque - 1) \ Bloque
         Dim cuerpo As Action(Of Integer) =
@@ -430,10 +433,17 @@ Friend Module FastSkin
                 ' escalar. Es la misma ley, asi que el resultado no depende de donde caiga el corte.
                 BloqueEscalar(sc, hechos, cuantos, msn, desde, posOut, nrmOut, tanOut, bitOut)
             End Sub
+        ' El ambito de la aritmetica va adentro de cada bloque: es estado del hilo que lo corre (SkinArithScope).
+        Dim enSuAritmetica As Action(Of Integer) =
+            Sub(b)
+                Using New SkinArithScope(aritmetica)
+                    cuerpo(b)
+                End Using
+            End Sub
         If nBloques >= 2 Then
-            Parallel.For(0, nBloques, cuerpo)
+            Parallel.For(0, nBloques, enSuAritmetica)
         Else
-            cuerpo(0)
+            enSuAritmetica(0)
         End If
     End Sub
 
@@ -792,12 +802,12 @@ Friend Module FastSkin
             ' Y el camino de PRODUCCION, que es el directo sin staging. Los tres tienen que coincidir: si
             ' alguien toca uno de los bucles, el gate lo agarra.
             Dim pD(N - 1) As Vector3, nD(N - 1) As Vector3, tD(N - 1) As Vector3, bD(N - 1) As Vector3
-            TransformarDirecto(mats, lv, ln, lt, lb, msn, N, pD, nD, tD, bD)
+            TransformarDirecto(mats, lv, ln, lt, lb, msn, N, pD, nD, tD, bD, SkinArith.Ieee)
             ' Y el DISPATCHER completo, no solo los bloques sueltos: con N > Bloque hay un bloque parcial y
             ' un Parallel.For de verdad, o sea la aritmetica de offsets (desde, cuantos, baseIdx). Ahi es
             ' donde un off-by-one escribe el indice de otro.
             Dim pT(N - 1) As Vector3, nT(N - 1) As Vector3, tT(N - 1) As Vector3, bT(N - 1) As Vector3
-            Transformar(mats, lv, ln, lt, lb, msn, N, pT, nT, tT, bT)
+            Transformar(mats, lv, ln, lt, lb, msn, N, pT, nT, tT, bT, SkinArith.Ieee)
             ' ⛔ DOS RANGOS, Y CONFUNDIRLOS DA VERDE FALSO. `pE`/`pV` solo estan llenos en [0, MBlq) —son
             ' las llamadas directas a los bloques— pero `pD` y `pT` cubren [0, N). Comparando todo contra
             ' MBlq, los indices [MBlq, N) no se miran contra NADA, y ahi adentro esta el bloque PARCIAL
@@ -904,8 +914,8 @@ Friend Module FastSkin
             For Each nChico In New Integer() {1, 7, 63, 499, 500, Bloque}
                 Dim pc(N - 1) As Vector3, nc(N - 1) As Vector3, tc(N - 1) As Vector3, bc(N - 1) As Vector3
                 Dim pq(N - 1) As Vector3, nq(N - 1) As Vector3, tq(N - 1) As Vector3, bq(N - 1) As Vector3
-                TransformarDirecto(mats, lv, ln, lt, lb, msn, nChico, pc, nc, tc, bc)
-                Transformar(mats, lv, ln, lt, lb, msn, nChico, pq, nq, tq, bq)
+                TransformarDirecto(mats, lv, ln, lt, lb, msn, nChico, pc, nc, tc, bc, SkinArith.Ieee)
+                Transformar(mats, lv, ln, lt, lb, msn, nChico, pq, nq, tq, bq, SkinArith.Ieee)
                 For i = 0 To nChico - 1
                     ' Contra UnVertice, que no tiene ni bloques ni ramas por tamano: es el unico arbitro que
                     ' no comparte el mecanismo bajo prueba.

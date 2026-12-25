@@ -24,7 +24,7 @@ Imports OpenTK.Graphics.OpenGL4
 ''' under SurfaceDrawStencil: depth EQUAL against the final base depth (only the farthest decal's fragments pass), stencil
 ''' CoveredBit set and SurfacedBit clear, SurfacedBit set on pass (GL 4.6 17.3.3, INVERT under write mask SurfacedBit): one surface
 ''' fragment per pixel. After all the depth draws because a blended surface cannot be overwritten by a farther one. The surface
-''' adds its opacity to the coverage (Skyrim SE: the HDR coverage, uCoverageMode 1; Fallout 4: the coverage target, the attachment
+''' adds its opacity to the coverage (Skyrim SE: the HDR coverage, SceneComposition.AlphaOver; Fallout 4: the coverage target, the attachment
 ''' after the G-buffer RTs, Fo4DeferredTargets.SurfaceCoverageBuffer).
 ''' Fallout 4, then the coverage draw of the same decal (CoverageDrawStencil: depth LEQUAL against the base depth, the fragments its
 ''' colour draw will blend there; marked and covered pixels) into the coverage target, blended ONE / ONE_MINUS_SRC_ALPHA on alpha

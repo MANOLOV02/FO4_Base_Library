@@ -96,6 +96,81 @@ Friend Module TransformRestLaw
         Return EscrituraValida(v.T, v.R, v.S)
     End Function
 
+    ''' <summary>What a NiMultiTargetTransformController writes on a target from its NiBlendTransformInterpolator <paramref name="s"/>, every item at its own time
+    ''' (NiMultiTargetTransformController::Update SSE 0x140F5DB00: T, R and S each when valid, 0x140F5DC34..DD77 = EscrituraValida). The interpolator's Update
+    ''' (SSE 0x140F67D10): no item =&gt; nothing; one =&gt; its output, the quaternion made unit (q / sqrt(q.q), 0x140F67D85..E1A), whatever its weight; more =&gt; the
+    ''' normalized weights (ControllerRestLaw.ComputeNormalizedWeights) and 0x140F68010 (BlendTransforms). <paramref name="onPath"/>: an item is a path, which the
+    ''' preview does not evaluate (the file's position stays, as TransformAtRest's).</summary>
+    Friend Function BlendTransformAtRest(s As ControllerRestLaw.BlendState, nif As NiflySharp.NifFile, ByRef hole As String, ByRef onPath As Boolean) As TransformRest?
+        If s.Count = 0 Then Return Nothing
+        onPath = s.Items.Any(Function(i) TypeOf i.Interpolator Is NiPathInterpolator)
+        If onPath Then Return Nothing
+        If s.Count = 1 Then
+            Dim u = s.Items(s.SingleIndex)
+            If ControllerRestLaw.SameOrUnordered(u.Time, NegMax) Then Return Nothing
+            Dim o = ItemTransformAt(u, nif, hole)
+            If Not o.HasValue Then Return Nothing
+            Return EscrituraValida(o.Value.T, If(Valid(o.Value.R.X), QuaternionLaw.Unit(o.Value.R), o.Value.R), o.Value.S)
+        End If
+        If Not ControllerRestLaw.ComputeNormalizedWeights(s) Then hole = "a blend interpolator whose normalization reads or writes outside its items: not determinable" : Return Nothing
+        Dim b = BlendTransforms(s, nif, hole)
+        If Not b.HasValue Then Return Nothing
+        Return EscrituraValida(b.Value.T, b.Value.R, b.Value.S)
+    End Function
+
+    ''' <summary>The transform value slot (SSE vt+0x128) of a blend's item at its own time: a NiTransformInterpolator's; a class this law does not read is a hole.</summary>
+    Private Function ItemTransformAt(i As ControllerRestLaw.BlendItem, nif As NiflySharp.NifFile, ByRef hole As String) As (T As Vector3, R As EngineQuat, S As Single)?
+        Dim ti = TryCast(i.Interpolator, NiTransformInterpolator)
+        If ti Is Nothing Then hole = $"{i.Interpolator.GetType().Name} in a sequence: not determinable" : Return Nothing
+        Return TransformInterpolatorAt(ti, nif.GetBlock(ti.Data), i.Time, hole)
+    End Function
+
+    ''' <summary>NiBlendTransformInterpolator's blend (SSE 0x140F68010): each item with a normalized weight w &gt; 0, in order, at its own time. No output, or a
+    ''' time of -FLT_MAX, takes w from both denominators (0x140F68171, 0x140F68353); T valid adds w T, else its denominator loses w (0x140F681E0..234); R valid
+    ''' adds w q, from the second on with q negated when its dot with the sum is below 0 (0x140F68273..318); S valid adds w S, else its denominator loses w
+    ''' (0x140F6831D..34C). Then T (1 / den) when |den| &gt; 1e-4 (0x140F68402..41B, [0x1417ED698]), the sum of q made unit (0x140F68457..4DC), S / den when den
+    ''' &gt;= 1e-4 (compared as doubles, 0x140F683F1..40D, [0x141829418]); a component not given stays -FLT_MAX, and none given writes nothing (0x140F684F3..55A).</summary>
+    Friend Function BlendTransforms(s As ControllerRestLaw.BlendState, nif As NiflySharp.NifFile, ByRef hole As String) As (T As Vector3, R As EngineQuat, S As Single)?
+        Dim denT = 1.0F, denS = 1.0F, tx = 0.0F, ty = 0.0F, tz = 0.0F, sc = 0.0F
+        Dim q As New EngineQuat(0.0F, 0.0F, 0.0F, 0.0F)
+        Dim hayT = False, hayR = False, hayS = False
+        For Each i In s.Items
+            If i.Interpolator Is Nothing OrElse Not (i.NormalizedWeight > 0.0F) Then Continue For
+            Dim w = i.NormalizedWeight
+            Dim o As (T As Vector3, R As EngineQuat, S As Single)? = Nothing
+            If Not ControllerRestLaw.SameOrUnordered(i.Time, NegMax) Then
+                o = ItemTransformAt(i, nif, hole)
+                If hole IsNot Nothing Then Return Nothing
+            End If
+            If Not o.HasValue Then denT -= w : denS -= w : Continue For
+            Dim v = o.Value
+            If Valid(v.T.X) Then
+                tx += v.T.X * w : ty += v.T.Y * w : tz += v.T.Z * w : hayT = True
+            Else
+                denT -= w
+            End If
+            If Valid(v.R.X) Then
+                Dim r = v.R
+                If hayR AndAlso Not (((r.W * q.W + r.X * q.X) + r.Y * q.Y) + r.Z * q.Z >= 0.0F) Then r = New EngineQuat(-r.W, -r.X, -r.Y, -r.Z)
+                q = New EngineQuat(q.W + r.W * w, q.X + r.X * w, q.Y + r.Y * w, q.Z + r.Z * w) : hayR = True
+            End If
+            If Valid(v.S) Then
+                sc += v.S * w : hayS = True
+            Else
+                denS -= w
+            End If
+        Next
+        If Not hayT AndAlso Not hayR AndAlso Not hayS Then Return Nothing
+        Dim t As New Vector3(NegMax, NegMax, NegMax), rq As New EngineQuat(NegMax, NegMax, NegMax, NegMax), es = NegMax
+        If hayT AndAlso Math.Abs(denT) > BitConverter.Int32BitsToSingle(&H38D1B717) Then
+            Dim inv = 1.0F / denT
+            t = New Vector3(tx * inv, ty * inv, tz * inv)
+        End If
+        If hayR Then rq = QuaternionLaw.Unit(q)
+        If hayS AndAlso CDbl(denS) >= BitConverter.Int64BitsToDouble(&H3F1A36E2EB1C432DL) Then es = sc / denS
+        Return (t, rq, es)
+    End Function
+
     ''' <summary>NiTransformInterpolator::Update (FO4 0x14173F610 = SSE 0x140F63840) at time <paramref name="t"/> from the state the
     ''' load leaves: the pose = the NIF's Transform ([+0x18] translation, [+0x24] quaternion w x y z, [+0x34] scale; LoadBinary FO4
     ''' 0x14173F1F0 = SSE 0x140F63410), lastTime = -FLT_MAX (NiInterpolator ctor FO4 0x14174B455 / SSE 0x140F6CD85), the key caches 0.

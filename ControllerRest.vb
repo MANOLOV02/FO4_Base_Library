@@ -11,9 +11,10 @@ Imports NiflySharp.Enums
 ''' object. The preview uses the clock's origin, 0 - the first update with lastTime = -FLT_MAX gives t * freq + phase
 ''' (0x1416CB23C..2AF / 0x140EF86D0) = phase.</para>
 ''' <para>Holes, declared: StartAnimations (0x1416CB020) activates inactive controllers; which loads call it is NOT TRACED - an
-''' inactive controller writes nothing here (its Update returns at bit 3). Whether the engine starts a NiControllerSequence by
-''' itself is NOT TRACED: a manager-controlled controller whose interpolator is a NiBlend* with no sequence (count 0,
-''' 0x1417442D7) writes nothing. TBC keys: the tangents the load fills (FloatTbcTangents, Point3Coefficients; ola 0c parte 2,
+''' inactive controller writes nothing here (its Update returns at bit 3). A manager-controlled controller writes what the sequences
+''' that run put in its NiBlend* interpolator: in Skyrim SE the ones the model's own behavior graph holds at rest (SseOwnGraphLaw); without
+''' one - and in Fallout 4, where whether the engine starts a NiControllerSequence by itself is NOT TRACED - the count is 0 (0x1417442D7)
+''' and it writes nothing. TBC keys: the tangents the load fills (FloatTbcTangents, Point3Coefficients; ola 0c parte 2,
 ''' resultado5 R2). Several controllers on one variable: the chain order of UpdateControllers (0x1416CF440), last one wins -
 ''' DEDUCED from the call order. The controller's time: ControllerTimeAtRest, the one preamble of every Update; the derived key
 ''' data: KeyFillLaw; the NiTransformController's transform at rest: TransformRestLaw.</para></summary>
@@ -34,10 +35,17 @@ Friend Module ControllerRestLaw
     ''' r = hi - (r - lo). fmodf of the CRT (0x1422C47BC).</summary>
     Friend Function ScaledTimeAtRest(c As NiTimeController) As Single
         Dim fl = CInt(c.Flags.Value)
-        Dim lo = c.StartTime, hi = c.StopTime
-        Dim st = (0.0F * c.Frequency + 0.0F) + c.Phase
+        Dim r = CycleAtRest((fl >> 1) And 3, c.Frequency, c.Phase, c.StartTime, c.StopTime)
+        If (fl And &H10) <> 0 Then r = c.StopTime - (r - c.StartTime)
+        Return r
+    End Function
+
+    ''' <summary>ScaledTimeAtRest without the backwards bit, of a <paramref name="cycle"/> (0 LOOP, 1 REVERSE, 2 and 3 CLAMP) between <paramref name="lo"/> and
+    ''' <paramref name="hi"/>: the one law of the time at rest, of a controller and of a NiControllerSequence (SseOwnGraphLaw.SequenceTimeAtRest).</summary>
+    Friend Function CycleAtRest(cycle As Integer, frequency As Single, phase As Single, lo As Single, hi As Single) As Single
+        Dim st = (0.0F * frequency + 0.0F) + phase
         If hi <> NegMax AndAlso lo <> PosMax Then
-            Select Case (fl >> 1) And 3
+            Select Case cycle
                 Case 0
                     Dim span = hi - lo
                     If span = 0.0F Then
@@ -57,16 +65,14 @@ Friend Module ControllerRestLaw
                         st = If(x > span, lo + (two - x), lo + x)
                     End If
                 Case Else
-                    If c.Frequency > 0.0F Then
+                    If frequency > 0.0F Then
                         st = PosMax
-                    ElseIf c.Frequency < 0.0F Then
+                    ElseIf frequency < 0.0F Then
                         st = NegMax
                     End If
             End Select
         End If
-        Dim r = If(st > hi, hi, Math.Max(lo, st))
-        If (fl And &H10) <> 0 Then r = hi - (r - lo)
-        Return r
+        Return If(st > hi, hi, Math.Max(lo, st))
     End Function
 
     ''' <summary>THE time a controller's Update runs its interpolator at, on the controller's first update - the one preamble every
@@ -195,19 +201,19 @@ Friend Module ControllerRestLaw
     ''' 0x14173D210 / SSE 0x140F61340 write +0x18 (the pose) and +0x20 (data), point3 FO4 0x141761F40 / SSE 0x140F849C0 write
     ''' +0x18..0x20 and +0x28; their base LoadBinary (FO4 0x14174BC00 -&gt; 0x14174B230 -&gt; 0x1416BAC60, SSE 0x140F6E5B0 -&gt; 0x140F6CBB0
     ''' -&gt; 0x140EDC790) is a bare ret, and LinkObject (FO4 0x14174BC10 -&gt; 0x1416BAC70) as well.</para></summary>
-    Friend Function FloatAtRest(c As NiSingleInterpController, interp As NiInterpolator, nif As NiflySharp.NifFile) As Single?
+    Friend Function FloatAtRest(c As NiSingleInterpController, interp As NiInterpolator, nif As NiflySharp.NifFile, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As Single?
         Dim t = ControllerTimeAtRest(c)
         If Not t.HasValue Then Return Nothing
         Dim hole As String = Nothing
-        Return FloatValueAt(interp, t.Value, nif, hole)
+        Return FloatValueAt(interp, t.Value, nif, hole, Nothing, lectura)
     End Function
 
     ''' <summary>FloatAtRest's law with the Point3 value slot (Point3ValueAt).</summary>
-    Friend Function Point3AtRest(c As NiSingleInterpController, interp As NiInterpolator, nif As NiflySharp.NifFile) As System.Numerics.Vector3?
+    Friend Function Point3AtRest(c As NiSingleInterpController, interp As NiInterpolator, nif As NiflySharp.NifFile, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As System.Numerics.Vector3?
         Dim t = ControllerTimeAtRest(c)
         If Not t.HasValue Then Return Nothing
         Dim hole As String = Nothing
-        Return Point3ValueAt(interp, t.Value, nif, hole)
+        Return Point3ValueAt(interp, t.Value, nif, hole, Nothing, lectura)
     End Function
 
     ''' <summary>S6 F2: THE float value slot of an interpolator - its Update at time <paramref name="t"/> from the state the load leaves
@@ -217,18 +223,18 @@ Friend Module ControllerRestLaw
     ''' (0x141756220 / 0x140F78FA0) (BSplineAt); any other class is the base's `xor al, al` (FO4 0x14174B2B0, SSE 0x140F6CC30): no write. The
     ''' one seat of every reader of a float interpolator (the material controllers, NiLightRadiusController, the Look At's children).
     ''' Nothing = no write, or not determinable with the reason in <paramref name="hole"/>.</summary>
-    Friend Function FloatValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, ByRef hole As String) As Single?
-        Return FloatValueAt(interp, t, nif, hole, Nothing)
+    Friend Function FloatValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, ByRef hole As String, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As Single?
+        Return FloatValueAt(interp, t, nif, hole, Nothing, lectura)
     End Function
 
     Private Function FloatValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, ByRef hole As String,
-                                  enCurso As HashSet(Of NiInterpolator)) As Single?
+                                  enCurso As HashSet(Of NiInterpolator), lectura As SseOwnGraphLaw.GraphReading) As Single?
         Select Case True
             Case TypeOf interp Is NiBSplineFloatInterpolator          ' and NiBSplineCompFloatInterpolator, its subclass (nif.xml:4118)
                 Dim v = BSplineAt(DirectCast(interp, NiBSplineInterpolator), t, nif, hole)
                 Return If(v Is Nothing, CType(Nothing, Single?), v(0))
             Case TypeOf interp Is NiBlendFloatInterpolator
-                Return BlendFloatAt(DirectCast(interp, NiBlendFloatInterpolator), t, nif, hole, enCurso)
+                Return BlendFloatAt(DirectCast(interp, NiBlendFloatInterpolator), t, nif, hole, enCurso, lectura)
             Case TypeOf interp Is NiFloatInterpolator
                 Dim fi = DirectCast(interp, NiFloatInterpolator)
                 Dim v = FloatInterpolatorAt(fi, nif.GetBlock(fi.Data), t)
@@ -245,18 +251,18 @@ Friend Module ControllerRestLaw
     ''' (FO4 0x141762270, SSE 0x140F84CF0), NiBlendPoint3Interpolator (FO4 0x141751330 / SSE 0x140F73DC0, BlendPoint3At), NiBSplinePoint3Interpolator
     ''' (FO4 0x141758010 / SSE 0x140F7AE70) and NiBSplineCompPoint3Interpolator (FO4 0x141756860 / SSE 0x140F79610) (BSplineAt); any other class the base's
     ''' (FO4 0x14174B2D0, SSE 0x140F6CC50): no write.</summary>
-    Friend Function Point3ValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, ByRef hole As String) As System.Numerics.Vector3?
-        Return Point3ValueAt(interp, t, nif, hole, Nothing)
+    Friend Function Point3ValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, ByRef hole As String, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As System.Numerics.Vector3?
+        Return Point3ValueAt(interp, t, nif, hole, Nothing, lectura)
     End Function
 
     Private Function Point3ValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, ByRef hole As String,
-                                   enCurso As HashSet(Of NiInterpolator)) As System.Numerics.Vector3?
+                                   enCurso As HashSet(Of NiInterpolator), lectura As SseOwnGraphLaw.GraphReading) As System.Numerics.Vector3?
         Select Case True
             Case TypeOf interp Is NiBSplinePoint3Interpolator         ' and NiBSplineCompPoint3Interpolator, its subclass (nif.xml:4130)
                 Dim v = BSplineAt(DirectCast(interp, NiBSplineInterpolator), t, nif, hole)
                 Return If(v Is Nothing, CType(Nothing, System.Numerics.Vector3?), New System.Numerics.Vector3(v(0), v(1), v(2)))
             Case TypeOf interp Is NiBlendPoint3Interpolator
-                Return BlendPoint3At(DirectCast(interp, NiBlendPoint3Interpolator), t, nif, hole, enCurso)
+                Return BlendPoint3At(DirectCast(interp, NiBlendPoint3Interpolator), t, nif, hole, enCurso, lectura)
             Case TypeOf interp Is NiPoint3Interpolator
                 Dim pi = DirectCast(interp, NiPoint3Interpolator)
                 Dim v = Point3InterpolatorAt(pi, nif.GetBlock(pi.Data), t)
@@ -447,15 +453,52 @@ Friend Module ControllerRestLaw
         Friend Items As BlendItem() = Array.Empty(Of BlendItem)()
     End Class
 
-    ''' <summary>An item of BlendState (+0 the interpolator, +8 weight, +0xC normalized weight, +0x10 priority, +0x14 ease spinner).
-    ''' Interpolator Nothing = the null pointer.</summary>
+    ''' <summary>An item of BlendState (+0 the interpolator, +8 weight, +0xC normalized weight, +0x10 priority, +0x14 ease spinner, +0x18 its own time, read
+    ''' only with bit 0 of the flags). Interpolator Nothing = the null pointer.</summary>
     Friend NotInheritable Class BlendItem
         Friend Interpolator As NiInterpolator
         Friend Weight As Single
         Friend NormalizedWeight As Single
         Friend Priority As Byte
         Friend EaseSpinner As Single
+        Friend Time As Single = NegMax
     End Class
+
+    ''' <summary>A manager-controlled blend interpolator before any sequence runs: the ctor's values (SSE 0x140F5CD05..D3A, FO4 0x141749E3A..E6A) over its flags and
+    ''' threshold, and <paramref name="size"/> items without interpolator.</summary>
+    Friend Function ManagedBlend(flags As Byte, threshold As Single, size As Integer) As BlendState
+        Return New BlendState With {.Flags = flags, .WeightThreshold = threshold, .Count = 0, .SingleIndex = &HFF, .HighPriority = &H80, .NextHighPriority = &H80,
+                                    .HighSumOfWeights = NegMax, .NextHighSumOfWeights = NegMax, .HighEaseSpinner = NegMax,
+                                    .Items = Enumerable.Range(0, size).Select(Function(k) New BlendItem()).ToArray()}
+    End Function
+
+    ''' <summary>NiBlendInterpolator::AddInterpInfo (SSE 0x140F5C410) and the frame's writes of a running sequence (NiControllerSequence::Update, SSE
+    ''' 0x140F57670..6E1): the first free item (0x140F5C439..452; a full array grows, 0x140F5CD50, to 4 or 2 more: 0x140F5CD86..97) takes the interpolator, its
+    ''' weight, its priority, an ease spinner of 1 and the sequence's time; the two highest priorities are kept apart, compared signed (0x140F5C4D4..4EE); one item
+    ''' is the single one, more leave none (0x140F5C4F2..50B); the weights are normalized again (bit 2, the sums -FLT_MAX: 0x140F5C515..527).</summary>
+    Friend Sub AddInterpInfo(s As BlendState, i As SseOwnGraphLaw.ActiveItem)
+        Dim k = Array.FindIndex(s.Items, Function(x) x.Interpolator Is Nothing)
+        If k < 0 Then
+            k = s.Items.Length
+            s.Items = s.Items.Concat(Enumerable.Range(0, Math.Max(4, k + 2) - k).Select(Function(x) New BlendItem())).ToArray()
+        End If
+        s.Items(k) = New BlendItem With {.Interpolator = i.Interpolator, .Weight = i.Weight, .Priority = i.Priority, .EaseSpinner = 1.0F, .Time = i.Time}
+        If SignedByte(i.Priority) > SignedByte(s.NextHighPriority) Then
+            If SignedByte(i.Priority) > SignedByte(s.HighPriority) Then
+                s.NextHighPriority = s.HighPriority : s.HighPriority = i.Priority
+            ElseIf i.Priority <> s.HighPriority Then
+                s.NextHighPriority = i.Priority
+            End If
+        End If
+        s.Count = CByte(s.Count + 1)
+        s.SingleIndex = If(s.Count = 1, CByte(k), CByte(&HFF))
+        s.Flags = CByte(s.Flags Or 4)
+        s.HighSumOfWeights = NegMax : s.NextHighSumOfWeights = NegMax : s.HighEaseSpinner = NegMax
+    End Sub
+
+    Private Function SignedByte(v As Byte) As Integer
+        Return If(v >= 128, CInt(v) - 256, CInt(v))
+    End Function
 
     ''' <summary>A signed byte's bits (the engine compares priorities as bytes).</summary>
     Private Function ByteOf(v As SByte) As Byte
@@ -465,16 +508,19 @@ Friend Module ControllerRestLaw
     ''' <summary>S6 F2.3: BlendState from the file, as the load leaves it. The flags lose bit 2 (COMPUTE_NORMALIZED_WEIGHTS, `and [+0x18],
     ''' 0xFB`: SSE 0x140F5BA17, FO4 0x141748C88). With bit 0 (MANAGER_CONTROLLED) the load stops after the threshold (SSE 0x140F5BB08..B0C,
     ''' FO4 0x141748D56..D5A) and the ctor's values stay: count 0, single index 0xFF, priorities 0x80, sums -FLT_MAX (SSE 0x140F5CD05..D3A,
-    ''' FO4 0x141749E3A..E6A), items without interpolator (SSE 0x140F5D44C, FO4 0x141748D10). Without it the file's count, index,
+    ''' FO4 0x141749E3A..E6A), items without interpolator (SSE 0x140F5D44C, FO4 0x141748D10) - until a sequence of the manager runs: in Skyrim SE the ones the
+    ''' model's own graph holds at rest (SseOwnGraphLaw.ActiveItems; pre-S7, the list of 19-dec point 3). Without it the file's count, index,
     ''' priorities, sums and items. Nothing = not determinable: an item's link to a block that is not an interpolator (the exe calls its
     ''' value slot all the same).</summary>
-    Friend Function BlendStateAtLoad(bl As NiBlendInterpolator, nif As NiflySharp.NifFile, ByRef hole As String) As BlendState
+    Friend Function BlendStateAtLoad(bl As NiBlendInterpolator, nif As NiflySharp.NifFile, ByRef hole As String, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As BlendState
         Dim fl = CByte(bl.Flags)
         Dim s As New BlendState With {.Flags = CByte(fl And &HFB), .WeightThreshold = bl.WeightThreshold}
         If (fl And 1) <> 0 Then
-            s.Count = 0 : s.SingleIndex = &HFF : s.HighPriority = &H80 : s.NextHighPriority = &H80
-            s.HighSumOfWeights = NegMax : s.NextHighSumOfWeights = NegMax : s.HighEaseSpinner = NegMax
-            s.Items = Enumerable.Range(0, bl.ArraySize_by).Select(Function(k) New BlendItem()).ToArray()
+            s = ManagedBlend(s.Flags, s.WeightThreshold, bl.ArraySize_by)
+            Dim activos = SseOwnGraphLaw.ActiveItems(nif, bl, lectura)
+            If activos IsNot Nothing Then
+                For Each i In activos : AddInterpInfo(s, i) : Next
+            End If
             Return s
         End If
         s.Count = bl.InterpCount_by : s.SingleIndex = bl.SingleIndex_by
@@ -613,24 +659,33 @@ Friend Module ControllerRestLaw
 
     ''' <summary>The value slot of a blend's child, by the value type (FloatValueAt / Point3ValueAt / BoolValueAt).</summary>
     Private Delegate Function ChildUpdate(Of T As Structure)(i As NiInterpolator, time As Single, nif As NiflySharp.NifFile, ByRef hole As String,
-                                                           enCurso As HashSet(Of NiInterpolator)) As T?
+                                                           enCurso As HashSet(Of NiInterpolator), lectura As SseOwnGraphLaw.GraphReading) As T?
 
     ''' <summary>S6 F2.3: THE part the three blend Updates share (float SSE 0x140F68A10 / FO4 0x1417442C0, Point3 SSE 0x140F73DC0 / FO4 0x141751330,
     ''' bool SSE 0x140F72C00 / FO4 0x141750150; impl\re\out\g1_re_d.txt), from the state the load leaves (BlendStateAtLoad): the count 0 =&gt; no write
-    ''' (SSE 0x140F68A92..A94); 1 =&gt; the single interpolator [+0x28], which the load reads from a link after the items (SSE 0x140F5BD91..D99, FO4
+    ''' (SSE 0x140F68A92..A94); 1 with bit 0 (a sequence put it there) =&gt; the single item's value as it is, at its own time, whatever its weight (SSE
+    ''' 0x140F68A3C..A6A); 1 without it =&gt; the single interpolator [+0x28], which the load reads from a link after the items (SSE 0x140F5BD91..D99, FO4
     ''' 0x141748F25..F2D) that NiflySharp does not read in a 20.2.0.7 file (nif.xml's Single Interpolator ends at 10.1.0.111): not determinable
     ''' (S6 stop, reported to the coordinator); more =&gt; ComputeNormalizedWeights (0x140F68AB4: at rest without bit 2, the file's weights),
     ''' then each item in array order with an interpolator and a normalized weight &gt; 0 (comiss / jbe, SSE 0x140F68AF1..AFA): its child's value
-    ''' slot at the blend's time (with bit 0 the item's own time, unreachable: the count is then 0) gives a term (w, v), or its weight leaves
+    ''' slot at the blend's time (with bit 0 the item's own time, SSE 0x140F68AFC..B11) gives a term (w, v), or its weight leaves
     ''' the denominator 1 - Σ (SSE 0x140F68B4E; also at time -FLT_MAX or unordered, 0x140F68B11..B18); no term =&gt; no write (0x140F68B7E..B9C).
     ''' A blend inside its own children: the exe recurses without end - not determinable.</summary>
     Private Function BlendTermsAt(Of T As Structure)(bl As NiBlendInterpolator, time As Single, nif As NiflySharp.NifFile, ByRef hole As String,
-                                                   enCurso As HashSet(Of NiInterpolator), child As ChildUpdate(Of T)) As (Terms As List(Of (W As Single, V As T)), Den As Single)?
+                                                   enCurso As HashSet(Of NiInterpolator), lectura As SseOwnGraphLaw.GraphReading, child As ChildUpdate(Of T)) As (Terms As List(Of (W As Single, V As T)), Den As Single, One As T?)?
         If enCurso Is Nothing Then enCurso = New HashSet(Of NiInterpolator)(ReferenceEqualityComparer.Instance)
         If Not enCurso.Add(bl) Then hole = "a blend interpolator inside its own children: the exe recurses without end, not determinable" : Return Nothing
         Try
-            Dim s = BlendStateAtLoad(bl, nif, hole)
+            Dim s = BlendStateAtLoad(bl, nif, hole, lectura)
             If s Is Nothing OrElse s.Count = 0 Then Return Nothing
+            Dim propio = (s.Flags And 1) <> 0                               ' each item at its own time
+            If s.Count = 1 AndAlso propio Then
+                Dim u = s.Items(s.SingleIndex)
+                If SameOrUnordered(u.Time, NegMax) Then Return Nothing
+                Dim v = child(u.Interpolator, u.Time, nif, hole, enCurso, lectura)
+                If Not v.HasValue Then Return Nothing
+                Return (Nothing, 1.0F, v)
+            End If
             If s.Count = 1 Then
                 hole = "a blend interpolator with one item: its single interpolator is a link NiflySharp does not read (SSE 0x140F5BD91, FO4 0x141748F25): not determinable"
                 Return Nothing
@@ -640,14 +695,15 @@ Friend Module ControllerRestLaw
             Dim den = 1.0F                                                  ' [0x141B5BE28] / FO4 [0x142929458] (0x140F68AB9)
             For Each it In s.Items
                 If it.Interpolator Is Nothing OrElse Not (it.NormalizedWeight > 0.0F) Then Continue For
-                If SameOrUnordered(time, NegMax) Then den = den - it.NormalizedWeight : Continue For
+                Dim tt = If(propio, it.Time, time)
+                If SameOrUnordered(tt, NegMax) Then den = den - it.NormalizedWeight : Continue For
                 Dim ch As String = Nothing
-                Dim v = child(it.Interpolator, time, nif, ch, enCurso)
+                Dim v = child(it.Interpolator, tt, nif, ch, enCurso, lectura)
                 If ch IsNot Nothing Then hole = ch : Return Nothing
                 If v.HasValue Then terms.Add((it.NormalizedWeight, v.Value)) Else den = den - it.NormalizedWeight
             Next
             If terms.Count = 0 Then Return Nothing
-            Return (terms, den)
+            Return (terms, den, CType(Nothing, T?))
         Finally
             enCurso.Remove(bl)
         End Try
@@ -656,9 +712,10 @@ Friend Module ControllerRestLaw
     ''' <summary>NiBlendFloatInterpolator::Update (SSE 0x140F68A10, FO4 0x1417442C0): Σ w v accumulated as w v + acc in item order
     ''' (0x140F68B39..B47), divided by the denominator (divss, 0x140F68B70). The exes run against it: impl\re\scripts\g1_emu_blend.py.</summary>
     Private Function BlendFloatAt(bl As NiBlendFloatInterpolator, time As Single, nif As NiflySharp.NifFile, ByRef hole As String,
-                                  enCurso As HashSet(Of NiInterpolator)) As Single?
-        Dim r = BlendTermsAt(Of Single)(bl, time, nif, hole, enCurso, AddressOf FloatValueAt)
+                                  enCurso As HashSet(Of NiInterpolator), lectura As SseOwnGraphLaw.GraphReading) As Single?
+        Dim r = BlendTermsAt(Of Single)(bl, time, nif, hole, enCurso, lectura, AddressOf FloatValueAt)
         If Not r.HasValue Then Return Nothing
+        If r.Value.One.HasValue Then Return r.Value.One
         Dim acc = 0.0F
         For Each x In r.Value.Terms
             acc = x.W * x.V + acc
@@ -669,9 +726,10 @@ Friend Module ControllerRestLaw
     ''' <summary>NiBlendPoint3Interpolator::Update (SSE 0x140F73DC0, FO4 0x141751330): from the zero vector (.data 0x14331C458..460), each
     ''' component w v + acc (SSE 0x140F73F66..F97); then multiplied by 1 / denominator (0x140F7400C..4033) - not divided as the float one.</summary>
     Private Function BlendPoint3At(bl As NiBlendPoint3Interpolator, time As Single, nif As NiflySharp.NifFile, ByRef hole As String,
-                                   enCurso As HashSet(Of NiInterpolator)) As System.Numerics.Vector3?
-        Dim r = BlendTermsAt(Of System.Numerics.Vector3)(bl, time, nif, hole, enCurso, AddressOf Point3ValueAt)
+                                   enCurso As HashSet(Of NiInterpolator), lectura As SseOwnGraphLaw.GraphReading) As System.Numerics.Vector3?
+        Dim r = BlendTermsAt(Of System.Numerics.Vector3)(bl, time, nif, hole, enCurso, lectura, AddressOf Point3ValueAt)
         If Not r.HasValue Then Return Nothing
+        If r.Value.One.HasValue Then Return r.Value.One
         Dim ax = 0.0F, ay = 0.0F, az = 0.0F
         For Each x In r.Value.Terms
             ax = x.W * x.V.X + ax : ay = x.W * x.V.Y + ay : az = x.W * x.V.Z + az
@@ -691,10 +749,11 @@ Friend Module ControllerRestLaw
     ''' <summary>NiBlendBoolInterpolator::Update (SSE 0x140F72C00, FO4 0x141750150): Σ of BlendBoolTerm as acc + term (0x140F72D3F), divided
     ''' by the denominator (SSE 0x140F72D93), &gt;= 0.5 (comiss / jae, [0x141B5BE14]: 0x140F72D99..DB0) =&gt; 1, else 0 (NaN too).</summary>
     Private Function BlendBoolAt(bl As NiBlendBoolInterpolator, time As Single, nif As NiflySharp.NifFile, isSse As Boolean, ByRef hole As String,
-                                 enCurso As HashSet(Of NiInterpolator)) As Byte?
-        Dim hijo As ChildUpdate(Of Byte) = Function(i As NiInterpolator, tt As Single, n As NiflySharp.NifFile, ByRef h As String, ec As HashSet(Of NiInterpolator)) BoolValueAt(i, tt, n, isSse, h, ec)
-        Dim r = BlendTermsAt(Of Byte)(bl, time, nif, hole, enCurso, hijo)
+                                 enCurso As HashSet(Of NiInterpolator), lectura As SseOwnGraphLaw.GraphReading) As Byte?
+        Dim hijo As ChildUpdate(Of Byte) = Function(i As NiInterpolator, tt As Single, n As NiflySharp.NifFile, ByRef h As String, ec As HashSet(Of NiInterpolator), le As SseOwnGraphLaw.GraphReading) BoolValueAt(i, tt, n, isSse, h, ec, le)
+        Dim r = BlendTermsAt(Of Byte)(bl, time, nif, hole, enCurso, lectura, hijo)
         If Not r.HasValue Then Return Nothing
+        If r.Value.One.HasValue Then Return r.Value.One
         Dim acc = 0.0F
         For Each x In r.Value.Terms
             acc = acc + BlendBoolTerm(x.V, x.W, isSse)
@@ -741,7 +800,7 @@ Friend Module ControllerRestLaw
     ''' tables SSE 0x14331E130 / FO4 0x14344A170, V1 / V2 of the verifier). Census (resultado5 item 6, every installed BA2): FO4 6,117
     ''' NiBoolData, all key type 5; SSE: the 178 NiBoolInterpolator of NiVisController (s6v2_sse_remedicion.txt) of type 5. Nothing = no
     ''' write (or not determinable).</summary>
-    Friend Function BoolAtRest(c As NiSingleInterpController, interp As NiInterpolator, nif As NiflySharp.NifFile, isSse As Boolean) As Byte?
+    Friend Function BoolAtRest(c As NiSingleInterpController, interp As NiInterpolator, nif As NiflySharp.NifFile, isSse As Boolean, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As Byte?
 #If DEBUG Then
         ' ParityGate scene-visibility V8 / worn-root-law [raiz-vis] directed mutant (S6 G4): Skyrim SE's NiVisController not applied, as before S6.
         If isSse AndAlso Fo4GBufferConstants.GateMutantOn("sse-vis-nothing") Then Return Nothing
@@ -749,7 +808,7 @@ Friend Module ControllerRestLaw
         Dim t = ControllerTimeAtRest(c)
         If Not t.HasValue Then Return Nothing
         Dim hole As String = Nothing
-        Return BoolValueAt(interp, t.Value, nif, isSse, hole)
+        Return BoolValueAt(interp, t.Value, nif, isSse, hole, Nothing, lectura)
     End Function
 
     ''' <summary>S6 F2.4-2.5: THE bool value slot of an interpolator (FO4 vt+0x168, slot 45; SSE vt+0x150) over its closed list (SSE s6_re 2b,
@@ -757,19 +816,19 @@ Friend Module ControllerRestLaw
     ''' in NiflySharp, nif.xml:3291), NiBoolInterpolator (SSE 0x140F75B20 / FO4 0x141752F60), NiBlendBoolInterpolator (SSE 0x140F72C00 / FO4 0x141750150);
     ''' any other class the base's `xor al, al` (SSE 0x140F6CC20, FO4 0x14174B2A0). The byte written: 0 / 1. <paramref name="isSse"/>: the
     ''' blend's term (BlendBoolTerm).</summary>
-    Friend Function BoolValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, isSse As Boolean, ByRef hole As String) As Byte?
-        Return BoolValueAt(interp, t, nif, isSse, hole, Nothing)
+    Friend Function BoolValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, isSse As Boolean, ByRef hole As String, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As Byte?
+        Return BoolValueAt(interp, t, nif, isSse, hole, Nothing, lectura)
     End Function
 
     Private Function BoolValueAt(interp As NiInterpolator, t As Single, nif As NiflySharp.NifFile, isSse As Boolean, ByRef hole As String,
-                                 enCurso As HashSet(Of NiInterpolator)) As Byte?
+                                 enCurso As HashSet(Of NiInterpolator), lectura As SseOwnGraphLaw.GraphReading) As Byte?
         Select Case True
             Case TypeOf interp Is NiBoolTimelineInterpolator
                 Return BoolTimelineAt(DirectCast(interp, NiBoolTimelineInterpolator), t, nif, hole)
             Case TypeOf interp Is NiBoolInterpolator
                 Return BoolInterpolatorAt(DirectCast(interp, NiBoolInterpolator), t, nif, hole)
             Case TypeOf interp Is NiBlendBoolInterpolator
-                Return BlendBoolAt(DirectCast(interp, NiBlendBoolInterpolator), t, nif, isSse, hole, enCurso)
+                Return BlendBoolAt(DirectCast(interp, NiBlendBoolInterpolator), t, nif, isSse, hole, enCurso, lectura)
         End Select
         Return Nothing
     End Function

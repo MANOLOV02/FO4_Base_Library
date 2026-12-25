@@ -15,6 +15,17 @@ Public Class Nifcontent_Class_Manolo
 
     Sub New()
     End Sub
+
+    ''' <summary>The NIF is a piece of an actor the host assembles - the same fact as its shapes' ActorAssembly (GameAttachLaw.IsActorPiece), written with it by the one writer of both, NPC
+    ''' Manager (NpcRenderHost); False, the default, a loose piece. Read by the laws that see only the NIF (SseOwnGraphLaw: what a piece's own graph leaves empty).</summary>
+    Public Property PutOnAnActor As Boolean
+
+    ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; decisions P5 «Sí, entra» and P5-b «giro sólo al dibujar, sin aviso» of 2-dec): the camera of the
+    ''' preview that draws this NIF (PreviewModel.CamaraDelCuadro, EngineCameraLaw.CameraWorld), read ONLY by the drawing path (NodeRestLayer's
+    ''' drawn worlds: a NiBillboardNode turns to it, EngineCompositor.BillboardWorld). Nothing outside a preview (bakes, saves, tools, the
+    ''' file's world Transform_Class.GetGlobalTransform): no camera, the file's rotation, without a notice.</summary>
+    Friend Property CamaraDeDibujo As Func(Of Havok.Physics.NiTransformDelMotor?)
+
     Public BaseMaterials As New SortedDictionary(Of String, RelatedMaterial_Class)
     Public Class RelatedMaterial_Class
         Public path As String
@@ -537,17 +548,19 @@ Public Class Nifcontent_Class_Manolo
                          Next
                      End Sub
         apilar(raices.Select(Function(r) TryCast(r, NiAVObject)).Where(Function(r) r IsNot Nothing).ToList())
+        Dim arbol = NifLinkLaw.Arbol(Me)
         While pila.Count > 0
             Dim o = pila.Pop()
             If Not vistos.Add(o) Then Continue While
             If escenaCargada AndAlso SseLoaderLaw.RemovedByLoader(o, Me) Then Continue While
             Yield o
             Dim nodo = TryCast(o, NiNode)
-            If nodo?.Children Is Nothing Then Continue While
+            If nodo Is Nothing Then Continue While
+            ' pre-S7 paso 9 (rv-36 table C, C15): skee walks the game's linked scene - the children the engine holds (NifLinkLaw: a block
+            ' two parents list is under the last one only)
             Dim hijos As New List(Of NiAVObject)
-            For Each ch In nodo.Children.References
-                If ch Is Nothing OrElse ch.Index < 0 OrElse ch.Index >= Blocks.Count Then Continue For
-                Dim h = TryCast(Blocks(ch.Index), NiAVObject)
+            For Each ch In NifLinkLaw.EngineChildren(Me, arbol, nodo)
+                Dim h = TryCast(ch, NiAVObject)
                 If h IsNot Nothing Then hijos.Add(h)
             Next
             apilar(hijos)
@@ -724,8 +737,29 @@ Public Class Nifcontent_Class_Manolo
         BSA_BA2_Library_DLL.EscrituraEnElLugar.Escribir(
             Filename,
             Sub(fs)
+                PrepararGuardadoComoElMotor()
                 If MyBase.Save(fs) <> 0 Then Throw New Exception("Error saving NIF")
             End Sub)
+    End Sub
+
+    ''' <summary>pre-S7 paso 14a, P8-b (propuesta_pre_s7.md §2.5 F1-6; rv-69 / rv-70; decision del usuario del 4-dic,
+    ''' pre_s7\decisiones_usuario.md:82: el guardado COMUN, un solo dueno): the engine's link of children WRITTEN in the file before
+    ''' NiflySharp's save (<c>NifFile.Save</c>: FinalizeData, RemoveUnreferencedBlocks, PrettySortBlocks, NifFile.cs:356-371) -
+    ''' <see cref="NifLinkLaw.EscribirEnlaceDelMotor"/>, the law of re_dospadres §1.1 (each block hangs from the LAST NiNode that links it,
+    ''' the former parent's slot null; a reference out of range null; a NiSwitchNode's index the effective one). Afterwards every block has
+    ''' ONE parent in the file too, so neither the reorder of the children that the save keeps (P-ORDEN, decision of 4-dic: as today, as
+    ''' Outfit Studio; SortGraph NifFile.cs:1718) nor the preorder renumbering can change which parent a block hangs from: the file read back
+    ''' links the same tree (ParityGate nif-link-law [ln-save]). Called by the three saves every NIF goes through (the bake FaceGenBuilder,
+    ''' «Save scene NIF», Wardrobe Manager and the Tools): <see cref="Save_As_Manolo"/>, <see cref="Save_As_Manolo_ConCopia"/> and
+    ''' <see cref="Save_To_Bytes_Manolo"/> with <c>normalizar</c> True (with False it is the simulation that must not touch the live NIF,
+    ''' NifContent_ShaderFamily: the same criterion «without the save's normalizations»). Like the sort, it writes the live NIF: after the
+    ''' save the editor holds the link the engine sees. Debug switch <c>p8b-off</c> (the A/B of the bake and of «Save scene NIF»: with the
+    ''' corpus' 0 blocks under two parents, 0 reset indices and 0 NiSwitchNode in a facegendata NIF, the files are the same byte for byte).</summary>
+    Private Sub PrepararGuardadoComoElMotor()
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("p8b-off") Then Return
+#End If
+        NifLinkLaw.EscribirEnlaceDelMotor(Me)
     End Sub
 
     ''' <summary>Igual, pero con copia previa y restauración automática: el guardado de un proyecto desde
@@ -747,6 +781,7 @@ Public Class Nifcontent_Class_Manolo
         BSA_BA2_Library_DLL.EscrituraEnElLugar.GuardarConCopia(
             Filename,
             Sub(fs)
+                PrepararGuardadoComoElMotor()
                 If MyBase.Save(fs) <> 0 Then Throw New Exception("Error saving NIF")
             End Sub,
             lote)
@@ -761,9 +796,57 @@ Public Class Nifcontent_Class_Manolo
     ''' conducta de siempre.</param>
     Public Function Save_To_Bytes_Manolo(Optional normalizar As Boolean = True) As Byte()
         Using ms As New IO.MemoryStream()
+            If normalizar Then PrepararGuardadoComoElMotor()                                     ' pre-S7 paso 14a (P8-b): only with the save's normalizations
             If MyBase.Save(ms, New NiflySharp.NifFileSaveOptions With {.RemoveUnreferencedBlocks = normalizar, .SortBlocks = normalizar}) <> 0 Then Throw New Exception("Error saving NIF to bytes")
             Return ms.ToArray()
         End Using
+    End Function
+
+    ''' <summary>Runs a change on this NIF; if it throws, the blocks, the header and the materials go back to what they were and the exception goes on.
+    ''' The blocks are the SAME objects, with the state they had: the editor's Cancel holds its shape's blocks by reference (BloquesAnotados). The
+    ''' header is the same object too, with every field it had: NiHeader.Clone leaves out what depends on the blocks, and two of those are not
+    ''' rebuilt - the roots of the footer and the group sizes, which have no setter.</summary>
+    Public Sub ConReversion(cambio As Action)
+        Dim suyos = Blocks.ToList(), antes = DirectCast(Clone(), NiflySharp.NifFile), materiales As New SortedDictionary(Of String, RelatedMaterial_Class)(BaseMaterials)
+        Dim encabezado = Header, suEstado = CamposDe(encabezado.GetType()).Select(Function(f) (Campo:=f, Valor:=ListaPropia(f.GetValue(encabezado)))).ToList()
+        Try
+            cambio()
+        Catch
+            For i = 0 To suyos.Count - 1
+                CopiarEstado(antes.Blocks(i), suyos(i))
+            Next
+            Header = encabezado
+            For Each c In suEstado
+                c.Campo.SetValue(encabezado, c.Valor)
+            Next
+            Blocks = suyos
+            LinkGeometryData()   ' the copied state points to the copies' geometry data
+            BaseMaterials = materiales
+            Throw
+        End Try
+    End Sub
+
+    ''' <summary>Every field of <paramref name="origen"/>, those of its base classes included, into <paramref name="destino"/> (the same class).</summary>
+    Private Shared Sub CopiarEstado(origen As INiObject, destino As INiObject)
+        If origen.GetType() IsNot destino.GetType() Then Throw New InvalidOperationException($"{destino.GetType().Name} was copied as {origen.GetType().Name}.")
+        For Each f In CamposDe(destino.GetType())
+            f.SetValue(destino, f.GetValue(origen))
+        Next
+    End Sub
+
+    ''' <summary>Every instance field of <paramref name="t"/>, private ones and those of its base classes included.</summary>
+    Private Shared Iterator Function CamposDe(t As Type) As IEnumerable(Of Reflection.FieldInfo)
+        While t IsNot Nothing
+            For Each f In t.GetFields(Reflection.BindingFlags.Instance Or Reflection.BindingFlags.Public Or Reflection.BindingFlags.NonPublic Or Reflection.BindingFlags.DeclaredOnly)
+                Yield f
+            Next
+            t = t.BaseType
+        End While
+    End Function
+
+    ''' <summary>A list as another list with the same elements, which changing the first does not change; anything else as it is.</summary>
+    Private Shared Function ListaPropia(valor As Object) As Object
+        Return If(TypeOf valor Is System.Collections.IList, Activator.CreateInstance(valor.GetType(), valor), valor)
     End Function
 
     ''' <summary>
@@ -1132,7 +1215,7 @@ Public Class Nifcontent_Class_Manolo
         ' Same-file (srcNif == Me): NiflySharp parentea al mismo padre que srcShape, la posición se
         ' preserva sin baking.
         If destShape IsNot Nothing AndAlso Not destShape.IsSkinned AndAlso Not Object.ReferenceEquals(srcNif, Me) Then
-            Dim srcParent = TryCast(srcNif.GetParentNode(srcShape), NiNode)
+            Dim srcParent = NifLinkLaw.EngineParentNode(srcNif, srcShape)                         ' pre-S7 paso 9 (rv-36 A): with GetGlobalTransform's parent
             Dim srcRoot = srcNif.GetRootNode()
             ' Sólo bakear si hay NiNodes intermedios. Si srcParent IS srcRoot (flat NIF), skip.
             If srcParent IsNot Nothing AndAlso Not Object.ReferenceEquals(srcParent, srcRoot) Then
@@ -1145,7 +1228,7 @@ Public Class Nifcontent_Class_Manolo
                 ' shapeWithoutRoot = M_srcShape × M_intermediates (sin srcRoot)
                 Dim shapeWithoutRoot As Matrix4d = oldShapeToWorld * srcRootInv
 
-                Dim destParentNode = TryCast(Me.GetParentNode(destShape), NiNode)
+                Dim destParentNode = NifLinkLaw.EngineParentNode(Me, destShape)                   ' pre-S7 paso 9 (rv-36 A): with GetGlobalTransform's parent
                 Dim destParentToWorld As Matrix4d = If(destParentNode IsNot Nothing,
                     Transform_Class.GetGlobalTransform(destParentNode, Me).ToMatrix4d(),
                     Matrix4d.Identity)
@@ -1153,31 +1236,8 @@ Public Class Nifcontent_Class_Manolo
                 destParentInverse.Invert()
                 Dim newLocalMat As Matrix4d = shapeWithoutRoot * destParentInverse
                 Dim newLocal As New Transform_Class(newLocalMat)
-                destShape.Translation = newLocal.Translation
-
-                ' ⛔ NUNCA escribir `destShape.Rotation = newLocal.Rotation` + `.Scale = newLocal.Scale`:
-                ' pierde la escala per-eje ENTERA y en silencio. New(Matrix4d) NORMALIZA las columnas
-                ' —saca la escala de la 3x3 y la pone en ScaleVector— y deja Scale = 1.0F EXACTO cuando
-                ' el resultado no es uniforme, o sea que ese par guarda la matriz sin su escala más un 1.
-                '
-                ' La pérdida NO la impone el formato: `destShape.Rotation` es una MATRIZ 3x3, y la
-                ' parte lineal de un transform es R·diag(e), que entra entera ahí. Los NIF del corpus
-                ' que traen escala per-eje la guardan exactamente así, con las columnas de largo
-                ' distinto. Se escribe entonces la parte lineal COMPLETA en la 3x3 y en Scale queda
-                ' sólo el factor uniforme que New(Matrix4d) haya separado. Es la misma recomposición
-                ' por columna que hace ToMatrix4d, o sea la convención única de la clase.
-                '
-                ' Para el caso uniforme —el único que aparece en FO4 y SSE: medido, 0 de 181.964
-                ' NiNode con escala no uniforme, los 14 que hay son ruido de un esqueleto de Oblivion—
-                ' ScaleVector es (1,1,1) exacto y esto es BIT-IDÉNTICO a escribir Rotation/Scale a secas.
-                Dim svLocal = newLocal.ScaleVector
-                Dim rLocal = newLocal.Rotation
-                destShape.Rotation = New Matrix33 With {
-                    .M11 = rLocal.M11 * svLocal.X, .M12 = rLocal.M12 * svLocal.Y, .M13 = rLocal.M13 * svLocal.Z,
-                    .M21 = rLocal.M21 * svLocal.X, .M22 = rLocal.M22 * svLocal.Y, .M23 = rLocal.M23 * svLocal.Z,
-                    .M31 = rLocal.M31 * svLocal.X, .M32 = rLocal.M32 * svLocal.Y, .M33 = rLocal.M33 * svLocal.Z
-                }
-                destShape.Scale = newLocal.Scale
+                ' The full linear part in the 3x3, the uniform factor in Scale: Transform_Class.EscribirComoLocal (the one writer; why there).
+                newLocal.EscribirComoLocal(DirectCast(destShape, NiAVObject))
             End If
         End If
 

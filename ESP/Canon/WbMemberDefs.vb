@@ -364,17 +364,47 @@ Namespace Canon
             Next
         End Sub
 
-        ''' <summary>Miembros de un struct NUEVO: solo los marcados Required.
-        ''' <para>⛔ Aca hubo una regla "el miembro 0 se crea siempre", copiada del predicado de
-        ''' <c>AddRequiredElements</c>. Estaba mal aplicada y se saco: el sintoma que la motivo -un ARMO
-        ''' nuevo sin EDID- es la conducta de xEdit, no un defecto. Con ella, los 120 records de TES5 que
-        ''' declaran EDID sin <c>AsRequired</c> lo emitian igual.</para></summary>
+        ''' <summary>Un struct NUEVO: los miembros que dice <see cref="MiembrosAlCrear"/>, cada uno creado con su
+        ''' propia ley.</summary>
         Public Overrides Function CreateRequired(ctx As WbContext) As WbNode
             Dim n As New WbNode(Me)
-            For Each m In Members
-                If m.Required Then n.AddChild(m.CreateRequired(ctx))
+            For Each m In MiembrosAlCrear()
+                n.AddChild(m.CreateRequired(ctx))
             Next
             Return n
+        End Function
+
+        ''' <summary>⛔ LA UNICA SEDE de la ley con la que nace un struct de subrecords: QUE miembros se crean. La usan
+        ''' <see cref="CreateRequired"/> (el canon) y <c>XEdit.XCreate.CreateMember</c> (la capa que replica a xEdit);
+        ''' hasta el 14-dic eran dos copias y la del canon estaba incompleta.
+        ''' <para>La ley es la de xEdit, <c>TwbSubRecordStruct.AddRequiredElements</c> (<c>wbImplementation.pas:21802-21837</c>):
+        ''' nace el miembro 0 —salvo que el struct sea sin orden o lleve <c>dfStructFirstNotRequired</c>
+        ''' (<see cref="FirstNotRequired"/>)— y todo miembro <c>Required</c>; de una union de miembros nace su rama 0.
+        ''' (El <c>repeat … until</c> de esa funcion no da una segunda vuelta: el <c>Exit</c> de <c>:21836</c> sale antes.)</para>
+        ''' <para>⛔ POR QUE EL MIEMBRO 0. El lector abre un struct ordenado SOLO por su miembro 0
+        ''' (<see cref="CanHandle"/>). Un struct obligatorio creado sin el, con otro miembro adentro, se emitia y no se podia
+        ''' releer: el WTHR nuevo de los dos juegos nacia con «Cloud Speeds» = solo <c>QNAM</c>, y desde ese <c>QNAM</c> el
+        ''' lector dejaba sin consumir el resto del record (FO4 21 subrecords, SSE 13; medido el 14-dic,
+        ''' <c>pre_s7_s7\out\race_nnam\wthr_createnew_releido.txt</c>).</para>
+        ''' <para>⛔ NO ES LA LEY DEL RECORD. Aca hubo esta misma regla y se saco porque hacia que un record de TES5 naciera
+        ''' con <c>EDID</c>: ese era el error de aplicarla a la RAIZ. La raiz de un record nuevo nace solo con sus
+        ''' <c>Required</c> (<c>WbReader.CreateNew</c>, <c>TwbMainRecord</c>: «for i … if mrDef.Members[i].Required then
+        ''' Assign(i, nil, False)») y eso no cambia; la regla del miembro 0 es de los STRUCTS.</para></summary>
+        Public Function MiembrosAlCrear() As IReadOnlyList(Of WbMemberDef)
+            Dim salida As New List(Of WbMemberDef)
+            Dim primeroTambien = Not (AllowUnordered OrElse FirstNotRequired)
+#If DEBUG Then
+            ' El mutante de ParityGate canon-create-reads-back: la creacion vieja del canon, solo los Required.
+            If Fo4GBufferConstants.GateMutantOn("struct-create-required-only") Then primeroTambien = False
+#End If
+            For i = 0 To Members.Length - 1
+                Dim m = Members(i)
+                If (i = 0 AndAlso primeroTambien) OrElse m.Required Then
+                    Dim u = TryCast(m, WbRUnionDef)
+                    salida.Add(If(u IsNot Nothing, u.Members(0), m))
+                End If
+            Next
+            Return salida
         End Function
     End Class
 

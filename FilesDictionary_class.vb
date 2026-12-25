@@ -1701,6 +1701,35 @@ Public Class FilesDictionary_class
         stack.Push(loser)
     End Sub
 
+    ''' <summary>Deja como perdedores de la clave a <paramref name="topeaBase"/> (tope primero, el orden de ToArray); vacio, la clave se va de la tabla.
+    ''' PRECONDICION: el llamador YA tiene _overriddenEntriesLock.</summary>
+    Private Shared Sub SetOverriddenEntriesUnlocked(normalized As String, topeaBase As File_Location())
+        If topeaBase.Length = 0 Then
+            Dim fuera As ConcurrentStack(Of File_Location) = Nothing
+            _overriddenEntries.TryRemove(normalized, fuera)
+        Else
+            _overriddenEntries(normalized) = New ConcurrentStack(Of File_Location)(topeaBase.Reverse())
+        End If
+    End Sub
+
+    ''' <summary>Saca de los perdedores de la clave el que GANA entre ellos, o Nothing si no hay. La prioridad es la del armado del diccionario (<see cref="Resolve_Conflict"/>),
+    ''' no el orden en que se apilaron: el scan lee los archives en paralelo, asi que el ultimo apilado es cualquiera de ellos.
+    ''' PRECONDICION: el llamador YA tiene _overriddenEntriesLock. Gate: ParityGate <c>files-dictionary-restore</c>.</summary>
+    Private Shared Function TakeBestOverriddenEntryUnlocked(normalized As String) As File_Location
+        Dim stack As ConcurrentStack(Of File_Location) = Nothing
+        If Not _overriddenEntries.TryGetValue(normalized, stack) Then Return Nothing
+        Dim perdedores = stack.ToArray(), mejor = -1
+        For i = 0 To perdedores.Length - 1
+            If perdedores(i) IsNot Nothing AndAlso (mejor < 0 OrElse Resolve_Conflict(perdedores(mejor), perdedores(i))) Then mejor = i
+        Next
+        If mejor < 0 Then Return Nothing
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("fd-restore-last") Then mejor = 0
+#End If
+        SetOverriddenEntriesUnlocked(normalized, perdedores.Where(Function(e, i) i <> mejor).ToArray())
+        Return perdedores(mejor)
+    End Function
+
     ''' <summary>Normalizes a path into a dictionary key. This is the HOT LOOKUP path (GetBytes,
     ''' GetOverriddenEntries, RemoveDictionaryEntry…), so it must stay allocation-free for the common
     ''' case — String.Replace returns the same instance when there is nothing to replace. ⛔ NUNCA
@@ -1931,7 +1960,8 @@ Public Class FilesDictionary_class
                 Threading.Interlocked.Increment(_scanGeneration)
             End If
             _dictionary(normalized) = location
-            If habia AndAlso Not existing.IsLosseFile Then PushOverriddenEntryUnlocked(normalized, existing)
+            ' La MISMA entrada de archive republicada no queda debajo de si misma: al quitarla volveria ella.
+            If habia AndAlso Not existing.IsLosseFile AndAlso Not MismaEntrada(existing, location) Then PushOverriddenEntryUnlocked(normalized, existing)
 
             IndexDictionaryKey(normalized)
             Dim dummy As EntradaCache = Nothing
@@ -1939,12 +1969,24 @@ Public Class FilesDictionary_class
         End SyncLock
     End Sub
 
-    ''' <summary>Removes the current entry. If an overridden entry exists (e.g. BA2 behind a loose), restores it.</summary>
+    ''' <summary>Saca del diccionario un SUELTO que ya no esta en el disco: la clave vuelve al archive que gana entre los que lo tienen (<see cref="RemoveDictionaryEntry"/>). Si el ganador
+    ''' no es un suelto no hace nada: lo que esta empaquetado sigue ahi, y quitarlo haria leer la version de otro archive. Devuelve si saco algo.</summary>
+    Public Shared Function RemoveLooseEntry(fullPath As String) As Boolean
+        SyncLock _overriddenEntriesLock
+            Dim ganador = TryGetEntry(fullPath)
+            If ganador Is Nothing OrElse Not ganador.IsLosseFile Then Return False
+            RemoveDictionaryEntry(fullPath)
+            Return True
+        End SyncLock
+    End Function
+
+    ''' <summary>Removes the current entry, whatever it is. If overridden entries exist (e.g. the archives behind a loose), restores the one of the highest priority among them, by the rule the
+    ''' dictionary was built with (<see cref="Resolve_Conflict"/>). To take out a loose file that was deleted, <see cref="RemoveLooseEntry"/>.</summary>
     Public Shared Sub RemoveDictionaryEntry(fullPath As String)
         Dim normalized = NormalizeDictionaryKey(fullPath)
         ' EL CUERPO ENTERO VA BAJO EL CANDADO. La transicion "pila -> ganador" tiene que ser atomica respecto
-        ' de las demas mutaciones estructurales: con el TryPop adentro y la publicacion en _dictionary afuera,
-        ' dos removedores popean entradas distintas y se pisan al publicar.
+        ' de las demas mutaciones estructurales: con la toma del perdedor adentro y la publicacion en _dictionary afuera,
+        ' dos removedores toman entradas distintas y se pisan al publicar.
         SyncLock _overriddenEntriesLock
             ' Quitar una entrada SI es siempre un cambio de contenido (si la clave no estaba, el metodo
             ' no llega hasta aca con nada que quitar, pero el bump de mas es inocuo y no esta en un
@@ -1954,14 +1996,9 @@ Public Class FilesDictionary_class
             _bytesCache.TryRemove(normalized, dummy)
 
             ' Try to restore a previously overridden entry
-            Dim stack As ConcurrentStack(Of File_Location) = Nothing
-            Dim restored As File_Location = Nothing
-            If _overriddenEntries.TryGetValue(normalized, stack) AndAlso stack.TryPop(restored) Then
+            Dim restored = TakeBestOverriddenEntryUnlocked(normalized)
+            If restored IsNot Nothing Then
                 _dictionary(normalized) = restored
-                If stack.IsEmpty Then
-                    Dim vacia As ConcurrentStack(Of File_Location) = Nothing
-                    _overriddenEntries.TryRemove(normalized, vacia)
-                End If
             Else
                 Dim removed As File_Location = Nothing
                 If _dictionary.TryRemove(normalized, removed) Then
@@ -2127,7 +2164,7 @@ Public Class FilesDictionary_class
         DrainAndDisposeBag(poolKey)
 
         ' LA PILA DE OVERRIDES SE PURGA ANTES QUE EL DICCIONARIO, Y ESTO NO ES OPCIONAL.
-        ' `RemoveDictionaryEntry` no borra la clave a secas: hace `TryPop` de la pila y RESTAURA al perdedor
+        ' `RemoveDictionaryEntry` no borra la clave a secas: toma de la pila al mejor perdedor y lo RESTAURA
         ' como GANADOR del diccionario. Si ese perdedor pertenece a un archive que este mismo barrido ya
         ' desmontó —que es exactamente lo que hace WM Pack, que desregistra el SET COMPLETO y en un orden
         ' que no controla— vuelve al diccionario con su `ArchiveGen` viejo. Con el sello, esa clave devuelve
@@ -2142,17 +2179,7 @@ Public Class FilesDictionary_class
                                                 Not e.BA2File.Equals(archiveFileName, StringComparison.OrdinalIgnoreCase)).ToArray()
             If sobreviven.Length = actuales.Length Then Continue For
             entradasPurgadas += actuales.Length - sobreviven.Length
-            Dim nueva As New ConcurrentStack(Of File_Location)()
-            ' Se re-apila de la base al tope para conservar el orden: `ToArray` devuelve tope primero.
-            For i = sobreviven.Length - 1 To 0 Step -1
-                nueva.Push(sobreviven(i))
-            Next
-            If nueva.IsEmpty Then
-                Dim fuera As ConcurrentStack(Of File_Location) = Nothing
-                _overriddenEntries.TryRemove(kvpOvr.Key, fuera)
-            Else
-                _overriddenEntries(kvpOvr.Key) = nueva
-            End If
+            SetOverriddenEntriesUnlocked(kvpOvr.Key, sobreviven)
         Next
 
         ' Snapshot keys to remove before mutating the dictionary.

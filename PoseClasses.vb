@@ -84,7 +84,8 @@ Public Class Poses_class
                 svz = tr.Value.ScaleZ
             End If
             Dim cloned = New PoseTransformData With {.X = Tras.X, .Y = Tras.Y, .Z = Tras.Z, .Yaw = rot.X, .Pitch = rot.Y, .Roll = rot.Z, .Scale = sc,
-                                                    .ScaleX = svx, .ScaleY = svy, .ScaleZ = svz}
+                                                    .ScaleX = svx, .ScaleY = svy, .ScaleZ = svz,
+                                                    .Filas = If(Source = Pose_Source_Enum.ScreenArcher, Nothing, tr.Value.Filas)}
             Clon.Transforms.Add(tr.Key, cloned)
         Next
         Return Clon
@@ -102,6 +103,13 @@ Public Class PoseTransformData
     <JsonIgnore> Public Property ScaleX As Single = 1
     <JsonIgnore> Public Property ScaleY As Single = 1
     <JsonIgnore> Public Property ScaleZ As Single = 1
+
+    ''' <summary>pre-S7 FMRS (decision del usuario del 13-dic): la 3x3 del motor tal cual, en sus filas (la convencion M de la app: M11..M13 =
+    ''' la fila 0), cuando la capa no se puede escribir como giro por eje-angulo y escala por eje: el hueso de cara de Fallout 4, cuya local
+    ''' el motor escribe como diag(1 + s) . E (FaceMorphBoneLaw.MatrizDelHueso; 0x14065F600). Con ella, <see cref="Transform_Class"/> toma
+    ''' esta 3x3 como su lineal (con <see cref="Scale"/> uniforme encima) y Yaw / Pitch / Roll y ScaleX / Y / Z no se leen (la fusion de poses
+    ''' avisa si alguien los escribe en el mismo hueso). Nothing: la pose de siempre. No se serializa (no es del formato de poses).</summary>
+    <JsonIgnore> Public Property Filas As NiflySharp.Structs.Matrix33?
 
     ''' <summary>True cuando la escala es uniforme, o sea cuando `ScaleX/Y/Z` no aportan nada y el
     ''' `scale` solo alcanza para describirla.</summary>
@@ -151,7 +159,7 @@ Public Class PoseTransformData
     Public ReadOnly Property Isidentity As Boolean
         Get
             Return X = 0 AndAlso Y = 0 AndAlso Z = 0 AndAlso Yaw = 0 AndAlso Pitch = 0 AndAlso Roll = 0 AndAlso
-                   Scale = 1 AndAlso ScaleX = 1 AndAlso ScaleY = 1 AndAlso ScaleZ = 1
+                   Scale = 1 AndAlso ScaleX = 1 AndAlso ScaleY = 1 AndAlso ScaleZ = 1 AndAlso Not Filas.HasValue
         End Get
     End Property
 End Class

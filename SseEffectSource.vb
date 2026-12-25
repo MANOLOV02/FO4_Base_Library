@@ -83,11 +83,9 @@ uniform bool bShowWeight;
 uniform bool bLegacyDisplay;
 uniform float uSceneToLinear;
 uniform int uBaseOpacity;
-uniform int uCoverageMode;
 layout(binding = 2) uniform sampler2D tBaseAlpha;
 layout(location = 0) out vec4 fragColor;
-layout(location = 1) out vec4 coverageOut;
-" & SseBaseSurfaceSource.Light_Glsl & "void main()
+" & SceneComposition.DrawFoot_Sse_Glsl & "" & SseBaseSurfaceSource.Light_Glsl & "void main()
 {
     vec3 n = normalize(appNormal);
     if (bDoubleSided && !gl_FrontFacing) n = -n;
@@ -99,8 +97,7 @@ layout(location = 1) out vec4 coverageOut;
     if (bLegacyDisplay) c = legacyLitDisplay(c, uSceneToLinear);
     float a = (uBaseOpacity == 0) ? 1.0 : texelFetch(tBaseAlpha, ivec2(gl_FragCoord.xy), 0).a;
     fragColor = vec4(c, a);
-    if (uCoverageMode == 1) coverageOut = vec4(a, a, 0.0, a);
-    else coverageOut = vec4(1.0);
+    appCoverage(fragColor);
 }
 "
     Friend Const PsGlobals As String = "// APP: SV_POSITION.xy of the PS - the D3D pixel position (gl_FragCoord.xy; the frame is in D3D rows), set by the app entry.
@@ -114,11 +111,9 @@ vec2 seffSvPosition;
 // app's parts of the draw: the edit foot of the effects (AppEditViewsSource: the flat view, mask / weight / hide / zap, the translucent
 // decals' base modes), post off the 2.3.8 tail of an effect and the coverage of the HDR target.
 " & AppEditViewsSource.EffectEditFootDecl & "uniform bool bLegacyDisplay;     // post off (RenderableMesh.DrawSseEngineEffect)
-uniform int uCoverageMode;       // 0 covers (1), 1 its alpha, 2 nothing (attachment 1, SceneTargets)
 uniform int uDecalBaseMode;      // Translucent-decal base depth draw (DecalBaseTarget, RenderableMesh.DecalBaseMode): 1 discards alpha <= 0, 3 all, 4 alpha >= 1
 layout(location = 0) out vec4 fragColor;
-layout(location = 1) out vec4 coverageOut;
-layout(location = 3) out vec4 aoNormalOut;
+" & SceneComposition.DrawFoot_Sse_Glsl & "layout(location = 3) out vec4 aoNormalOut;
 void main()
 {
     seffSvPosition = gl_FragCoord.xy;
@@ -132,9 +127,7 @@ void main()
 " & AppEditViewsSource.EffectEditFootClose & "    if (bLegacyDisplay) o0.rgb = tonemap(max(o0.rgb, vec3(0.0))) / tonemap(vec3(1.0));
     fragColor = o0;
     aoNormalOut = o2;
-    if (uCoverageMode == 1) coverageOut = vec4(o0.a, o0.a, 0.0, o0.a);
-    else if (uCoverageMode == 2) coverageOut = vec4(0.0);
-    else coverageOut = vec4(1.0);
+    appCoverage(o0);
 }
 "
         End Get

@@ -451,7 +451,7 @@ Partial Public Class LightRigForm
         Config_App.Current.Setting_ShowInfo = True
         Config_App.Current.Settings_Camara = Config_App.Default_CameraSettings
         Config_App.Current.Settings_RenderGrid = Config_App.Default_RenderGrid_Settings
-        Config_App.Current.Setting_RenderGridColor = Color.FromKnownColor(KnownColor.LightGray).Name
+        Config_App.Current.Setting_RenderGridColor = Config_App.Default_RenderGridColor().Name   ' the one default (Config_Class, Q17)
         Dim isSse = Config_App.Current.Game = Config_App.Game_Enum.Skyrim
         Config_App.Current.SetPreviewImaging(isSse, PreviewImagingSettings.Defaults(isSse))
         ' The moment is part of what a preset is (LightRigPreset.MatchesConfig): the preset combo follows it.

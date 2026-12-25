@@ -58,11 +58,33 @@ Public Module HelperShapeGate
         Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, showHelpers) AndAlso DrawnBy(skips, drawEngineSkippedForEditing)
     End Function
 
+    ''' <summary>The shape is one the scene's export leaves out without its own "include helper shapes": a helper in the file (IsHiddenInFile: its own hidden bit, or no
+    ''' shader - a shape the binding hides is written as it is and the game hides it again on load, pre-S7 T2 §3.7 N14), an editor's marker, or
+    ''' one the piece's own behavior graph turns off at rest (Skyrim SE, SseOwnGraphLaw.TurnsOff). The NIF it comes from is
+    ''' never changed.</summary>
+    Public Function IsHelperOrMarker(shape As IRenderableShape) As Boolean
+        Return shape IsNot Nothing AndAlso (shape.IsHiddenInFile OrElse EditorMarkerLaw.Hides(shape.NifContent, shape.NifShape) OrElse SseOwnGraphLaw.TurnsOff(shape.NifContent, shape.NifShape))
+    End Function
+
     ''' <summary>La parte de la CASILLA: RenderHide, helper shape y ancestro oculto (C-ANC). Sin C-NAN: el aviso del frame la usa
     ''' para listar lo que el usuario pidió ver y el juego no dibuja.</summary>
     Friend Function IsShapeShown(shape As IRenderableShape, vis As NifSceneVisibility.LoadState) As Boolean
         If shape Is Nothing OrElse shape.RenderHide Then Return False
         Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
+    End Function
+
+    ''' <summary>The checkbox part for a shape no view draws whatever the checkbox says (a model the game crashes on or whose geometry is
+    ''' undefined: RenderableMesh.GeometryLoadNotDrawn), whose only line is the reason's (RenderableMesh.ReportMaterialFileCrash):
+    ''' <see cref="IsShapeShown"/> without the binding's half of the helper rule. A shape the binding hides (no texture coordinates, no
+    ''' tangents) is always listed (user decision, pre-S7 T2 §3.4 F2-2: ReportUndrawn's BindHiddenNotice), and its line says "drawn because
+    ''' Render hidden shapes is on", which here would be false; so the reason is listed in its place (user decision of 24-dec-2026).</summary>
+    Friend Function IsUndrawnShapeListed(shape As IRenderableShape, vis As NifSceneVisibility.LoadState) As Boolean
+        If shape Is Nothing OrElse shape.RenderHide Then Return False
+#If DEBUG Then
+        ' GATE (ShadowGate --sse-undrawn-notice, subject mutant): listed as a shape some view draws (before 24-dec-2026)
+        If Fo4GBufferConstants.GateMutantOn("undrawn-listed-as-shown") Then Return IsShapeShown(shape, vis)
+#End If
+        Return ShownBy(NifSceneVisibility.HelperSinLaLigadura(shape), vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
     End Function
 
     ''' <summary>S5 F2.2: the draw gate of an overlay layer of <paramref name="shape"/> - a geometry of its own whose cull is

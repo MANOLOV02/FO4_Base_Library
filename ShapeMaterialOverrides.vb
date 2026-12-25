@@ -281,7 +281,8 @@ Public Module ShapeMaterialOverrides
 
     ''' <summary>The one sequence of both overloads: the model's swap, the instance's OMOD properties, the index written once.</summary>
     Private Sub ApplyModelMaterialCore(applySwap As Action(Of ColorRemapInputs), colorRemapIndex As Single?, shapes As List(Of IRenderableShape),
-                                       instance As ObjectTemplateResolver.CombinationResolution, instanceFormType As String, pluginManager As PluginManager)
+                                       instance As ObjectTemplateResolver.CombinationResolution, instanceFormType As String, pluginManager As PluginManager,
+                                       Optional formasDelIndice As Func(Of ColorRemapInputs, List(Of IRenderableShape), List(Of IRenderableShape)) = Nothing)
         Dim inputs As New ColorRemapInputs With {.Model = colorRemapIndex}
         applySwap(inputs)
         If instance IsNot Nothing Then OmodResolutionApplier.ApplyResolutionToShapes(instance, instanceFormType, shapes, pluginManager, inputs)
@@ -292,7 +293,35 @@ Public Module ShapeMaterialOverrides
         For Each fid In inputs.InstanceSwaps
             ApplyMaterialSwap(fid, shapes, pluginManager, inputs)
         Next
-        ApplyColorRemapIndex(inputs, shapes)
+        ApplyColorRemapIndex(inputs, If(formasDelIndice Is Nothing, shapes, formasDelIndice(inputs, shapes)))
+    End Sub
+
+    ' ================================================================================= the actor's instance over its whole 3D (H-MSWP)
+
+    ''' <summary>pre-S7 paso 7a, H-MSWP (propuesta_pre_s7.md §2.10.13; user decision of 4-dic; pre_s7\rv30\hmswp_para_propuesta.md §1.2): the
+    ''' REFERENCE's pass of the actor's material - TESObjectREFR::Load3D 0x14050AF40, AFTER the biped (0x14050BA43 -&gt; ... -&gt; 0x140659330),
+    ''' runs 0x14050BBC0 -&gt; 0x140255EC0 on the root of the reference's 3D with the reference's XMSP (extra 0xB9, 0x140291970; the app draws
+    ''' no placed reference: none) and the ACTOR's instance (extra 0xBA, 0x14027F090: the NPC's instance, built from its elected Object
+    ''' Template combination, 0x1402474C0 -&gt; 0x140662330, MaterialSwaps = handler 5 0x140660020 -&gt; 0x140421B60, ColorRemappingIndex into
+    ''' its [+0x30], FLT_MAX when no property writes it, 0x140652EFE). The same sequence as a piece's (<see cref="ApplyModelMaterialCore"/>)
+    ''' with no model swap and no MODC: the instance's properties (formType NPC_), its swap list in order, each pass by the shape's ORIGINAL
+    ''' path (the last substitution wins per original material, 0x140256677), and the color precedence of 0x140256390 (the instance's index,
+    ''' else the matched substitution's CNAM; a shape neither touches keeps the index its piece gave it).</summary>
+    Public Sub ApplyActorInstance(shapes As IEnumerable(Of IRenderableShape), actorInstance As ObjectTemplateResolver.CombinationResolution,
+                                  pluginManager As PluginManager)
+        If shapes Is Nothing OrElse actorInstance Is Nothing Then Return
+        Dim lista = shapes.ToList()
+        Dim formasDelIndice As Func(Of ColorRemapInputs, List(Of IRenderableShape), List(Of IRenderableShape)) = Nothing
+#If DEBUG Then
+        ' mutant actor-indice-solo-con-swap (pre-S7 paso 7a, rev7a-02; NpcModelMaterialGate [ot-actor-indice]): the index only on the shapes a
+        ' substitution of the pass matched (ColorRemapInputs.MatchedCnam) - the shapes with no match lose the instance's index (the defect:
+        ' 0x140256390 writes it on every geometry under the node, 0x140256250); a matched shape keeps its CNAM as the law gives it
+        If Fo4GBufferConstants.GateMutantOn("actor-indice-solo-con-swap") Then
+            formasDelIndice = Function(inp, l) l.Where(Function(x) inp.MatchedCnam.ContainsKey(x)).ToList()
+        End If
+#End If
+        ApplyModelMaterialCore(Sub(inputs As ColorRemapInputs)
+                               End Sub, Nothing, lista, actorInstance, "NPC_", pluginManager, formasDelIndice)
     End Sub
 
 End Module

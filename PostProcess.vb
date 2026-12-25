@@ -1231,9 +1231,11 @@ End Class
 
 ''' <summary>THE FRAME TARGETS OF ONE PREVIEW (one GL context).
 ''' <para>HDR target (the engine's forward target is R11G11B10_FLOAT, 0x142233F0A / 0x1421F9412):
-''' attachment 0 = linear radiance R11F_G11F_B10F; attachment 1 = coverage RGBA8 (r composite, g actor);
-''' attachment 2 = RGBA8 ground-shadow factor on the background (UI, cleared to 1, drawn only by the ground
-''' catcher). Display target: RGBA8, what is presented and what every read (capture, pixel probe) reads.
+''' attachment 0 = linear radiance R11F_G11F_B10F; attachment 1 = the composition's weights RGBA8 (r the
+''' scene's, g the actor's, b how much of the background is hidden; SceneComposition); attachment 2 = RGBA8 factor on the
+''' background in display values (UI, cleared to 1; multiplied by the ground's shadow and by the draws that let the
+''' destination through by colour, SetCompositionOutputs); attachment 6 = R11F_G11F_B10F added light (SceneComposition's A), allocated by the
+''' first frame with an additive draw. Display target: RGBA8, what is presented and what every read (capture, pixel probe) reads.
 ''' One depth/stencil renderbuffer (24/8, like the window's) is shared by both, so what is drawn after the
 ''' post (wireframes) depth-tests against the scene.</para>
 ''' <para>Allocated lazily by the first frame (a control that never renders allocates nothing), reallocated
@@ -1376,7 +1378,7 @@ Friend NotInheritable Class SceneTargets
 
     ''' <summary>Binds the HDR target and clears it: radiance 0, coverage 0, background shadow 1, SAO normals (0.5, 0.5, 0, 0)
     ''' (the engine's clear of the normals RT, RE_SAO_BOTH 7.1), kSNOW_SPECALPHA 0 (0x1406575EA..678), depth 1. Leaves attachments 0
-    ''' and 1 as the draw buffers (2 is written only by the ground catcher), plus 3 and 4 when <paramref name="aoNormals"/> (an SSE
+    ''' and 1 as the draw buffers (2: SetGroundCatcherOutputs; 2 and 6: SetCompositionOutputs), plus 3 and 4 when <paramref name="aoNormals"/> (an SSE
     ''' frame: until the SAO runs).</summary>
     Public Sub BeginHdr(aoNormals As Boolean)
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _hdrFbo)
@@ -1393,8 +1395,13 @@ Friend NotInheritable Class SceneTargets
         GL.ClearBuffer(ClearBuffer.Color, 3, New Single() {0.5F, 0.5F, 0.0F, 0.0F})
         GL.ClearBuffer(ClearBuffer.Color, 4, New Single() {0.0F, 0.0F, 0.0F, 0.0F})   ' RT 0x70 cleared 0 (0x1406575EA..678)
         GL.Clear(ClearBufferMask.DepthBufferBit Or ClearBufferMask.StencilBufferBit)
+        _aoOutputs = aoNormals
+        _addedLight = False : _compositionOutputs = False
         If aoNormals Then GL.DrawBuffers(5, SceneDrawBuffersAo) Else GL.DrawBuffers(2, SceneDrawBuffers)
     End Sub
+
+    ''' <summary>The HDR target's draw buffers have 3 and 4 (BeginHdr with the SAO normals, until SetGroundCatcherOutputs leaves 0 and 1).</summary>
+    Private _aoOutputs As Boolean
 
 #If DEBUG Then
     ''' <summary>GATE ONLY (ShadowGate --sse-composite, mutant comp-coverage-ignored): the radiance attachment 0 is cleared to (Nothing =
@@ -1405,7 +1412,92 @@ Friend NotInheritable Class SceneTargets
 
     ''' <summary>The ground catcher also writes its display-space factor on the background (attachment 2).</summary>
     Public Sub SetGroundCatcherOutputs(enabled As Boolean)
+        _aoOutputs = False
+        If enabled AndAlso _addedLight Then
+            ' the shadow scales the scene, the added light in it too (SceneComposition's A)
+            Gl43.DrawBuffers(_hdrFbo, 7, {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.ColorAttachment1, DrawBuffersEnum.ColorAttachment2, DrawBuffersEnum.None, DrawBuffersEnum.None, DrawBuffersEnum.None,
+                                          DrawBuffersEnum.ColorAttachment6})
+            GL.ColorMask(SceneComposition.LightAttachment, True, True, True, True)
+            Return
+        End If
         GL.DrawBuffers(If(enabled, 3, 2), SceneDrawBuffers)
+    End Sub
+
+    Private _addedLightTex, _weightsFbo As Integer
+    ''' <summary>This frame has light added without hiding (attachment 6 cleared and written): every later draw scales or resets it.</summary>
+    Private _addedLight As Boolean
+    Private _compositionOutputs As Boolean
+
+    ''' <summary>SceneComposition's A of this frame, 0 before its first additive draw.</summary>
+    Public ReadOnly Property AddedLightTexture As Integer
+        Get
+            Return If(_addedLight, _addedLightTex, 0)
+        End Get
+    End Property
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --sse-coplanar): the samples of this frame's weights pass (ResolveWeights, one full-screen draw), 0 in a frame
+    ''' without added light. A count of the whole frame's samples has it in the frames with an additive draw only.</summary>
+    Friend ReadOnly Property GateWeightsPassSamples As Long
+        Get
+            Return If(_addedLight, CLng(_w) * _h, 0L)
+        End Get
+    End Property
+#End If
+
+    ''' <summary>The composition outputs of the next draw (SceneComposition): <paramref name="factor"/> = it multiplies the factor on the background
+    ''' (attachment 2); <paramref name="addsLight"/> = it adds light without hiding (attachment 6, allocated and cleared by the frame's first such
+    ''' draw; from it on every draw has it). Nothing to write: the frame's draw buffers stay as they were. The HDR framebuffer by name: whatever
+    ''' is bound. <see cref="EndCompositionOutputs"/> after the draw.</summary>
+    Public Sub SetCompositionOutputs(factor As Boolean, addsLight As Boolean)
+        If addsLight AndAlso Not _addedLight Then BeginAddedLight()
+        If Not factor AndAlso Not _addedLight Then EndCompositionOutputs() : Return
+        Dim b = {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.ColorAttachment1, If(factor, DrawBuffersEnum.ColorAttachment2, DrawBuffersEnum.None),
+                 If(_aoOutputs, DrawBuffersEnum.ColorAttachment3, DrawBuffersEnum.None), If(_aoOutputs, DrawBuffersEnum.ColorAttachment4, DrawBuffersEnum.None),
+                 DrawBuffersEnum.None, If(_addedLight, DrawBuffersEnum.ColorAttachment6, DrawBuffersEnum.None)}
+        Gl43.DrawBuffers(_hdrFbo, b.Length, b)
+        GL.ColorMask(2, True, True, True, True)
+        GL.ColorMask(SceneComposition.LightAttachment, True, True, True, True)
+        _compositionOutputs = True
+    End Sub
+
+    Public Sub EndCompositionOutputs()
+        If Not _compositionOutputs Then Return
+        Gl43.DrawBuffers(_hdrFbo, If(_aoOutputs, 5, 2), If(_aoOutputs, SceneDrawBuffersAo, SceneDrawBuffers))
+        _compositionOutputs = False
+    End Sub
+
+    Private Sub BeginAddedLight()
+        If _addedLightTex = 0 Then
+            _addedLightTex = NewTarget(SizedInternalFormat.R11fG11fB10f, _w, _h)
+            Gl43.FramebufferTexture(_hdrFbo, FramebufferAttachment.ColorAttachment0 + SceneComposition.LightAttachment, _addedLightTex, 0)
+        End If
+        If _weightsFbo = 0 Then _weightsFbo = Gl43.CreateFramebuffer()
+        Gl43.FramebufferTexture(_weightsFbo, FramebufferAttachment.ColorAttachment0, _addedLightTex, 0)
+        Gl43.DrawBuffer(_weightsFbo, DrawBufferMode.ColorAttachment0)
+        GL.ColorMask(0, True, True, True, True)
+        Gl43.ClearFramebuffer(_weightsFbo, ClearBuffer.Color, 0, New Single() {0.0F, 0.0F, 0.0F, 0.0F})
+        _addedLight = True
+    End Sub
+
+    ''' <summary>The weights of the frame's composition, after its last draw (SceneComposition.Weights_Glsl): the coverage rewritten through
+    ''' <paramref name="scratch"/> (RGBA8, the frame's size). Nothing in a frame without added light. Leaves the HDR target bound.</summary>
+    Public Sub ResolveWeights(program As Func(Of Shader_Base_Class), emptyVao As Integer, scratch As Integer)
+        If Not _addedLight Then Return
+        Dim p = program()
+        Gl43.FramebufferTexture(_weightsFbo, FramebufferAttachment.ColorAttachment0, scratch, 0)
+        Gl43.DrawBuffer(_weightsFbo, DrawBufferMode.ColorAttachment0)
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _weightsFbo)
+        GL.Viewport(0, 0, _w, _h)
+        GL.ColorMask(True, True, True, True)
+        p.Use()
+        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _sceneTex) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, _coverageTex)
+        Gl43.BindTextureUnit(2, TextureTarget.Texture2D, _addedLightTex)
+        FullscreenPass.Draw(p, emptyVao, 3)
+        Gl43.FramebufferTexture(_weightsFbo, FramebufferAttachment.ColorAttachment0, 0, 0)
+        GL.CopyImageSubData(scratch, ImageTarget.Texture2D, 0, 0, 0, 0, _coverageTex, ImageTarget.Texture2D, 0, 0, 0, 0, _w, _h, 1)
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _hdrFbo)
+        GL.DepthMask(True)
+        GL.Enable(EnableCap.DepthTest)
     End Sub
 
     ''' <summary>Binds the display target (viewport set, nothing cleared).</summary>
@@ -1513,6 +1605,8 @@ Friend NotInheritable Class SceneTargets
         If _coverageTex <> 0 Then GL.DeleteTexture(_coverageTex) : _coverageTex = 0
         If _bgShadowTex <> 0 Then GL.DeleteTexture(_bgShadowTex) : _bgShadowTex = 0
         If _aoNormalTex <> 0 Then GL.DeleteTexture(_aoNormalTex) : _aoNormalTex = 0
+        If _weightsFbo <> 0 Then GL.DeleteFramebuffer(_weightsFbo) : _weightsFbo = 0
+        If _addedLightTex <> 0 Then GL.DeleteTexture(_addedLightTex) : _addedLightTex = 0
         If _snowSpecAlphaTex <> 0 Then GL.DeleteTexture(_snowSpecAlphaTex) : _snowSpecAlphaTex = 0
         If _displayRb <> 0 Then GL.DeleteRenderbuffer(_displayRb) : _displayRb = 0
         If _depthRb <> 0 Then GL.DeleteRenderbuffer(_depthRb) : _depthRb = 0

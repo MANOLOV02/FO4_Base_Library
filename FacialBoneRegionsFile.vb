@@ -60,17 +60,23 @@ Public Class FacialBoneRegion
     Public Property DefaultRotation As Vector3
     Public Property DefaultScale As Vector3
     Public Property Bones As New List(Of FacialBoneEntry)
-    ''' <summary>True for the single region the JSON flags <c>"IsNeckRegion": true</c> (e.g. Human
-    ''' male: ID 921646270, Name "Neck"). The CK applies the RACE NNAM ("Neck Fat Adjustments
-    ''' Scale") additive non-uniform scale to the "Neck" bone driven by this region's FaceMorph
-    ''' PositionZ. Data-driven: the region ID is NOT hardcoded — it is whichever region carries
-    ''' this flag in the race's FacialBoneRegions JSON.</summary>
+    ''' <summary>pre-S7 paso 11 (F1-H4 unidad 5, B'1 «como el juego», decision del usuario del 3-dic): the region carries the key
+    ''' <c>"IsNeckRegion"</c>, whatever its value. The loader 0x14068E6D0 calls Json::Value::isMember (0x1411D3830) with "IsNeckRegion"
+    ''' (0x14068EFBF..FC9) and never reads the value: "true" as text (the human male and both ghoul tables), true, or even false count the
+    ''' same. The race's neck region of the sex is the LAST region of the file with the key (0x14068EFD6..FEA writes
+    ''' [[race + 0x698 + sex*8] + 0x48] for each one): <see cref="FacialBoneRegionsFile.NeckRegionId"/>. Before: only a JSON boolean counted,
+    ''' so only the human female table had a neck region (analisis_huesos §4.1, rev-h32).</summary>
     Public Property IsNeckRegion As Boolean
 End Class
 
 ''' <summary>Parsed FacialBoneRegions JSON file. Maps FMRI index → region data.</summary>
 Public Class FacialBoneRegionsFile
     Public Property Regions As New Dictionary(Of UInteger, FacialBoneRegion)
+
+    ''' <summary>pre-S7 paso 11 (B'1): the ID of the file's neck region, the LAST region (in the file's order) that carries the key
+    ''' "IsNeckRegion" (0x14068EFD6..FEA overwrites [[race + 0x698 + sex*8] + 0x48] for each one); Nothing when none carries it (the pointer
+    ''' stays null). Read by FO4_Base_Library.BoneScaleArray.NnamDelActor on the table of the actor's sex.</summary>
+    Public Property NeckRegionId As UInteger?
 
     ''' <summary>Load and parse a FacialBoneRegions JSON file from raw bytes. Returns Nothing on failure.</summary>
     Public Shared Function ParseFromBytes(data As Byte()) As FacialBoneRegionsFile
@@ -89,7 +95,10 @@ Public Class FacialBoneRegionsFile
                     ' a throw is caught here and the region is skipped.
                     Try
                         Dim region = ParseRegion(regionElem)
-                        If region IsNot Nothing Then result.Regions(region.ID) = region
+                        If region IsNot Nothing Then
+                            result.Regions(region.ID) = region
+                            If region.IsNeckRegion Then result.NeckRegionId = region.ID
+                        End If
                     Catch
                         ' Skip this region only; keep parsing the rest of the file.
                     End Try
@@ -129,12 +138,8 @@ Public Class FacialBoneRegionsFile
             region.AssociatedHeadPartType = prop.GetString()
         End If
 
-        ' The single region flagged "IsNeckRegion":true drives the RACE NNAM neck-fat scale.
-        ' Vanilla JSON uses a JSON boolean; accept True/False kinds only (absent → False default).
-        If elem.TryGetProperty("IsNeckRegion", prop) AndAlso
-           (prop.ValueKind = JsonValueKind.True OrElse prop.ValueKind = JsonValueKind.False) Then
-            region.IsNeckRegion = prop.GetBoolean()
-        End If
+        ' pre-S7 paso 11 (B'1): the key's presence, not its value (Json::Value::isMember 0x1411D3830 at 0x14068EFBF..FC9).
+        region.IsNeckRegion = elem.TryGetProperty("IsNeckRegion", prop)
 
         If elem.TryGetProperty("Defaults", prop) AndAlso prop.ValueKind = JsonValueKind.Object Then
             ParseTransform(prop, region.DefaultPosition, region.DefaultRotation, region.DefaultScale)
@@ -189,10 +194,40 @@ Public Class FacialBoneRegionsFile
 
         Dim x As Single = 0, y As Single = 0, z As Single = 0
         Dim prop As JsonElement
-        If elem.TryGetProperty("x", prop) AndAlso prop.ValueKind = JsonValueKind.Number Then x = prop.GetSingle()
-        If elem.TryGetProperty("y", prop) AndAlso prop.ValueKind = JsonValueKind.Number Then y = prop.GetSingle()
-        If elem.TryGetProperty("z", prop) AndAlso prop.ValueKind = JsonValueKind.Number Then z = prop.GetSingle()
+        If elem.TryGetProperty("x", prop) Then x = ComoFloatDelMotor(prop)
+        If elem.TryGetProperty("y", prop) Then y = ComoFloatDelMotor(prop)
+        If elem.TryGetProperty("z", prop) Then z = ComoFloatDelMotor(prop)
         Return New Vector3(x, y, z)
+    End Function
+
+    ''' <summary>pre-S7 FMRS (14-dic): a number of these files as Fallout 4 reads it. The loader (0x14068E6D0: "Minima" / "Position" / "x"
+    ''' at 0x14068EA30..A72, the same for each vector) reads each component with JsonCpp's asFloat 0x1411CCAA0 by the value's type: null 0,0
+    ''' (0x1411CCC01); an integer token (no '.', 'e' or 'E': JsonCpp's decodeNumber) cvtsi2ss of its int64 (0x1411CCBF1) or, beyond int64, of
+    ''' its uint64 bits plus 2^64 when the top bit is set (0x1411CCBD1..BE1); a real token the DOUBLE rounded to float (cvtpd2ps, 0x1411CCBC1:
+    ''' double rounding, not the direct rounding of GetSingle - 20 of the 7.316 numbers of the installed tables differ, the halfway ones like
+    ''' 1.30000001192092896); a boolean 1,0 or 0,0 (0x1411CCBAC..BB1). A string, array or object throws in the exe; here it stays 0,0, as
+    ''' before.</summary>
+    Private Shared Function ComoFloatDelMotor(v As JsonElement) As Single
+        Select Case v.ValueKind
+            Case JsonValueKind.True : Return 1.0F
+            Case JsonValueKind.False, JsonValueKind.Null : Return 0.0F
+            Case JsonValueKind.Number
+                Dim texto = v.GetRawText()
+                If texto.IndexOfAny({"."c, "e"c, "E"c}) < 0 Then
+                    Dim i As Long
+                    If v.TryGetInt64(i) Then Return CSng(i)
+                    Dim u As ULong
+                    If v.TryGetUInt64(u) Then
+                        Dim conSigno = BitConverter.ToInt64(BitConverter.GetBytes(u), 0)
+                        Dim f = CSng(conSigno)
+                        If conSigno < 0 Then f = f + BitConverter.UInt32BitsToSingle(&H5F800000UI)   ' 2^64, [0x14292973C]
+                        Return f
+                    End If
+                End If
+                Return CSng(v.GetDouble())
+            Case Else
+                Return 0.0F
+        End Select
     End Function
 End Class
 

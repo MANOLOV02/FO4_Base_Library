@@ -357,20 +357,46 @@ Namespace Havok.Motor
         ''' `0x1414920E0(n, parentIndices, identidad, local, model)` — la pose de MODELO desde la
         ''' local, en ORDEN DE ÍNDICE (el motor no ordena por profundidad). El padre −1 compone contra
         ''' `0x142F3DFB0` = `T (0,0,0,0) · R (0,0,0,1) · S (1,1,1,0)`.
+        ''' <para>pre-S7 paso 12g (ronda 12-2 del revisor, rev12-08): la LEY es una sola sede,
+        ''' `HkaSkeletonUtils.PoseDeModelo` (`hkaSkeletonUtils::transformLocalPoseToModelPose`, las mismas 98
+        ''' instrucciones que el CK `0x141E70430`; la transcripción anterior de la física daba sus bits en
+        ''' 2.014 / 2.014 esqueletos, out\paso12g\rev12_08\posemodelo_fisica_vs_ck.txt). Este envoltorio
+        ''' conserva, EXPLÍCITA, la conducta propia de la física donde el bucle lee memoria que el motor no
+        ''' define (la sede da Nothing): un padre &lt; 0 distinto de −1 o ≥ n compone contra la raíz; un padre en
+        ''' [i, n) compone contra la entrada del arreglo de salida todavía sin escribir (un Qs en cero); lo que
+        ''' cuelga de ellos sigue la cadena con esos valores.</para>
         ''' </summary>
         Friend Function PoseDeModelo(locales As Qs(), padres As IList(Of Integer)) As Qs()
             Dim n = If(locales Is Nothing, 0, locales.Length)
             Dim r(Math.Max(0, n) - 1) As Qs
-            Dim identidad As Qs
-            identidad.T = Vector128(Of Single).Zero
-            identidad.R = Vector128.Create(0.0F, 0.0F, 0.0F, 1.0F)
-            identidad.S = Vector128.Create(1.0F, 1.0F, 1.0F, 0.0F)             ' 0x142F3DFB0 + 0x20
+            If n = 0 Then Return r
+            Dim ps As IList(Of Integer) = If(padres, CType(Array.Empty(Of Integer)(), IList(Of Integer)))
+            Dim sede = HkaSkeletonUtils.PoseDeModelo(ps, locales.Select(Function(q) Doce(q)).ToList())
             For i = 0 To n - 1
-                Dim p = If(padres IsNot Nothing AndAlso i < padres.Count, padres(i), -1)
-                Dim padre = If(p = -1 OrElse p < 0 OrElse p >= n, identidad, r(p))   ' 0x141492118
-                r(i) = ComponerQs(padre, locales(i))
+                If sede(i) IsNot Nothing Then
+                    r(i) = DeDoce(sede(i))
+                Else
+                    Dim p = If(i < ps.Count, ps(i), -1)
+                    Dim padre = If(p = -1 OrElse p < 0 OrElse p >= n, HkaSkeletonUtils.RaizDeLaPose(), Doce(r(p)))   ' 0x141492118
+                    r(i) = DeDoce(HkaSkeletonUtils.PasoDeModelo(padre, Doce(locales(i))))
+                End If
             Next
             Return r
+        End Function
+
+        ''' <summary>Un Qs como los 12 floats de la sede (T xyzw, R xyzw, S xyzw), y al revés.</summary>
+        Private Function Doce(q As Qs) As Single()
+            Dim o(11) As Single
+            q.T.CopyTo(o, 0) : q.R.CopyTo(o, 4) : q.S.CopyTo(o, 8)
+            Return o
+        End Function
+
+        Private Function DeDoce(v As Single()) As Qs
+            Dim q As Qs
+            q.T = Vector128.Create(v(0), v(1), v(2), v(3))
+            q.R = Vector128.Create(v(4), v(5), v(6), v(7))
+            q.S = Vector128.Create(v(8), v(9), v(10), v(11))
+            Return q
         End Function
 
         ''' <summary>

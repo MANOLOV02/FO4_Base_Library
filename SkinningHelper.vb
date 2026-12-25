@@ -7,6 +7,7 @@ Imports FO4_Base_Library.RecalcTBN
 Imports SysNumerics = System.Numerics
 Imports System.Collections.Concurrent
 Imports System.Threading.Tasks
+Imports System.Runtime.Intrinsics
 
 ' --- STRUCTURE PARA ALMACENAR GEOMETRÍA SKINEADA ---
 '
@@ -103,6 +104,15 @@ Public Structure SkinnedGeometry
     ''' skinned shape mounted on the skeleton keeps the file's (user decision 12-oct-2026: the *_faceBones shapes); what its notice lists is
     ''' the shape's rest trace (RestTrace, NodeRestLayer.NoteMounted).</summary>
     Public NifOwnDrawn As Boolean
+    ''' <summary>skin sin huesos (17-dec-2026): the shape's skin is one whose bones the engine cannot use (EngineSkinLaw.BonesVerdictOf: no
+    ''' bone, no bone data, a bone that names no node...), fixed when the geometry is extracted: drawn in no view
+    ''' (RenderableMesh.GeometryLoadNotDrawn), its vertices unplaced (no matrix of the game places them); the pose updates
+    ''' (RecomputeGPUBoneMatrices) leave it as extracted.</summary>
+    Public SinColocar As Boolean
+    ''' <summary>skin sin huesos (17-dec-2026): how many bones the engine reads of the shape's skin (EngineSkinLaw.SkinBonesVerdict.EngineBones,
+    ''' fixed when the geometry is extracted; -1 = every bone of the shape; Nothing = a geometry no extraction made: nothing cut); the pose
+    ''' updates cut the shape's lists with it (EngineSkinLaw.CutToEngineBones).</summary>
+    Public HuesosDelMotor As Integer?
     ''' <summary>Ola 0c parte 2: what the layer did to this shape, for the frame's notice (RenderableMesh.ReportUndrawn); Nothing = nothing.</summary>
     Friend RestLayer As NodeRestLayer.ShapeLayer
     ''' <summary>Ola 7b ronda 3 (r19i-01): the rest-layer law the trace covers for this shape (GameAttachLaw.RestTraceOf), fixed when the
@@ -210,6 +220,9 @@ Public Structure SkinnedGeometry
     ''' EnsurePerVertexSkinMatrix: FillPerVertexSkinMatrix's result). The engine stage's CPU route reuses it instead of blending again
     ''' (RenderableMesh.EngineSharesViewSkin).</summary>
     Public PerVertexIsEngineBlend As Boolean
+    ''' <summary>The arithmetic PerVertexSkinMatrix is filled with: its last eager writer's (ExtractSkinnedGeometry, RecomputeGPUBoneMatrices), and so the
+    ''' lazy one's (EnsurePerVertexSkinMatrix).</summary>
+    Friend SkinArithmetic As SkinArith
 End Structure
 Public Structure MorphData
     Public index As UInteger
@@ -252,6 +265,23 @@ Public Class SkinningHelper
         Return Partitioner.Create(0, n)
     End Function
 
+    ''' <summary>THE LOOP OF THE CPU'S SKIN: <paramref name="cuerpo"/> over 0 .. <paramref name="n"/> - 1 by ranges, on the pool from
+    ''' <paramref name="umbral"/> elements on and on this thread below it, each range in the arithmetic <paramref name="aritmetica"/> - whichever thread runs it
+    ''' (SkinArithScope: the state is the thread's, so it is opened inside the range).</summary>
+    Friend Shared Sub PorRangos(n As Integer, umbral As Integer, aritmetica As SkinArith, cuerpo As Action(Of Tuple(Of Integer, Integer)))
+        Dim enSuAritmetica As Action(Of Tuple(Of Integer, Integer)) =
+            Sub(rango)
+                Using New SkinArithScope(aritmetica)
+                    cuerpo(rango)
+                End Using
+            End Sub
+        If n >= umbral Then
+            Parallel.ForEach(RangosDe(n), enSuAritmetica)
+        Else
+            enSuAritmetica(Tuple.Create(0, n))
+        End If
+    End Sub
+
     ' SYNC: CPU/GPU skinning — blend de bone matrices del lado CPU.
     '   Fórmula, piel de 4 ranuras de los dos juegos (EngineSkin.UsesEngineLaw): la del motor, Σ(bones[idx[j]] · w[j]) con los pesos
     '   de EngineSkin (FO4: w3 = 1 - sat; SSE: los 4 half crudos, sin dividir por la suma - D4). Otra cantidad de ranuras:
@@ -263,7 +293,7 @@ Public Class SkinningHelper
     '     3. RecomputeGPUBoneMatrices  (composición de matrices → SSBO)
     '     4. ExtractSkinnedGeometry    (arrays de GPU: índices y los pesos del motor tal como los lee el VS)
     '     5. Render.UpdateSkinBuffers_GL (pre-skin del camino CPU: q = Σ w M v; el término del ojo lo suma el VS, D4)
-    '     + SkinBakeMath / FaceGenBuildPipeline (el bake: sólo FO4, el de SSE no skinnea)
+    '     (el bake de FO4 NO es gemelo desde pre-S7 paso 12: mezcla con la ley del Creation Kit, CkBakeVertex.SkinBlend; el de SSE no skinnea)
     '   Diferencias POR DISEÑO, no drift: la GPU va en float en el orden del motor; la CPU en Single (EngineSkin.BlendSkin) o en la
     '   acumulación propia del bake; la normal va por AppSkinLaw en los dos caminos.
     '   Test de paridad: alternar Setting_GPUSkinning sobre un shape posado — debe verse idéntico.
@@ -288,13 +318,232 @@ Public Class SkinningHelper
     ''' dejaba viva la posibilidad de volver a divergir, además de acoplar el perezoso a un campo que
     ''' un tercer camino no actualizaba. El arreglo es que <b>haya una sola fórmula</b>: acá.</para>
     ''' </summary>
+    ''' <para>pre-S7 paso 11 (F1-4, decision del usuario P4-a «igual al juego»): cada entrada ya es la paleta del motor
+    ''' (<see cref="PaletaDelMotor"/>), y el motor la copia tal cual al cb10 (FO4 <c>0x1422304FD..513</c> copia <c>[skin+0xA0]</c>; SSE
+    ''' <c>0x141578D30..45</c>): no hay producto por la transformacion global. El producto por <c>globalTransform</c> (que los tres llamadores
+    ''' pasan Identity) se fue: era el que convertia <c>-0</c> en <c>+0</c> y daba NaN con un infinito; la paleta del motor conserva esos bits.
+    ''' La firma queda (los tres sitios siguen pasando por aca, una sola formula).</para>
     Private Shared Function BuildPosePalette(matsPose() As Matrix4d, globalTransform As Matrix4d) As Matrix4d()
         If matsPose Is Nothing Then Return Array.Empty(Of Matrix4d)()
-        Dim pal(matsPose.Length - 1) As Matrix4d
-        For k = 0 To matsPose.Length - 1
-            pal(k) = globalTransform * matsPose(k)
+        Return CType(matsPose.Clone(), Matrix4d())
+    End Function
+
+    ''' <summary>pre-S7 paso 11 (F1-4 + F1-H4 unidad 6; propuesta_pre_s7.md §2.5 F1-4, §2.1.4, §2.1.5, §2.10.5; decisiones del usuario P4-a y
+    ''' A2 de peso): LA PALETA DEL MOTOR de un hueso de la forma, en Single, la unica sede de la entrada de pose de la paleta de la vista (CPU,
+    ''' GPU y la recomposicion perezosa leen lo que deja aca). Fallout 4: <see cref="EngineCompositor.PaletteFo4"/> (<c>0x14182E190</c>, el
+    ''' mundo posado del hueso, el BoneData de la skin y la entrada <paramref name="k"/> del arreglo de escala de la forma,
+    ''' <see cref="IRuntimeSkinOverride.EscalaPorHueso"/>, o sin arreglo); Skyrim SE: <see cref="EngineCompositor.PaletteSse"/>
+    ''' (<c>0x141015800</c>, sin escala por hueso). Las tres filas del motor son las columnas 0..2 de la matriz de la app (fila de vector,
+    ''' <see cref="EngineSkin.PaletteRows"/>: fila r del hueso = columna r de la matriz), y la cuarta columna es (0, 0, 0, 1). Reemplaza a
+    ''' <c>poseT.ComposeTransforms(localT).ToMatrix4d()</c> (la composicion de la app en Double, redondeada despues).</summary>
+    Private Shared Function PaletaDelMotor(shape As IRenderableShape, k As Integer, poseT As Transform_Class, localT As Transform_Class) As Matrix4d
+        Return PaletaDelMotor(TryCast(shape, IRuntimeSkinOverride)?.EscalaPorHueso, k, poseT, localT, EngineSkin.LawGame())
+    End Function
+
+    ''' <summary>B2 (user decision 22-dec-2026): THE ONE COUNT of how much a skeleton moves a skinned shape from the bind pose its file
+    ''' declares, in units. Bound to the skeleton it was made for, a mesh has world(bone k) x skinToBone(k) = the SAME transform R for every
+    ''' bone k (the shape's space to the model's); with another skeleton the R_k differ and the mesh deforms. Per vertex v (the file's
+    ''' position): the vertex as drawn, the blend of R_k(v) by its weights, against v moved rigidly by R of the shape's bone of most total
+    ''' weight; the largest distance over the vertices. <paramref name="mundos"/>(k): bone k's world (a caller's choice: the view's rest world,
+    ''' or the chosen rig's / the file's for a census); a bone with no world (Nothing) or beyond the lists takes no part. 0 for no vertex.</summary>
+    Public Shared Function DesplazamientoDelEsqueleto(mundos As IReadOnlyList(Of Transform_Class), datos As IReadOnlyList(Of Transform_Class),
+                                                      posiciones As IReadOnlyList(Of System.Numerics.Vector3), piel As ShapeSkinningData) As Double
+        If mundos Is Nothing OrElse datos Is Nothing OrElse posiciones Is Nothing OrElse posiciones.Count = 0 Then Return 0
+        Dim n = Math.Min(mundos.Count, datos.Count)
+        If n = 0 Then Return 0
+        Dim r(n - 1) As Matrix4d, usable(n - 1) As Boolean, peso(n - 1) As Double
+        For k = 0 To n - 1
+            If mundos(k) Is Nothing OrElse datos(k) Is Nothing Then Continue For
+            r(k) = mundos(k).ComposeTransforms(datos(k)).ToMatrix4d()
+            usable(k) = True
         Next
-        Return pal
+        For i = 0 To posiciones.Count - 1
+            Dim ids = piel.GetBoneIndices(i), ws = piel.GetBoneWeights(i)
+            For j = 0 To Math.Min(ids.Length, ws.Length) - 1
+                If ids(j) < n AndAlso usable(ids(j)) Then peso(ids(j)) += CDbl(CSng(ws(j)))
+            Next
+        Next
+        Dim ref = -1
+        For k = 0 To n - 1
+            If usable(k) AndAlso (ref < 0 OrElse peso(k) > peso(ref)) Then ref = k
+        Next
+        If ref < 0 Then Return 0
+        Dim maxD As Double = 0
+        For i = 0 To posiciones.Count - 1
+            Dim v As New Vector3d(posiciones(i).X, posiciones(i).Y, posiciones(i).Z)
+            Dim ids = piel.GetBoneIndices(i), ws = piel.GetBoneWeights(i)
+            Dim a As Vector3d = Vector3d.Zero, sw As Double = 0
+            For j = 0 To Math.Min(ids.Length, ws.Length) - 1
+                Dim wj = CDbl(CSng(ws(j)))
+                If wj <= 0 OrElse ids(j) >= n OrElse Not usable(ids(j)) Then Continue For
+#If DEBUG Then
+                If Fo4GBufferConstants.GateMutantOn("skel-offset-weights-ignored") Then wj = 1
+#End If
+                a += Vector3d.TransformPosition(v, r(ids(j))) * wj : sw += wj
+            Next
+            If sw <= 0 Then Continue For
+            Dim d = (a / sw - Vector3d.TransformPosition(v, r(ref))).Length
+            If d > maxD Then maxD = d
+        Next
+        Return maxD
+    End Function
+
+    ''' <summary>B2: <see cref="DesplazamientoDelEsqueleto"/> of a drawn skinned geometry, with the bind worlds of its bones as the view places
+    ''' them (<see cref="MundosDeReposo"/> with <see cref="CapasDelHueso.Montaje"/>: the chosen skeleton's bind with the mount, the seat's, a NIF-own
+    ''' bone's drawn rest or the file's world), the shape's bone data and its file's vertices and weights. Computed each time it is asked (the
+    ''' Editor asks on a selection and on each load, PreviewControl.GeometriaCargada): nothing is kept, so no edit leaves it stale. Nothing for a
+    ''' geometry with no skin of the file. <paramref name="skeleton"/>: the shape's skeleton (the view's resolver), Nothing = the default.</summary>
+    Public Shared Function DesplazamientoDelEsqueletoDe(shape As IRenderableShape, geo As SkinnedGeometry, skeleton As SkeletonInstance) As Double?
+        If shape Is Nothing OrElse Not shape.IsSkinned OrElse shape.Geometry Is Nothing Then Return Nothing
+        Dim anclada = TryCast(shape, IRuntimeSkinOverride)
+        If anclada IsNot Nothing AndAlso anclada.HasSyntheticSkin Then Return Nothing
+        Dim reposo = MundosDeReposo(shape, geo, skeleton, CapasDelHueso.Montaje)
+        If Not reposo.HasValue OrElse reposo.Value.Huesos Is Nothing Then Return Nothing
+        Dim mundos As IReadOnlyList(Of Transform_Class) = reposo.Value.Huesos
+#If DEBUG Then
+        ' WmMismaEscenaGate [skeleton-offset]'s directed mutants: the file's world of every bone instead of the view's (the wiring of the worlds);
+        ' every influence of a vertex weighed alike (the count itself)
+        If Fo4GBufferConstants.GateMutantOn("skel-offset-file-worlds") Then mundos = shape.ShapeBones.Select(Function(b) If(b Is Nothing, Nothing, Transform_Class.GetGlobalTransform(b, shape.NifContent))).ToList()
+#End If
+        Return DesplazamientoDelEsqueleto(mundos, shape.ShapeBoneTransforms, shape.Geometry.GetVertexPositions(), shape.Geometry.GetSkinning())
+    End Function
+
+    ''' <summary>Export Model assembled as the view (user decisions 22-dec-2026: «the view, assembled»; rev-202 «with the NPC's bone deformations,
+    ''' at rest, without the Pose layer») and B2's datum: THE REST WORLD of each palette bone of <paramref name="shape"/> as the view places it, by
+    ''' the view's one decision of each bone (RecomputeGPUBoneMatrices' multi-bone loop, <see cref="MundoDeReposoDelHueso"/>): a bone of the
+    ''' skeleton by name - its world with the layers <paramref name="capas"/> (<see cref="HierarchiBone_class.MundoConCapas"/>); else the S6f seat's
+    ''' (<see cref="MundoDelAsiento"/>: the anchor's world with those layers x the seat's chain); else a NIF-own bone's drawn rest or its file's
+    ''' world (<see cref="NifOwnWorld"/>). The palette is the engine's (EngineSkinLaw.CutToEngineBones, as the passes). With it, the rest world of
+    ''' a geometry the view draws without the file's palette: a rigid piece hung from a bone (<see cref="GeometriaAncladaEnReposo"/>) or an
+    ''' unskinned shape (<see cref="ShapeGlobalTransform"/>, Huesos Nothing). Computed when asked (an export, the Editor's datum) from the live
+    ''' state - nothing is written per frame. Nothing for a geometry no placement of the game places (SinColocar) or a skin without its bones.
+    ''' <paramref name="skeleton"/>: the shape's skeleton (the view's resolver), Nothing = the default, as the passes.</summary>
+    Public Shared Function MundosDeReposo(shape As IRenderableShape, geo As SkinnedGeometry, skeleton As SkeletonInstance, capas As CapasDelHueso) As (Huesos As Transform_Class(), Geometria As Matrix4d?)?
+        If shape Is Nothing OrElse geo.SinColocar Then Return Nothing
+        Dim effectiveSkel As SkeletonInstance = If(skeleton, SkeletonInstance.Default)
+        Dim report As New NodeRestLayer.ChainReport()   ' the rest layer's notices are the view's passes'; this reading keeps none
+        If Not shape.IsSkinned Then Return (Nothing, ShapeGlobalTransform(shape, geo.ChainOrigin, report))
+        Dim bones = shape.ShapeBones
+        Dim boneTrans = shape.ShapeBoneTransforms
+        EngineSkinLaw.CutToEngineBones(If(geo.HuesosDelMotor, -1), bones, boneTrans)
+        If bones.Count = 0 OrElse boneTrans.Count <> bones.Count Then Return Nothing
+        Dim ownDrawn = NifOwnDrawn(shape, bones, effectiveSkel)
+        Dim origen = GameAttachLaw.NodeChainOrigin(geo.ChainOrigin)
+        Dim mundos(bones.Count - 1) As Transform_Class
+        For k = 0 To bones.Count - 1
+            Dim hb As HierarchiBone_class = Nothing
+            If effectiveSkel.SkeletonDictionary.TryGetValue(bones(k).Name.String, hb) Then
+                mundos(k) = hb.MundoConCapas(capas)
+            Else
+                mundos(k) = If(MundoDelAsiento(geo.MovedBones, bones(k), effectiveSkel, capas), NifOwnWorld(bones(k), shape.NifContent, ownDrawn, report, origen, geo.RestTrace))
+            End If
+        Next
+        Return (mundos, GeometriaAncladaEnReposo(shape, mundos, boneTrans))
+    End Function
+
+    ''' <summary>Export Model skinned, Fallout 4's per-bone scale array (user decision 22-dec-2026: «correct the vertices, so the file at rest
+    ''' is identical to the view»). The engine scales each bone's palette entry per axis in the bone's space by the skin's array (weight map,
+    ''' NNAM, sculpt: <see cref="BoneScaleArray"/>, read by the palette 0x14182E190, <see cref="PaletaDelMotor"/>); a NIF has no field for it
+    ''' (a skin's bone data and a node carry one uniform scale). Per vertex, the view draws it with A = the engine's blend (EngineSkin.BlendSkin,
+    ''' <see cref="FillPerVertexSkinMatrix"/>) of the palette WITH the array at the rest worlds <paramref name="mundos"/>; the file, with C = the
+    ''' same blend of the palette WITHOUT it. The vertex the file must hold is v' with v' C = v A, so X = A C^-1 (row vectors, OpenTK:
+    ''' v' = v X); a normal goes by X's normal matrix, a tangent or bitangent by X's 3x3, both normalized. Returns X per vertex (Nothing when
+    ''' the shape has no array or the array moves no palette entry: nothing to correct); a vertex whose C has no inverse is a failure with its
+    ''' name (<see cref="ArregloSinInversa"/>), never a value chosen. Both blends are the view's functions: nothing of the law is written twice.</summary>
+    Public Shared Function CorreccionDelArreglo(shape As IRenderableShape, geo As SkinnedGeometry, mundos As Transform_Class()) As Matrix4d()
+        Dim arreglo = TryCast(shape, IRuntimeSkinOverride)?.EscalaPorHueso
+        If arreglo Is Nothing OrElse mundos Is Nothing OrElse geo.Vertices Is Nothing Then Return Nothing
+        Dim datos = shape.ShapeBoneTransforms
+        Dim n = Math.Min(mundos.Length, datos.Count)
+        Dim juego = EngineSkin.LawGame()
+        Dim conA(n - 1) As Matrix4d, sinA(n - 1) As Matrix4d
+        Dim mueve = False
+        For k = 0 To n - 1
+            If mundos(k) Is Nothing OrElse datos(k) Is Nothing Then Continue For
+            conA(k) = PaletaDelMotor(arreglo, k, mundos(k), datos(k), juego)
+            sinA(k) = PaletaDelMotor(Nothing, k, mundos(k), datos(k), juego)
+            If Not conA(k).Equals(sinA(k)) Then mueve = True
+        Next
+        If Not mueve Then Return Nothing
+        Dim vc = geo.Vertices.Length
+        Dim mA As New SkinMatricesSoA(vc), mC As New SkinMatricesSoA(vc)
+        Dim piel = DrawSkinning(geo)
+        FillPerVertexSkinMatrix(mA, piel, conA, SkinArith.Ieee)
+        FillPerVertexSkinMatrix(mC, piel, sinA, SkinArith.Ieee)
+        Dim r(vc - 1) As Matrix4d
+        For i = 0 To vc - 1
+            Dim a = mA.ComoMatrix4d(i), c = mC.ComoMatrix4d(i)
+            If a.Equals(c) Then r(i) = Matrix4d.Identity : Continue For
+            Dim det = c.Determinant
+            If det = 0.0 OrElse Double.IsNaN(det) OrElse Double.IsInfinity(det) Then Throw New ArregloSinInversa(i)
+            r(i) = a * Matrix4d.Invert(c)
+        Next
+        Return r
+    End Function
+
+    ''' <summary><see cref="CorreccionDelArreglo"/>: the blend of a vertex's palette without the array has no inverse - the vertex cannot be
+    ''' corrected (a failure of the shape, by name).</summary>
+    Public NotInheritable Class ArregloSinInversa
+        Inherits Exception
+        Public Sub New(vertice As Integer)
+            MyBase.New($"vertex {vertice}: the blend of its bones' palette without the scale array has no inverse - the array cannot be baked into it")
+        End Sub
+    End Class
+
+    ''' <summary>Export Model assembled: the rest world of a rigid piece the app hangs from a bone (the synthetic anchor,
+    ''' <see cref="IRuntimeSkinOverride.HasSyntheticSkin"/>): the pose entry of its bone 0 (<see cref="EntradaDePose"/>: the engine's operator*,
+    ''' scale and all) at that bone's rest world; Nothing for any other geometry (a skin of the file: its bones carry it).</summary>
+    Private Shared Function GeometriaAncladaEnReposo(shape As IRenderableShape, reposo As Transform_Class(), locales As IReadOnlyList(Of Transform_Class)) As Matrix4d?
+        Dim anclada = TryCast(shape, IRuntimeSkinOverride)
+        If anclada Is Nothing OrElse Not anclada.HasSyntheticSkin OrElse reposo Is Nothing OrElse reposo.Length = 0 OrElse reposo(0) Is Nothing OrElse
+           locales Is Nothing OrElse locales.Count = 0 Then Return Nothing
+        Return EntradaDePose(shape, 0, reposo(0), locales(0))
+    End Function
+
+    ''' <summary>THE ONE SEAT of a pose entry of the view (the extraction's and the recompute's, posed and drawn, multi-bone and single-bone):
+    ''' what the engine places the geometry with under bone <paramref name="k"/> at the world <paramref name="poseT"/>.
+    ''' <list type="bullet">
+    ''' <item>A skin (its <paramref name="localT"/> is the bone's BoneData): the skin's palette, <see cref="PaletaDelMotor"/>.</item>
+    ''' <item>«synth roto», second part (18-dec-2026; re_synth_roto.md §7): A RIGID GEOMETRY the app hangs from a bone (the synthetic anchor,
+    ''' <see cref="IRuntimeSkinOverride.ApplySyntheticAnchorSkin"/>: an Object Template's piece, a whole worn model, the Pip-Boy; its
+    ''' <paramref name="localT"/> is the geometry's local under that node). The engine builds no palette for it - it has no skin ([geo+0x140] /
+    ''' [geo+0x130] null) - and draws it with ITS WORLD, the parent's by the game's operator* with the local, scale and all (UpdateWorldData
+    ''' FO4 0x1416C8BD6 -&gt; 0x140344820, the draw without a skin 0x14221FC75; SSE 0x1403059A0): the same world as an unskinned shape's
+    ''' (<see cref="ShapeGlobalTransform"/>). The palette is not it: Fallout 4's (0x14182E190) takes the 4x4 of B's rows with B's scale in the
+    ''' w lane of its translation row and never multiplies R by it, right for a BoneData (scale 1), wrong for a local with a scale - from pre-S7
+    ''' paso 11 to this fix the Protectron's LightPlane:0 (scale 0,2488) was drawn 4 times bigger at a quarter of its height. Skyrim SE's palette
+    ''' (0x141015800) is that operator* itself: the same bits either way (ParityGate rigid-world [rw-sse-palette]).</item>
+    ''' </list></summary>
+    Private Shared Function EntradaDePose(shape As IRenderableShape, k As Integer, poseT As Transform_Class, localT As Transform_Class) As Matrix4d
+        Dim anclada = TryCast(shape, IRuntimeSkinOverride)
+#If DEBUG Then
+        ' ParityGate rigid-world's directed mutant: the skin's palette for a rigid geometry (the law from pre-S7 paso 11 to 18-dec-2026)
+        If Fo4GBufferConstants.GateMutantOn("rw-palette") Then anclada = Nothing
+#End If
+        If anclada IsNot Nothing AndAlso anclada.HasSyntheticSkin Then
+            Return poseT.ComposeDelMotor(localT, EngineSkin.LawGame() = Config_App.Game_Enum.Skyrim).ToMatrix4d()
+        End If
+        Return PaletaDelMotor(shape, k, poseT, localT)
+    End Function
+
+    ''' <summary><see cref="PaletaDelMotor"/> with the array and the game given: the one body (ParityGate bone-scale-array [bsa-paleta] reads
+    ''' it against the exe's palette, emu_pal; FaceTint CLI --neckseam measures the NNAM with it). Public: the CLI is not a friend assembly.</summary>
+    Public Shared Function PaletaDelMotor(arreglo As BoneScaleArray.EntradaDeEscala(), k As Integer, poseT As Transform_Class, localT As Transform_Class,
+                                          juego As Config_App.Game_Enum) As Matrix4d
+        Dim w = EngineCompositor.ToEngine(poseT)
+        Dim b = EngineCompositor.ToEngine(localT)
+        Dim f As (R0 As Vector128(Of Single), R1 As Vector128(Of Single), R2 As Vector128(Of Single))
+        If juego = Config_App.Game_Enum.Skyrim Then
+            f = EngineCompositor.PaletteSse(w, b)
+        Else
+            Dim e As (S0 As Single, S1 As Single, S2 As Single)? = Nothing
+            If arreglo IsNot Nothing AndAlso k < arreglo.Length Then e = (arreglo(k).S0, arreglo(k).S1, arreglo(k).S2)
+            f = EngineCompositor.PaletteFo4(w, b, e)
+        End If
+        Return New Matrix4d(f.R0.GetElement(0), f.R1.GetElement(0), f.R2.GetElement(0), 0.0,
+                            f.R0.GetElement(1), f.R1.GetElement(1), f.R2.GetElement(1), 0.0,
+                            f.R0.GetElement(2), f.R1.GetElement(2), f.R2.GetElement(2), 0.0,
+                            f.R0.GetElement(3), f.R1.GetElement(3), f.R2.GetElement(3), 1.0)
     End Function
 
     ''' <summary>El blend dejando el resultado EN EL SCRATCH (16 Single), sin construir una
@@ -360,12 +609,12 @@ Public Class SkinningHelper
 
     ''' <summary>El blend de un vertice, devolviendo la matriz. Mezcla las matrices de los huesos que influyen
     ''' al vertice que arranca en <paramref name="baseIdx"/>, leyendo <paramref name="wpv"/> slots de los
-    ''' arrays PLANOS de indices y pesos (sin slice por vertice). La usan el BAKE, el exportador y el gate; el
-    ''' render va por <see cref="BlendEnScratch"/>, que evita construir la Matrix4d.
-    ''' <para><b>Public a proposito: es lo que hace CIERTO el contrato SYNC de arriba.</b>
-    ''' <c>SkinBakeMath</c> y <c>FaceGenBuildPipeline.BlendMtot</c> llaman ACA en vez de transcribir la
-    ''' formula, asi que el gate <c>skin-blend</c> cubre la ley que el bake realmente corre. Una copia a mano
-    ''' de esta ley deja al gate probando una funcion que el bake no llama.</para>
+    ''' arrays PLANOS de indices y pesos (sin slice por vertice). La usan el exportador y el gate; el
+    ''' render va por <see cref="BlendEnScratch"/>, que evita construir la Matrix4d. (El bake de Fallout 4 la dejo en pre-S7 paso 12:
+    ''' mezcla con la ley del Creation Kit, <c>CkBakeVertex.SkinBlend</c>.)
+    ''' <para><b>Public a proposito: es lo que hace CIERTO el contrato SYNC de arriba.</b> Quien mezcla con esta ley llama ACA en vez de
+    ''' transcribir la formula, asi que el gate <c>skin-blend</c> cubre la ley que corre. Una copia a mano
+    ''' de esta ley deja al gate probando una funcion que nadie llama.</para>
     ''' <para>LAS GUARDAS ESTAN UNA SOLA VEZ. Este metodo delega en <c>BlendEnScratch</c> y solo
     ''' agrega el armado de la <c>Matrix4d</c> y las ramas de excepcion. Tenerlas duplicadas seria
     ''' peor que una diferencia de redondeo: render y bake podrian discrepar en QUE peso se descarta
@@ -642,36 +891,49 @@ Public Class SkinningHelper
     ''' bones with DeltaTransform=Nothing collapse to bind. Callers that want a "render bind
     ''' regardless of stored pose" call <see cref="SkeletonInstance.Reset"/> on the instance
     ''' first (they are responsible for the side effect on shared instances).</param>
-    Public Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, Optional skeleton As SkeletonInstance = Nothing,
+    ''' <param name="aritmetica">The arithmetic of the per-vertex matrices: the view's (its GPU twin's) or IEEE.</param>
+    Public Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, aritmetica As SkinArith, Optional skeleton As SkeletonInstance = Nothing,
                                                   Optional geometriaSinNormales As Boolean = False) As SkinnedGeometry
-        Return ExtractSkinnedGeometry(shape, singleboneskinning, RecalculateNormals, skeleton, geometriaSinNormales, Nothing)
+        Return ExtractSkinnedGeometry(shape, singleboneskinning, RecalculateNormals, aritmetica, skeleton, geometriaSinNormales, Nothing)
     End Function
 
     ''' <summary>ExtractSkinnedGeometry with the S6f seat's result for the shape (<paramref name="moved"/>, GameAttachLaw.MovedBoneWorlds;
     ''' Nothing for a geometry the seat has not seen yet - a load: the seat runs at the next bucket rebuild and recomputes the matrices of the
     ''' meshes it changes), kept in the geometry (SkinnedGeometry.MovedBones).</summary>
-    Friend Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, skeleton As SkeletonInstance,
+    Friend Shared Function ExtractSkinnedGeometry(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, aritmetica As SkinArith, skeleton As SkeletonInstance,
+                                                  geometriaSinNormales As Boolean, moved As GameAttachLaw.ShapeMovedBones) As SkinnedGeometry
+        ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the whole extraction (every bone's and the shape's world, NifStaticState.Ambito)
+        Using NifStaticState.Ambito(shape?.NifContent)
+            Return ExtractSkinnedGeometryEnElAmbito(shape, singleboneskinning, RecalculateNormals, aritmetica, skeleton, geometriaSinNormales, moved)
+        End Using
+    End Function
+
+    ''' <summary><see cref="ExtractSkinnedGeometry"/>'s body, inside the scope of the shape's NIF (NifStaticState.Ambito).</summary>
+    Private Shared Function ExtractSkinnedGeometryEnElAmbito(shape As IRenderableShape, singleboneskinning As Boolean, RecalculateNormals As Boolean, aritmetica As SkinArith, skeleton As SkeletonInstance,
                                                   geometriaSinNormales As Boolean, moved As GameAttachLaw.ShapeMovedBones) As SkinnedGeometry
         Dim effectiveSkel As SkeletonInstance = If(skeleton, SkeletonInstance.Default)
         Dim shapeGeom = shape.Geometry
         If shapeGeom Is Nothing Then Throw New InvalidOperationException("IRenderableShape.Geometry is null")
-        Dim backing = shapeGeom.BackingShape
         ' Capture the bone palette ONCE. Do NOT re-read shape.ShapeBones/ShapeBoneTransforms inline
         ' (.Count or (k) on the property): some IRenderableShape impls (Wardrobe OSP_Clases) re-parse
         ' the NIF skin instance on every getter call, so repeated reads would be O(bones) re-parses.
         Dim bones = shape.ShapeBones
         Dim boneTrans = shape.ShapeBoneTransforms
-
-        If boneTrans.Count <> bones.Count Then Throw New Exception("BonesTransform and Bones are out of sync")
-        Dim Nifversion = shape.NifContent.Header.Version
-        ' 1) Transformación global del shape
-        Dim shapeNode = TryCast(shape.NifContent.GetParentNode(backing), NiNode)
-        If IsNothing(shapeNode) Then
-#If DEBUG Then
-            Debugger.Break()
-#End If
-            shapeNode = shape.NifContent.GetRootNode()
+        ' skin sin huesos (17-dec-2026): a skin whose bones the engine cannot use (EngineSkinLaw.BonesVerdictOf) takes no bone here: the
+        ' shape is drawn in no view (RenderableMesh.GeometryLoadNotDrawn) and its vertices stay unplaced (SkinnedGeometry.SinColocar)
+        Dim veredicto = EngineSkinLaw.BonesVerdictOf(shape)
+        Dim sinColocar = veredicto.Fault <> EngineSkinLaw.SkinBonesFault.None
+        If sinColocar Then
+            bones = Array.Empty(Of NiNode)()
+            boneTrans = Array.Empty(Of Transform_Class)()
+        Else
+            ' a skin the engine uses: the bones it reads (FO4 a BoneData with more entries, SSE more links than the NiSkinData's bones)
+            EngineSkinLaw.CutToEngineBones(veredicto.EngineBones, bones, boneTrans)
         End If
+
+        ' the contract of EngineSkinLaw: a skin the engine uses reads as many bones as binds; any other skin takes none
+        If boneTrans.Count <> bones.Count Then Throw New InvalidOperationException($"'{shape.ShapeName}': {bones.Count} bones and {boneTrans.Count} binds after EngineSkinLaw")
+        Dim Nifversion = shape.NifContent.Header.Version
 
         Dim GlobalTransform = Matrix4d.Identity
 
@@ -764,25 +1026,19 @@ Public Class SkinningHelper
             ' Single-bone draws bone 0 only: only its chain goes to the notice (RecomputeGPUBoneMatrices' single-bone branch, the same).
             Dim boneRep = If(singleboneskinning AndAlso k > 0, Nothing, layerRep)
             Dim movedBone = False
-            If effectiveSkel.SkeletonDictionary.TryGetValue(boneName, SkeletonBone) Then
-                bindT = SkeletonBone.OriginalGetGlobalTransform
-            ElseIf MovedBoneWorld(moved, bones(k), effectiveSkel, Nothing, singleboneskinning, boneRep, bindT, poseT) Then
-                movedBone = True                                         ' S6f: the actor's live tree (GameAttachLaw.MovedBoneWorlds)
-            Else
-                bindT = Transform_Class.GetGlobalTransform(bones(k), shape.NifContent)
-            End If
+            bindT = MundoDeReposoDelHueso(effectiveSkel, moved, bones(k), shape.NifContent, Nothing, singleboneskinning, boneRep, SkeletonBone, movedBone, poseT)
 
             matsBind(k) = bindT.ComposeTransforms(localT).ToMatrix4d()
 
             If movedBone Then
-                matsPose(k) = poseT.ComposeTransforms(localT).ToMatrix4d()
+                ' poseT: the seat's
             ElseIf Not singleboneskinning AndAlso Not IsNothing(SkeletonBone) Then
                 poseT = SkeletonBone.GetGlobalTransform()
-                matsPose(k) = poseT.ComposeTransforms(localT).ToMatrix4d()
             Else
                 poseT = bindT
-                matsPose(k) = matsBind(k)
             End If
+            ' pre-S7 paso 11 (F1-4): the pose entry is the engine's palette, with the shape's scale array, or a rigid geometry's world (EntradaDePose)
+            matsPose(k) = EntradaDePose(shape, k, poseT, localT)
             If movedBone Then
                 ' drawn by the seat: its chain's rest layer went to the notice in MovedBoneWorld
             ElseIf IsNothing(SkeletonBone) Then
@@ -800,7 +1056,7 @@ Public Class SkinningHelper
 #If DEBUG Then
             If Fo4GBufferConstants.GateMutantOn("ga-f1-annotated") AndAlso Not IsNothing(SkeletonBone) Then NodeRestLayer.GateNoteChain(bones(k), shape.NifContent, boneRep)
 #End If
-            If matsDrawn IsNot Nothing Then matsDrawn(k) = poseT.ComposeTransforms(localT).ToMatrix4d()
+            If matsDrawn IsNot Nothing Then matsDrawn(k) = EntradaDePose(shape, k, poseT, localT)
             boneWorld(k) = poseT
 
             ' [SKIN-MAT] DIAG A/B: skin-matrix REAL de render por shape/hueso (poseT ∘ localT = world de un
@@ -841,10 +1097,6 @@ Public Class SkinningHelper
         ' Se guarda en Single y en SoA: ver SkinMatricesSoA.
         Dim perVertexMtot As New SkinMatricesSoA(vertexCount)
 
-        ' O2.4: Parallel options — use regular For for small meshes, bound parallelism for large ones
-        Dim useParallel As Boolean = vertexCount >= 500
-        Dim parallelOpts As New ParallelOptions With {.MaxDegreeOfParallelism = Environment.ProcessorCount}
-
         ' GPU Skinning: allocate flat arrays for per-vertex bone data
         Dim gpuBoneIdx(vertexCount * 4 - 1) As Byte
         Dim gpuBoneWgt(vertexCount * 4 - 1) As Single
@@ -852,13 +1104,9 @@ Public Class SkinningHelper
         Dim perVertexEsMotor As Boolean = False   ' SkinnedGeometry.PerVertexIsEngineBlend: the multibone branch's motorVista
         Dim eyeT As Double() = Nothing            ' SkinnedGeometry.EyeT (D4): the multibone branch, engine law with the eye term
 
-        ' Branching predicate: shape.IsSkinned (parity con Outfit Studio Anim.cpp:692, 706,
-        ' GLSurface.cpp:1247 — IsSkinned() es !skinInstanceRef.IsEmpty()). NO usamos bones.Length
-        ' como predicado primario porque depende de que ResolveSkinData haya resuelto la palette;
-        ' un shape con SkinInstanceRef válido pero bones no resueltos (post-merge, índices
-        ' inválidos, etc.) es IsSkinned=True con bones.Length=0 y debe tratarse como skinned
-        ' degenerado, no como unskinned. bones.Length>0 sigue como guard secundario para
-        ' acceso seguro a matsBind/matsPose.
+        ' Branching predicate: shape.IsSkinned = the engine's skin (EngineSkinLaw.HasSkin: the block's skin link, FO4 [geo+0x140] / SSE
+        ' [geo+0x130]; not the vertex desc's Skinned bit) or the app's synthetic anchor skin. A skin with bones.Count = 0 is a skin whose bones
+        ' the engine cannot use (sinColocar, EngineSkinLaw.BonesVerdictOf): Case Else, unplaced.
         Select Case True
             Case shape.IsSkinned AndAlso Not singleboneskinning AndAlso bones.Count > 0
                 ' La fórmula vive en BuildPosePalette y en ningún otro lado. Ver su docstring.
@@ -952,21 +1200,14 @@ Public Class SkinningHelper
                                                              perVertexMtot.EstablecerDesde(i, Mtot)
                                                          End Sub
 
-                If useParallel Then
-                    ' Por RANGOS: el scratch se toma una vez por rango en vez de alocar por vertice.
-                    Parallel.ForEach(RangosDe(vertexCount),
-                        Sub(rango As Tuple(Of Integer, Integer))
-                            Dim scE = GetBlendScratch(Math.Max(skinWpv, EngineSkin.Slots))
-                            For i = rango.Item1 To rango.Item2 - 1
-                                skinningBody(i, scE)
-                            Next
-                        End Sub)
-                Else
-                    Dim scE = GetBlendScratch(Math.Max(skinWpv, EngineSkin.Slots))
-                    For i As Integer = 0 To vertexCount - 1
-                        skinningBody(i, scE)
-                    Next
-                End If
+                ' Por RANGOS: el scratch se toma una vez por rango en vez de alocar por vertice.
+                PorRangos(vertexCount, 500, aritmetica,
+                    Sub(rango As Tuple(Of Integer, Integer))
+                        Dim scE = GetBlendScratch(Math.Max(skinWpv, EngineSkin.Slots))
+                        For i = rango.Item1 To rango.Item2 - 1
+                            skinningBody(i, scE)
+                        Next
+                    End Sub)
                 ' D4: t = 1 - S of every vertex for the eye term, from the engine's weights just written (EngineSkin.EyeTs; both games).
                 If motorVista Then eyeT = EngineSkin.EyeTs(gpuBoneWgt, vertexCount)
 
@@ -993,20 +1234,16 @@ Public Class SkinningHelper
                 Next
 
             Case Else
-                ' Dos sub-casos colapsados acá:
-                '  (A) shape.IsSkinned=False  → genuinamente unskinned. Mtot = shape.T/R/S × parent_chain
-                '      (paridad con Outfit Studio: Anim.cpp:692-704 GetTransformShapeToGlobal).
-                '  (B) shape.IsSkinned=True AndAlso bones.Length=0 → skinned degenerado (skin instance
-                '      presente pero palette de huesos no resoluble, p.ej. post-merge con bone refs
-                '      colgados). OS devuelve MatTransform() = identity en este caso (Anim.cpp:711).
-                '      NO aplicamos shape.T/R/S+parents porque los vértices están en skin-space, no
-                '      en shape-local; mezclar parent chain ahí los manda "a cualquier parte".
+                ' Two cases:
+                '  (A) no skin (shape.IsSkinned False): the engine draws the geometry by its world, its T/R/S x the parent chain (the
+                '      unskinned draw path, FO4 0x14221FC75; drawn: NodeRestLayer).
+                '  (B) a skin whose bones the engine cannot use (sinColocar): drawn in no view (RenderableMesh.GeometryLoadNotDrawn); no matrix
+                '      of the game places its vertices, they stay the file's - THE EDITOR'S DESIGN (coordinator's decision of 17-dec-2026): the
+                '      identity here is no placement of the game; nothing draws the shape and the editor's tools read the file's vertices.
                 Dim Mtot As Matrix4d
-                If shape.IsSkinned Then
-                    ' (B) Degenerado: identity, igual que OS.
+                If sinColocar Then
                     Mtot = Matrix4d.Identity
                 Else
-                    ' (A) Unskinned puro: shape.T/R/S × parent chain (drawn: NodeRestLayer).
                     Mtot = ShapeGlobalTransform(shape, origin, layerRep)
                 End If
 
@@ -1082,6 +1319,8 @@ Public Class SkinningHelper
             .BoneMatsDrawn = matsDrawn,
             .NifOwnDrawn = ownDrawn,
             .BoneWorldPose = If(shape.IsSkinned AndAlso bones.Count > 0, boneWorld, Nothing),
+            .SinColocar = sinColocar,
+            .HuesosDelMotor = If(sinColocar, 0, veredicto.EngineBones),
             .SkinRootPose = SkinRootWorld(shape, effectiveSkel, Nothing, singleboneskinning, ownDrawn, layerRep, nodeOrigin, trace),
             .SkinRootMounted = MountedSkin(shape),
             .ConnectPointParentPose = ConnectPointParentWorld(shape, effectiveSkel, Nothing, singleboneskinning),
@@ -1114,6 +1353,7 @@ Public Class SkinningHelper
              .WorldCacheValid = False,
              .PerVertexMatrixValid = True,
              .PerVertexIsEngineBlend = perVertexEsMotor,
+             .SkinArithmetic = aritmetica,
              .ZapTopologyDirty = True
         }
         ' 7) The world box (Minv / Maxv / Boundingcenter) of the referenced vertices, through PerVertexSkinMatrix: the one seat.
@@ -1204,11 +1444,11 @@ Public Class SkinningHelper
                                           ln() As Vector3, lt() As Vector3, lb() As Vector3,
                                           msn As Boolean, n As Integer,
                                           posOut() As Vector3, nrmOut() As Vector3,
-                                          tanOut() As Vector3, bitOut() As Vector3)
+                                          tanOut() As Vector3, bitOut() As Vector3, aritmetica As SkinArith)
         If FastSkin.UsarStaging Then
-            FastSkin.Transformar(mats, lv, ln, lt, lb, msn, n, posOut, nrmOut, tanOut, bitOut)
+            FastSkin.Transformar(mats, lv, ln, lt, lb, msn, n, posOut, nrmOut, tanOut, bitOut, aritmetica)
         Else
-            FastSkin.TransformarDirecto(mats, lv, ln, lt, lb, msn, n, posOut, nrmOut, tanOut, bitOut)
+            FastSkin.TransformarDirecto(mats, lv, ln, lt, lb, msn, n, posOut, nrmOut, tanOut, bitOut, aritmetica)
         End If
     End Sub
 
@@ -1231,7 +1471,7 @@ Public Class SkinningHelper
     Friend Shared Function EnginePaletteDraws(shape As IRenderableShape) As PaletteDraw()
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
-        If nif Is Nothing OrElse ns?.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return Nothing
+        If Not EngineSkinLaw.HasSkin(nif, ns) Then Return Nothing   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
         Dim bsSkin = nif.GetBlock(Of BSSkin_Instance)(ns.SkinInstanceRef)
         If bsSkin IsNot Nothing Then
             Dim tri = TryCast(ns, BSTriShape)
@@ -1278,7 +1518,7 @@ Public Class SkinningHelper
                                          origin As GameAttachLaw.NifChainOrigin, Optional trace As RestLawTrace = RestLawTrace.Untraced) As Transform_Class
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
-        If nif Is Nothing OrElse ns?.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return Nothing
+        If Not EngineSkinLaw.HasSkin(nif, ns) Then Return Nothing   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
         If MountedSkin(shape) Then Return MountParentWorld()
         Dim rootNode = TryCast(FileSkinRoot(nif, nif.GetBlock(ns.SkinInstanceRef)).Root, NiNode)
         If rootNode Is Nothing Then Return Nothing
@@ -1353,9 +1593,8 @@ Public Class SkinningHelper
     Friend Shared Function MountedSkin(shape As IRenderableShape) As Boolean
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
-        If nif Is Nothing OrElse ns?.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return False
+        If Not EngineSkinLaw.HasSkin(nif, ns) Then Return False   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
         Dim skin = nif.GetBlock(ns.SkinInstanceRef)
-        If skin Is Nothing Then Return False
         Dim engine = NifSceneVisibility.TracedEngine(nif)
         If Not engine.HasValue Then Return False
         ' S5 F7g (out\s5f7g\re_skinbound\re_skinbound.md 1.4): a geometry Fallout 4's connect point re-skins (Skinned = 1, a direct child
@@ -1420,22 +1659,39 @@ Public Class SkinningHelper
         Dim o = TryCast(ns, NiAVObject)
         If ownDrawn AndAlso o IsNot Nothing Then Return NodeRestLayer.DrawnGlobal(o, nif, GameAttachLaw.NifChainOrigin.Remounted)
         If EngineLoadedGeometry.ResetsSkinnedLocal(o, nif) Then Return MountParentWorld()
-        Return MountParentWorld().ComposeTransforms(New Transform_Class(ns))
+        ' pre-S7 paso 9 (F1-2, propuesta §2.5: «SkinningHelper ... Compose»): the mount's parent x the geometry's file local by its
+        ' UpdateWorldData (EngineCompositor.UpdateWorldOf, the operator* of the NIF's game)
+        Return EngineCompositor.FromEngine(EngineCompositor.UpdateWorldOf(o, EngineCompositor.ToEngine(MountParentWorld()), NifSceneVisibility.TracedEngine(nif)))
     End Function
 
-    ''' <summary>THE world transform of a shape's own NIF block AS DRAWN: shape T/R/S x the parent chain (Outfit Studio Anim.cpp:692-704
-    ''' GetTransformShapeToGlobal), each local with what its NiTransformControllers write at rest (NodeRestLayer.DrawnGlobal, ola 0c
+    ''' <summary>THE world transform of a shape's own NIF block AS DRAWN: shape T/R/S x the parent chain - the engine's world of a geometry
+    ''' without skin (NiAVObject::UpdateWorldData, Fallout 4 NiAVObject slot 52 0x1416C8AC0 called by the update pass 0x1416C8FA1, the
+    ''' composition NiTransform::operator* Fallout 4 0x140344820 / Skyrim SE 0x1403059A0; drawn by the unskinned path, Fallout 4
+    ''' 0x14221FC75), each local with what its NiTransformControllers write at rest (NodeRestLayer.DrawnGlobal, ola 0c
     ''' parte 2; the file's bits when no controller writes). The one place the RENDER composes it: ExtractSkinnedGeometry and
     ''' RecomputeGPUBoneMatrices place an unskinned shape with it (uploaded as its single bone); Render.vb SseLitSpace takes the SSE
-    ''' lighting PS's model space from it when the shape has no single placement. EspacioDeShape (the merge / conform space reconciliation,
-    ''' SYNC with Outfit Studio's OutfitProject::PrepareCopyGeo: it writes the file), SkinBakeMath, FaceGenBuildPipeline, NifContent_Class and
-    ''' FO4_FaceTint_CLI (SkinnedPositions) compose the FILE's transform on their own (Transform_Class.GetGlobalTransform): editing, bakes
-    ''' and builds read the file. S5 F2 P1: the chain starts at <paramref name="origin"/> (GameAttachLaw.ChainOriginOf, fixed by the
-    ''' mesh or the geometry: a worn whole NIF from its identity root, L1; a kept shape under the mount's parent, Remounted).
-    ''' <paramref name="report"/> (optional) collects what the layer did.</summary>
+    ''' lighting PS's model space from it when the shape has no single placement; and, since pre-S7 paso 14 (decision of 17-dic, rev14-03
+    ''' (a)), Wardrobe Manager's EspacioDeShape places an unskinned shape where the game draws it with it too (<see cref="MundoDibujado"/>,
+    ''' the merge / conform space: where the game draws each vertex - the chain's UpdateWorldData, the hung live tree's, with its
+    ''' NiTransformControllers at rest, ola 0c parte 2 / ola 7b 2). FaceGenBuildPipeline and NifContent_Class compose the FILE's transform on
+    ''' their own (Transform_Class.GetGlobalTransform): bakes and builds read the file. S5 F2 P1: the chain starts at
+    ''' <paramref name="origin"/> (GameAttachLaw.ChainOriginOf, fixed by the mesh or the geometry: a worn whole NIF from its identity root, L1;
+    ''' a kept shape under the mount's parent, Remounted). <paramref name="report"/> (optional) collects what the layer did.</summary>
     Friend Shared Function ShapeGlobalTransform(shape As IRenderableShape, origin As GameAttachLaw.NifChainOrigin,
                                                 Optional report As NodeRestLayer.ChainReport = Nothing) As Matrix4d
-        Return NodeRestLayer.DrawnGlobal(TryCast(shape?.Geometry?.BackingShape, NiAVObject), shape?.NifContent, origin, report).ToMatrix4d()
+        Return MundoDibujado(shape, origin, report).ToMatrix4d()
+    End Function
+
+    ''' <summary>pre-S7 paso 14 (rev14-03 (a)): <see cref="ShapeGlobalTransform"/>'s world as a Transform_Class - the one body.</summary>
+    Friend Shared Function MundoDibujado(shape As IRenderableShape, origin As GameAttachLaw.NifChainOrigin,
+                                         Optional report As NodeRestLayer.ChainReport = Nothing) As Transform_Class
+        Return NodeRestLayer.DrawnGlobal(TryCast(shape?.Geometry?.BackingShape, NiAVObject), shape?.NifContent, origin, report)
+    End Function
+
+    ''' <summary>pre-S7 paso 14 (rev14-03 (a)): where the view draws <paramref name="shape"/>'s own block - <see cref="ShapeGlobalTransform"/>
+    ''' from the chain's origin the view fixes for it (GameAttachLaw.ChainOriginOf). Public: Wardrobe Manager is not a friend assembly.</summary>
+    Public Shared Function MundoDibujado(shape As IRenderableShape) As Transform_Class
+        Return MundoDibujado(shape, GameAttachLaw.ChainOriginOf(shape))
     End Function
 
     ''' <summary>Ola 0c parte 2: is the shape's own NIF chain drawn with NodeRestLayer? An unskinned shape: yes. A skinned one: only when
@@ -1464,6 +1720,92 @@ Public Class SkinningHelper
         Return Nothing
     End Function
 
+    ''' <summary>pre-S7 paso 14 (EspacioDeShape como el juego): THE REST WORLD OF ONE SKIN BONE as the biped binds it, the one decision the
+    ''' view's two skinning loops and <see cref="PaletasDelJuego"/> read: a bone of the skeleton by name (the skin uses the actor's node, Fallout 4
+    ''' 0x14035F890 -&gt; 0x1416C6510, Skyrim SE 0x14021D766 -&gt; 0x140EF4930) - its bind world (Original x Mount); else the S6f seat
+    ''' (<see cref="MovedBoneWorld"/>: the node hung at [biped+8], Fallout 4 0x14035F9B3..9C8, Skyrim SE 0x14021D810..81E), which also gives
+    ''' <paramref name="poseMoved"/>; else the file's world (a bone the seat does not place: a loose piece, a Skyrim SE physics bone, no skeleton).
+    ''' <paramref name="skeletonBone"/> is the skeleton's bone or Nothing, <paramref name="moved"/> whether the seat placed it.</summary>
+    Friend Shared Function MundoDeReposoDelHueso(skel As SkeletonInstance, movedBones As GameAttachLaw.ShapeMovedBones, bone As NiNode,
+                                                 nif As Nifcontent_Class_Manolo, cache As SkeletonGlobalTransformCache, singleBone As Boolean,
+                                                 report As NodeRestLayer.ChainReport, ByRef skeletonBone As HierarchiBone_class,
+                                                 ByRef moved As Boolean, ByRef poseMoved As Transform_Class) As Transform_Class
+        Dim bindT As Transform_Class = Nothing
+        moved = False
+        skeletonBone = Nothing
+        If skel IsNot Nothing AndAlso skel.SkeletonDictionary.TryGetValue(bone.Name.String, skeletonBone) Then Return CachedBindMount(skeletonBone, cache)
+        If MovedBoneWorld(movedBones, bone, skel, cache, singleBone, report, bindT, poseMoved) Then
+            moved = True                                                 ' S6f: the actor's live tree (GameAttachLaw.MovedBoneWorlds)
+            Return bindT
+        End If
+        Return Transform_Class.GetGlobalTransform(bone, nif)
+    End Function
+
+    ''' <summary>pre-S7 paso 14 (EspacioDeShape como el juego; decisions of the user of 16-dic): THE PALETTE THE GAME DRAWS EACH BONE OF EACH
+    ''' SKINNED SHAPE OF <paramref name="nif"/> WITH, the piece put on by the biped on <paramref name="rig"/> (its [biped+8] =
+    ''' SkeletonInstance.NodoDelBiped): every shape of the NIF goes to the S6f seat as one worn piece in the NIF's order
+    ''' (GameAttachLaw.MovedBoneWorlds; the order of the mount matters: a bone whose ancestor was hung first is found under it), each bone's rest
+    ''' world by <see cref="MundoDeReposoDelHueso"/> and its palette by <see cref="PaletaDelMotor"/> (Fallout 4 0x14182E190, Skyrim SE
+    ''' 0x141015800; no per-bone scale array: that is the actor's at run time) in the NIF's game. Index k = the shape's palette index (the
+    ''' vertices' bone indices, the same as Huesos). Without a rig the seat walks nothing and every bone is the file's world. A shape without
+    ''' a skin instance (EngineSkinLaw.HasSkin, whatever its vertex format says) is not in the result: the game draws it by its world; nor is
+    ''' a skin the engine cannot use (EngineSkinLaw.BonesVerdictOf not None: drawn in no view; EspacioDeShape takes it unplaced, rev-skin-02).</summary>
+    Public Shared Function PaletasDelJuego(nif As Nifcontent_Class_Manolo, rig As SkeletonInstance, dataRoot As String) As Dictionary(Of INiShape, (Huesos As IReadOnlyList(Of NiNode), Paletas As Matrix4d()))
+        Dim r As New Dictionary(Of INiShape, (Huesos As IReadOnlyList(Of NiNode), Paletas As Matrix4d()))(ReferenceEqualityComparer.Instance)
+        If nif Is Nothing Then Return r
+        Dim formas = nif.GetShapes().ToList()
+        Dim piezas As New List(Of IRenderableShape)(formas.Count)
+        For i = 0 To formas.Count - 1
+            piezas.Add(New NifRenderableShape(nif, formas(i), i) With {.GameAttach = GameAttachKind.BipedWorn, .ActorAssembly = ActorAssembly.Worn(0)})
+        Next
+        Dim skel = If(rig, New SkeletonInstance())
+        Dim moved = GameAttachLaw.MovedBoneWorlds(piezas, Function(x) skel, dataRoot)
+        Dim juego = If(NifSceneVisibility.TracedEngine(nif).GetValueOrDefault(False), Config_App.Game_Enum.Skyrim, Config_App.Game_Enum.Fallout4)
+        For Each p In piezas
+            If Not EngineSkinLaw.HasSkin(nif, p.NifShape) Then Continue For          ' the game draws by palettes only with a skin instance ([geo+0x140] / [+0x130])
+            Dim mv As GameAttachLaw.ShapeMovedBones = Nothing
+            moved.TryGetValue(p, mv)
+            Dim bones = p.ShapeBones, trs = p.ShapeBoneTransforms
+            ' skin sin huesos (17-dec-2026): the bones the engine reads (EngineSkinLaw.CutToEngineBones); a skin it cannot use has no palette
+            ' of the game (drawn in no view: EngineSkinLaw.BonesVerdictOf) - not in the result (rev-skin-02: EspacioDeShape takes it unplaced)
+            Dim veredicto = EngineSkinLaw.BonesVerdictOf(p)
+            If veredicto.Fault <> EngineSkinLaw.SkinBonesFault.None Then Continue For
+            EngineSkinLaw.CutToEngineBones(veredicto.EngineBones, bones, trs)
+            Dim pal(bones.Count - 1) As Matrix4d
+            For k = 0 To bones.Count - 1
+                If bones(k) Is Nothing OrElse k >= trs.Count Then Continue For
+                Dim sb As HierarchiBone_class = Nothing, fueMovido As Boolean, poseIgnorada As Transform_Class = Nothing
+                Dim w = MundoDeReposoDelHueso(skel, mv, bones(k), nif, Nothing, False, New NodeRestLayer.ChainReport(), sb, fueMovido, poseIgnorada)
+                pal(k) = PaletaDelMotor(Nothing, k, w, trs(k), juego)
+            Next
+            r(p.NifShape) = (bones, pal)
+        Next
+        Return r
+    End Function
+
+    ''' <summary>The normals, tangents or bitangents <paramref name="v"/> of <paramref name="geom"/> as the game's vertex shader reads them when the game
+    ''' converts the shape on load - a Skyrim LE (v83) one: each component by the converter's own byte (Skyrim SE 0x141019090, EngineVertexPacker.
+    ''' NormalAsTheVsReads: truncated, not clamped - a component below -1,00784 comes back as +1, 0x1410190E5..F1, as the view draws it). Every other
+    ''' shape: <paramref name="v"/> itself (its file holds the bytes). <paramref name="xEnFloat"/>: the X stays raw (a bitangent's X is a float of the
+    ''' vertex, not a byte). For Export Model, which writes such a shape converted.</summary>
+    Public Shared Function MarcoQueLeeElVs(geom As IShapeGeometry, v As Vector3(), Optional xEnFloat As Boolean = False) As Vector3()
+        Dim tri = TryCast(geom, NiTriShapeGeometry)
+        If v Is Nothing OrElse tri Is Nothing OrElse EngineSkin.LawGame() <> Config_App.Game_Enum.Skyrim OrElse Not tri.EngineConvertsToBSTriShape() Then Return v
+        Dim r(v.Length - 1) As Vector3
+        For i = 0 To v.Length - 1
+            r(i) = EngineVertexPacker.NormalAsTheVsReads(v(i), True)
+            If xEnFloat Then r(i).X = v(i).X
+        Next
+        Return r
+    End Function
+
+    ''' <summary>pre-S7 paso 14: the per-vertex skin the game reads to draw <paramref name="geom"/> (<see cref="EngineDrawSkinOf"/>: Skinning,
+    ''' or what the engine converts a v83 shape's partitions to), with the palette indices of its skin.</summary>
+    Public Shared Function PielQueDibujaElJuego(geom As IShapeGeometry) As ShapeSkinningData
+        If geom Is Nothing Then Return ShapeSkinningData.Empty
+        Return EngineDrawSkinOf(geom, geom.GetSkinning())
+    End Function
+
     ''' <summary>S6f, THE reader of the seat (GameAttachLaw.MovedBoneWorlds) for the three readers of a skin bone the skeleton does not
     ''' resolve (ExtractSkinnedGeometry, RecomputeGPUBoneMatrices multi-bone and single-bone): True when the seat placed
     ''' <paramref name="bone"/> by the law - a bone of a shape the skinned attach mounts - with its bind and posed worlds: the anchor's
@@ -1475,22 +1817,55 @@ Public Class SkinningHelper
                                           cache As SkeletonGlobalTransformCache, singleBone As Boolean, report As NodeRestLayer.ChainReport,
                                           ByRef bindT As Transform_Class, ByRef poseT As Transform_Class) As Boolean
         Dim mb As GameAttachLaw.MovedBone = Nothing
-        If moved Is Nothing OrElse bone Is Nothing OrElse Not moved.Bones.TryGetValue(bone, mb) OrElse mb.Kind <> GameAttachLaw.MovedBoneKind.Law Then Return False
         Dim anchor As HierarchiBone_class = Nothing
-        If mb.AnchorName IsNot Nothing AndAlso skel IsNot Nothing Then skel.SkeletonDictionary.TryGetValue(mb.AnchorName, anchor)
-        If anchor Is Nothing Then
-            bindT = mb.Chain
-            poseT = mb.Chain
-        Else
-            bindT = CachedBindMount(anchor, cache).ComposeTransforms(mb.Chain)
-            poseT = If(singleBone, bindT, CachedDisplay(anchor, cache).ComposeTransforms(mb.Chain))
-        End If
+        If Not AsientoDe(moved, bone, skel, mb, anchor) Then Return False
+        bindT = MundoDesdeElAncla(mb, If(anchor Is Nothing, Nothing, CachedBindMount(anchor, cache)), skel)
+        poseT = If(singleBone OrElse anchor Is Nothing, bindT, MundoDesdeElAncla(mb, CachedDisplay(anchor, cache), skel))
         If report IsNot Nothing Then
             report.Driven.AddRange(mb.Report.Driven)
             report.Holes.AddRange(mb.Report.Holes)
             report.Paths.AddRange(mb.Report.Paths)
         End If
         Return True
+    End Function
+
+    ''' <summary>S6f: the seat's entry of <paramref name="bone"/> (a bone of a shape the skinned attach mounts, placed by the law) and its anchor in
+    ''' <paramref name="skel"/> (Nothing: [biped+8], the actor's frame, the preview's identity, re.md H6). False: the seat does not place it.</summary>
+    Private Shared Function AsientoDe(moved As GameAttachLaw.ShapeMovedBones, bone As NiNode, skel As SkeletonInstance,
+                                      ByRef mb As GameAttachLaw.MovedBone, ByRef anchor As HierarchiBone_class) As Boolean
+        mb = Nothing : anchor = Nothing
+        If moved Is Nothing OrElse bone Is Nothing OrElse Not moved.Bones.TryGetValue(bone, mb) OrElse mb.Kind <> GameAttachLaw.MovedBoneKind.Law Then Return False
+        If mb.AnchorName IsNot Nothing AndAlso skel IsNot Nothing Then skel.SkeletonDictionary.TryGetValue(mb.AnchorName, anchor)
+        Return True
+    End Function
+
+    ''' <summary>S6f: the world of the seat's bound node <paramref name="mb"/> from its anchor's world <paramref name="anclaMundo"/> (Nothing: no anchor
+    ''' in the skeleton, the seat's chain alone): a chain of steps, the live tree top-down from the anchor (pre-S7 paso 14, decision of the user
+    ''' of 17-dic: GameAttachLaw.MovedBone, UpdateWorldData FO4 0x1416C8BD6 / SSE 0x140EEBFE2 from the parent's world, the hung node's parent being
+    ''' the anchor); a placement that is not a chain (a directed mutant of ParityGate moved-bones): the anchor's world x it.</summary>
+    Private Shared Function MundoDesdeElAncla(mb As GameAttachLaw.MovedBone, anclaMundo As Transform_Class, skel As SkeletonInstance) As Transform_Class
+        If anclaMundo Is Nothing Then Return mb.Chain
+        If mb.Pasos Is Nothing Then Return EngineCompositor.FromEngine(EngineCompositor.Compose(EngineCompositor.ToEngine(anclaMundo), EngineCompositor.ToEngine(mb.Chain), skel.JuegoDelEsqueleto))
+        Return MundoDeLaCadena(anclaMundo, mb)
+    End Function
+
+    ''' <summary>S6f, the seat's world of <paramref name="bone"/> with the anchor's layers <paramref name="capas"/> (<see cref="MundosDeReposo"/>); Nothing
+    ''' when the seat does not place it.</summary>
+    Private Shared Function MundoDelAsiento(moved As GameAttachLaw.ShapeMovedBones, bone As NiNode, skel As SkeletonInstance, capas As CapasDelHueso) As Transform_Class
+        Dim mb As GameAttachLaw.MovedBone = Nothing
+        Dim anchor As HierarchiBone_class = Nothing
+        If Not AsientoDe(moved, bone, skel, mb, anchor) Then Return Nothing
+        Return MundoDesdeElAncla(mb, If(anchor Is Nothing, Nothing, anchor.MundoConCapas(capas)), skel)
+    End Function
+
+    ''' <summary>pre-S7 paso 14: the world of <paramref name="mb"/>'s bound node in the live tree, top-down from <paramref name="anchorWorld"/>
+    ''' (each step by its class's UpdateWorldData from its parent's world, EngineCompositor.UpdateWorldOf with the piece's game).</summary>
+    Private Shared Function MundoDeLaCadena(anchorWorld As Transform_Class, mb As GameAttachLaw.MovedBone) As Transform_Class
+        Dim w As Havok.Physics.NiTransformDelMotor? = EngineCompositor.ToEngine(anchorWorld)
+        For Each p In mb.Pasos
+            w = EngineCompositor.UpdateWorldOf(p.Nodo, EngineCompositor.ToEngine(p.Local), w, mb.Sse)
+        Next
+        Return EngineCompositor.FromEngine(w.Value)
     End Function
 
     ''' <summary>NifOwnDrawnWorld, or the file's world (Transform_Class.GetGlobalTransform) when it gives Nothing.</summary>
@@ -1884,8 +2259,8 @@ Public Class SkinningHelper
                 ' Cubre dos casos: (A) IsSkinned=False (genuinamente unskinned) — la geometría ya
                 ' está en shape-local; el transform del shape va guardado en NiAVObject.T/R/S, no
                 ' se mete en los vértices (paridad OS OutfitProject.cpp:1645-1648 unskinned bake).
-                ' (B) IsSkinned=True con matsBind.Length=0 (degenerado): no hay skin que invertir;
-                ' identity preserva los vértices tal cual.
+                ' (B) a skin the engine cannot place (SkinnedGeometry.SinColocar, matsBind.Length=0): the extraction left its vertices
+                ' the file's, nothing to invert; identity keeps them as they are.
                 Dim totalSkinMat As Matrix4d = Matrix4d.Identity
                 Dim NormalsMat = Create_Normal_Matrix(totalSkinMat)
 
@@ -2199,7 +2574,7 @@ Public Class SkinningHelper
         ' "por las dudas": hoy seria un no-op demostrable, y codigo especulativo en un camino que
         ' corre por frame es ruido. Si algun dia esos dos valores pudieran diferir, lo que hace falta
         ' es un TEST que lo detecte, no una escritura preventiva.
-        geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(mats, DrawSkinning(geo), BuildPosePalette(poseMats, geo.ParentGlobalTransform))
+        geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(mats, DrawSkinning(geo), BuildPosePalette(poseMats, geo.ParentGlobalTransform), geo.SkinArithmetic)
         geo.PerVertexMatrixValid = True
     End Sub
 
@@ -2210,7 +2585,7 @@ Public Class SkinningHelper
                                     wpv As Integer, palette() As Matrix4d)
         Dim sk As New ShapeSkinningData With {.BoneIndices = idx, .BoneWeights = wgt,
                                               .WeightsPerVertex = wpv, .VertexCount = mats.Length}
-        FillPerVertexSkinMatrix(mats, sk, palette)
+        FillPerVertexSkinMatrix(mats, sk, palette, SkinArith.Ieee)
     End Sub
 #End If
 
@@ -2226,7 +2601,7 @@ Public Class SkinningHelper
     ''' sin datos de skin per-vértice el world-cache, los bounds, el picking y el export leen matrices
     ''' rancias.</para>
     ''' </summary>
-    Friend Shared Function FillPerVertexSkinMatrix(mats As SkinMatricesSoA, skinning As ShapeSkinningData, palette() As Matrix4d) As Boolean
+    Friend Shared Function FillPerVertexSkinMatrix(mats As SkinMatricesSoA, skinning As ShapeSkinningData, palette() As Matrix4d, aritmetica As SkinArith) As Boolean
         If mats Is Nothing OrElse palette Is Nothing Then Return False
         Dim vc = mats.Length
         If vc = 0 Then Return False
@@ -2251,11 +2626,7 @@ Public Class SkinningHelper
                         mats.EstablecerDesdeFilas(i, r0, r1, r2)
                     Next
                 End Sub
-            If vc >= 500 Then
-                Parallel.ForEach(RangosDe(vc), motor)
-            Else
-                motor(Tuple.Create(0, vc))
-            End If
+            PorRangos(vc, 500, aritmetica, motor)
             Return True
         End If
         ' Paleta plana para el blend vectorial: una vez por shape, no por vértice. Ver FastGeom.
@@ -2303,11 +2674,7 @@ Public Class SkinningHelper
                     Next
                 End If
             End Sub
-        If vc >= 500 Then
-            Parallel.ForEach(RangosDe(vc), cuerpo)
-        Else
-            cuerpo(Tuple.Create(0, vc))
-        End If
+        PorRangos(vc, 500, aritmetica, cuerpo)
         Return False
     End Function
 
@@ -2742,27 +3109,37 @@ Public Class SkinningHelper
     ''' PerVertexMatrixValid=False → EnsurePerVertexSkinMatrix la recompone lazy si un lector la pide.
     ''' Invariante del caller: updatePerVertexSkin = cpuSkin OrElse updateWorldCache (la pasada 3 lee
     ''' PerVertexSkinMatrix, así que si la 3 corre, la 2 también). La pasada 1 (matrices→SSBO) siempre.</param>
+    ''' <param name="aritmetica">The arithmetic of the per-vertex matrices, now and in the lazy refill (SkinnedGeometry.SkinArithmetic).</param>
     ''' <param name="globalCache">Memoización #3: cache de globals construida una vez por instancia
     ''' antes del loop de meshes. Si se pasa, los globals de hueso se leen de ahí (O(1) lookup) en vez
     ''' de recursar la cadena de padres. Nothing = recursivo (comportamiento original). Fallback
     ''' recursivo por hueso si falta en la cache.</param>
-    Public Shared Sub RecomputeGPUBoneMatrices(shape As IRenderableShape, ByRef geo As SkinnedGeometry, singleboneskinning As Boolean, Optional skeleton As SkeletonInstance = Nothing, Optional updateWorldCache As Boolean = True, Optional updatePerVertexSkin As Boolean = True, Optional globalCache As SkeletonGlobalTransformCache = Nothing)
+    Public Shared Sub RecomputeGPUBoneMatrices(shape As IRenderableShape, ByRef geo As SkinnedGeometry, singleboneskinning As Boolean, aritmetica As SkinArith, Optional skeleton As SkeletonInstance = Nothing, Optional updateWorldCache As Boolean = True, Optional updatePerVertexSkin As Boolean = True, Optional globalCache As SkeletonGlobalTransformCache = Nothing)
+        ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the recompute (per frame: every bone's and the shape's world read it), or
+        ' the pose pass's (NifStaticState.AmbitoDeVariosHilos, Render)
+        Using NifStaticState.Ambito(shape?.NifContent)
+            RecomputeGPUBoneMatricesEnElAmbito(shape, geo, singleboneskinning, aritmetica, skeleton, updateWorldCache, updatePerVertexSkin, globalCache)
+        End Using
+    End Sub
+
+    ''' <summary><see cref="RecomputeGPUBoneMatrices"/>'s body, inside the scope of the shape's NIF.</summary>
+    Private Shared Sub RecomputeGPUBoneMatricesEnElAmbito(shape As IRenderableShape, ByRef geo As SkinnedGeometry, singleboneskinning As Boolean, aritmetica As SkinArith, skeleton As SkeletonInstance, updateWorldCache As Boolean, updatePerVertexSkin As Boolean, globalCache As SkeletonGlobalTransformCache)
         If geo.GPUBoneMatrices Is Nothing Then Exit Sub
+        geo.SkinArithmetic = aritmetica
         Dim effectiveSkel As SkeletonInstance = If(skeleton, SkeletonInstance.Default)
 
         ' Capture the bone palette ONCE (per-frame hot path). Do NOT re-read shape.ShapeBones/
         ' ShapeBoneTransforms inline — some IRenderableShape impls (Wardrobe OSP_Clases) re-parse the
         ' NIF skin instance on every getter call, which would make repeated reads O(bones) re-parses.
+        ' skin sin huesos (17-dec-2026): a skin the engine cannot place stays as extracted (SkinnedGeometry.SinColocar: drawn in no view)
+        If geo.SinColocar Then Exit Sub
         Dim bones = shape.ShapeBones
         Dim boneTrans = shape.ShapeBoneTransforms
+        EngineSkinLaw.CutToEngineBones(If(geo.HuesosDelMotor, -1), bones, boneTrans)   ' the bones the engine reads (fixed at the extraction)
         If boneTrans.Count <> bones.Count Then Exit Sub
 
-        ' Recompute GlobalTransform
-        Dim backing = shape.Geometry?.BackingShape
-        Dim shapeNode = TryCast(shape.NifContent.GetParentNode(backing), NiNode)
-        If IsNothing(shapeNode) Then shapeNode = shape.NifContent.GetRootNode()
         Dim GlobalTransform = Matrix4d.Identity
-        ' Branching predicate: shape.IsSkinned (consistente con ExtractSkinnedGeometry).
+        ' Branching predicate: shape.IsSkinned (the engine's skin or the app's synthetic anchor, as ExtractSkinnedGeometry).
         ' bones.Length>0 secundario para acceso seguro a array.
         If shape.IsSkinned AndAlso Not singleboneskinning AndAlso bones.Count > 0 Then
             ' Multi-bone path: recompute bone matrices once, use for both SSBO and per-vertex blending.
@@ -2794,13 +3171,7 @@ Public Class SkinningHelper
                 Dim bindT As Transform_Class
 
                 Dim movedBone = False
-                If effectiveSkel.SkeletonDictionary.TryGetValue(boneName, SkeletonBone) Then
-                    bindT = CachedBindMount(SkeletonBone, globalCache)
-                ElseIf MovedBoneWorld(geo.MovedBones, bones(k), effectiveSkel, globalCache, False, layerRep, bindT, poseT) Then
-                    movedBone = True                                     ' S6f: the actor's live tree (GameAttachLaw.MovedBoneWorlds)
-                Else
-                    bindT = Transform_Class.GetGlobalTransform(bones(k), shape.NifContent)
-                End If
+                bindT = MundoDeReposoDelHueso(effectiveSkel, geo.MovedBones, bones(k), shape.NifContent, globalCache, False, layerRep, SkeletonBone, movedBone, poseT)
 
                 If movedBone Then
                     ' poseT: the seat's
@@ -2811,7 +3182,7 @@ Public Class SkinningHelper
                 End If
 
                 Dim matBind = bindT.ComposeTransforms(localT).ToMatrix4d()
-                Dim matPose = poseT.ComposeTransforms(localT).ToMatrix4d()
+                Dim matPose = EntradaDePose(shape, k, poseT, localT)                  ' pre-S7 paso 11 (F1-4): the engine's palette
                 geo.BoneMatsBind(k) = matBind
                 geo.BoneMatsPose(k) = matPose
                 If movedBone Then
@@ -2828,7 +3199,7 @@ Public Class SkinningHelper
 #If DEBUG Then
                 If Fo4GBufferConstants.GateMutantOn("ga-f1-annotated") AndAlso Not IsNothing(SkeletonBone) Then NodeRestLayer.GateNoteChain(bones(k), shape.NifContent, layerRep)
 #End If
-                If matsDrawn IsNot Nothing Then matsDrawn(k) = poseT.ComposeTransforms(localT).ToMatrix4d()
+                If matsDrawn IsNot Nothing Then matsDrawn(k) = EntradaDePose(shape, k, poseT, localT)
                 If geo.BoneWorldPose Is Nothing OrElse geo.BoneWorldPose.Length <> bones.Count Then ReDim geo.BoneWorldPose(bones.Count - 1)
                 geo.BoneWorldPose(k) = poseT
             Next
@@ -2866,7 +3237,7 @@ Public Class SkinningHelper
 
             If updatePerVertexSkin Then
                 ' UN SOLO cuerpo, compartido con la recomposición perezosa. Ver FillPerVertexSkinMatrix.
-                geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(perVertexSkinMatrix, localSkinning, precomputedBoneMatrices)
+                geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(perVertexSkinMatrix, localSkinning, precomputedBoneMatrices, aritmetica)
                 geo.PerVertexMatrixValid = True
             Else
                 ' GPU-skin + animación + opaco: el shader skinnea del SSBO (GPUBoneMatrices ya
@@ -2877,9 +3248,8 @@ Public Class SkinningHelper
                 geo.PerVertexMatrixValid = False
             End If
         Else
-            ' Tres sub-casos: (1) skinned single-bone, (2) skinned degenerado (IsSkinned=True
-            ' AndAlso bones=0), (3) unskinned puro. La rama (2) matchea OS Anim.cpp:711 →
-            ' identity. La rama (3) matchea OS Anim.cpp:692-704 → shape.T/R/S × parent_chain.
+            ' Two cases: (1) skinned single-bone, (3) no skin: the geometry's T/R/S x the parent chain (the unskinned draw path, FO4
+            ' 0x14221FC75). A skin with no bone here is SinColocar (exited above).
             Dim Mtot As Matrix4d
             Dim ownDrawn = NifOwnDrawn(shape, bones, effectiveSkel)
             Dim layerRep As New NodeRestLayer.ChainReport()
@@ -2906,11 +3276,7 @@ Public Class SkinningHelper
                         bindT = NifOwnWorld(bones(0), shape.NifContent, ownDrawn, layerRep, GameAttachLaw.NodeChainOrigin(geo.ChainOrigin), geo.RestTrace)
                     End If
                 End If
-                Mtot = GlobalTransform * bindT.ComposeTransforms(localT).ToMatrix4d()
-            ElseIf shape.IsSkinned Then
-                ' (2) Skinned degenerado (skin instance presente, palette no resuelta).
-                ' Identity, igual que OS Anim.cpp:711 (shapeSkinning lookup miss → MatTransform()).
-                Mtot = Matrix4d.Identity
+                Mtot = GlobalTransform * EntradaDePose(shape, 0, bindT, localT)
             Else
                 ' (3) Unskinned puro: shape.T/R/S + parent chain (dibujado: NodeRestLayer, desde el origen de la geometria: S5 F2 P1).
                 Mtot = ShapeGlobalTransform(shape, geo.ChainOrigin, layerRep)

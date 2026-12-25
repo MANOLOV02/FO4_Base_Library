@@ -10,7 +10,7 @@ Imports SysHalf = System.Half
 ''' SkyrimSE.exe 0x14100B530, which reads ((desc * 4) AND &amp;H3C) * nVerts bytes and creates the buffer without converting them. Layout = the order
 ''' of the writer's Sync of each game, which is the engine's input-layout offsets: BSVertexData.Sync (NiflySharp Structs\BSVertexData.cs:46-116)
 ''' and BSVertexDataSSE.Sync (Structs\BSVertexDataSSE.cs:40-95). The writer's rules (BSTriShape.cs): positions (Half)x or float
-''' (:620-627; BSVertexDataSSE always float), normal / tangent / bitangent Y,Z (sbyte)Math.Round((x + 1) / 2 * 255) (:653-655, :693-695,
+''' (:620-627; BSVertexDataSSE always float), normal / tangent / bitangent Y,Z (sbyte)Math.Round((x + 1) / 2 * 255, AwayFromZero) (:653-655, :693-695,
 ''' :736-737), bitangent X (Half)x or float (:733-735; BSVertexDataSSE always float), colours (byte)Math.Floor(v == 1 ? 255 : v * 256)
 ''' (:818-827), UV (Half)u. A BSDynamicTriShape's slot-1 stream is the writer's CalcDynamicData (Blocks\BSDynamicTriShape.cs:28-80).</item>
 ''' <item>A v83 NiTriShape of Skyrim SE: the engine's own converter (P3, re_vertices.md 3), region "P3" below.</item>
@@ -19,11 +19,11 @@ Imports SysHalf = System.Half
 ''' app Tangents -> NIF bitangent (w-packed Cx), app Bitangents -> NIF tangent (BINORMAL).</summary>
 Friend Module EngineVertexPacker
 
-    ''' <summary>The writer's byte of a normal component (U1, H11): (sbyte)Math.Round(double) - MidpointRounding.ToEven - unchecked on
+    ''' <summary>The writer's byte of a normal component (U1, H11): (sbyte)Math.Round(double, MidpointRounding.AwayFromZero) (NiflySharp 5fb402e, BSTriShape.cs:653) - unchecked on
     ''' net8 x64 (FO4_Base_Library.vbproj:5, NiflySharp net8.0 build): low byte of the int32 truncation (cvttsd2si; NaN and out of range
     ''' -> 0x80000000 -> 0). The truncation is the one seat, EngineX86.Cvttsd2si (gd-12 §9, L2).</summary>
     Friend Function NormalByte(c As Single) As Byte
-        Dim d = Math.Round(CDbl((c + 1.0F) / 2.0F * 255.0F))
+        Dim d = Math.Round(CDbl((c + 1.0F) / 2.0F * 255.0F), MidpointRounding.AwayFromZero)
         Return CByte(EngineX86.Cvttsd2si(d) And &HFF)
     End Function
 
@@ -44,6 +44,14 @@ Friend Module EngineVertexPacker
     ''' RoundTrip and SkinningHelper.NormalComoLaVeElCanonico (the TBN's raw normal).</summary>
     Friend Function RoundTripComponent(c As Single) As Single
         Return NormalByte(c) / 255.0F * 2.0F - 1.0F
+    End Function
+
+    ''' <summary>A normal of the mesh as the engine's VS reads it from the stage (NORMAL0: UNORM8, b / 255 * 2 - 1): the byte of the stage's writer - the NIF writer's
+    ''' (NormalByte), or the v83 converter's (<paramref name="v83"/>: EnginePackByte(n, -1, +1)). The CPU's transcription of AppShadowGlsl.EngineNormalByteGlsl.</summary>
+    Friend Function NormalAsTheVsReads(n As Vector3, v83 As Boolean) As Vector3
+        If Not v83 Then Return RoundTrip(n)
+        Return New Vector3(EnginePackByte(n.X, -1.0F, 1.0F) / 255.0F * 2.0F - 1.0F, EnginePackByte(n.Y, -1.0F, 1.0F) / 255.0F * 2.0F - 1.0F,
+                           EnginePackByte(n.Z, -1.0F, 1.0F) / 255.0F * 2.0F - 1.0F)
     End Function
 
     ''' <summary>The position the NIF holds: Half per component when the vertex desc is not full precision (flag 0x400 clear).</summary>
@@ -411,23 +419,11 @@ Friend Module EngineVertexPacker
     ''' 0x141018D20 / 0x141019090 take it; 0x14101BD20 and the index copy do not).</item>
     ''' </list></summary>
     Friend Function EnginePackVertices(n As Integer, a As EnginePackerArgs, dest As Byte(), ByRef size As Integer) As ULong
-        Dim sizes = {16, 4, 8, 4, 4, 4, 12, 8, 4}
         Dim present = {a.Positions IsNot Nothing, a.Uv0 IsNot Nothing, a.Uv1 IsNot Nothing, a.Normals IsNot Nothing, a.Tangents IsNot Nothing,
                        a.Colors IsNot Nothing, a.Weights IsNot Nothing, a.Land IsNot Nothing, a.Eye IsNot Nothing}
-        Dim acc(1) As Integer, off(8) As Integer, desc As ULong = 0
-        For k = 0 To 8
-            Dim slot = (a.SlotBits >> k) And 1
-            If Not present(k) AndAlso slot = 0 Then Continue For
-            off(k) = acc(slot)
-            desc = desc Or (1UL << (44 + 10 * slot + k))
-            If k > 0 Then
-                Dim sh = 4 * (k + 1)
-                desc = (desc And Not (&HFUL << sh)) Or (CULng(off(k) >> 2) << sh)
-            End If
-            acc(slot) += sizes(k)
-        Next
-        desc = (desc And Not &HFFUL) Or (CULng(acc(1)) << 2) Or ((CULng(acc(0)) >> 2) And &H3FFFFFFFFFFFFF0FUL)
-        Dim stride = acc(0)
+        Dim lay = PackerLayout(present, a.SlotBits)
+        Dim desc = lay.Desc, off = lay.Offsets
+        Dim stride = lay.Stride
         size = stride * n
         If dest Is Nothing OrElse dest.Length < size Then Return desc
         Dim wr = Function(k As Integer) present(k) AndAlso ((a.SlotBits >> k) And 1) = 0
@@ -504,6 +500,42 @@ Friend Module EngineVertexPacker
     ''' 0x14101B26E / 0x141018082): x, y, z copied by 0x140EFD7C0 (three dword copies, 0x14101B352 / 0x14101B52C) and w = bitangent.x
     ''' through the +0x90 destination (0x14101ADCE / 0x1410180AC). Nothing when the converter does not take the shape
     ''' (NiTriShapeGeometry.EngineConvertsToBSTriShape) or its partitions cannot be read the converter's way (EngineV83Skin).</summary>
+
+    ''' <summary>The packer's layout (0x141015D16..FF8 and 0x141016001..022; see EnginePackVertices): attribute k is in the desc when it is present
+    ''' or its slot bit is set, at bit 44 + 10 * slot + k with its slot's running offset in nibble k + 1; then the slot sizes / 4 in nibbles 0
+    ''' and 1. The one copy: EnginePackVertices and V83BindDesc read it.</summary>
+    Private Function PackerLayout(present As Boolean(), slotBits As Integer) As (Desc As ULong, Offsets As Integer(), Stride As Integer)
+        Dim sizes = {16, 4, 8, 4, 4, 4, 12, 8, 4}
+        Dim acc(1) As Integer, off(8) As Integer, desc As ULong = 0
+        For k = 0 To 8
+            Dim slot = (slotBits >> k) And 1
+            If Not present(k) AndAlso slot = 0 Then Continue For
+            off(k) = acc(slot)
+            desc = desc Or (1UL << (44 + 10 * slot + k))
+            If k > 0 Then
+                Dim sh = 4 * (k + 1)
+                desc = (desc And Not (&HFUL << sh)) Or (CULng(off(k) >> 2) << sh)
+            End If
+            acc(slot) += sizes(k)
+        Next
+        desc = (desc And Not &HFFUL) Or (CULng(acc(1)) << 2) Or ((CULng(acc(0)) >> 2) And &H3FFFFFFFFFFFFF0FUL)
+        Return (desc, off, acc(0))
+    End Function
+
+    ''' <summary>The desc slot 39 reads on a v83 shape the converter takes (0x14101B5BF binds over it), without packing: the same presence PackV83 gives
+    ''' the packer (positions, normals, tangents with normals, colours, UV set 0, a skin's weights and eye) and the static loader's slot bits
+    ''' (dynamic = False, PackV83's caller in the render); 0 for a shape with no vertex (PackV83 packs nothing: the arrays come from a zero-size
+    ''' allocation, 0x140EF9E14). Nothing when the converter does not take the shape.</summary>
+    Friend Function V83BindDesc(geom As NiTriShapeGeometry) As ULong?
+        If geom Is Nothing OrElse Not geom.EngineConvertsToBSTriShape() Then Return Nothing
+        Dim n = geom.VertexCount
+        If n = 0 Then Return 0UL
+        Dim skin = geom.BackingShape.IsSkinned
+        Dim present = {geom.PositionCount = n, geom.HasUVs, False, geom.HasNormals, geom.HasNormals AndAlso geom.HasTangents,
+                       geom.HasVertexColors, skin, False, skin AndAlso geom.HasEyeData}
+        Return PackerLayout(present, 0).Desc
+    End Function
+
     Friend Function PackV83(geom As NiTriShapeGeometry, dynamic As Boolean) As V83Packed
         If Not geom.EngineConvertsToBSTriShape() Then Return Nothing
         Dim n = geom.VertexCount

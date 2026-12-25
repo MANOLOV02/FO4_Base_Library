@@ -61,56 +61,12 @@ Public Class NifRenderableShape
             Return
         End If
 
-        ' Resolve bones
-        Dim boneNodes As New List(Of NiNode)
-        If skin.Bones IsNot Nothing Then
-            For Each boneIdx In skin.Bones.Indices
-                If boneIdx >= 0 AndAlso boneIdx < _nif.Blocks.Count Then
-                    Dim node = TryCast(_nif.Blocks(boneIdx), NiNode)
-                    If node IsNot Nothing Then boneNodes.Add(node)
-                End If
-            Next
-        End If
-        _bones = boneNodes
+        ' Resolve bones: the links that name a node (EngineSkinLaw.ResolvedBones, the one reading of every host)
+        _bones = EngineSkinLaw.ResolvedBones(_nif, skin)
 
-        ' Resolve bone transforms — per-bone bind matrices live in different blocks depending
-        ' on the skin instance type:
-        '   BSSkin_Instance         → BSSkin_BoneData.BoneList[].BoneTransform   (FO4 BSTriShape)
-        '   BSDismemberSkinInstance → NiSkinData.BoneList[].SkinTransform        (FO4/SSE NiTriShape and BSTriShape with BSDismember)
-        '   NiSkinInstance          → NiSkinData.BoneList[].SkinTransform        (legacy NiTriShape)
-        Dim transforms As New List(Of Transform_Class)
-        Select Case skin.GetType
-            Case GetType(BSSkin_Instance)
-                Dim bsSkin = TryCast(skin, BSSkin_Instance)
-                If bsSkin.Data IsNot Nothing AndAlso bsSkin.Data.Index >= 0 AndAlso bsSkin.Data.Index < _nif.Blocks.Count Then
-                    Dim boneData = TryCast(_nif.Blocks(bsSkin.Data.Index), BSSkin_BoneData)
-                    If boneData IsNot Nothing Then
-                        For Each bon In boneData.BoneList
-                            transforms.Add(New Transform_Class(bon))
-                        Next
-                    End If
-                End If
-            Case GetType(BSDismemberSkinInstance)
-                Dim dismember = TryCast(skin, BSDismemberSkinInstance)
-                If dismember.Data IsNot Nothing AndAlso dismember.Data.Index >= 0 AndAlso dismember.Data.Index < _nif.Blocks.Count Then
-                    Dim skinData = TryCast(_nif.Blocks(dismember.Data.Index), NiSkinData)
-                    If skinData IsNot Nothing Then
-                        For Each bon In skinData.BoneList
-                            transforms.Add(New Transform_Class(bon))
-                        Next
-                    End If
-                End If
-            Case GetType(NiSkinInstance)
-                Dim niSkin = TryCast(skin, NiSkinInstance)
-                If niSkin.Data IsNot Nothing AndAlso niSkin.Data.Index >= 0 AndAlso niSkin.Data.Index < _nif.Blocks.Count Then
-                    Dim skinData = TryCast(_nif.Blocks(niSkin.Data.Index), NiSkinData)
-                    If skinData IsNot Nothing Then
-                        For Each bon In skinData.BoneList
-                            transforms.Add(New Transform_Class(bon))
-                        Next
-                    End If
-                End If
-        End Select
+        ' Resolve bone transforms: the bind of each bone as the file has it (EngineSkinLaw.BoneDataTransforms, the one reading of every host:
+        ' BSSkin::Instance -> its BSSkin::BoneData, NiSkinInstance / BSDismemberSkinInstance -> its NiSkinData)
+        Dim transforms = EngineSkinLaw.BoneDataTransforms(_nif, skin)
         _boneTransforms = transforms
         _boneTransformsOriginal = transforms   ' bind AUTORADO original (para rebind agnóstico; nunca se muta)
     End Sub
@@ -189,10 +145,14 @@ Public Class NifRenderableShape
     ''' (Morrowind) — FO4 (130), SSE (100) y Oldrim (83) van todos por el uint32.</summary>
     Public ReadOnly Property IsHelperShape As Boolean Implements IRenderableShape.IsHelperShape
         Get
-            If _shape Is Nothing Then Return False
-            If NifShader Is Nothing Then Return True
-            Dim avo = TryCast(_shape, NiAVObject)
-            Return avo IsNot Nothing AndAlso (avo.Flags_ui And 1UI) <> 0UI
+            Return NifSceneVisibility.HelperParaElMotor(Me)
+        End Get
+    End Property
+
+    ''' <summary>Ver <see cref="IRenderableShape.IsHiddenInFile"/>.</summary>
+    Public ReadOnly Property IsHiddenInFile As Boolean Implements IRenderableShape.IsHiddenInFile
+        Get
+            Return NifSceneVisibility.OcultaEnElArchivo(_shape, NifShader)
         End Get
     End Property
 
@@ -236,7 +196,13 @@ Public Class NifRenderableShape
             ' ApplySyntheticAnchorSkin called on it reports as skinned for the downstream
             ' pipeline. See IRuntimeSkinOverride.
             If _syntheticBones IsNot Nothing Then Return True
-            Return _shape IsNot Nothing AndAlso _shape.IsSkinned
+            ' skin sin huesos (17-dec-2026): the engine's skin, the block's skin link (EngineSkinLaw.HasSkin) - not the vertex desc's Skinned
+            ' bit (NiflySharp's BSTriShape.IsSkinned), which only lays out the input
+#If DEBUG Then
+            ' ParityGate skin-law [skin-scol] directed mutant: "has a skin" read from the vertex desc's Skinned bit (the law before the task)
+            If Fo4GBufferConstants.GateMutantOn("skin-vertex-desc") Then Return _shape IsNot Nothing AndAlso _shape.IsSkinned
+#End If
+            Return EngineSkinLaw.HasSkin(_nif, _shape)
         End Get
     End Property
 
@@ -282,6 +248,22 @@ Public Class NifRenderableShape
         })
     End Sub
 
+    Private _escalaPorHueso As BoneScaleArray.EntradaDeEscala()
+
+    ''' <summary>pre-S7 paso 11: see IRuntimeSkinOverride.EscalaPorHueso.</summary>
+    Public ReadOnly Property EscalaPorHueso As BoneScaleArray.EntradaDeEscala() Implements IRuntimeSkinOverride.EscalaPorHueso
+        Get
+            Return _escalaPorHueso
+        End Get
+    End Property
+
+    ''' <summary>pre-S7 paso 11: the setter <c>0x1416D8570</c> keeps the array only when its count is the skin's bone count
+    ''' (<c>[skin+0x38]</c>); otherwise it writes nothing (analisis_huesos §3.1). The same here against ShapeBones.</summary>
+    Public Sub PonerEscalaPorHueso(arreglo As BoneScaleArray.EntradaDeEscala()) Implements IRuntimeSkinOverride.PonerEscalaPorHueso
+        If arreglo IsNot Nothing AndAlso arreglo.Length <> ShapeBones.Count Then Return
+        _escalaPorHueso = arreglo
+    End Sub
+
     Private _wholeMount As GameAttachLaw.WholeMountResult?
 
     ''' <summary>S5 F2 P2 (L2): see IRuntimeSkinOverride.WholeMountResult.</summary>
@@ -293,6 +275,19 @@ Public Class NifRenderableShape
 
     Public Sub RecordWholeMount(result As GameAttachLaw.WholeMountResult) Implements IRuntimeSkinOverride.RecordWholeMount
         _wholeMount = result
+    End Sub
+
+    Private _connectPointNotHung As String
+
+    ''' <summary>pre-S7 paso 4: see IRuntimeSkinOverride.ConnectPointNotHung.</summary>
+    Public ReadOnly Property ConnectPointNotHung As String Implements IRuntimeSkinOverride.ConnectPointNotHung
+        Get
+            Return _connectPointNotHung
+        End Get
+    End Property
+
+    Public Sub RecordConnectPointNotHung(pieceAndCause As String) Implements IRuntimeSkinOverride.RecordConnectPointNotHung
+        _connectPointNotHung = pieceAndCause
     End Sub
 
     Public ReadOnly Property HasPhysics As Boolean Implements IRenderableShape.HasPhysics

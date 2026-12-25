@@ -131,13 +131,10 @@ vec2 efxSvPosition;
 " & AppEditViewsSource.EffectEditFootDecl & "// Post off (Apply post-process unchecked), not in the G-buffer stage and not a debug view (RenderableMesh.ApplyFo4EffectDraw): the
 // 2.3.8 display law of an effect, pow(1/2.2) of the linear colour, with the engine's encode token (rec3648 L38; S0-E P1).
 uniform bool bLegacyDisplay;
-// What this draw adds to the coverage of the HDR target (attachment 1, SceneTargets): 0 covers (1), 1 its alpha, 2 nothing.
-uniform int uCoverageMode;
 // Translucent-decal base depth draw (DecalBaseTarget, RenderableMesh.DecalBaseMode): 1 discards alpha <= 0, 3 all, 4 alpha >= 1.
 uniform int uDecalBaseMode;
 layout(location = 0) out vec4 fragColor;
-layout(location = 1) out vec4 coverageOut;
-// shadows v3 F1 (E-F0-6): the facet gradient of an effect that keeps its depth in the G-buffer (an effect decal of group 2 writes it, Fo4RenderPassLaw.DepthWrite), into
+" & SceneComposition.DrawFoot_Fo4_Glsl & "// shadows v3 F1 (E-F0-6): the facet gradient of an effect that keeps its depth in the G-buffer (an effect decal of group 2 writes it, Fo4RenderPassLaw.DepthWrite), into
 // Fo4DeferredTargets' gradient target; no other target of the frame has that draw buffer.
 " & AppShadowGlsl.FacetGradientGlsl & "void main()
 {
@@ -152,9 +149,7 @@ layout(location = 1) out vec4 coverageOut;
 " & AppEditViewsSource.EffectFlatViewOpen & "        o0.rgb = vec3(d3d_exp2(" & Shader_Base_Class.EngineGammaGlsl & " * d3d_log2(e.r)), d3d_exp2(" & Shader_Base_Class.EngineGammaGlsl & " * d3d_log2(e.g)), d3d_exp2(" & Shader_Base_Class.EngineGammaGlsl & " * d3d_log2(e.b)));
 " & AppEditViewsSource.EffectEditFootClose & "    if (bLegacyDisplay) o0.rgb = pow(max(o0.rgb, vec3(0.0)), vec3(" & Shader_Base_Class.EngineGammaEncodeGlsl & "));
     fragColor = o0;
-    if (uCoverageMode == 1) coverageOut = vec4(o0.a, o0.a, 0.0, o0.a);
-    else if (uCoverageMode == 2) coverageOut = vec4(0.0);
-    else coverageOut = vec4(1.0);
+    appCoverage(o0);
 }
 "
         End Get

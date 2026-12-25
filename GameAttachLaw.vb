@@ -10,8 +10,10 @@ Public Enum GameAttachKind
     ''' <summary>The model of an ARMA of a worn ARMO (skin or outfit): BipedAnim 0x140359BA0 (ARMO 0x1D / LIGH 0x22 with a model name,
     ''' 0x14035A1A4..A1D1) -&gt; 0x14035DC20 -&gt; AttachSkinnedObject 0x14035E960 when the tree has a skinned geometry (0x1403602D0).</summary>
     BipedWorn = 1
-    ''' <summary>An OMOD model attached by connect point (NPC_ mods: 0x14050AF40 -&gt; 0x140247F90 -&gt; 0x1404350D0 -&gt; 0x14186EF40 -&gt;
-    ''' 0x14186F330; ARMO mods after the biped attach, 0x14035F550 -&gt; 0x140247F90): the clone hangs whole at the connect point.</summary>
+    ''' <summary>An OMOD model attached by connect point (NPC_ mods: 0x14050AF40 -&gt; 0x140247F90 -&gt; the clones 0x140434C70, the hang
+    ''' 0x140434F60 -&gt; 0x1404352F0 -&gt; 0x14186EF40 (0x140435348) -&gt; 0x14186F330; ARMO mods after the biped attach, 0x14035F550 -&gt;
+    ''' 0x140247F90, the same chain on the ARMA's 3D): the clone hangs whole at the connect point. 0x1404350D0 is not in this chain (its
+    ''' callers are 0x14050C203, 0x14098FB7F, 0x140990E00, 0x1409917CC and 0x140992030).</summary>
     ConnectPoint = 2
     ''' <summary>A head part (the FaceGen path, not the biped).</summary>
     HeadPart = 3
@@ -264,6 +266,14 @@ Public Module GameAttachLaw
     ''' scenes); a loose piece in any host (Wardrobe Manager alone or on the preset's body, Nif Explorer, Item Sorter, SafeScrap, FabricRender,
     ''' the selectors) is NotApplied and is drawn as its file. Its Outside is only a notice (LooseAttachNoticeOf, Q1).</para></summary>
     Friend Function BipedAttachFateOf(shape As IRenderableShape) As BipedAttach
+        ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for its fate's walks (DirectChildren, TreeHasSkin, Padre)
+        Using NifStaticState.Ambito(shape?.NifContent)
+            Return BipedAttachFateOfEnElAmbito(shape)
+        End Using
+    End Function
+
+    ''' <summary><see cref="BipedAttachFateOf"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function BipedAttachFateOfEnElAmbito(shape As IRenderableShape) As BipedAttach
         Dim actorPiece = IsActorPiece(shape)
         Dim worn = shape IsNot Nothing AndAlso shape.GameAttach = GameAttachKind.BipedWorn
 #If DEBUG Then
@@ -321,10 +331,11 @@ Public Module GameAttachLaw
         If Fo4GBufferConstants.GateMutantOn("ga-no-treehasskin") Then skinnedTree = True
 #End If
         If Not skinnedTree Then Return New BipedAttach(BipedAttachFate.Whole, False, wholeBranch:=WholePath.Fo4)
-        Dim keptByAttach = HasSkin(nif, ns) AndAlso nif.GetParentNode(ns) Is root
+        ' pre-S7 paso 9 (rv-36 table A): the clone's parent [clone+0x128] is the engine's (NifLinkLaw: the LAST NiNode that links it)
+        Dim keptByAttach = EngineSkinLaw.HasSkin(nif, ns) AndAlso Padre(nif, ns) Is root
 #If DEBUG Then
-        If Fo4GBufferConstants.GateMutantOn("ga-no-direct-child") Then keptByAttach = HasSkin(nif, ns)
-        If Fo4GBufferConstants.GateMutantOn("ga-unskinned-kept") Then keptByAttach = nif.GetParentNode(ns) Is root
+        If Fo4GBufferConstants.GateMutantOn("ga-no-direct-child") Then keptByAttach = EngineSkinLaw.HasSkin(nif, ns)
+        If Fo4GBufferConstants.GateMutantOn("ga-unskinned-kept") Then keptByAttach = Padre(nif, ns) Is root
 #End If
         Return New BipedAttach(If(keptByAttach, BipedAttachFate.Kept, BipedAttachFate.Outside), False)
     End Function
@@ -345,9 +356,9 @@ Public Module GameAttachLaw
             Return New BipedAttach(BipedAttachFate.Whole, True, wholeBranch:=WholePath.SseNoGeometrySkin)
         End If
         If NifSceneVisibility.SseAsFadeNode(root) Then Return SseFadeFate(nif, ns, root)
-        Dim direct = nif.GetParentNode(ns) Is root
+        Dim direct = Padre(nif, ns) Is root                                                      ' pre-S7 paso 9 (rv-36 A): the engine's parent
         Dim geom = SseLoaderLaw.GetAsBSGeometry(TryCast(ns, NiObject), nif)
-        Dim anyKept = DirectChildren(nif, root).Any(Function(c) SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso HasSkin(nif, DirectCast(c, INiShape)))
+        Dim anyKept = DirectChildren(nif, root).Any(Function(c) SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso EngineSkinLaw.HasSkin(nif, DirectCast(c, INiShape)))
         If Not anyKept Then
 #If DEBUG Then
             ' ParityGate biped-fate-law directed mutant: S6b as Fallout 4's (the skinned tree released: every shape outside)
@@ -355,7 +366,7 @@ Public Module GameAttachLaw
 #End If
             Return New BipedAttach(If(direct AndAlso geom, BipedAttachFate.Whole, BipedAttachFate.Outside), True, wholeBranch:=WholePath.SseNoKeptChild)
         End If
-        Return New BipedAttach(If(direct AndAlso geom AndAlso HasSkin(nif, ns), BipedAttachFate.Kept, BipedAttachFate.Outside), True)
+        Return New BipedAttach(If(direct AndAlso geom AndAlso EngineSkinLaw.HasSkin(nif, ns), BipedAttachFate.Kept, BipedAttachFate.Outside), True)
     End Function
 
     ''' <summary>S6d (propuesta_raiz.md 2.4, ronda 4): a BSFadeNode root with a skinned tree. 0x14021D170(child, parent = 0) runs for each
@@ -390,10 +401,10 @@ Public Module GameAttachLaw
         ' The shape's ancestors up to the root: the direct child d of the root and the child of d on the way (the shape itself if its
         ' parent is d).
         Dim chain As New List(Of NiAVObject) From {TryCast(ns, NiAVObject)}
-        Dim p = nif.GetParentNode(ns)
+        Dim p = Padre(nif, ns)                                                                   ' pre-S7 paso 9 (rv-36 A): the engine's chain
         While p IsNot Nothing AndAlso p IsNot root AndAlso Not chain.Contains(p)
             chain.Add(p)
-            p = nif.GetParentNode(p)
+            p = Padre(nif, p)
         End While
         Dim inRemoved = chain.Count >= 2 AndAlso Not SseLoaderLaw.GetAsBSGeometry(chain(chain.Count - 2), nif)
         Return New BipedAttach(If(inRemoved, BipedAttachFate.Outside, BipedAttachFate.Whole), True, rootChildrenTranslationZero:=tZero,
@@ -439,10 +450,18 @@ Public Module GameAttachLaw
     Private Function SseCloneChildSlots(nif As NifFile, node As NiNode) As List(Of (Obj As NiObject, Why As String))
         Dim slots As New List(Of (Obj As NiObject, Why As String))
         If node?.Children Is Nothing Then Return slots
-        For Each ref In node.Children.References
-            Dim o = TryCast(nif.GetBlock(ref), NiObject)
+        ' pre-S7 paso 9 (rv-36 table C): the array LinkObject leaves is the engine's link (NifLinkLaw: a child a later parent took is a null
+        ' slot here - SetParent's DetachChild, re_dospadres §1.1), slot by slot at the file's index
+        Dim tree = NifLinkLaw.Arbol(nif)
+        Dim ni As Integer
+        Dim linked = If(tree.IndexOf(node, ni), tree.Slots(ni), Nothing)
+        Dim refs = node.Children.Indices.ToList()
+        For i = 0 To refs.Count - 1
+            Dim k = If(linked Is Nothing, -1, linked(i))
+            Dim o = If(k < 0, Nothing, TryCast(nif.Blocks(k), NiObject))
             If o Is Nothing Then
-                slots.Add((Nothing, "an empty link of the file"))
+                Dim tomado = refs(i) >= 0 AndAlso refs(i) < nif.Blocks.Count
+                slots.Add((Nothing, If(tomado, $"'{If(TryCast(nif.Blocks(refs(i)), NiAVObject)?.Name?.String, "")}', a child the file links again later - in a later node or slot, where the link leaves it", "an empty link of the file")))
             ElseIf SseLoaderLaw.RemovedByLoader(o, nif) Then
                 slots.Add((Nothing, $"'{If(TryCast(o, NiAVObject)?.Name?.String, "")}', a {o.GetType().Name} its loader takes out of the node"))
             Else
@@ -465,7 +484,7 @@ Public Module GameAttachLaw
 #End If
         Dim deciderNode = TryCast(decider, NiNode)
         Return deciderNode IsNot Nothing AndAlso
-               DirectChildren(nif, deciderNode).Any(Function(c) SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso HasSkin(nif, DirectCast(c, INiShape)))
+               DirectChildren(nif, deciderNode).Any(Function(c) SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso EngineSkinLaw.HasSkin(nif, DirectCast(c, INiShape)))
     End Function
 
     ''' <summary>0x14021CD70: <paramref name="node"/>'s tree (children by GetAsNiNode vt+0x18, [+0x118] / [+0x122]) holds a GetAsBSGeometry
@@ -473,24 +492,31 @@ Public Module GameAttachLaw
     Private Function SseTreeHasGeometrySkin(nif As NifFile, node As NiNode, seen As HashSet(Of INiObject)) As Boolean
         If node Is Nothing OrElse Not seen.Add(node) Then Return False
         For Each c In DirectChildren(nif, node)
-            If SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso HasSkin(nif, DirectCast(c, INiShape)) Then Return True
+            If SseLoaderLaw.GetAsBSGeometry(c, nif) AndAlso EngineSkinLaw.HasSkin(nif, DirectCast(c, INiShape)) Then Return True
             Dim n = TryCast(c, NiNode)
             If n IsNot Nothing AndAlso SseTreeHasGeometrySkin(nif, n, seen) Then Return True
         Next
         Return False
     End Function
 
-    ''' <summary>The children of <paramref name="node"/> in the order of its children array (null references skipped). Ola SSE S6 3.5b (P-V-1):
-    ''' a child Skyrim SE's model loader took out of its node is the null child it leaves (SetAt(i, null), 0x14101BB89..B94;
-    ''' SseLoaderLaw.RemovedByLoader) - skipped as a null reference.</summary>
+    ''' <summary>The children of <paramref name="node"/> in the order of its children array (null slots skipped). pre-S7 paso 9 (rv-36 table
+    ''' C, C1): the array the engine holds after the link (<see cref="NifLinkLaw.EngineChildren"/>: a child a later parent took is a null slot
+    ''' here). Ola SSE S6 3.5b (P-V-1): a child Skyrim SE's model loader took out of its node is the null child it leaves (SetAt(i, null),
+    ''' 0x14101BB89..B94; SseLoaderLaw.RemovedByLoader) - skipped as a null slot.</summary>
     Private Function DirectChildren(nif As NifFile, node As NiNode) As List(Of NiAVObject)
         Dim r As New List(Of NiAVObject)
-        If node?.Children Is Nothing Then Return r
-        For Each ref In node.Children.References
-            Dim c = TryCast(nif.GetBlock(ref), NiAVObject)
+        If node Is Nothing Then Return r
+        For Each o In NifLinkLaw.EngineChildren(nif, NifLinkLaw.Arbol(nif), node)
+            Dim c = TryCast(o, NiAVObject)
             If c IsNot Nothing AndAlso Not SseLoaderLaw.RemovedByLoader(c, nif) Then r.Add(c)
         Next
         Return r
+    End Function
+
+    ''' <summary>pre-S7 paso 9 (rv-36 table A): the NiNode the engine hangs <paramref name="o"/> from (<see cref="NifLinkLaw"/>: the LAST
+    ''' NiNode that links it - the clone's [clone+0x128] FO4, [obj+0x30] SSE), from the walk's Link (<see cref="NifLinkLaw.Arbol"/>).</summary>
+    Private Function Padre(nif As NifFile, o As INiObject) As NiNode
+        Return NifLinkLaw.EngineParentNode(nif, NifLinkLaw.Arbol(nif), o)
     End Function
 
     ''' <summary>S5 F2 P1 (L1, propuesta_raiz.md 5.1): where the drawn chain of a shape's NIF starts (NodeRestLayer's origin).</summary>
@@ -520,8 +546,9 @@ Public Module GameAttachLaw
             Case BipedAttachFate.Whole
                 ' The Pip-Boy (user decision 19-nov-2026 (4)): an anchor skin its host gave it by its own rule, not MountWhole's.
                 Dim anchored = TryCast(shape, IRuntimeSkinOverride)
+                ' pre-S7 paso 8: MountWhole's anchors are the Prn's node and [biped+8]'s bone (WholeMountResult recorded, not NotMounted)
                 If anchored IsNot Nothing AndAlso anchored.HasSyntheticSkin AndAlso
-                   Not (anchored.WholeMountResult.HasValue AndAlso anchored.WholeMountResult.Value.Destination = WholeMountDestination.Node) Then
+                   Not (anchored.WholeMountResult.HasValue AndAlso anchored.WholeMountResult.Value.Destination <> WholeMountDestination.NotMounted) Then
                     Return NifChainOrigin.File
                 End If
                 Return WholeOrigin(a)
@@ -631,22 +658,30 @@ Public Module GameAttachLaw
     ''' 0x14186E4CD..4FB, and re-skins nothing). Its readers: SkinningHelper.MountedSkin / MountedShapeWorld (Remounted) and
     ''' EngineWorldBound.WorldBound (UnderPoint).</summary>
     Friend Function Fo4ConnectPointSkinOf(shape As IRenderableShape) As Fo4ConnectPointSkin
+        ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for the walk
+        Using NifStaticState.Ambito(shape?.NifContent)
+            Return Fo4ConnectPointSkinOfEnElAmbito(shape)
+        End Using
+    End Function
+
+    ''' <summary><see cref="Fo4ConnectPointSkinOf"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function Fo4ConnectPointSkinOfEnElAmbito(shape As IRenderableShape) As Fo4ConnectPointSkin
         Dim nif = shape?.NifContent
         Dim ns = shape?.NifShape
-        If nif Is Nothing OrElse ns?.SkinInstanceRef Is Nothing OrElse ns.SkinInstanceRef.IsEmpty() Then Return Fo4ConnectPointSkin.None
-        ' the skin the link resolves (SkinningHelper.MountedSkin's test): a link to nothing leaves [geo+0x140] null (LinkObject 0x1416D4F10 ->
-        ' SetSkinInstance 0x1416D5A70) and 0x1418708C0 re-skins only a geometry with a skin
-        Dim skinResuelto = nif.GetBlock(ns.SkinInstanceRef) IsNot Nothing
+        If nif Is Nothing OrElse ns Is Nothing Then Return Fo4ConnectPointSkin.None
+        ' the skin the link resolves (EngineSkinLaw.HasSkin, the one test; skin sin huesos rev-skin-01): a link to nothing leaves [geo+0x140]
+        ' null (LinkObject 0x1416D4F10 -> SetSkinInstance 0x1416D5A70) and 0x1418708C0 re-skins only a geometry with a skin
+        Dim skinResuelto = EngineSkinLaw.HasSkin(nif, ns)
 #If DEBUG Then
         ' ParityGate cp-skin-bound [cp-skin-resolved] directed mutant: the link's index read, not its block (the law before cait_crucifijo rv-69)
-        If Fo4GBufferConstants.GateMutantOn("cp-skin-ref-only") Then skinResuelto = True
+        If Fo4GBufferConstants.GateMutantOn("cp-skin-ref-only") Then skinResuelto = ns.HasSkinInstance
 #End If
         If Not skinResuelto Then Return Fo4ConnectPointSkin.None
         Dim engine = NifSceneVisibility.TracedEngine(nif)
         If Not engine.HasValue OrElse engine.Value Then Return Fo4ConnectPointSkin.None                              ' Fallout4.exe only
         If shape.GameAttach <> GameAttachKind.ConnectPoint OrElse Not IsActorPiece(shape) Then Return Fo4ConnectPointSkin.None
         If Not BSConnectPointReader.ReadChildren(nif).Skinned Then Return Fo4ConnectPointSkin.None                  ' [rdi+0x30]
-        Dim direct = nif.GetParentNode(TryCast(ns, NiObject)) Is ModelRoot(nif)                                       ' [clone+0x128]
+        Dim direct = Padre(nif, TryCast(ns, NiObject)) Is ModelRoot(nif)                                              ' [clone+0x128]: the engine's parent (pre-S7 paso 9, rv-36 A)
         Dim remounted = direct AndAlso Fo4AsBSTriShapeClasses.Contains(ns.GetType().Name)                             ' vt+0x50, 0x141870980..9A8
 #If DEBUG Then
         ' ParityGate cp-skin-bound directed mutants: the law before S5 F7g (the shape's file chain) / a nested geometry re-skinned as a direct one
@@ -682,8 +717,7 @@ Public Module GameAttachLaw
         If nif Is Nothing OrElse avo Is Nothing Then Return Nothing
         Dim game = NifSceneVisibility.TracedEngine(nif)
         If Not game.HasValue Then Return Nothing
-        Dim skinRef = shape.NifShape.SkinInstanceRef
-        Dim own = skinRef Is Nothing OrElse skinRef.IsEmpty()
+        Dim own = Not EngineSkinLaw.HasSkin(nif, shape.NifShape)   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
 #If DEBUG Then
         ' ParityGate layer-placement-law [lp-palette] directed mutant: a skinned base's layer with a palette of its own (its skin ignored).
         If Fo4GBufferConstants.GateMutantOn("lp-skinned-own-palette") Then own = True
@@ -704,7 +738,7 @@ Public Module GameAttachLaw
         ' ParityGate layer-placement-law [lp-fo4] / [lp-sse] directed mutants: the layer at its base's drawn world (the law before l34), and
         ' under the base's NIF chain from the plugin's parent.
         If Fo4GBufferConstants.GateMutantOn("lp-host-world") Then Return New LayerPlacement(NodeRestLayer.DrawnGlobal(avo, nif, origin), own)
-        If Fo4GBufferConstants.GateMutantOn("lp-with-nif-chain") Then Return New LayerPlacement(parent.ComposeTransforms(NodeRestLayer.DrawnGlobal(avo, nif, NifChainOrigin.File)), own)
+        If Fo4GBufferConstants.GateMutantOn("lp-with-nif-chain") Then Return New LayerPlacement(Producto(parent, NodeRestLayer.DrawnGlobal(avo, nif, NifChainOrigin.File), game), own)
 #End If
         Dim driven = False
         Dim hole As String = Nothing
@@ -714,10 +748,18 @@ Public Module GameAttachLaw
         ' ParityGate layer-placement-law directed mutants: the base's file local (its controllers' rest ignored), no local at all, and the
         ' product in the other order.
         If Fo4GBufferConstants.GateMutantOn("lp-file-local") Then local = New Transform_Class(shape.NifShape)
-        If Fo4GBufferConstants.GateMutantOn("lp-no-own-local") Then Return New LayerPlacement(parent.ComposeTransforms(New Transform_Class()), own)
-        If Fo4GBufferConstants.GateMutantOn("lp-order") Then Return New LayerPlacement(local.ComposeTransforms(parent), own)
+        If Fo4GBufferConstants.GateMutantOn("lp-no-own-local") Then Return New LayerPlacement(Producto(parent, New Transform_Class(), game), own)
+        If Fo4GBufferConstants.GateMutantOn("lp-order") Then Return New LayerPlacement(Producto(local, parent, game), own)
 #End If
-        Return New LayerPlacement(parent.ComposeTransforms(local), own)
+        ' pre-S7 paso 9 (F1-2, propuesta §2.5: «GameAttachLaw ... Compose»): the parent's world x the base's drawn local by the base's
+        ' UpdateWorldData (EngineCompositor.UpdateWorldOf, the operator* of the base's game), not the app's ComposeTransforms
+        Return New LayerPlacement(EngineCompositor.FromEngine(EngineCompositor.UpdateWorldOf(avo, EngineCompositor.ToEngine(local), EngineCompositor.ToEngine(parent), game)), own)
+    End Function
+
+    ''' <summary>pre-S7 paso 9 (F1-2): operator* of <paramref name="sse"/>'s game on two app transforms (EngineCompositor.Compose) - the
+    ''' product the layer placement's directed mutants keep, in the law's arithmetic.</summary>
+    Private Function Producto(p As Transform_Class, l As Transform_Class, sse As Boolean?) As Transform_Class
+        Return EngineCompositor.FromEngine(EngineCompositor.Compose(EngineCompositor.ToEngine(p), EngineCompositor.ToEngine(l), sse))
     End Function
 
     ' ==================================================================================================================================
@@ -772,11 +814,7 @@ Public Module GameAttachLaw
         If Not a.IsSse AndAlso Fo4GBufferConstants.GateMutantOn("wm-prn-root-only") Then rootOnly = True
         If a.IsSse AndAlso Fo4GBufferConstants.GateMutantOn("wm-sse-preorder") Then rootOnly = False
 #End If
-        ' the lookups by name are the one owner's (S6 audit r3 au-25): GetExtraData on the loaded model's root, Nifcontent_Class_Manolo.ExtraDataDeRaizCargada
-        ' (a new node the loader builds carries none); Fallout 4's preorder (0x140360210, the first object with one decides) is
-        ' PrimeraExtraDataDeEscenaCargada with no test
-        Dim prn = If(rootOnly, nif.ExtraDataDeRaizCargada("Prn"), nif.PrimeraExtraDataDeEscenaCargada("Prn").Dato)
-        Dim target = TryCast(prn, NiStringExtraData)?.StringData?.String
+        Dim target = PrnTargetOf(nif, rootOnly)
         Dim fallback = If(a.WholeBranch = WholePath.SseNoKeptChild OrElse a.WholeBranch = WholePath.SseFadeLastZero,
                           WholeMountFallback.NotMounted, WholeMountFallback.BipedRoot)
 #If DEBUG Then
@@ -787,6 +825,75 @@ Public Module GameAttachLaw
 #End If
         Return New WholeMount(True, target, fallback, WholeOrigin(a), a.IsSse)
     End Function
+
+    ''' <summary>THE NAME A WHOLE MODEL'S Prn GIVES (WholeMountOf's reading, one owner; pre-S7 paso 4: also the worn ARMA model whose
+    ''' connect point pieces hang on it, ConnectPointTreeLaw): Fallout 4 visits the clone in preorder, the FIRST object with an extra named Prn
+    ''' (0x140360210, rootOnly False); Skyrim SE reads the root's own list (0x14021F44F, rootOnly True). The lookups by name are the one
+    ''' owner's (S6 audit r3 au-25): GetExtraData on the loaded model's root, Nifcontent_Class_Manolo.ExtraDataDeRaizCargada (a new node the
+    ''' loader builds carries none); Fallout 4's preorder is PrimeraExtraDataDeEscenaCargada with no test. Its name comes only from a
+    ''' NiStringExtraData (0x14035D768..7A6 / 0x14021F46E..485): Nothing otherwise, or without a Prn.</summary>
+    Friend Function PrnTargetOf(nif As Nifcontent_Class_Manolo, rootOnly As Boolean) As String
+        If nif Is Nothing Then Return Nothing
+        Dim prn = If(rootOnly, nif.ExtraDataDeRaizCargada("Prn"), nif.PrimeraExtraDataDeEscenaCargada("Prn").Dato)
+        Return TryCast(prn, NiStringExtraData)?.StringData?.String
+    End Function
+
+    ''' <summary>pre-S7 paso 4 (ARMO, C:\RE-Tooling\docs\pre_s7_s7\re\paso4\re_armo_colgado.md 1.3): what Fallout 4's biped leaves as the 3D
+    ''' of a worn ARMA model - the r12 of BipedAnim 0x14035A4B9..4EE whose AsNode (vt+0x20) is the search root of its ARMO's connect point
+    ''' pieces (0x14035A688..6A3 -&gt; 0x14035F573).</summary>
+    Friend Enum Fo4BipedResult
+        ''' <summary>The model's root is not a node (L6, 0x14035A3DA..3E6): nothing is put on.</summary>
+        RootNotNode
+        ''' <summary>No skinned geometry in the tree (0x1403602D0 -&gt; 0x14035DCF1 -&gt; 0x14035DF53, 0): BipedAnim uses the clone
+        ''' (0x14035A4EE), hung from its Prn's bone (0x14035D4F0) or from [biped+8] (0x14035A590..5BC).</summary>
+        Whole
+        ''' <summary>Two or more skinned geometries among the root's direct children (the count stops at 2, 0x14035EC13..EC50): a new
+        ''' NiNode (0x1416BE500, 0x14035EC94..ECA8) under the attach parent (0x14035ECAF..ECC4), those geometries moved to it
+        ''' (0x14035EE9C..EEA3) and the clone's BSConnectPoint::Parents copied to it (0x14035DE4C..DEC9).</summary>
+        Group
+        ''' <summary>Exactly one skinned direct child (or two without an attach parent): the result is that geometry (0x14035EE06..EE22),
+        ''' whose AsNode is 0 (0x140239880) - 0x14035F581..584 hangs no piece.</summary>
+        OneSkinned
+        ''' <summary>A skinned tree with no skinned direct child: the result is 0 and 0x14035A4CF..4D4 skips the slot - no piece.</summary>
+        NestedSkin
+    End Enum
+
+    ''' <summary>The biped's result for the worn ARMA model <paramref name="nif"/> (Fo4BipedResult) and, for Group, its skinned direct
+    ''' children in the clone's order: the one reading of 0x14035DC20 / AttachSkinnedObject 0x14035E960 on a model's tree (the same tests
+    ''' as Fo4Fate: TreeHasSkin, HasSkin on the root's direct children). <paramref name="hasAttachParent"/>: the attach parent exists
+    ''' (0x14035DCF9..DD5C); without it no group node is built (0x14035EC94 is reached only with it).</summary>
+    Friend Function Fo4BipedResultOf(nif As Nifcontent_Class_Manolo, hasAttachParent As Boolean) As (Kind As Fo4BipedResult, Skinned As List(Of NiAVObject))
+        ' pre-S7 paso 9, rev9-01: one Link of the model's NIF for TreeHasSkin and DirectChildren
+        Using NifStaticState.Ambito(nif)
+            Return Fo4BipedResultOfEnElAmbito(nif, hasAttachParent)
+        End Using
+    End Function
+
+    ''' <summary><see cref="Fo4BipedResultOf"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function Fo4BipedResultOfEnElAmbito(nif As Nifcontent_Class_Manolo, hasAttachParent As Boolean) As (Kind As Fo4BipedResult, Skinned As List(Of NiAVObject))
+        Dim skinned As New List(Of NiAVObject)
+        Dim root = TryCast(ModelRoot(nif), NiNode)
+        If root Is Nothing Then Return (Fo4BipedResult.RootNotNode, skinned)
+        If Not TreeHasSkin(nif, root, New HashSet(Of INiObject)(ReferenceEqualityComparer.Instance)) Then Return (Fo4BipedResult.Whole, skinned)
+        For Each c In DirectChildren(nif, root)
+            Dim s = TryCast(c, INiShape)
+            If s IsNot Nothing AndAlso EngineSkinLaw.HasSkin(nif, s) Then skinned.Add(c)
+        Next
+        If skinned.Count = 0 Then Return (Fo4BipedResult.NestedSkin, skinned)
+        If skinned.Count >= 2 AndAlso hasAttachParent Then Return (Fo4BipedResult.Group, skinned)
+        Return (Fo4BipedResult.OneSkinned, skinned)
+    End Function
+
+    ''' <summary>pre-S7 paso 4 (user decision of 7-dec-2026, «Como el juego»: the piece the engine does not hang is not drawn and the view
+    ''' says which piece and why): THE host's one record of an Object Template piece the actor's tree leaves out of the actor
+    ''' (ConnectPointTreeLaw.Arbol.NoColgada: no point on its search root nor on the other clones of its list, FO4 0x14186F860 = 0 in every
+    ''' try of 0x140434F60; a cycle; a worn model that hangs no piece). <paramref name="piece"/> names the OMOD, <paramref name="cause"/> the
+    ''' law's reason. AttachNoticeOf reads it (ConnectPointNotHungNotDrawn / Shown); once per shape, before its mesh is built.</summary>
+    Public Sub RecordConnectPointNotHung(shape As IRenderableShape, piece As String, cause As String)
+        Dim host = TryCast(shape, IRuntimeSkinOverride)
+        If host Is Nothing OrElse host.ConnectPointNotHung IsNot Nothing Then Return
+        host.RecordConnectPointNotHung($"{piece}: {cause}")
+    End Sub
 
     ''' <summary>L2: THE host's one call to hang a whole model (NPC Manager, NpcMountingResolver.ApplyWholeMount, for the actor it builds;
     ''' Wardrobe Manager and the loose-piece hosts do not mount: propuesta_raiz.md 8 P2, "WM: nada"). <paramref name="hasNode"/> = the
@@ -799,7 +906,7 @@ Public Module GameAttachLaw
     ''' piece (Fallout 4 P6, 0x14035D842..869, SetAppCulled(false) up to [biped+8]): the preview culls a shape by its own NIF's chain only.
     ''' Once per shape: a shape that already has its record keeps it. Returns the record, or Nothing when the shape is not a whole model or
     ''' its host cannot keep a mount (not an IRuntimeSkinOverride).</summary>
-    Public Function MountWhole(shape As IRenderableShape, hasNode As Func(Of String, Boolean)) As WholeMountResult?
+    Public Function MountWhole(shape As IRenderableShape, hasNode As Func(Of String, Boolean), Optional anclaDelBiped As String = Nothing) As WholeMountResult?
         ArgumentNullException.ThrowIfNull(hasNode)
         Dim host = TryCast(shape, IRuntimeSkinOverride)
         If host Is Nothing Then Return Nothing
@@ -820,6 +927,12 @@ Public Module GameAttachLaw
             r = New WholeMountResult(WholeMountDestination.Node, m.Target)
         Else
             r = New WholeMountResult(If(m.Fallback = WholeMountFallback.NotMounted, WholeMountDestination.NotMounted, WholeMountDestination.BipedRoot), m.Target)
+            ' pre-S7 paso 8 (prenda-huesos): under [biped+8] the model is anchored to [biped+8]'s bone (<paramref name="anclaDelBiped"/>,
+            ' AnclaDelBiped) with the same bind as under a Prn node - [biped+8]-&gt;AttachChild(clone, 1) (0x14035A590..5BC): its world is
+            ' [biped+8]'s x its drawn chain. Without it, the identity frame as before (AnclaDelBiped's hole).
+            If r.Destination = WholeMountDestination.BipedRoot AndAlso anclaDelBiped IsNot Nothing Then
+                host.ApplySyntheticAnchorSkin(New NiNode() With {.Name = New NiStringRef(anclaDelBiped)}, WholeMountBind(shape, m))
+            End If
 #If DEBUG Then
             ' ParityGate whole-mount-law [wm-fallback] directed mutant: the anchor's rule before P2 (a Prn whose node is missing hides the piece)
             If Fo4GBufferConstants.GateMutantOn("wm-fallback-hide") AndAlso m.Target IsNot Nothing Then shape.RenderHide = True
@@ -904,6 +1017,12 @@ Public Module GameAttachLaw
     ''' Its one caller is NifSceneVisibility.OutsideAttachOf.</summary>
     Friend Function AttachNoticeOf(shape As IRenderableShape) As AttachNotice
         If shape IsNot Nothing AndAlso Not IsActorPiece(shape) Then Return LooseAttachNoticeOf(shape)
+        ' pre-S7 paso 4 (user decision of 7-dec-2026): an Object Template piece the actor's tree does not hang (RecordConnectPointNotHung)
+        Dim noColgada = If(shape IsNot Nothing AndAlso shape.GameAttach = GameAttachKind.ConnectPoint, TryCast(shape, IRuntimeSkinOverride)?.ConnectPointNotHung, Nothing)
+        If noColgada IsNot Nothing Then
+            Return New AttachNotice(ConnectPointNotHungNotice(noColgada), ConnectPointNotHungShownNotice(noColgada),
+                                    PreviewModel.FrameNoticeId.ConnectPointNotHungNotDrawn, PreviewModel.FrameNoticeId.ConnectPointNotHungShown, False)
+        End If
         Dim a = BipedAttachFateOf(shape)
         Dim g = If(a.IsSse, "Skyrim SE", "Fallout 4")
         Select Case a.Fate
@@ -1014,18 +1133,12 @@ Public Module GameAttachLaw
         End Select
     End Function
 
-    ''' <summary>[geo+0x140] (the skin instance) set: the test of 0x1403602D0 / 0x14035EDED; Skyrim SE's [+0x130] (0x14021CD70, 0x14021D504).</summary>
-    Private Function HasSkin(nif As NifFile, ns As INiShape) As Boolean
-        Return ns.HasSkinInstance AndAlso nif.GetBlock(ns.SkinInstanceRef) IsNot Nothing
-    End Function
-
     ''' <summary>0x1403602D0: some geometry of the tree under <paramref name="node"/> (children by vt+0x20, NiNode) has a skin.</summary>
     Private Function TreeHasSkin(nif As NifFile, node As NiNode, seen As HashSet(Of INiObject)) As Boolean
-        If node Is Nothing OrElse Not seen.Add(node) OrElse node.Children Is Nothing Then Return False
-        For Each r In node.Children.References
-            Dim c = nif.GetBlock(r)
+        If node Is Nothing OrElse Not seen.Add(node) Then Return False
+        For Each c In NifLinkLaw.EngineChildren(nif, NifLinkLaw.Arbol(nif), node)                ' pre-S7 paso 9 (rv-36 C2): the engine's children
             Dim s = TryCast(c, INiShape)
-            If s IsNot Nothing AndAlso HasSkin(nif, s) Then Return True
+            If s IsNot Nothing AndAlso EngineSkinLaw.HasSkin(nif, s) Then Return True
             Dim n = TryCast(c, NiNode)
             If n IsNot Nothing AndAlso TreeHasSkin(nif, n, seen) Then Return True
         Next
@@ -1053,6 +1166,15 @@ Public Module GameAttachLaw
     ''' <summary>The piece view's form of NotAttachedNotice (drawn for editing): "Skyrim SE: not attached when worn: &lt;cause&gt;".</summary>
     Private Function NotAttachedShownNotice(game As String, cause As String) As String
         Return $"{game}: not attached when worn: {cause}"
+    End Function
+    ''' <summary>pre-S7 paso 4: the composite view's notice of a piece the actor's tree does not hang (not drawn), in the form of
+    ''' NotAttachedNotice: «Fallout 4 does not hang this piece by its connect point: &lt;OMOD&gt;: &lt;the law's cause&gt;».</summary>
+    Private Function ConnectPointNotHungNotice(pieceAndCause As String) As String
+        Return $"Fallout 4 does not hang this piece by its connect point: {pieceAndCause}"
+    End Function
+    ''' <summary>The piece view's form (drawn for editing): «Fallout 4: not hung by its connect point: &lt;OMOD&gt;: &lt;cause&gt;».</summary>
+    Private Function ConnectPointNotHungShownNotice(pieceAndCause As String) As String
+        Return $"Fallout 4: not hung by its connect point: {pieceAndCause}"
     End Function
     ''' <summary>L6 (NotMountedCause.RootNotNode).</summary>
     Private Const RootNotNodeCause As String = "its root is not a node"
@@ -1086,41 +1208,62 @@ Public Module GameAttachLaw
     End Enum
 
     ''' <summary>The place of one skin bone in the actor's live tree (MovedBoneWorlds): the node the game binds it to is either a bone of
-    ''' the skeleton (no MovedBone: SkinningHelper reads the skeleton) or a node of a NIF the biped already put into the tree. Its world =
-    ''' the world of the skeleton bone <see cref="AnchorName"/> (Nothing = [biped+8], the actor's frame, the identity of the preview:
-    ''' SkinningHelper.MountParentWorld's frame, re.md H6) x <see cref="Chain"/> - the drawn locals (NodeRestLayer.DrawnLocal, the rest
-    ''' of each node's own controllers) from the node hung in the live tree down to the bound node. Bind and pose read the same value,
-    ''' each with the anchor's bind or posed world.</summary>
+    ''' the skeleton (no MovedBone: SkinningHelper reads the skeleton) or a node of a NIF the biped already put into the tree. Its world is
+    ''' the live tree's, top-down from the skeleton bone <see cref="AnchorName"/> (Nothing = [biped+8] absent or a physics bone on the way:
+    ''' the identity frame of the preview): each node of <see cref="Pasos"/> - the drawn locals (NodeRestLayer.DrawnLocal, the rest of each
+    ''' node's own controllers) from the node hung in the live tree down to the bound node - by its class's UpdateWorldData from its parent's
+    ''' world, the anchor's first (pre-S7 paso 14, decision of the user of 17-dic: the hung node is a child of [biped+8], AttachChild
+    ''' 0x1416BE690 / SSE vt+0x1A8, and the live tree's update computes each child's world from its parent's: world = parent's world x local,
+    ''' UpdateWorldData FO4 0x1416C8BD6 / SSE 0x140EEBFE2 with the game's operator* FO4 0x140344820 / SSE 0x1403059A0, top-down). Bind and pose
+    ''' read the same steps, each from the anchor's bind or posed world (SkinningHelper.MovedBoneWorld). <see cref="Chain"/> = the same steps
+    ''' from no parent (the chain's own world: the gate recorder and the seat's checks).</summary>
     Friend NotInheritable Class MovedBone
         Friend ReadOnly Kind As MovedBoneKind
         Friend ReadOnly AnchorName As String
         Friend ReadOnly Chain As Transform_Class
+        ''' <summary>The steps from the hung node down: each node and its drawn local, in the engine's order; Nothing for a placement that is
+        ''' not a chain under an anchor (a directed mutant).</summary>
+        Friend ReadOnly Pasos As IReadOnlyList(Of (Nodo As NiAVObject, Local As Transform_Class))
+        ''' <summary>The game whose operator* composes the steps (NifSceneVisibility.TracedEngine of the piece).</summary>
+        Friend ReadOnly Sse As Boolean?
         ''' <summary>What the rest layer did on the chain (the frame's notices: TransformDrivenAtRest, TransformRestNotDeterminable,
         ''' PathControllerAtRest).</summary>
         Friend ReadOnly Report As NodeRestLayer.ChainReport
-        Friend Sub New(kind As MovedBoneKind, anchorName As String, chain As Transform_Class, report As NodeRestLayer.ChainReport)
-            Me.Kind = kind : Me.AnchorName = anchorName : Me.Chain = chain : Me.Report = report
+        Friend Sub New(kind As MovedBoneKind, anchorName As String, chain As Transform_Class, report As NodeRestLayer.ChainReport,
+                       Optional pasos As IReadOnlyList(Of (Nodo As NiAVObject, Local As Transform_Class)) = Nothing, Optional sse As Boolean? = Nothing)
+            Me.Kind = kind : Me.AnchorName = anchorName : Me.Chain = chain : Me.Report = report : Me.Pasos = pasos : Me.Sse = sse
         End Sub
         ''' <summary>The same placement in bits (the seat's rerun recomputes only the meshes whose result changed).</summary>
         Friend Function SameAs(o As MovedBone) As Boolean
             If o Is Nothing OrElse o.Kind <> Kind OrElse Not String.Equals(o.AnchorName, AnchorName, StringComparison.OrdinalIgnoreCase) Then Return False
             If Kind = MovedBoneKind.PhysicsAsFile Then Return True
-            Return SameBits(o.Chain, Chain)
+            If Not SameBits(o.Chain, Chain) Then Return False
+            If (o.Pasos Is Nothing) <> (Pasos Is Nothing) Then Return False
+            If Pasos Is Nothing Then Return True
+            If o.Pasos.Count <> Pasos.Count OrElse Nullable.Equals(o.Sse, Sse) = False Then Return False
+            For i = 0 To Pasos.Count - 1
+                If o.Pasos(i).Nodo IsNot Pasos(i).Nodo OrElse Not SameBits(o.Pasos(i).Local, Pasos(i).Local) Then Return False
+            Next
+            Return True
         End Function
     End Class
 
     ''' <summary>The S6f result of one shape (MovedBoneWorlds): its skin bones the skeleton does not resolve, by the NIF node of its palette,
-    ''' and the notice of a physics XML its NIF declares and the preview could not read.</summary>
+    ''' the notice of a physics XML its NIF declares and the preview could not read, and (pre-S7 paso 8, rev8-01) the notice of an actor
+    ''' without [biped+8] where the game crashes.</summary>
     Friend NotInheritable Class ShapeMovedBones
         Friend ReadOnly Bones As IReadOnlyDictionary(Of NiNode, MovedBone)
         ''' <summary>"Skyrim SE physics XML &lt;path&gt; could not be read: bones placed without physics" (propuesta_raiz.md 5.1), Nothing
         ''' otherwise (FrameNoticeId.SmpPhysicsXmlNotRead).</summary>
         Friend ReadOnly PhysicsXmlNotice As String
-        Friend Sub New(bones As IReadOnlyDictionary(Of NiNode, MovedBone), physicsXmlNotice As String)
-            Me.Bones = bones : Me.PhysicsXmlNotice = physicsXmlNotice
+        ''' <summary>BipedRootMissingNotice, Nothing otherwise (FrameNoticeId.BipedRootMissing).</summary>
+        Friend ReadOnly BipedRootNotice As String
+        Friend Sub New(bones As IReadOnlyDictionary(Of NiNode, MovedBone), physicsXmlNotice As String, Optional bipedRootNotice As String = Nothing)
+            Me.Bones = bones : Me.PhysicsXmlNotice = physicsXmlNotice : Me.BipedRootNotice = bipedRootNotice
         End Sub
         Friend Function SameAs(o As ShapeMovedBones) As Boolean
             If o Is Nothing OrElse Not String.Equals(o.PhysicsXmlNotice, PhysicsXmlNotice, StringComparison.Ordinal) OrElse o.Bones.Count <> Bones.Count Then Return False
+            If Not String.Equals(o.BipedRootNotice, BipedRootNotice, StringComparison.Ordinal) Then Return False
             For Each kv In Bones
                 Dim other As MovedBone = Nothing
                 If Not o.Bones.TryGetValue(kv.Key, other) OrElse Not kv.Value.SameAs(other) Then Return False
@@ -1234,8 +1377,82 @@ Public Module GameAttachLaw
     ''' Runs when the buckets are rebuilt (PreviewModel.RebuildRenderBuckets; decision of the 20-nov stop): the one moment ActorAssembly is
     ''' written. <paramref name="shapes"/> = the scene's shapes in the host's order; <paramref name="skeletonOf"/> = the shape's skeleton
     ''' (Nothing: SkeletonInstance.Default); <paramref name="dataRoot"/> = the game's Data folder (the loose XML on disk, rev-r-40).</summary>
-    Friend Function MovedBoneWorlds(shapes As IReadOnlyList(Of IRenderableShape), skeletonOf As Func(Of IRenderableShape, SkeletonInstance),
-                                    dataRoot As String) As Dictionary(Of IRenderableShape, ShapeMovedBones)
+    ''' <summary>pre-S7 paso 8 (prenda-huesos, user decision of 9-dic; re\prenda_huesos\re_prenda_huesos.md A.2, B.2): THE NAME of the actor's
+    ''' [biped+8], by game. Fallout 4: the Part Node of the race's body part data part of type 0x12, the Root part (the biped's ctor
+    ''' 0x1403585D0: 0x1403586F2..760 -&gt; 0x140377A10, re\paso4\re_armo_colgado.md 1.4), <paramref name="nodoDeLaParteRaiz"/> (the caller reads
+    ''' the race's BPTD: ConnectPointTreeLaw.NodoDeLaParteRaiz). Skyrim SE: "NPC Root [Root]" (the biped's ctor 0x140217C10: 0x140217CF0..D03,
+    ''' 0x140FDDAC0(3D, 0x1401544F0(), 1); the table 0x14219DF30's first string, 0x140224BFD..C04). The one place both readings live.</summary>
+    Public Function NodoDelBipedDelActor(isSse As Boolean, nodoDeLaParteRaiz As String) As String
+        Return If(isSse, NifSceneVisibility.SseNpcRootName, nodoDeLaParteRaiz)
+    End Function
+
+    ''' <summary>pre-S7 paso 14 (decision of the user of 16-dic, «WM no lee esp! No la compliques»; pre_s7\decisiones_usuario.md «16-dic (paso
+    ''' 14), referencia = juego»): [biped+8] of a view with no race (Wardrobe Manager), the node the game uses with the character skeleton.
+    ''' Skyrim SE: "NPC Root [Root]" for every actor (the biped's ctor 0x140217C10, 0x140217CF0..D03). Fallout 4: the Part Node of the race's
+    ''' BPTD part of type 0x12 (0x1403585D0, 0x1403586F2..760 -&gt; 0x140377A10), which is "Root" in the 12 race-sexes with NPC that use
+    ''' actors\Character\CharacterAssets\skeleton.nif (re\prenda_huesos\censo\fo4_biped8.tsv). The one place of that datum.</summary>
+    Public Function NodoDelBipedSinRaza(isSse As Boolean) As String
+        Return If(isSse, NifSceneVisibility.SseNpcRootName, Fo4NodoDelBipedDelEsqueletoDePersonaje)
+    End Function
+
+    ''' <summary>See <see cref="NodoDelBipedSinRaza"/>: Fallout 4's [biped+8] with the character skeleton.</summary>
+    Private Const Fo4NodoDelBipedDelEsqueletoDePersonaje As String = "Root"
+
+    ''' <summary>pre-S7 paso 14 (decision of the user of 16-dic): the [biped+8] of a chosen rig with no race - its node
+    ''' <see cref="NodoDelBipedSinRaza"/> for the rig's game (<see cref="SkeletonInstance.JuegoDelEsqueleto"/>), else - no node of that name,
+    ''' or a rig of no traced game, which has no name to look for - the root of the rig's file (SkeletonStructure(0)). Nothing without a rig. Remark: both games look the node up by name in the actor's 3D (Fallout 4 0x140377A10,
+    ''' Skyrim SE 0x140FDDAC0); the file's root when the rig has no node of that name is the user's decision, not the game's (where Fallout 4
+    ''' does not hang the bone and Skyrim SE crashes: AnclaDelBiped).</summary>
+    Public Function NodoDelBipedDelRig(skel As SkeletonInstance) As String
+        If skel Is Nothing OrElse skel.SkeletonStructure.Count = 0 Then Return Nothing
+        Dim juego = skel.JuegoDelEsqueleto
+        Dim nombre = If(juego.HasValue, NodoDelBipedSinRaza(juego.Value), Nothing)
+        Return If(nombre IsNot Nothing AndAlso skel.SkeletonDictionary.ContainsKey(nombre), nombre, skel.SkeletonStructure(0).BoneName)
+    End Function
+
+    ''' <summary>pre-S7 paso 8 (prenda-huesos): the skeleton bone that is the actor's [biped+8] - <see cref="SkeletonInstance.NodoDelBiped"/>
+    ''' when the actor's 3D has a node of that name (both biped ctors look the node up by name in the 3D: Fallout 4 0x140377A10, Skyrim SE
+    ''' 0x140FDDAC0), else Nothing. Nothing is also a view that is no actor's (no name written). The anchor of everything the biped hangs at
+    ''' [biped+8]: a skin bone the actor's tree does not have (MovedBoneWorlds; Fallout 4 0x14035F9B3..9C8, Skyrim SE 0x14021D810..81E) and a
+    ''' whole model without its Prn's node (MountWhole; Fallout 4 0x14035A590..5BC). Without the node (rev8-01; no race with NPC lacks it:
+    ''' re_prenda_huesos.md E, censo\*_biped8.tsv - a mod's race can): Fallout 4 does not hang the bone (0x14035F9BA test rcx,rcx / je), which
+    ''' keeps the world its constructor gave it (NiNotHungWorld); Skyrim SE's bone hang (0x14021D810..81E, re_prenda_huesos.md H3) and both
+    ''' games' whole model at [biped+8] (Fallout 4 0x14035A5AF..5BC, Skyrim SE 0x140219C97..CA4) dereference it without a test - the game
+    ''' crashes: the preview keeps its count (the identity frame) and says so (BipedRootMissingNotice, FrameNoticeId.BipedRootMissing).</summary>
+    Public Function AnclaDelBiped(skel As SkeletonInstance) As String
+        If skel Is Nothing OrElse String.IsNullOrEmpty(skel.NodoDelBiped) Then Return Nothing
+#If DEBUG Then
+        ' ParityGate moved-bones [s6f-anchor] directed mutant: [biped+8] as the identity frame (the seat before paso 8)
+        If Fo4GBufferConstants.GateMutantOn("s6f-anchor-identity") Then Return Nothing
+#End If
+        Return If(skel.SkeletonDictionary.ContainsKey(skel.NodoDelBiped), skel.NodoDelBiped, Nothing)
+    End Function
+
+    ''' <summary>pre-S7 paso 8 (rev8-01): the world of a Fallout 4 skin bone the actor's tree does not have when the actor has no [biped+8] -
+    ''' the identity. The bone is not hung (0x14035F9BA) and stays out of the actor's tree (the attach unlinks every non-geometry child of the
+    ''' clone's root, 0x14035ED52..EDBB), so no world update reaches it; its world is the one its NiAVObject constructor wrote (0x1416C91F0:
+    ''' 0x1416C9300 -&gt; NiTransform identity 0x1416B6A50), since the clone copies only the local (NiAVObject::CopyMembers 0x1416C80CB..14C).
+    ''' re\paso8\re_altura.md 6.</summary>
+    Private Function NiNotHungWorld() As MovedBone
+        Return New MovedBone(MovedBoneKind.Law, Nothing, New Transform_Class(), New NodeRestLayer.ChainReport())
+    End Function
+
+    ''' <summary>pre-S7 paso 8 (rev8-01): the notice of an actor whose skeleton has no [biped+8] where the game dereferences it and crashes
+    ''' (see AnclaDelBiped); the preview draws with the identity frame.</summary>
+    Friend Function BipedRootMissingNotice(skel As SkeletonInstance, isSse As Boolean, queCuelga As String) As String
+        Dim nodo = If(String.IsNullOrEmpty(skel?.NodoDelBiped), "the Root part's node", $"'{skel.NodoDelBiped}'")
+        Return $"the actor's skeleton has no {nodo} ([biped+8]): {If(isSse, "Skyrim SE", "Fallout 4")} crashes hanging {queCuelga} there - drawn with the identity frame"
+    End Function
+
+    Friend Function MovedBoneWorlds(shapes As IReadOnlyList(Of IRenderableShape), skeletonOf As Func(Of IRenderableShape, SkeletonInstance),                                     dataRoot As String) As Dictionary(Of IRenderableShape, ShapeMovedBones)
+        ' pre-S7 paso 9, rev9-01: ONE Link per NIF of the pieces for the whole seat (FindLive, FindInSubtree, PlaceOf, NoteMovedPiece)
+        Using NifStaticState.AmbitoDeVariosHilos(shapes.Where(Function(x) x IsNot Nothing).Select(Function(x) CType(x.NifContent, NifFile)))
+            Return MovedBoneWorldsEnElAmbito(shapes, skeletonOf, dataRoot)
+        End Using
+    End Function
+
+    ''' <summary><see cref="MovedBoneWorlds"/>'s body, inside the scope its wrapper opens (NifLinkLaw).</summary>
+    Private Function MovedBoneWorldsEnElAmbito(shapes As IReadOnlyList(Of IRenderableShape), skeletonOf As Func(Of IRenderableShape, SkeletonInstance),                                     dataRoot As String) As Dictionary(Of IRenderableShape, ShapeMovedBones)
         Dim result As New Dictionary(Of IRenderableShape, ShapeMovedBones)(ReferenceEqualityComparer.Instance)
         If shapes Is Nothing OrElse shapes.Count = 0 Then Return result
         ' The pieces: one per NIF, its shapes in the host's order, its representative the first biped shape.
@@ -1302,7 +1519,7 @@ Public Module GameAttachLaw
                 If TreeHasSkin(p.Nif, root, New HashSet(Of INiObject)(ReferenceEqualityComparer.Instance)) Then
                     For Each c In kids
                         Dim g = TryCast(c, INiShape)
-                        If g IsNot Nothing AndAlso HasSkin(p.Nif, g) Then binders.Add(g)
+                        If g IsNot Nothing AndAlso EngineSkinLaw.HasSkin(p.Nif, g) Then binders.Add(g)
                     Next
                 Else
                     hangs = True
@@ -1317,7 +1534,7 @@ Public Module GameAttachLaw
                     If d Is Nothing Then Continue For
                     For Each gc In DirectChildren(p.Nif, d)
                         If SseLoaderLaw.GetAsBSGeometry(gc, p.Nif) Then
-                            If HasSkin(p.Nif, DirectCast(gc, INiShape)) Then binders.Add(DirectCast(gc, INiShape))
+                            If EngineSkinLaw.HasSkin(p.Nif, DirectCast(gc, INiShape)) Then binders.Add(DirectCast(gc, INiShape))
                         Else
                             pieza.Unlinked.Add(gc)                                                         ' 0x14021D504..561
                         End If
@@ -1328,7 +1545,7 @@ Public Module GameAttachLaw
                 For Each c In kids
                     If Not SseLoaderLaw.GetAsBSGeometry(c, p.Nif) Then
                         pieza.Unlinked.Add(c)                                                              ' 0x14021D504..55B
-                    ElseIf HasSkin(p.Nif, DirectCast(c, INiShape)) Then
+                    ElseIf EngineSkinLaw.HasSkin(p.Nif, DirectCast(c, INiShape)) Then
                         binders.Add(DirectCast(c, INiShape))                                               ' S6c
                     End If
                 Next
@@ -1374,6 +1591,7 @@ Public Module GameAttachLaw
                 End If
             End If
             ' The binding walk: each shape, each bone of its skin in the array's order.
+            Dim avisoBiped As String = Nothing
             Dim porForma As New Dictionary(Of INiShape, Dictionary(Of NiNode, MovedBone))(ReferenceEqualityComparer.Instance)
             For Each g In binders
                 Dim mapa As New Dictionary(Of NiNode, MovedBone)(ReferenceEqualityComparer.Instance)
@@ -1394,9 +1612,22 @@ Public Module GameAttachLaw
                         mapa(b) = If(EsFisica(pieza, nombre), FisicaComoArchivo(), PlaceOf(hallado.Value.Root, hallado.Value.Node))
                         Continue For
                     End If
-                    ' Not found: the clone's own node moves under [biped+8] with its local and its subtree.
+                    ' Not found: the clone's own node moves under [biped+8] with its local and its subtree; its anchor is [biped+8]'s bone
+                    ' (pre-S7 paso 8, AnclaDelBiped). Without [biped+8] (rev8-01): Fallout 4 does not hang it - not in the live tree, the
+                    ' world its constructor gave it; Skyrim SE crashes - the identity frame, with the notice
+                    Dim ancla = AnclaDelBiped(skel)
+                    Dim comoAntes = False
+#If DEBUG Then
+                    ' ParityGate moved-bones [s6f-no-biped] directed mutant: without [biped+8], hung at the identity frame and no notice (paso 8 r1)
+                    comoAntes = Fo4GBufferConstants.GateMutantOn("s6f-no-biped-as-before")
+#End If
+                    If ancla Is Nothing AndAlso Not isSse AndAlso Not comoAntes Then
+                        mapa(b) = NiNotHungWorld()
+                        Continue For
+                    End If
+                    If ancla Is Nothing AndAlso Not comoAntes Then avisoBiped = BipedRootMissingNotice(skel, isSse, "a skin bone")
                     pieza.Unlinked.Add(b)
-                    Dim r As New LiveRoot With {.Node = b, .Piece = pieza, .AnchorName = Nothing, .Key = Integer.MaxValue, .Depth = 0, .Seq = seq}
+                    Dim r As New LiveRoot With {.Node = b, .Piece = pieza, .AnchorName = ancla, .Key = Integer.MaxValue, .Depth = 0, .Seq = seq}
                     seq += 1
                     InsertLive(vivos, r)
                     mapa(b) = If(EsFisica(pieza, nombre), FisicaComoArchivo(), PlaceOf(r, b))
@@ -1405,7 +1636,7 @@ Public Module GameAttachLaw
             ' The pieces' shapes: the binders' result (and the physics XML notice).
             For Each s In p.Shapes
                 Dim mapa As Dictionary(Of NiNode, MovedBone) = Nothing
-                If s.NifShape IsNot Nothing AndAlso porForma.TryGetValue(s.NifShape, mapa) Then result(s) = New ShapeMovedBones(mapa, avisoXml)
+                If s.NifShape IsNot Nothing AndAlso porForma.TryGetValue(s.NifShape, mapa) Then result(s) = New ShapeMovedBones(mapa, avisoXml, avisoBiped)
             Next
             Dim nota = GateMovedBonesNote
             If nota IsNot Nothing Then NoteMovedPiece(nota, p.Rep, p.Nif, skel, isSse, xmlNota, binders, porForma)
@@ -1434,7 +1665,23 @@ Public Module GameAttachLaw
                     Dim e As (Last As Integer, Depth As Integer)
                     If pre.TryGetValue(destino, e) Then key = e.Last : depth = e.Depth
                 End If
-                InsertLive(vivos, New LiveRoot With {.Node = root, .Piece = pieza, .AnchorName = destino, .Key = key, .Depth = depth, .Seq = seq, .Whole = True})
+                ' pre-S7 paso 8: hung at [biped+8] (no Prn node), its anchor is [biped+8]'s bone (AnclaDelBiped), still after the whole skeleton
+                ' in the preorder (Key). Without [biped+8] both games crash (rev8-01): the identity frame, and the notice on the model's shapes
+                Dim sinAvisoEntero = False
+#If DEBUG Then
+                sinAvisoEntero = Fo4GBufferConstants.GateMutantOn("s6f-no-biped-as-before")
+#End If
+                If destino Is Nothing AndAlso AnclaDelBiped(skel) Is Nothing AndAlso Not sinAvisoEntero Then
+                    Dim avisoEntero = BipedRootMissingNotice(skel, isSse, "a whole model")
+                    For Each s In p.Shapes
+                        Dim previo As ShapeMovedBones = Nothing
+                        result.TryGetValue(s, previo)
+                        result(s) = New ShapeMovedBones(If(previo?.Bones, New Dictionary(Of NiNode, MovedBone)(ReferenceEqualityComparer.Instance)),
+                                                        previo?.PhysicsXmlNotice, avisoEntero)
+                    Next
+                End If
+                InsertLive(vivos, New LiveRoot With {.Node = root, .Piece = pieza, .AnchorName = If(destino, AnclaDelBiped(skel)), .Key = key, .Depth = depth,
+                                                     .Seq = seq, .Whole = True})
                 seq += 1
             End If
         Next
@@ -1499,17 +1746,20 @@ Public Module GameAttachLaw
         While cur IsNot Nothing
             camino.Add(cur)
             If cur Is r.Node Then Exit While
-            cur = r.Piece.Nif.GetParentNode(cur)
+            cur = Padre(r.Piece.Nif, cur)                                                        ' pre-S7 paso 9 (rv-36 A): the engine's chain
         End While
         camino.Reverse()
         Dim rep As New NodeRestLayer.ChainReport()
         Dim anchor = r.AnchorName
         Dim glob As Transform_Class = Nothing
+        Dim sse = NifSceneVisibility.TracedEngine(r.Piece.Nif)
+        Dim pasos As New List(Of (Nodo As NiAVObject, Local As Transform_Class))
         For Each n In camino
             Dim nombre = If(n.Name?.String, "")
             If EsFisica(r.Piece, nombre) AndAlso TypeOf n Is NiNode Then
                 glob = Transform_Class.GetGlobalTransform(DirectCast(n, NiNode), r.Piece.Nif)
                 anchor = Nothing
+                pasos.Clear()
                 Continue For
             End If
             Dim driven = False
@@ -1533,7 +1783,11 @@ Public Module GameAttachLaw
             NodeRestLayer.NoteDriven(rep, n, cambio)
             If hole IsNot Nothing Then rep.Holes.Add(hole)
             If onPath IsNot Nothing Then rep.Paths.Add(onPath)
-            glob = If(glob Is Nothing, local, glob.ComposeTransforms(local))
+            ' pre-S7 paso 9 (F1-2, propuesta §2.5: «GameAttachLaw ... Compose»): top-down from the hung node, each level by its class's
+            ' UpdateWorldData (EngineCompositor.UpdateWorldOf, the operator* of the piece's game)
+            glob = EngineCompositor.FromEngine(EngineCompositor.UpdateWorldOf(n, EngineCompositor.ToEngine(local),
+                                               If(glob Is Nothing, CType(Nothing, Havok.Physics.NiTransformDelMotor?), EngineCompositor.ToEngine(glob)), sse))
+            pasos.Add((n, local))
         Next
 #If DEBUG Then
         ' ParityGate moved-bones directed mutant: the file's world back (the law before S6f).
@@ -1546,7 +1800,7 @@ Public Module GameAttachLaw
             Return New MovedBone(MovedBoneKind.Law, r.AnchorName, If(NodeRestLayer.DrawnLocal(node, r.Piece.Nif, r.Piece.Origin, d, h), New Transform_Class()), rep)
         End If
 #End If
-        Return New MovedBone(MovedBoneKind.Law, anchor, If(glob, New Transform_Class()), rep)
+        Return New MovedBone(MovedBoneKind.Law, anchor, If(glob, New Transform_Class()), rep, pasos, sse)
     End Function
 
     ''' <summary>A Skyrim SE physics bone (decision 2): its file world, as before S6f.</summary>

@@ -23,6 +23,24 @@ Friend Module Fo4GBufferTechnique
     Friend Const TechFace As UInteger = 1UI << 31            ' t8 (0x142204EB0..FCC)
 
     ''' <summary>Bit <paramref name="n"/> of a property's 64-bit flags (shared with Fo4EffectTechnique, ola 3).</summary>
+    ''' <summary>The slot-42 fixer's two calls to SetAppCulled(true) on the geometry (0x1421793F0: [geo vt+0x168] = 0x1416C86C0 with dl = 1, which only
+    ''' sets bit 0 of [obj+0x108]): no texture coordinates, vertexDesc AND 0x80200000000000 = 0 (0x142179459..478); no tangents and no model-space
+    ''' normals, vertexDesc AND 0x401000000000000 = 0 and [prop+0x30] bit 12 clear (0x14217947E..4A8). The fixer runs on LinkObject with the
+    ''' block's flags (0x1416D4F5C) and again after a material file is applied, with the file's (ApplyMaterialData 0x1421715E0: 0x14217167F, then
+    ''' 0x1421716B8; censo_t2_21dic.md §2.4-2.5): NifSceneVisibility.Fo4BindHides asks it of both. Which call: NoTexcoords is the first.</summary>
+    Friend Function Slot42HidesGeometry(vertexDesc As ULong, f As ULong) As Slot42Cull
+        If (vertexDesc And &H80200000000000UL) = 0UL Then Return Slot42Cull.NoTexcoords
+        If (vertexDesc And &H401000000000000UL) = 0UL AndAlso Not Bit(f, 12) Then Return Slot42Cull.NoTangents
+        Return Slot42Cull.None
+    End Function
+
+    ''' <summary>Which of the slot-42 fixer's two SetAppCulled calls hides the geometry (Slot42HidesGeometry).</summary>
+    Friend Enum Slot42Cull
+        None
+        NoTexcoords
+        NoTangents
+    End Enum
+
     Friend Function Bit(v As ULong, n As Integer) As Boolean
         Return ((v >> n) And 1UL) <> 0UL
     End Function
@@ -137,23 +155,30 @@ Friend Module Fo4GBufferTechnique
     ''' <summary>The flags GetRenderPasses reads and the material the G-buffer constants read (Fo4EngineMaterial).
     ''' <paramref name="nifFlags"/> = F4SPF1 | F4SPF2 &lt;&lt; 32 of the NIF's block as loaded (<paramref name="nifBlock"/>). Without a
     ''' material file the material in memory owns the bits it reads 1:1 (InlineMaterialBits) and every field (FromInlineMaterial).</summary>
-    Friend Function EngineState(nifFlags As ULong, mb As FO4UnifiedMaterial_Class, hasSkin As Boolean, vertexDesc As ULong,
-                                nifBlock As NiflySharp.Blocks.BSLightingShaderProperty) As (Flags As ULong, Material As Fo4EngineLightingMaterial)
+    ''' <summary>The flags of the property after its material is applied and before the slot-42 fixer (EngineState's first part, its one copy): with a material
+    ''' file the applicator's (MaterialFileBits; bit 1 the skin instance [geom+0x140], 0x14216B001..009 / 0x14216B05E; bit 37 the vertex colour offset,
+    ''' 0x14216B012..021 / 0x14216B070), else the material in memory's own bits (InlineMaterialBits). What the fixer's SetAppCulled calls read
+    ''' (Slot42HidesGeometry; NifSceneVisibility.Fo4BindHides) without building the engine material.</summary>
+    Friend Function AppliedFlags(nifFlags As ULong, mb As FO4UnifiedMaterial_Class, hasSkin As Boolean, vertexDesc As ULong) As ULong
         Dim f = nifFlags
-        Dim m As Fo4EngineLightingMaterial
         If mb.ArchivoFo4Aplicado() Then
             f = MaterialFileBits(f, mb)
-            f = SetBit(f, 1, hasSkin)                          ' 0x14216B001..009 / 0x14216B05E: skin instance [geom+0x140]
-            f = SetBit(f, 37, ColorOffset(vertexDesc) <> 0UI)  ' 0x14216B012..021 / 0x14216B070
-            m = Fo4EngineMaterial.FromMaterialFile(mb, f)       ' 0x14216B610, after the flags (0x14217168F)
+            f = SetBit(f, 1, hasSkin)
+            f = SetBit(f, 37, ColorOffset(vertexDesc) <> 0UI)
         Else
             For Each b In InlineMaterialBits(mb) : f = SetBit(f, b.Bitn, b.Value) : Next
-            m = Fo4EngineMaterial.FromInlineMaterial(mb, f, nifBlock)
         End If
-        ' rev-43 b (user decision): a FaceGen part of the NPC Manager preview draws with the wetness the bake writes.
-        If mb.WetnessIsBaked() Then
-            Dim w = mb.EngineWetness()
-            m.Wetness = {w.SpecScale, w.SpecPowerScale, w.SpecMinvar, w.EnvMapScale, w.FresnelPower, w.Metalness}
+        Return f
+    End Function
+
+    Friend Function EngineState(nifFlags As ULong, mb As FO4UnifiedMaterial_Class, hasSkin As Boolean, vertexDesc As ULong,
+                                nifBlock As NiflySharp.Blocks.BSLightingShaderProperty) As (Flags As ULong, Material As Fo4EngineLightingMaterial)
+        Dim f = AppliedFlags(nifFlags, mb, hasSkin, vertexDesc)
+        Dim m As Fo4EngineLightingMaterial
+        If mb.ArchivoFo4Aplicado() Then
+            m = Fo4EngineMaterial.FromMaterialFile(mb, f)       ' 0x14216B610, after the flags (0x14217168F)
+        Else
+            m = Fo4EngineMaterial.FromInlineMaterial(mb, f, nifBlock)
         End If
         ' Slot-42 fixer 0x1421793F0 (every shape; dump_fixer_1421793F0.txt), in its order.
         f = SetBit(f, 37, ColorOffset(vertexDesc) <> 0UI)

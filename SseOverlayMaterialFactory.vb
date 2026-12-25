@@ -219,7 +219,10 @@ Public Module SseOverlayMaterialFactory
         ' Copied from the skin (OverlayInterface.cpp:196-204, 218-224).
         shad.ModelSpace = skinMaterial.ModelSpaceNormals
         Dim skinShader = TryCast(skinShape.NifShader, BSShaderProperty)
-        shad.HasVertexColors = skinShader IsNot Nothing AndAlso skinShader.HasVertexColors
+        ' pre-S7 T2 (G26): skee reads the skin's LIVE primary ([source+0x128], 0x1800B62EA; bit 5 of +0x3C at 0x1800B6339) after the original
+        ' AttachBipedObject (0x18010A867), so after slot 39 bound it: bit 37 as the binding leaves it (SsePrimaryBind; rv41_huecos.md §2)
+        Dim ligada = SseRenderPassLaw.SsePrimaryBind(skinShape.NifContent, skinShape.NifShape, skinMaterial)
+        shad.HasVertexColors = If(ligada.Bound, ((ligada.Flags >> 37) And 1UL) <> 0UL, skinShader IsNot Nothing AndAlso skinShader.HasVertexColors)
         Dim skinSlots = skinMaterial.SkyrimTextureSetSlots()
         Dim texset = If(shad.TextureSetRef Is Nothing OrElse shad.TextureSetRef.Index < 0, Nothing,
                         TryCast(nif.Blocks(shad.TextureSetRef.Index), BSShaderTextureSet))

@@ -85,7 +85,13 @@ Friend Module EngineDefaultTextureLaw
         Friend EnvmapClass As Boolean   ' shader types 1 and 16
         Friend RimOrSoft As Boolean
         Friend BackLighting As Boolean
-        Friend SpecularMsn As Boolean   ' SPECULAR and MODELSPACENORMALS
+        ''' <summary>The technique's bit 9 SPECULAR (0x14151A9A2..9BB): bit 0 as the binding leaves it, or SLSF2 9 (bit 41) - the fill's argument too
+        ''' (0x141519611..630, slot 40 after every slot-39 bind; rv41_huecos.md §1, §4).</summary>
+        Friend SpecularTecnica As Boolean
+        ''' <summary>The technique's bit 2 MSN, SLSF1 12 (0x14151A98B..99F).</summary>
+        Friend Msn As Boolean
+        ''' <summary>Slot 40 (a), SLSF1 20: the diffuse := BSShader_DefHeightMap after the fill (0x141519693..6D5; SseRenderPassLaw.LightingFinishSetup).</summary>
+        Friend DiffuseDefHeightMap As Boolean
         Friend ParallaxClass As Boolean ' shader type 3 (vt 0x141B3FFC8)
         Friend MultiLayerParallaxClass As Boolean ' shader type 11 (vt 0x141B40388)
         Friend EyeClass As Boolean      ' shader type 16 (vt 0x141B3FED8)
@@ -286,6 +292,11 @@ Friend Module EngineDefaultTextureLaw
     ''' Glowmap / Envmap vf10). A slot the class does not sample: NoTexture.</summary>
     Friend Function SseLighting(slot As MaterialSlot, st As SlotState, c As SseLightingContext) As EngineTexture
         If st = SlotState.RejectedByEngine Then Throw New ArgumentException("RejectedByEngine is Fallout 4's (EngineTextureCreationLaw transcribes Fallout4.exe)", NameOf(st))
+        ' slot 40 (a) writes the diffuse after the fill, whatever the texture set holds (0x141519693..6D5)
+        If slot = MaterialSlot.Diffuse AndAlso c.DiffuseDefHeightMap Then Return EngineTexture.SseDefHeightMap
+        ' MSN without SPECULAR or Back: the pixel shader reads t2 (record 4028) and SetupMaterial binds nothing there (0x141548FE8 skips the specular
+        ' block; t9 only with Back, 0x141549209): the previous draw's texture (rv41_huecos.md §4.2-4.5)
+        If slot = MaterialSlot.Slot7 AndAlso c.Msn AndAlso Not c.SpecularTecnica AndAlso Not c.BackLighting Then Return EngineTexture.PreviousDraw
         If st = SlotState.Loaded OrElse st = SlotState.NotLoadedByPreview Then Return EngineTexture.Own
         If Not SseLightingSamples(slot, c) Then Return EngineTexture.NoTexture
 #If DEBUG Then
@@ -309,10 +320,10 @@ Friend Module EngineDefaultTextureLaw
             Case MaterialSlot.Slot7
 #If DEBUG Then
                 ' the mutant: SPECULAR && MSN tested before the back light (the fill order inverted)
-                If GateMutant = DefaultTextureMutant.SseSlot7SpecularFirst AndAlso c.SpecularMsn Then Return EngineTexture.SseDefHeightMap
+                If GateMutant = DefaultTextureMutant.SseSlot7SpecularFirst AndAlso c.SpecularTecnica AndAlso c.Msn Then Return EngineTexture.SseDefHeightMap
 #End If
                 If c.BackLighting Then Return EngineTexture.SseDefNormalMap                                                                 ' ..F94
-                If c.SpecularMsn Then Return EngineTexture.SseDefHeightMap                                                                  ' ..FBA
+                If c.SpecularTecnica AndAlso c.Msn Then Return EngineTexture.SseDefHeightMap                                                                  ' ..FBA
                 Return EngineTexture.SseDefNormalMap
             Case Else : Return EngineTexture.NoTexture
         End Select
@@ -332,7 +343,7 @@ Friend Module EngineDefaultTextureLaw
             Case MaterialSlot.Cube, MaterialSlot.EnvMask : Return c.EnvmapClass OrElse c.MultiLayerParallaxClass   ' MLP t4 / t5 0x141548F4B..F68
             Case MaterialSlot.Height : Return c.ParallaxClass                                    ' t3 0x141548A07..A16
             Case MaterialSlot.InnerLayer : Return c.MultiLayerParallaxClass                       ' t8 0x141548EF5..F04
-            Case MaterialSlot.Slot7 : Return c.BackLighting OrElse c.SpecularMsn
+            Case MaterialSlot.Slot7 : Return c.BackLighting OrElse (c.SpecularTecnica AndAlso c.Msn)
             Case Else : Return False
         End Select
     End Function

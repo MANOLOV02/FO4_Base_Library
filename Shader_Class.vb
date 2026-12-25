@@ -177,6 +177,7 @@ uniform float uSceneToLinear;
 
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 CoverageOut;
+layout(location = 6) out vec4 AddedLightOut;
 " & BackgroundFadeSource.Fade_Helper & LegacyDisplaySource.Tonemap_Glsl & FloorEdgeFadeGlsl & "
 
 vec3 lightAt(in vec3 nrm, in vec3 viewDir, in float detail)
@@ -244,7 +245,8 @@ void main()
     if (bHdrTarget)
     {
         FragColor = vec4(linearColor * floorFade, 1.0);
-        CoverageOut = vec4(floorFade, 0.0, 0.0, 1.0);
+        CoverageOut = vec4(floorFade, 0.0, floorFade, 0.0);   // W = K = its fade, no actor (SceneComposition)
+        AddedLightOut = vec4(0.0);   // it replaces the scene: none of it is added light
         return;
     }
     vec3 displayColor = legacyLitDisplay(linearColor, uSceneToLinear);
@@ -307,25 +309,19 @@ layout(location = 7) in float vertexMask;
 layout(location = 9) in vec4 boneIndicesF;   // bone palette indices as float (cast to int in shader)
 layout(location = 10) in vec4 boneWeightsIn; // normalized bone weights
 
-// The bone palette (SSBO 0), bGPUSkinning, uBoneCount and Fallout 4's blend: AppSkinLaw.Fo4GpuBlendGlsl, included below.
-// SYNC: CPU/GPU skinning. The blend here has FIVE twin sites; changing weights,
-// fallback or matrix composition in one of them WITHOUT the others is a silent bug
-// (it compiles, throws nothing, and only the other path renders wrong):
-//   1. The GPU blend: TWO texts, one per game's law - AppSkinLaw.Fo4GpuBlendGlsl (Fallout 4: the engine's order and weights; ONE text for this VS
-//      and the shadow normal of Fallout 4's engine feet, AppShadowGlsl.ShadowNormalVertexGlsl) and
-//      Vertex_SSE (Skyrim SE: the engine's raw sum of the four weights and its eye term, D4); the normal law they apply after it, AppSkinLaw.Glsl, is ONE text
-//      included by both and by the transcribed engine VS (G-buffer).
-//   2. SkinningHelper.BlendBoneMatrices        (CPU blend, double precision)
+// The bone palette (SSBO 0), bGPUSkinning, uBoneCount, Fallout 4's blend and the skin block: AppSkinLaw's edit view texts, included below.
+// SYNC: CPU/GPU skinning (AppSkinLaw.EditViewSkinGlsl). The two routes give the same bits (ShadowGate --edit-skin-twin); a change of law goes to all:
+//   1. The GPU: AppSkinLaw.EditViewBlendGlsl (the game's blend) and AppSkinLaw.EditViewSkinGlsl (the vertex), one text for the two games' heads
+//   2. EngineSkin.Blend and FastSkin           (the CPU's blend and vertex law, transcribed by 1)
 //   3. SkinningHelper.RecomputeGPUBoneMatrices (bone matrix composition -> SSBO)
 //   4. SkinningHelper.ExtractSkinnedGeometry   (GPU arrays: idx/weights)
-//   5. Render.UpdateSkinBuffers_GL             (CPU pre-skin path)
-//   + SkinBakeMath / FaceGenBuildPipeline      (the bake: the engine's weights, its own accumulation)
-// Fallout 4 (D21, user decision 12-oct-2026): view and bake use the engine's law (Fo4EngineSkin: w3 = 1 - sat(...); the view
-// blends in its order 1, 0, 2, 3, in Single), always.
-//   - N goes by the inverse-transpose of the blended 3x3 and T/B by the blended 3x3, in BOTH routes: GPU by AppSkinLaw.Glsl
-//     (this VS, the other game's VS and the transcribed engine VS), CPU by FastSkin.UnVertice / TransformarDirecto - the same law
-//     transcribed (AppSkinLaw summary).
-// Parity test: flip Setting_GPUSkinning on a posed/morphed shape - must look identical.
+//   5. RenderableMesh.UpdateSkinBuffers_GL     (CPU pre-skin path)
+//   + CkBakeVertex / FaceGenBuildPipeline      (the bake: the FO4 Creation Kit's SkinBlend 0x142B822E0 in float32, P4-b of 2-dec:
+//      slot 3 = 1 - ((0 + w0) + w1) + w2 unsaturated, a slot enters only with weight > 0, ONE palette (the source's) inverted for the
+//      destination record; NOT the engine's law of this list)
+// Fallout 4 (D21, user decision 12-oct-2026): the VIEW uses the engine's law (Fo4EngineSkin: w3 = 1 - sat(...); it blends in its
+// order 1, 0, 2, 3, in Single), always; the bake uses the CK's (above).
+//   - N goes by the inverse-transpose of the blended 3x3 and T/B by the blended 3x3, in BOTH routes (AppSkinLaw.NormalLawGlsl, FastSkin).
 
 // The rig's light directions (ApplyMaterial, PreviewModel.FrameLights): the TBN error view (DebugMode 4) measures the light
 // each TBN would give along them. Nothing is lit here.
@@ -354,7 +350,7 @@ out vec4 vColor;
 out vec2 vUV;
 out vec3 vFo4PrepassTexcoord;   // the z-prepass VS's TEXCOORD0.xyz (rec3929), for the prepass's cut in the fragment stage
 
-" & AppEditViewsSource.MaskFactor & AppSkinLaw.Glsl & AppSkinLaw.Fo4GpuBlendGlsl & "
+" & AppEditViewsSource.MaskFactor & AppSkinLaw.AppIeeeGlsl & AppSkinLaw.NormalLawGlsl & AppSkinLaw.EditViewBlendFo4Glsl & "
 void main(void)
 {
 	// Initialization
@@ -388,54 +384,7 @@ void main(void)
 		vColor.a = vertexAlpha;
 	}
 
-	// GPU Skinning
-	vec3 skinnedPos;
-	vec3 skinnedNormal;
-	vec3 skinnedTangent;
-	vec3 skinnedBitangent;
-
-	if (bGPUSkinning) {
-	    // GPU skinning: blend bone matrices
-	    ivec4 bIdx = ivec4(boneIndicesF);
-	    vec4 bWgt = boneWeightsIn;
-
-	    // Accumulate weighted bone matrices in the engine VS order (rec2304 L54-61: slot 1, 0, 2, 3; in Fallout 4's view the
-	    // weights are the engine's, Fo4EngineSkin.EngineWeights - D21): AppSkinLaw.Fo4GpuBlendGlsl, the one text.
-	    mat4 skinMatrix = fo4AppSkinMatrix(bIdx, bWgt);
-
-	    // Zero-weight fallback: first bone (matches CPU BlendBoneMatrices), then identity if no bones
-	    float totalWeight = bWgt.x + bWgt.y + bWgt.z + bWgt.w;
-	    if (totalWeight < 0.001) skinMatrix = (uBoneCount > 0) ? bones[clamp(bIdx.x, 0, uBoneCount - 1)] : mat4(1.0);
-
-	    skinnedPos = vec3(skinMatrix * vec4(vertexPosition, 1.0));
-
-	    // Correct normal matrix: transpose of inverse of upper-left 3x3
-	    mat3 skinNormalMat = appBlendNormalMatrix(skinMatrix);   // AppSkinLaw (D2 / revisor-22): the one law text
-	    skinnedNormal = appSkinRotate(skinNormalMat, vertexNormal);
-	    // TANGENT AND BITANGENT GO WITH THE RAW MATRIX, not with the normal matrix. They are directions
-	    // ALONG the surface: they move the way the geometry moves. The inverse-transpose is the law of the
-	    // NORMAL and of nothing else -- applying it to the tangent pushes it out of the tangent plane as
-	    // soon as there is shear, and a blend of two different bone rotations ALWAYS has shear, which means
-	    // every vertex of an elbow, a knee or a shoulder.
-	    skinnedTangent = normalize(mat3(skinMatrix) * vertexTangent);
-	    skinnedBitangent = normalize(mat3(skinMatrix) * vertexBitangent);
-	    // MSN: object->view normal matrix = (model->view normal) * (object->world skin normal matrix)
-	    v_msnMatrix = mv_normalMatrix * skinNormalMat;
-	} else {
-	    // CPU skinning fallback: vertices already in world space
-	    skinnedPos = vertexPosition;
-	    skinnedNormal = vertexNormal;
-	    skinnedTangent = vertexTangent;
-	    skinnedBitangent = vertexBitangent;
-	    if (bModelSpace) {
-	        // CPU + MSN: the N/T/B VBOs carry the object->world normal matrix columns (Render.vb packs
-	        // nm3.Row0/1/2 there for MSN shapes) -> rebuild and combine with model->view.
-	        v_msnMatrix = mv_normalMatrix * mat3(vertexNormal, vertexTangent, vertexBitangent);
-	    } else {
-	        v_msnMatrix = mv_normalMatrix;
-	    }
-	}
-
+" & AppSkinLaw.EditViewSkinGlsl & "
 	// Eye-coordinate position of vertex (now using skinned position)
 	vec3 vPos = vec3(matModelView * vec4(skinnedPos, 1.0));
 	gl_Position = gl43ClipToGl(matProjection * vec4(vPos, 1.0));
@@ -739,33 +688,22 @@ layout(location = 9) in vec4 boneIndicesF;
 layout(location = 10) in vec4 boneWeightsIn;
 layout(location = 11) in vec3 vertexPreSkinNormal;
 
-// The bone palette (SSBO 0), bGPUSkinning and uBoneCount: AppSkinLaw.SseGpuBlendGlsl, included below.
+// The bone palette (SSBO 0), bGPUSkinning, uBoneCount, Skyrim SE's blend and the skin block: AppSkinLaw's edit view texts, included below.
 // The eye of the skin's eye term (D4, s1_re.md 13.1; EngineSkin): the engine VS adds -cb12[40] (the eye) to each bone row's w before
 // weighting (rec 3902 L62 / L82), so the drawn vertex is sum(w M v) + (1 - S) eye, S = the sum of the four weights. The frame's camera
 // in the view (RenderableMesh.DrawMaterial, the refraction normals); the origin of the shadow camera in the shadow emitter (0, 0, 0:
 // ShadowMapMath's view is anchored at the world origin, ShadowMap.vb; H-S3, f1 informe 5b).
 uniform vec3 uSkinEye;
-// SYNC: CPU/GPU skinning. The blend here has FIVE twin sites; changing weights,
-// fallback or matrix composition in one of them WITHOUT the others is a silent bug
-// (it compiles, throws nothing, and only the other path renders wrong):
-//   1. The GPU blend: TWO texts, one per game's law - Shader_Class_Fo4EditView.Vertex_Fo4EditView (Fallout 4: the engine's order and weights) and
-//      AppSkinLaw.SseGpuBlendGlsl (Skyrim SE: the engine's raw sum, D4; ONE text for this VS and the base surface foot of Skyrim SE's
-//      effect decals, SseEffectSource.AppSurfaceVertexFoot), its eye term here; the normal law they apply after it, AppSkinLaw.Glsl, is
-//      ONE text included by both and by the transcribed engine VS (G-buffer).
-//   2. SkinningHelper.BlendBoneMatrices        (CPU blend: EngineSkin's weights, its own accumulation)
+// SYNC: CPU/GPU skinning (AppSkinLaw.EditViewSkinGlsl). The two routes give the same bits (ShadowGate --edit-skin-twin); a change of law goes to all:
+//   1. The GPU: AppSkinLaw.EditViewBlendGlsl (the game's blend) and AppSkinLaw.EditViewSkinGlsl (the vertex), one text for the two games' heads
+//   2. EngineSkin.Blend and FastSkin           (the CPU's blend and vertex law, transcribed by 1)
 //   3. SkinningHelper.RecomputeGPUBoneMatrices (bone matrix composition -> SSBO)
 //   4. SkinningHelper.ExtractSkinnedGeometry   (GPU arrays: idx / the engine's weights as the VS reads them - Skyrim SE: the NIF's
 //      halves, P3's for a converted v83 shape)
-//   5. Render.UpdateSkinBuffers_GL             (CPU pre-skin path: positions q = sum(w M v); the eye term is added here, sseEyeT)
-//   + SkinBakeMath / FaceGenBuildPipeline      (the bake: Fallout 4 only, Skyrim SE's bake does not skin)
-// Differences BY DESIGN (not drift):
-//   - GPU: float precision, the engine's order of the sum (EngineSkin.BlendRow).
-//   - CPU: EngineSkin.BlendSkin in Single, the engine's order; the eye term added by this VS on both routes.
-//   - N goes by the inverse-transpose of the blended 3x3 and T/B by the blended 3x3, in BOTH routes: GPU by AppSkinLaw.Glsl
-//     (this VS, the other game's VS and the transcribed engine VS), CPU by FastSkin.UnVertice / TransformarDirecto - the same law
-//     transcribed (AppSkinLaw summary).
-// Parity test: flip Setting_GPUSkinning on a posed/morphed shape - must look identical.
-// See memory 00-reglas-ui-y-vb.md (section 10) and 00-reglas-comentarios.md.
+//   5. RenderableMesh.UpdateSkinBuffers_GL     (CPU pre-skin path: positions q = sum(w M v); the eye term is added here, sseEyeT)
+//   + CkBakeVertex / FaceGenBuildPipeline      (the bake: Fallout 4 only, the FO4 Creation Kit's SkinBlend 0x142B822E0, P4-b; not the
+//      engine's law of this list; Skyrim SE's bake does not skin)
+//   - N goes by the inverse-transpose of the blended 3x3 and T/B by the blended 3x3, in BOTH routes (AppSkinLaw.NormalLawGlsl, FastSkin).
 
 struct DirectionalLight
 {
@@ -808,7 +746,7 @@ out vec3 vWorldPos;
 " & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & "
 
 " & D3d11SemanticsSource.Glsl & "
-" & AppSkinLaw.Glsl & AppSkinLaw.SseGpuBlendGlsl & "
+" & AppSkinLaw.AppIeeeGlsl & AppSkinLaw.NormalLawGlsl & AppSkinLaw.EditViewBlendSseGlsl & "
 void main(void)
 {
 	// Initialization
@@ -838,54 +776,13 @@ void main(void)
 		vColor.a = vertexAlpha;
 	}
 
-	// GPU Skinning
-	vec3 skinnedPos;
-	vec3 skinnedNormal;
-	vec3 skinnedTangent;
-	vec3 skinnedBitangent;
-
 	// The eye term's factor t = 1 - S (D4): S = ((w0 + w1) + w2) + w3, the engine's chain (rec 3902 L66-78). The weights are the
 	// engine's as the VS reads them on both routes (SkinningHelper.ExtractSkinnedGeometry: GPUBoneWeights); a rigid shape's are
 	// (1, 0, 0, 0): t = 0, as its rigid VS has no eye.
 	float sseEyeT = 1.0 - (((boneWeightsIn.x + boneWeightsIn.y) + boneWeightsIn.z) + boneWeightsIn.w);
-	if (bGPUSkinning) {
-	    // GPU skinning, Skyrim SE's engine law (D4, EngineSkin; rec 3902 L62-108): AppSkinLaw.SseGpuBlendGlsl, the one text.
-	    mat4 skinMatrix = sseAppSkinMatrix(ivec4(boneIndicesF), boneWeightsIn);
-
-	    skinnedPos = vec3(skinMatrix * vec4(vertexPosition, 1.0)) + sseEyeT * uSkinEye;
-
-	    // Correct normal matrix: transpose of inverse of upper-left 3x3 (AppSkinLaw, D2 / revisor-22: the one law text)
-	    mat3 skinNormalMat = sseAppSkinNormalMatrix(skinMatrix);
-	    skinnedNormal = appSkinRotate(skinNormalMat, vertexNormal);
-	    // TANGENT AND BITANGENT GO WITH THE RAW MATRIX, not with the normal matrix. They are directions
-	    // ALONG the surface: they move the way the geometry moves. The inverse-transpose is the law of the
-	    // NORMAL and of nothing else -- applying it to the tangent pushes it out of the tangent plane as
-	    // soon as there is shear, and a blend of two different bone rotations ALWAYS has shear, which means
-	    // every vertex of an elbow, a knee or a shoulder.
-	    // This is the render half of the SkinningHelper.PorMatriz3x3 fix: the bake was corrected first and
-	    // the render kept the old law, which left RENDER==BAKE broken on TWO channels instead of one.
-	    skinnedTangent = normalize(mat3(skinMatrix) * vertexTangent);
-	    skinnedBitangent = normalize(mat3(skinMatrix) * vertexBitangent);
-
-	    // MSN: combined matrix local -> world -> view (per-vertex due to skinning)
-	    v_msnMatrix = mv_normalMatrix * skinNormalMat;
-	} else {
-	    // CPU skinning: positions uploaded in world space without the eye term (q = sum(w M v), SkinningHelper's per-vertex matrix);
-	    // the eye term is the frame's, added here (D4).
-	    skinnedPos = vertexPosition + sseEyeT * uSkinEye;
-	    skinnedNormal = vertexNormal;
-	    skinnedTangent = vertexTangent;
-	    skinnedBitangent = vertexBitangent;
-
-	    if (bModelSpace) {
-	        // CPU + MSN: N/T/B VBOs carry skinNormalMat columns (local->world)
-	        // instead of vertex normals (which are zero for MSN shapes)
-	        mat3 cpuSkinNormMat = mat3(vertexNormal, vertexTangent, vertexBitangent);
-	        v_msnMatrix = mv_normalMatrix * cpuSkinNormMat;
-	    } else {
-	        v_msnMatrix = mv_normalMatrix;
-	    }
-	}
+" & AppSkinLaw.EditViewSkinGlsl & "
+	// The eye term is the frame's: neither route's skin has it (q = sum(w M v)).
+	skinnedPos = skinnedPos + sseEyeT * uSkinEye;
 
 	// Eye-coordinate position of vertex (now using skinned position)
 	vec3 vPos = vec3(matModelView * vec4(skinnedPos, 1.0));
@@ -1021,8 +918,7 @@ in vec4 vColor;
 in vec2 vUV;
 
 layout(location = 0) out vec4 fragColor;
-layout(location = 1) out vec4 coverageOut;
-// SSE SAO normals target (o2 of the opaque MRT, RE_SAO_BOTH 7.1 / 11-12); written only while draw buffer 3 is bound (SSE + post).
+" & SceneComposition.DrawFoot_Sse_Glsl & "// SSE SAO normals target (o2 of the opaque MRT, RE_SAO_BOTH 7.1 / 11-12); written only while draw buffer 3 is bound (SSE + post).
 layout(location = 3) out vec4 aoNormalOut;
 // SSE SNOW o3 -> kSNOW_SPECALPHA (RT 0x70, R8G8_UNORM, 0x14153B87B..8A3): written only while draw buffer 4 is bound (SSE + post,
 // the opaque MRT) and only by a snow draw (Render.vb masks buffer 4 for every other draw: a PS without o3 leaves the RT as it is).
@@ -1042,9 +938,6 @@ const bool sseDecalBaseSurface = false;
 #endif
 " & BackgroundFadeSource.Fade_Helper & "
 vec3 sseAoLitNormal = vec3(0.0, 0.0, 1.0);
-// What this draw adds to the coverage of the HDR target (see SceneTargets): 0 unblended (1),
-// 1 blended with its own light (alpha), 2 destination-only blend (0).
-uniform int uCoverageMode;
 
 // El engine RENORMALIZA el vector de vista POR PIXEL, no confia en el interpolado: todos los PS de
 // BSLightingShader abren con `dp3 r0.x, v6.xyzx, v6.xyzx ; rsq r0.x, r0.x` y recien ahi construyen
@@ -1483,16 +1376,17 @@ if (bHide)
 
 	// SAO normals target: an effect's and a lighting shape's are their engine PS's o2 (Ola SSE S1 F3, S2 F3.3); this program writes none.
 	aoNormalOut = vec4(0.0);
-	if (uCoverageMode == 1)
-		coverageOut = vec4(fragColor.a, fragColor.a, 0.0, fragColor.a);
-	else if (uCoverageMode == 2)
-		coverageOut = vec4(0.0);
-	else
-		coverageOut = vec4(1.0);
+	appCoverage(fragColor);
 }
 "
     ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
     Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Vertex_SSE, GateFragmentSseMutants(Fragment_SSE))
+
+    ''' <summary>THE VERTEX STAGE OF THE TRANSLUCENT DECALS' BASE (pre-S7 T3): Vertex_SSE's own text on the GPU's own arithmetic (AppSkinLaw.GpuOperatorsGlsl in
+    ''' the place of AppIeeeGlsl). It is the only thing Vertex_SSE's text draws in a frame of the game, where nothing compares it with the CPU's skin; the
+    ''' bits of the CPU are the edit views' and only they pay for them. The base's depth draw (Shader_Class_SseDecalBaseDepth) and its surface draw
+    ''' (Shader_Class_SseDecalBaseSurface, EQUAL against that depth) share it: one text, one position.</summary>
+    Friend Shared ReadOnly Vertex_SseDecalBase As String = Vertex_SSE.Replace(AppSkinLaw.AppIeeeGlsl, AppSkinLaw.GpuOperatorsGlsl)
 
     ''' <summary>DEBUG / GATE (ShadowGate --sse-effect-edit-frames, rev-13): Fragment_SSE under the mutant sse-dbg-eff-computed-alpha - an effect in a
     ''' debug view cut by its computed alpha (the base texture's alpha times the material's against the threshold: the effect branch S2 retired)
@@ -1513,10 +1407,10 @@ if (bHide)
     ''' (Shader_Class_SseDecalBaseSurface; RenderableMesh.DrawDecalBaseSurface). One text: the define is the only difference.</summary>
     Friend Shared ReadOnly Fragment_SseDecalBaseSurface As String = FragmentWithDefine(Fragment_SSE, "SSE_DECAL_BASE_SURFACE")
 
-    ''' <summary>Is <paramref name="p"/> Skyrim SE's app program - Fragment_SSE, as itself or compiled as the decals' base surface
-    ''' (Shader_Class_SseDecalBaseSurface)? The one test of ApplyMaterial's Skyrim SE branch.</summary>
+    ''' <summary>Is <paramref name="p"/> Skyrim SE's app program - Fragment_SSE, as itself, as the decals' base depth (Shader_Class_SseDecalBaseDepth) or
+    ''' compiled as the decals' base surface (Shader_Class_SseDecalBaseSurface)? The one test of ApplyMaterial's Skyrim SE branch.</summary>
     Friend Shared Function IsSseAppProgram(p As Shader_Base_Class) As Boolean
-        Return TypeOf p Is Shader_Class_SSE OrElse TypeOf p Is Shader_Class_SseDecalBaseSurface
+        Return TypeOf p Is Shader_Class_SSE OrElse TypeOf p Is Shader_Class_SseDecalBaseDepth OrElse TypeOf p Is Shader_Class_SseDecalBaseSurface
     End Function
 
     ''' <summary><paramref name="fragment"/> (which starts with its #version line) with <c>#define <paramref name="name"/></c> after it.</summary>
@@ -1535,11 +1429,22 @@ if (bHide)
     End Sub
 
 End Class
-''' <summary>THE TRANSLUCENT DECALS' BASE SURFACE OF SKYRIM SE: Vertex_SSE + Shader_Class_SSE.Fragment_SseDecalBaseSurface (Ola SSE S1 F4).</summary>
+''' <summary>THE TRANSLUCENT DECALS' BASE DEPTH OF SKYRIM SE: Shader_Class_SSE's fragment (uDecalBaseMode) behind the base's vertex stage
+''' (Shader_Class_SSE.Vertex_SseDecalBase), the one of its surface draw.</summary>
+Public Class Shader_Class_SseDecalBaseDepth
+    Inherits Shader_Base_Class
+    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
+    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Shader_Class_SSE.Vertex_SseDecalBase, Shader_Class_SSE.GateFragmentSseMutants(Shader_Class_SSE.Fragment_SSE))
+    ''' <summary>F9: the program already built from Spec.</summary>
+    Friend Sub New(programId As Integer)
+        MyBase.New(programId, Spec)
+    End Sub
+End Class
+''' <summary>THE TRANSLUCENT DECALS' BASE SURFACE OF SKYRIM SE: Shader_Class_SSE.Vertex_SseDecalBase + Fragment_SseDecalBaseSurface (Ola SSE S1 F4).</summary>
 Public Class Shader_Class_SseDecalBaseSurface
     Inherits Shader_Base_Class
     ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Shader_Class_SSE.Vertex_SSE, Shader_Class_SSE.Fragment_SseDecalBaseSurface)
+    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Shader_Class_SSE.Vertex_SseDecalBase, Shader_Class_SSE.Fragment_SseDecalBaseSurface)
     Sub New()
         MyBase.New(Spec)
     End Sub
@@ -1551,7 +1456,7 @@ Public Class Shader_Class_SseDecalBaseSurface
     ''' <summary>GATE ONLY (ShadowGate --decal-base-surface mutants): the base surface with another fragment text (the gate declares it,
     ''' Gl43.GateHarnessText).</summary>
     Friend Sub New(gateFragment As String)
-        MyBase.New(Shader_Class_SSE.Vertex_SSE, gateFragment)
+        MyBase.New(Shader_Class_SSE.Vertex_SseDecalBase, gateFragment)
     End Sub
 #End If
 End Class

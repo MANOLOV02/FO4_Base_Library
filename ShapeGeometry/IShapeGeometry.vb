@@ -35,6 +35,11 @@ Public Interface IShapeGeometry
     ' ─────────────── Counts and presence flags ───────────────
     ReadOnly Property VertexCount As Integer
     ReadOnly Property TriangleCount As Integer
+
+    ''' <summary>How many triangles the block can declare in its file (nif.xml, "Num Triangles"): 65535 in 16 bits - NiTriShape family, and
+    ''' BSTriShape before stream 130 (Skyrim SE), whose skin partition declares them in 16 bits too -; 32 bits in Fallout 4's BSTriShape.
+    ''' <see cref="SetTriangles(List(Of Triangle), TriangleRemap)"/> throws above it.</summary>
+    ReadOnly Property MaxTriangleCount As Integer
     ReadOnly Property HasNormals As Boolean
     ReadOnly Property HasTangents As Boolean
     ReadOnly Property HasUVs As Boolean

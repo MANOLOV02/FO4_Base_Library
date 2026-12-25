@@ -22,8 +22,8 @@ Imports NiflySharp.Blocks
 '''   - Weapon mods (silenciador → P-Muzzle, mira → P-Sight, etc.).
 '''   - Settlement workshop items, furniture interaction nodes.
 '''
-''' Vive en FO4_Base_Library porque ≥2 paths reales lo consumen (NPC_Manager render
-''' robot path + IMountResolver default impl que cubre los demás casos).
+''' Vive en FO4_Base_Library porque la ley del árbol del actor (ConnectPointTreeLaw, pre-S7 F1-H0) y la del montaje
+''' entero / el Pip-Boy (GameAttachLaw, NpcMountingResolver) lo consumen.
 ''' </summary>
 Public Module BSConnectPointReader
 
@@ -121,39 +121,6 @@ Public Module BSConnectPointReader
         Next
 
         Return (skinned, names)
-    End Function
-
-    ''' <summary>Convert System.Numerics.Quaternion (como vienen los sockets) a Matrix33
-    ''' (formato Transform_Class.Rotation). Reusable por consumers que arman socket
-    ''' transforms para mounting (e.g. NPC_Manager.PrepareSkeleton mount-map builder).
-    '''
-    ''' Implementación: delega a OpenTK Matrix4.CreateFromQuaternion para usar exactamente
-    ''' la misma convención row-vector-matrix que el resto del render pipeline (ver
-    ''' SkeletonClothOverlayHelper, que arma su rotación igual). Toma el
-    ''' 3×3 superior-izquierdo. Esto es paridad-runtime con el resto del codebase y evita
-    ''' tener que decidir si la fórmula manual quat→matrix es column- o row-vector
-    ''' (ambigüedad que en el caso BSConnectPoint manual produjo rotaciones espejadas).
-    '''
-    ''' Convención de componentes: nif.xml define Quaternion en disco como (w,x,y,z).
-    ''' NiflySharp lee 4 floats lineales en (X,Y,Z,W) sin remapear (NiStreamReversible.cs:275-278),
-    ''' por lo que el componente .X de la struct contiene el W del disco, .Y contiene X, etc.
-    ''' Remapeamos a un OpenTK Quaternion(x,y,z,w) — que es el constructor estándar.</summary>
-    Public Function QuatToMatrix33(q As Quaternion) As NiflySharp.Structs.Matrix33
-        ' Remap NiflySharp(X,Y,Z,W) ← disco(w,x,y,z) → OpenTK Quaternion(x,y,z,w) estándar.
-        Dim openTkQuat As New OpenTK.Mathematics.Quaternion(q.Y, q.Z, q.W, q.X)
-        Dim m4 = OpenTK.Mathematics.Matrix4.CreateFromQuaternion(openTkQuat)
-        Dim m As New NiflySharp.Structs.Matrix33 With {
-            .M11 = m4.M11, 
-        .M12 = m4.M12, 
-        .M13 = m4.M13,
-            .M21 = m4.M21, 
-        .M22 = m4.M22, 
-        .M23 = m4.M23,
-            .M31 = m4.M31, 
-        .M32 = m4.M32, 
-        .M33 = m4.M33
-        }
-        Return m
     End Function
 
 End Module

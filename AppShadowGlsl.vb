@@ -79,24 +79,24 @@ in vec3 appShadowNormal;
 
     ''' <summary>THE SMOOTH NORMAL n_s OF THE DRAWN VERTEX for the facet gradient's target (adenda 11 rev-f37: "la normal interpolada de los VERTICES dibujados,
     ''' la que el material recibe ANTES de su mapa de normales"): the foot of every vertex stage whose fragment writes the gradient calls appWriteShadowNormal()
-    ''' after engine_main. appShadowNormal = the normal the material's vertex stage computes for the same vertex, from the same input:
+    ''' after engine_main. appShadowNormal = the normal the material's vertex stage computes for the same vertex, with ONE source and ONE law whoever skins: the
+    ''' mesh's own normal - not the engine vertex's NORMAL0, which a model-space-normal shape of Skyrim SE does not carry (its 4,917 shapes) - as the byte the
+    ''' engine buffer holds, decoded as the VS decodes it, through the app's skin law and the model's normal matrix (appModelNormal: the rig's world frame):
     ''' <list type="bullet">
-    ''' <item>on the CPU route (uAppShadowCpuStream: the draw's VS takes it, Fo4GBufferSource / Fo4EffectSource / SseUtilitySource.EffectiveCpuLayout): N' of the
-    ''' CPU stream the material's VS reads (RenderableMesh.engineCpuVbo at SSBO 18; EngineVertexPacker.PackCpuRouteTail: <see cref="CpuStreamVec4Glsl"/> vec4 a
-    ''' vertex, [1] = N', the app's skin law over the decoded engine byte);</item>
-    ''' <item>on the GPU route: the engine buffer's byte of the app's normal, decoded as the VS decodes it (the stage writer's law,
-    ''' <see cref="EngineNormalByteGlsl"/>: the VS reads NORMAL0 as UNORM8, x * 2 - 1), through the game's GPU skin law (AppSkinLaw.SurfaceNormalGlsl's
-    ''' appSurfaceNormalOf: the bone palette by vertex and AppSkinLaw's normal matrix, D2 / revisor-22; the game's blend, D4 / D21);</item>
+    ''' <item>the view skins on the GPU: here (the stage writer's byte, <see cref="EngineNormalByteGlsl"/>: the VS reads NORMAL0 as UNORM8, x * 2 - 1; then
+    ''' AppSkinLaw.SurfaceNormalGlsl's appSurfaceNormalOf: the bone palette by vertex and AppSkinLaw's normal matrix, D2 / revisor-22; the game's blend, D4 / D21);</item>
+    ''' <item>the view skins on the CPU (uAppShadowCpuNormal): on the CPU, with the same two laws (EngineVertexPacker.NormalAsTheVsReads, FastSkin.Normal:
+    ''' RenderableMesh.vboShadowNormal at SSBO 15). Until 19-dec-2026 this route read N' of the engine's CPU stream, the decoded NORMAL0: constant on those
+    ''' shapes, and their shadow with it.</item>
     ''' </list>
-    ''' then the model's normal matrix (appModelNormal: the rig's world frame). uAppShadowNormal: on in the draws that bind those buffers
+    ''' uAppShadowNormal: on in the draws that bind those buffers
     ''' (RenderableMesh.BindAppSurfaceNormal); any other draw of the same program writes 0 (its fragments reach no gradient target: none attached, or masked).
     ''' The tessellated stages carry it as they carry the edit views' varyings (Fo4GBufferSource.AppTessControlFoot / AppTessEvalFoot). Included after the
     ''' game's GPU blend, AppSkinLaw.SurfaceNormalGlsl and the game's byte law (<see cref="Fo4ShadowNormalFootGlsl"/>, <see cref="SseShadowNormalFootGlsl"/>).
     ''' ShadowGate --shadow-sample --shadow-normal-gate measures it, by transform feedback, against the material's own vertex normal.</summary>
     Friend Const ShadowNormalVertexGlsl As String = "// APP (shadows v3 adenda 11 rev-f37): n_s, the material's smooth normal of the drawn vertex, for the facet gradient's target (AppShadowGlsl).
-layout(std430, binding = 18) readonly buffer AppShadowCpuStream { vec4 appShadowCpuStream[]; };
 uniform bool uAppShadowNormal;
-uniform bool uAppShadowCpuStream;
+uniform bool uAppShadowCpuNormal;
 out vec3 appShadowNormal;
 void appWriteShadowNormal()
 {
@@ -106,18 +106,14 @@ void appWriteShadowNormal()
         return;
     }
     int i = gl_VertexID;
-    if (uAppShadowCpuStream) appShadowNormal = appModelNormal * appShadowCpuStream[" & CpuStreamVec4Glsl & " * i + 1].xyz;
+    if (uAppShadowCpuNormal) appShadowNormal = appModelNormal * appSurfaceRawNormal(i);
     else appShadowNormal = appSurfaceNormalOf(appEngineNormalByte(appSurfaceRawNormal(i)), i);
 }
 "
 
-    ''' <summary>The CPU route stream's vec4 per vertex (EngineVertexPacker.CpuRouteFloats / 4), written once as text (the pattern of FacetGradientLocationGlsl).</summary>
-    Friend Const CpuStreamVec4Glsl As String = "7"
-    Friend ReadOnly CpuStreamVec4 As Integer = Integer.Parse(CpuStreamVec4Glsl, Globalization.CultureInfo.InvariantCulture)
-
     ''' <summary>THE ENGINE BUFFER'S NORMAL BYTE AS THE VERTEX STAGE READS IT, per component, decoded as UNORM8 (D3D11.3 3.2.3.6: b / 255) and x * 2 - 1 (rec2304
     ''' L117, rec3902 L154). Its writer is the stage's (RenderableMesh's engine stage), in both games: a BSTriShape's vertex holds the NIF's own bytes or, edited,
-    ''' the NIF writer's EngineVertexPacker.NormalByte - (byte)Math.Round((c + 1) / 2 * 255) to even, in Single first (the division by 2 exact: a product by 0.5
+    ''' the NIF writer's EngineVertexPacker.NormalByte - (byte)Math.Round((c + 1) / 2 * 255), a tie away from zero (GLSL's round leaves it to the implementation: floor plus the fraction's test, exact), in Single first (the division by 2 exact: a product by 0.5
     ''' here); a Skyrim SE v83 NiTriShape's (uAppNormalBytePacker: RenderableMesh's _engineV83) the engine's converter, EngineVertexPacker.EnginePackByte(n, -1,
     ''' +1) - (x - mn) * (255 / (mx - mn)) in Single, truncated (cvttss2si). The VS's own normalisation before the skin (rec2304 L118-120) changes no direction:
     ''' AppSkinLaw's appSkinRotate normalises after.</summary>
@@ -126,7 +122,8 @@ void appWriteShadowNormal()
 uniform bool uAppNormalBytePacker;
 vec3 appEngineNormalByte(vec3 c)
 {
-    uvec3 b = uAppNormalBytePacker ? (uvec3(ivec3((c + 1.0) * 127.5)) & 0xFFu) : (uvec3(ivec3(roundEven((c + 1.0) * 0.5 * 255.0))) & 0xFFu);
+    vec3 w = (c + 1.0) * 0.5 * 255.0, m = abs(w), t = floor(m);
+    uvec3 b = uAppNormalBytePacker ? (uvec3(ivec3((c + 1.0) * 127.5)) & 0xFFu) : (uvec3(ivec3(sign(w) * (t + step(0.5, m - t)))) & 0xFFu);
     return vec3(b) / 255.0 * 2.0 - 1.0;
 }
 "
@@ -664,6 +661,7 @@ uniform bool bHdrTarget;
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 coverageOut;
 layout(location = 2) out vec4 backgroundShadowOut;
+layout(location = 6) out vec4 addedLightOut;   // SceneComposition's A: scaled as the scene
 " & Floor_Shader_Class.FloorEdgeFadeGlsl & "
 void main()
 {
@@ -693,6 +691,7 @@ void main()
     {
         fragColor = vec4(mix(vec3(1.0), lin, edge), 1.0);
         coverageOut = vec4(1.0);
+        addedLightOut = fragColor;
         backgroundShadowOut = vec4(mix(vec3(1.0), fac, edge), 1.0);
         return;
     }
