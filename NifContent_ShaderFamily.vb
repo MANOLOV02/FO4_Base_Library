@@ -615,19 +615,12 @@ Partial Public Class Nifcontent_Class_Manolo
     End Function
 
     ''' <summary>Clona una shape DENTRO de este NIF y le copia la animacion (<see cref="CopiarAnimacionAlClon"/>).
-    ''' ⛔ SEDE UNICA de "clonar shape" para Clone y Split de WM. Si la copia de animacion falla, el clon del bloque se
-    ''' revierte con su clausura (consciente de ciclos, sin el barrido de archivo entero) y se re-lanza: el NIF queda
-    ''' como estaba. Split la llama ANTES de tocar la geometria por eso mismo.</summary>
+    ''' ⛔ SEDE UNICA de "clonar shape" para Clone y Split de WM. Se llama adentro de <see cref="ConReversion"/>: si falla la
+    ''' copia de los bloques o la de la animacion, el que vuelve atras es ese, y el NIF queda como estaba.</summary>
     Public Function ClonarShapeConAnimacion(orig As INiShape, nombreNuevo As String) As (Clon As INiShape, Ajenos As Integer)
         Dim clon = CloneShape_Original(orig, nombreNuevo, Me)
         If clon Is Nothing Then Throw New InvalidOperationException("The NIF shape could not be cloned.")
-        Try
-            Dim r = CopiarAnimacionAlClon(orig, clon)
-            Return (clon, r.Ajenos)
-        Catch
-            RemoveShapeAndOrphanClosure(clon)
-            Throw
-        End Try
+        Return (clon, CopiarAnimacionAlClon(orig, clon).Ajenos)
     End Function
 
     ''' <summary>En la clausura (por refs) de <paramref name="raiz"/>, todo puntero que valga

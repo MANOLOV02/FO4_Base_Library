@@ -78,6 +78,12 @@ Public Class BSTriShapeGeometry
         End Get
     End Property
 
+    Public ReadOnly Property MaxTriangleCount As Integer Implements IShapeGeometry.MaxTriangleCount
+        Get
+            Return If(Version.IsSSE, UShort.MaxValue, Integer.MaxValue)
+        End Get
+    End Property
+
     Public ReadOnly Property HasNormals As Boolean Implements IShapeGeometry.HasNormals
         Get
             Return _tri.HasNormals
@@ -472,6 +478,10 @@ Public Class BSTriShapeGeometry
     End Sub
 
     Public Sub SetTriangles(triangles As List(Of Triangle), provenance As TriangleRemap) Implements IShapeGeometry.SetTriangles
+        ' NiflySharp returns silently above the format's limit and keeps the old list: throw, as ResizeVertices does.
+        If triangles.Count > MaxTriangleCount Then
+            Throw New InvalidOperationException($"SetTriangles: {triangles.Count} triangles exceed the {MaxTriangleCount} the block can declare in the file.")
+        End If
         ' Snapshot OLD metadata BEFORE writing — needed for redistribution because
         ' tri.SetTriangles updates _numTriangles and may invalidate offsets.
         Dim meshLod = TryCast(_tri, BSMeshLODTriShape)

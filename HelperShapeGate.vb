@@ -73,6 +73,20 @@ Public Module HelperShapeGate
         Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
     End Function
 
+    ''' <summary>The checkbox part for a shape no view draws whatever the checkbox says (a model the game crashes on or whose geometry is
+    ''' undefined: RenderableMesh.GeometryLoadNotDrawn), whose only line is the reason's (RenderableMesh.ReportMaterialFileCrash):
+    ''' <see cref="IsShapeShown"/> without the binding's half of the helper rule. A shape the binding hides (no texture coordinates, no
+    ''' tangents) is always listed (user decision, pre-S7 T2 §3.4 F2-2: ReportUndrawn's BindHiddenNotice), and its line says "drawn because
+    ''' Render hidden shapes is on", which here would be false; so the reason is listed in its place (user decision of 24-dec-2026).</summary>
+    Friend Function IsUndrawnShapeListed(shape As IRenderableShape, vis As NifSceneVisibility.LoadState) As Boolean
+        If shape Is Nothing OrElse shape.RenderHide Then Return False
+#If DEBUG Then
+        ' GATE (ShadowGate --sse-undrawn-notice, subject mutant): listed as a shape some view draws (before 24-dec-2026)
+        If Fo4GBufferConstants.GateMutantOn("undrawn-listed-as-shown") Then Return IsShapeShown(shape, vis)
+#End If
+        Return ShownBy(NifSceneVisibility.HelperSinLaLigadura(shape), vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
+    End Function
+
     ''' <summary>S5 F2.2: the draw gate of an overlay layer of <paramref name="shape"/> - a geometry of its own whose cull is
     ''' <paramref name="lv"/> (NifSceneVisibility.LayerState: Fallout 4's F4EE clone, Skyrim SE's skee shape) - with the same rules as a
     ''' shape's: the checkbox part (IsLayerShown) and the view's (DrawnBy over the layer's GameSkips).</summary>

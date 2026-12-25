@@ -113,7 +113,7 @@ void appWriteShadowNormal()
 
     ''' <summary>THE ENGINE BUFFER'S NORMAL BYTE AS THE VERTEX STAGE READS IT, per component, decoded as UNORM8 (D3D11.3 3.2.3.6: b / 255) and x * 2 - 1 (rec2304
     ''' L117, rec3902 L154). Its writer is the stage's (RenderableMesh's engine stage), in both games: a BSTriShape's vertex holds the NIF's own bytes or, edited,
-    ''' the NIF writer's EngineVertexPacker.NormalByte - (byte)Math.Round((c + 1) / 2 * 255) to even, in Single first (the division by 2 exact: a product by 0.5
+    ''' the NIF writer's EngineVertexPacker.NormalByte - (byte)Math.Round((c + 1) / 2 * 255), a tie away from zero (GLSL's round leaves it to the implementation: floor plus the fraction's test, exact), in Single first (the division by 2 exact: a product by 0.5
     ''' here); a Skyrim SE v83 NiTriShape's (uAppNormalBytePacker: RenderableMesh's _engineV83) the engine's converter, EngineVertexPacker.EnginePackByte(n, -1,
     ''' +1) - (x - mn) * (255 / (mx - mn)) in Single, truncated (cvttss2si). The VS's own normalisation before the skin (rec2304 L118-120) changes no direction:
     ''' AppSkinLaw's appSkinRotate normalises after.</summary>
@@ -122,7 +122,8 @@ void appWriteShadowNormal()
 uniform bool uAppNormalBytePacker;
 vec3 appEngineNormalByte(vec3 c)
 {
-    uvec3 b = uAppNormalBytePacker ? (uvec3(ivec3((c + 1.0) * 127.5)) & 0xFFu) : (uvec3(ivec3(roundEven((c + 1.0) * 0.5 * 255.0))) & 0xFFu);
+    vec3 w = (c + 1.0) * 0.5 * 255.0, m = abs(w), t = floor(m);
+    uvec3 b = uAppNormalBytePacker ? (uvec3(ivec3((c + 1.0) * 127.5)) & 0xFFu) : (uvec3(ivec3(sign(w) * (t + step(0.5, m - t)))) & 0xFFu);
     return vec3(b) / 255.0 * 2.0 - 1.0;
 }
 "

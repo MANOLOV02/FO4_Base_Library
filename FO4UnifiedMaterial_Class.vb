@@ -4262,9 +4262,9 @@ Public Class FO4UnifiedMaterial_Class
         ' FO4-only: Fallout4ShaderPropertyFlags1.Skin_Tint (1<<21).
         ' El 0 en SK NO es porque el bit no exista ni signifique otra cosa: SK 1<<21 es
         ' FaceGen_RGB_Tint, que es el equivalente exacto. Es porque en SK ese bit lo maneja el bloque
-        ' tipo→flag de Save_To_Shader (~:3845), que por diseño es ASSERT-ON: nunca apaga nada. Un
-        ' SetFlagSF1 con Mat.SkinTint=False lo APAGARÍA, y eso es un cambio de comportamiento en SSE
-        ' que este fix no tiene por qué traer. No-op acá ⇒ SSE queda byte-idéntico por construcción.
+        ' tipo→flag de EscribirTipoEnBloque, que al guardar sin cambiar el tipo no apaga nada. Un
+        ' SetFlagSF1 con Mat.SkinTint=False lo APAGARÍA en cada guardado. No-op acá ⇒ SSE queda
+        ' byte-idéntico por construcción; al CAMBIAR el tipo lo apaga DejarSoloLaMarcaDelTipo.
         Return If(IsSkShader(shad), 0UI, CUInt(NiflySharp.Enums.Fallout4ShaderPropertyFlags1.Skin_Tint))
     End Function
 
@@ -5014,17 +5014,21 @@ Public Class FO4UnifiedMaterial_Class
     ''' bit 56 con archivo FO4 = el byte +0x14A del archivo (<see cref="Fo4GBufferTechnique.MultiLayerByteOfAFile"/>). Con archivo FO4 el
     ''' bloque queda como lo guarda el CK: los flags mergeados (BSShaderProperty::SaveBinary CK 0x142BC3171..3181) y la clase que el factory
     ''' saca de ellos (SaveBinary CK 0x142BD96C0), o sea tipo == cascada(flags del bloque). Skyrim: el tipo del bloque y las convenciones
-    ''' tipo-&gt;flag de SSE (assert-on). Lo usan Save_To_Shader, el guardado FO4 de Wardrobe Manager (SetRelatedMaterial) y el selector de
+    ''' tipo-&gt;flag de SSE (assert-on); si el tipo CAMBIA fuera de una transcripcion, tambien se apagan las marcas de los otros tipos
+    ''' (<see cref="DejarSoloLaMarcaDelTipo"/>). Lo usan Save_To_Shader, el guardado FO4 de Wardrobe Manager (SetRelatedMaterial) y el selector de
     ''' tipo del editor. Skin_Tint y Face cierran la asimetria lector/escritor: Create_From_Shader los LEE del flag F4SPF1, y sin
     ''' escritor el bit rancio mandaba en cuanto se cortaba el nombre del .bgsm (bake y export).</summary>
-    Public Sub EscribirTipoEnBloque(Nif As Nifcontent_Class_Manolo, shad As BSLightingShaderProperty, Optional transcription As Boolean = False)
+    ''' <param name="flagsConEseTipo">Los flags (<see cref="FlagsDelBloqueSse"/>) que el bloque tenia la ultima vez que fue del tipo que se escribe: volver a un
+    ''' tipo le devuelve su marca como estaba. Nothing = el bloque nunca fue de ese tipo.</param>
+    Public Sub EscribirTipoEnBloque(Nif As Nifcontent_Class_Manolo, shad As BSLightingShaderProperty, Optional transcription As Boolean = False, Optional flagsConEseTipo As ULong? = Nothing)
         Dim Mat = DirectCast(Underlying_Material, BGSM)
         FijarJuegoDelDestino(shad, Nif)
         Dim sk = IsSkShader(shad)
         Dim tipo = TipoDelBloque(transcription, sk)
         ' E2 (23-dic): lo que el bloque de Skyrim trae ANTES de escribirlo. Un guardado que no cambia el tipo no le agrega la marca del tipo a un
         ' bloque que no la tenia: el motor lee la marca, no el tipo, y la pieza se dibujaba distinta (un decal HairTint, 0x14151B38D..3C0).
-        Dim marcasNuevas = transcription OrElse shad.ShaderType_SK_FO4 <> tipo
+        Dim cambia = shad.ShaderType_SK_FO4 <> tipo
+        Dim marcasNuevas = transcription OrElse cambia
 #If DEBUG Then
         ' WmMismaEscenaGate --mode editor-errors [e2 save] [e2 save skin]: the type's flags asserted by every save.
         If Fo4GBufferConstants.GateMutantOn("ed10-marks-always") Then marcasNuevas = True
@@ -5034,8 +5038,9 @@ Public Class FO4UnifiedMaterial_Class
         shad.HasEnvironmentMapping = Mat.EnvironmentMapping
         ' Convenciones tipo→flag de Skyrim (sweep SSE: ~99-100% en 73.128 shapes
         ' vanilla): sin su flag el engine SK no aplica el comportamiento del tipo (un SkinTint
-        ' sin FaceGen_RGB_Tint no tintea). Assert-on solamente — nunca se apaga nada. Miembros
-        ' verificados en Bitflags.SkyrimShaderPropertyFlags{1,2}.g.cs. Path FO4 intocado.
+        ' sin FaceGen_RGB_Tint no tintea). Aca solo se prende; las de los otros tipos las apaga, si el
+        ' tipo cambio, DejarSoloLaMarcaDelTipo (abajo). Miembros verificados en
+        ' Bitflags.SkyrimShaderPropertyFlags{1,2}.g.cs. Path FO4 intocado.
         ' E2: con el tipo cambiado (o en una transcripcion) se prende la marca; sin cambio, solo la que el bloque ya traia.
         If sk Then
             Dim marca1 As NiflySharp.Enums.SkyrimShaderPropertyFlags1 = 0, marca2 As NiflySharp.Enums.SkyrimShaderPropertyFlags2 = 0
@@ -5064,6 +5069,7 @@ Public Class FO4UnifiedMaterial_Class
         ShaderHelper.SetFlagSF1(shad, SkinTintFlagValue(shad), Mat.SkinTint)
         ShaderHelper.SetFlagSF1(shad, FacegenFlagValue(shad), Mat.Facegen)
         ShaderHelper.SetFlagSF1(shad, EyeEnvironmentMappingFlagValue(shad), OjoDelBloque(transcription, sk))
+        If sk AndAlso cambia AndAlso Not transcription Then DejarSoloLaMarcaDelTipo(shad, tipo, flagsConEseTipo)
         If Not sk AndAlso ArchivoFo4Aplicado() Then
             shad.ShaderFlags_F4SPF2 = If(Fo4GBufferTechnique.MultiLayerByteOfAFile,
                                          shad.ShaderFlags_F4SPF2 Or NiflySharp.Enums.Fallout4ShaderPropertyFlags2.Multi_Layer_Parallax,
@@ -5086,7 +5092,68 @@ Public Class FO4UnifiedMaterial_Class
 #End If
     End Sub
 
-    Public Sub Save_To_Shader(Nif As Nifcontent_Class_Manolo, shap As INiShape, shad As BSLightingShaderProperty, Optional envmapMaskPath As String = "", Optional transcription As Boolean = False)
+    ''' <summary>LA MARCA DE CADA SHADER TYPE DE SKYRIM: el flag con el que el selector de la tecnica (0x14151AB5E..ADB5, SseRenderPassLaw.LitTechniqueType) da la
+    ''' tecnica de ese tipo (bit 0..31 = SLSF1, 32..63 = SLSF2).</summary>
+    Private Shared ReadOnly MarcasDeTipoSse As (Tipo As NiflySharp.Enums.BSLightingShaderType, Bitn As Integer)() = {
+        (NiflySharp.Enums.BSLightingShaderType.EnvironmentMap, 7), (NiflySharp.Enums.BSLightingShaderType.GlowShader, 38), (NiflySharp.Enums.BSLightingShaderType.Parallax, 11),
+        (NiflySharp.Enums.BSLightingShaderType.FaceTint, 10), (NiflySharp.Enums.BSLightingShaderType.SkinTint, 21), (NiflySharp.Enums.BSLightingShaderType.HairTint, 18),
+        (NiflySharp.Enums.BSLightingShaderType.MultiLayerParallax, 56), (NiflySharp.Enums.BSLightingShaderType.EyeEnvmap, 17)}
+
+    ''' <summary>Soft_Lighting (SLSF2 bit 25): lo prende la convencion de FaceTint, y no es la marca de ningun tipo.</summary>
+    Private Const BitSoftLightingSse As Integer = 57
+
+    ''' <summary>Las marcas que el material tambien lleva como casilla (Create_From_Shader los lee, Save_To_Shader y la vista los toman de ella).</summary>
+    Private Shared ReadOnly CasillasDeMarcasSse As (Bitn As Integer, Leer As Func(Of FO4UnifiedMaterial_Class, Boolean), Poner As Action(Of FO4UnifiedMaterial_Class, Boolean))() = {
+        (7, Function(m) m.EnvironmentMapping, Sub(m, v) m.EnvironmentMapping = v), (17, Function(m) m.EyeEnvironmentMapping, Sub(m, v) m.EyeEnvironmentMapping = v),
+        (38, Function(m) m.Glowmap, Sub(m, v) m.Glowmap = v)}
+
+    ''' <summary>SLSF1 | SLSF2 &lt;&lt; 32 de un bloque de Skyrim.</summary>
+    Public Shared Function FlagsDelBloqueSse(shad As BSLightingShaderProperty) As ULong
+        Return CULng(CUInt(shad.ShaderFlags_SSPF1)) Or (CULng(CUInt(shad.ShaderFlags_SSPF2)) << 32)
+    End Function
+
+    ''' <summary>EL TIPO DE UN BLOQUE DE SKYRIM CAMBIO: ninguna marca de otro tipo queda prendida. El tipo elige la clase del material y la marca la tecnica, y la carga
+    ''' no las ata (0x141518860): una cabeza en Default con la marca de FaceTint se dibuja con la tecnica de la cara sobre una clase que no la tiene, negra.
+    ''' El juego, cuando le cambia la clase a una cabeza, apaga la marca vieja: 0x14021EFD7..F001 (la 10) y 0x1404336BD..723 (la 10 y la 18), con SetFlag
+    ''' 0x1414E7EF0 y SetMaterial 0x1414E8000. De 52.500 formas Default instaladas, ninguna trae la marca de otro tipo.
+    ''' <para>La marca del tipo NUEVO la pusieron las convenciones de EscribirTipoEnBloque, o vuelve a ser la que el bloque tenia con ese tipo
+    ''' (<paramref name="conEseTipo"/>), y con ella el Soft_Lighting que prende la convencion de FaceTint; por lo demas Soft_Lighting no se toca (el juego
+    ''' tampoco lo toca en ese cambio).</para>
+    ''' <para>Las casillas siguen al bloque, tambien en el estado limpio: con el material leido del bloque el tipo no es una edicion del material y no pide
+    ''' guardarlo. Con un archivo de material la casilla es del ARCHIVO: se baja y queda como edicion sin guardar, igual que en Fallout 4 con un .bgsm.</para></summary>
+    Private Sub DejarSoloLaMarcaDelTipo(shad As BSLightingShaderProperty, tipo As NiflySharp.Enums.BSLightingShaderType, conEseTipo As ULong?)
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode editor-errors [e3 marks ...] and ParityGate fo4-shader-type-save [skyrim-marcas-ajenas]: the block as it was written before 24-dec-2026.
+        If Fo4GBufferConstants.GateMutantOn("e3-old-marks-kept") Then Return
+#End If
+        Dim f = FlagsDelBloqueSse(shad)
+        For Each m In MarcasDeTipoSse
+            Dim b = 1UL << m.Bitn
+            If m.Tipo <> tipo Then
+                f = f And Not b
+            ElseIf conEseTipo.HasValue Then
+                f = (f And Not b) Or (conEseTipo.Value And b)
+            End If
+        Next
+        If conEseTipo.HasValue Then f = (f And Not (1UL << BitSoftLightingSse)) Or (conEseTipo.Value And (1UL << BitSoftLightingSse))
+        shad.ShaderFlags_SSPF1 = CType(CUInt(f And &HFFFFFFFFUL), NiflySharp.Enums.SkyrimShaderPropertyFlags1)
+        shad.ShaderFlags_SSPF2 = CType(CUInt(f >> 32), NiflySharp.Enums.SkyrimShaderPropertyFlags2)
+        For Each c In CasillasDeMarcasSse
+            Dim v = ((f >> c.Bitn) And 1UL) <> 0UL
+            If c.Leer(Me) = v Then Continue For
+            If Not _materialPayloadApplied Then
+                c.Poner(Me, v)
+                If _cleanSnapshot IsNot Nothing Then c.Poner(_cleanSnapshot, v)
+            ElseIf Not v OrElse (_cleanSnapshot IsNot Nothing AndAlso c.Leer(_cleanSnapshot)) Then
+                c.Poner(Me, v)   ' v: vuelve a ser la del archivo
+            End If
+        Next
+    End Sub
+
+    ''' <param name="wetnessAsDrawn">A transcription writes the wetness the view draws (<see cref="Fo4EngineMaterial.DrawnWetness"/>: the scene export, the file read
+    ''' by the engine) instead of the CK's FaceGen completion (the bake). The exported block has neither material file nor root: the engine completes nothing.</param>
+    Public Sub Save_To_Shader(Nif As Nifcontent_Class_Manolo, shap As INiShape, shad As BSLightingShaderProperty, Optional envmapMaskPath As String = "", Optional transcription As Boolean = False,
+                              Optional wetnessAsDrawn As Boolean = False)
         If Nif.Valid = False Then Exit Sub
         Dim Mat = DirectCast(Underlying_Material, BGSM)
         ' El tipo y sus bits primero (FijarJuegoDelDestino adentro): las escalas de abajo dependen del tipo escrito.
@@ -5170,10 +5237,13 @@ Public Class FO4UnifiedMaterial_Class
         shad.WetnessControl_UseSSR = Mat.WetnessControlScreenSpaceReflections
         shad.RefractionStrength = Mat.RefractionPower
         ' Wetness: the material's own values - an untouched -1 stays -1 and the engine completes it from the root material at load
-        ' (0x1421CE1B0). A transcription that cuts the .bgsm link (bake / export, transcription) writes them completed, as
-        ' the CK's FaceGen carries them. Census of the save on unedited vanilla NIFs: 55 468 FO4 shapes were rewritten.
+        ' (0x1421CE1B0). A transcription cuts the .bgsm link: the bake writes them completed, as the CK's FaceGen carries them, and the
+        ' scene export as the view draws them (wetnessAsDrawn). Census of the save on unedited vanilla NIFs: 55 468 FO4 shapes were rewritten.
         Dim wet = shad.Wetness
-        If transcription Then
+        If transcription AndAlso wetnessAsDrawn Then
+            Dim w = Fo4EngineMaterial.DrawnWetness(Me)
+            wet.SpecScale = w(0) : wet.SpecPower = w(1) : wet.MinVar = w(2) : wet.EnvMapScale = w(3) : wet.FresnelPower = w(4) : wet.Metalness = w(5)
+        ElseIf transcription Then
             wet.SpecScale = Me.ResolvedWetnessControlSpecScale
             wet.SpecPower = Me.ResolvedWetnessControlSpecPowerScale
             wet.MinVar = Me.ResolvedWetnessControlSpecMinvar

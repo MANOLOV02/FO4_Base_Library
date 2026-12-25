@@ -1307,6 +1307,15 @@ Public Module NifSceneVisibility
         Return MotorOculta(shape.NifContent, shape.NifShape, shape.ShapeMaterial?.material).Oculta
     End Function
 
+    ''' <summary><see cref="HelperParaElMotor"/> without the binding's half of the rule: no shader, the file's bit or the shape's own controller
+    ''' (HelperShapeGate.IsUndrawnShapeListed).</summary>
+    Friend Function HelperSinLaLigadura(shape As IRenderableShape) As Boolean
+        If Not HelperParaElMotor(shape) Then Return False
+        If shape.NifShader Is Nothing Then Return True
+        Dim por = MotorOculta(shape.NifContent, shape.NifShape, shape.ShapeMaterial?.material).Por
+        Return por <> OcultaPor.LigaduraSinUv AndAlso por <> OcultaPor.LigaduraSinTangentes
+    End Function
+
     ''' <summary>Fallout 4: the slot-42 fixer's SetAppCulled on a lighting shape of the BSGeometry family, run twice on a load (censo_t2_21dic.md
     ''' §2.5): LinkObject with the block's flags (0x1416D4F5C; with no material file, the material in memory owns the bits it reads, InlineMaterialBits:
     ''' EngineState), and after a material file is applied with the file's (the model loader 0x1417B39B0: ApplyMaterialsToTree 0x1417B3DB6 -&gt;

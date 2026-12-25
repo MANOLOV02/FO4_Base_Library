@@ -10,7 +10,7 @@ Imports SysHalf = System.Half
 ''' SkyrimSE.exe 0x14100B530, which reads ((desc * 4) AND &amp;H3C) * nVerts bytes and creates the buffer without converting them. Layout = the order
 ''' of the writer's Sync of each game, which is the engine's input-layout offsets: BSVertexData.Sync (NiflySharp Structs\BSVertexData.cs:46-116)
 ''' and BSVertexDataSSE.Sync (Structs\BSVertexDataSSE.cs:40-95). The writer's rules (BSTriShape.cs): positions (Half)x or float
-''' (:620-627; BSVertexDataSSE always float), normal / tangent / bitangent Y,Z (sbyte)Math.Round((x + 1) / 2 * 255) (:653-655, :693-695,
+''' (:620-627; BSVertexDataSSE always float), normal / tangent / bitangent Y,Z (sbyte)Math.Round((x + 1) / 2 * 255, AwayFromZero) (:653-655, :693-695,
 ''' :736-737), bitangent X (Half)x or float (:733-735; BSVertexDataSSE always float), colours (byte)Math.Floor(v == 1 ? 255 : v * 256)
 ''' (:818-827), UV (Half)u. A BSDynamicTriShape's slot-1 stream is the writer's CalcDynamicData (Blocks\BSDynamicTriShape.cs:28-80).</item>
 ''' <item>A v83 NiTriShape of Skyrim SE: the engine's own converter (P3, re_vertices.md 3), region "P3" below.</item>
@@ -19,11 +19,11 @@ Imports SysHalf = System.Half
 ''' app Tangents -> NIF bitangent (w-packed Cx), app Bitangents -> NIF tangent (BINORMAL).</summary>
 Friend Module EngineVertexPacker
 
-    ''' <summary>The writer's byte of a normal component (U1, H11): (sbyte)Math.Round(double) - MidpointRounding.ToEven - unchecked on
+    ''' <summary>The writer's byte of a normal component (U1, H11): (sbyte)Math.Round(double, MidpointRounding.AwayFromZero) (NiflySharp 5fb402e, BSTriShape.cs:653) - unchecked on
     ''' net8 x64 (FO4_Base_Library.vbproj:5, NiflySharp net8.0 build): low byte of the int32 truncation (cvttsd2si; NaN and out of range
     ''' -> 0x80000000 -> 0). The truncation is the one seat, EngineX86.Cvttsd2si (gd-12 §9, L2).</summary>
     Friend Function NormalByte(c As Single) As Byte
-        Dim d = Math.Round(CDbl((c + 1.0F) / 2.0F * 255.0F))
+        Dim d = Math.Round(CDbl((c + 1.0F) / 2.0F * 255.0F), MidpointRounding.AwayFromZero)
         Return CByte(EngineX86.Cvttsd2si(d) And &HFF)
     End Function
 

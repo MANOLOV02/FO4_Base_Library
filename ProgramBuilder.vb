@@ -97,7 +97,7 @@ End Class
 ''' the next request after a gesture's retry (ResetAfterDeath).</para>
 ''' <para>IN A FRAME / OUTSIDE (r2 "Un solo primitivo"): the control's InFrame (DrawSceneFrame's body) decides what an access does with a
 ''' pending program - in a frame, a slot throws ProgramPendingException and a record returns Nothing marking the frame pending; outside
-''' a frame, it waits (Await, never pumping the message loop). The UI never waits in production (r3 rev-03, the Debug counter
+''' a frame, it waits (Await). The UI never waits in production (r3 rev-03, the Debug counter
 ''' GateUiAwaits).</para>
 ''' <para>CLOSE (r3 rev-04, r4 rev-14): Close (the control's Clean) marks the close and empties the queue, without waiting; the worker
 ''' ends the program in hand, deletes what nobody wrapped and its stage objects, lets go of its context and says Done; HiddenContexts
@@ -239,9 +239,18 @@ Friend NotInheritable Class ProgramBuilder
             _worker?.GateReleaseStagesNext()
         End SyncLock
     End Sub
+
+    ''' <summary>GATE ONLY (ShadowGate --paint-reentry): the queue held by GateHoldQueue let go, its worker woken to take it.</summary>
+    Friend Sub GateLetQueueGo()
+        GateHoldQueue = False
+        SyncLock _lock
+            _worker?.GateWake()
+        End SyncLock
+    End Sub
 #End If
 
-    ''' <summary>WAITS for <paramref name="req"/> (r2 "Un solo primitivo", pump False: no message is dispatched while it waits): until it
+    ''' <summary>WAITS for <paramref name="req"/> (r2 "Un solo primitivo"; it has no message loop of its own, but .NET lets Windows deliver a
+    ''' pending WM_PAINT to a window's thread in any wait: it draws nothing there, PreviewControl.OnPaint): until it
     ''' is Built or Failed, or the worker ends. The one wait of the builder; counted on the UI thread (GateUiAwaits, r6 rev-03 (2)).</summary>
     Friend Sub Await(req As ProgramRequest)
         If req.State <> ProgramState.Pending Then Return
@@ -554,6 +563,11 @@ Friend NotInheritable Class ProgramBuilder
             SyncLock _lock
                 _gateReleaseStages = True
             End SyncLock
+        End Sub
+
+        ''' <summary>GATE ONLY: see ProgramBuilder.GateLetQueueGo.</summary>
+        Friend Sub GateWake()
+            _wake.Set()
         End Sub
 #End If
 

@@ -56,6 +56,31 @@ Friend Module Fo4EngineMaterial
         Return w
     End Function
 
+    ''' <summary>THE WETNESS A SHAPE IS DRAWN WITH, its one owner: EngineState (the view) and the scene export (Save_To_Shader with wetnessAsDrawn) read it here.
+    ''' <list type="bullet">
+    ''' <item>A FaceGen part of the NPC Manager preview (WetnessIsBaked, user decision rev-43 b): the wetness the bake writes.</item>
+    ''' <item>A material file applied: the class is built (ctor -1), the root completes it (SetMaterial), then 0x14216B610 overwrites each value that is not -1
+    ''' (ucomiss/je: -1 or NaN keep the root's), 0x14216B97F..0x14216B9FB; a file that names no root has the reader's default one,
+    ''' "template\defaultTemplate_wet.bgsm" (0x14216D1C1..0x14216D1D9).</item>
+    ''' <item>No material file: the block's own values, each -1 completed from its Root Material; without a root name the -1 stays (0x14216964A..58).</item>
+    ''' </list></summary>
+    Friend Function DrawnWetness(mb As FO4UnifiedMaterial_Class) As Single()
+        If mb.WetnessIsBaked() Then
+            Dim b = mb.EngineWetness()
+            Return {b.SpecScale, b.SpecPowerScale, b.SpecMinvar, b.EnvMapScale, b.FresnelPower, b.Metalness}
+        End If
+        Dim own = {mb.WetnessControlSpecScale, mb.WetnessControlSpecPowerScale, mb.WetnessControlSpecMinvar,
+                   mb.WetnessControlEnvMapScale, mb.WetnessControlFresnelPower, mb.WetnessControlMetalness}
+        Dim rootName = mb.RootMaterialPath
+        If Not mb.ArchivoFo4Aplicado() Then Return CompleteWetness(own, If(String.IsNullOrEmpty(rootName), Nothing, mb.EngineRootWetness(rootName)))
+        If String.IsNullOrEmpty(rootName) Then rootName = "template\defaultTemplate_wet.bgsm"
+        Dim w = CompleteWetness({-1.0F, -1.0F, -1.0F, -1.0F, -1.0F, -1.0F}, mb.EngineRootWetness(rootName))
+        For i = 0 To 5
+            If Not (own(i) = -1.0F OrElse Single.IsNaN(own(i))) Then w(i) = own(i)
+        Next
+        Return w
+    End Function
+
     ''' <summary>THE FACTORY'S CASCADE, the only copy in the library: 0x14216B610 (Fallout4.exe 1.11.240; the CK's twin 0x142BC6F00) tests the
     ''' applied flags in this order and builds the first class that matches (Fallout4.exe 0x14216B650 0x20000, 0x14216B68E 0x80, 0x14216B6CC bit 38,
     ''' 0x14216B704 0x400, 0x14216B735 0x200000, 0x14216B794 0x40000, 0x14216B7D3 bit 56; none: the base class 0x14216B820). Feature = the
@@ -109,8 +134,7 @@ Friend Module Fo4EngineMaterial
     End Function
 
     ''' <summary>A material file applied: 0x14216B610's copies from the file (as FO4UnifiedMaterial_Class holds it) on the class of the
-    ''' applied flags <paramref name="applied"/>; the root material completes the wetness (the reader's default root when the file names
-    ''' none: "template\defaultTemplate_wet.bgsm", 0x14216D1C1..0x14216D1D9).</summary>
+    ''' applied flags <paramref name="applied"/>; the root material completes the wetness (<see cref="DrawnWetness"/>).</summary>
     Friend Function FromMaterialFile(mb As FO4UnifiedMaterial_Class, applied As ULong) As Fo4EngineLightingMaterial
         Dim m As New Fo4EngineLightingMaterial With {.Feature = AppliedFeature(applied)}
         m.Alpha = mb.Alpha                                                                    ' P->vf[0x190] 0x14216BA35..A40
@@ -120,16 +144,7 @@ Friend Module Fo4EngineMaterial
         Dim light = MaterialLightTerms(mb)
         m.Rolloff = light.Rolloff
         m.Backlight = light.Backlight
-        ' Wetness: the class is built (ctor -1), the root completes it (SetMaterial), then 0x14216B610 overwrites each value that is
-        ' not -1 (ucomiss/je: -1 or NaN keep the root's), 0x14216B97F..0x14216B9FB.
-        Dim own = {mb.WetnessControlSpecScale, mb.WetnessControlSpecPowerScale, mb.WetnessControlSpecMinvar,
-                   mb.WetnessControlEnvMapScale, mb.WetnessControlFresnelPower, mb.WetnessControlMetalness}
-        Dim rootName = If(String.IsNullOrEmpty(mb.RootMaterialPath), "template\defaultTemplate_wet.bgsm", mb.RootMaterialPath)
-        Dim w = CompleteWetness({-1.0F, -1.0F, -1.0F, -1.0F, -1.0F, -1.0F}, mb.EngineRootWetness(rootName))
-        For i = 0 To 5
-            If Not (own(i) = -1.0F OrElse Single.IsNaN(own(i))) Then w(i) = own(i)
-        Next
-        m.Wetness = w
+        m.Wetness = DrawnWetness(mb)
         ' +0xD0: Envmap = fEnvironmentMappingMaskScale (0x14216B6A0..6B0); Eye = the left eye centre, which the applicator does not
         ' write: the ctor's 0 (0x1421CFA90, .data 0x143448450).
         If m.Feature = 1 Then m.MaterialD0 = mb.EnvironmentMappingMaskScale
@@ -162,10 +177,7 @@ Friend Module Fo4EngineMaterial
         Dim light = MaterialLightTerms(mb)
         m.Rolloff = light.Rolloff
         m.Backlight = light.Backlight
-        Dim rootName = mb.RootMaterialPath
-        m.Wetness = CompleteWetness({mb.WetnessControlSpecScale, mb.WetnessControlSpecPowerScale, mb.WetnessControlSpecMinvar,
-                                     mb.WetnessControlEnvMapScale, mb.WetnessControlFresnelPower, mb.WetnessControlMetalness},
-                                    If(String.IsNullOrEmpty(rootName), Nothing, mb.EngineRootWetness(rootName)))   ' 0x14216964A..58
+        m.Wetness = DrawnWetness(mb)
         Select Case m.Feature
             Case 1                                                                            ' Envmap reader 0x1421CF7E1..0x1421CF822
                 m.MaterialD0 = mb.EnvironmentMappingMaskScale

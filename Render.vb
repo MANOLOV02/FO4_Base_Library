@@ -562,7 +562,7 @@ Public Class PreviewControl
     Private _captureRequest As Action(Of Bitmap, String)
 
     ''' <summary>The requested capture (RequestCapture) read from the frame just presented when it is complete; its callback is posted to
-    ''' run after the paint returns (BeginInvoke: never inside OnPaint - a callback that shows a dialog would nest a message loop there).</summary>
+    ''' run after the frame (BeginInvoke: never inside it - a callback that shows a dialog would nest a message loop there).</summary>
     Private Sub DeliverCapture()
         If _captureRequest Is Nothing OrElse _lastFramePending Then Return
         Dim cb = _captureRequest
@@ -1562,6 +1562,13 @@ Public Class PreviewControl
         End Set
     End Property
 
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --paint-reentry): called by the thread that draws, at the places of a frame named by the argument:
+    ''' "undrawn" (each shape of ReportUndrawnShapes), "prepass" (each shape of the z-prepass), "colour" (each item of a list sequence), "card"
+    ''' (a status card, its background drawn) and "read" (a capture or a pixel read, its frame drawn, before the read). Nothing in the app.</summary>
+    Friend Shared GateDrawingPoint As Action(Of String) = Nothing
+#End If
+
     Public Sub Processing_Status(Texto As String)
         DrawStatusCard(Texto, 0)
     End Sub
@@ -1640,6 +1647,9 @@ Public Class PreviewControl
         ' The card is the channel a program failure is told in, and the one a program being built is told in (F9 r3 rev-13): its background
         ' is drawn only when its program is built (Peek: never waits, never throws); otherwise the card goes on the clear colour.
         PaintBackground(card:=True)
+#If DEBUG Then
+        GateDrawingPoint?.Invoke("card")
+#End If
         If offscreen Then _targets.BindDisplay()
         If Not IsNothing(overlay) Then
             Dim key = String.Join(ChrW(0), Texto, Me.Width.ToString(Globalization.CultureInfo.InvariantCulture),
@@ -2700,7 +2710,18 @@ Public Class PreviewControl
     Protected Overrides Sub OnResize(e As EventArgs)
         If Me.IsInDesignMode Then Return
         MyBase.OnResize(e)
-        ApplyResize(False)
+        ' A size is a message too, and one that is SENT: it comes in any wait of this thread (OnPaint). With the window made it only asks
+        ' for the frame, which applies it (RenderScene's ApplyResize, first thing); no GL and no field of a frame is touched here.
+        ' Without a handle it is a call of the host's own layout, never a message: applied in place, as always.
+        Dim ask = IsHandleCreated
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("paint-inside-frame") Then ask = False   ' GATE: see OnPaint
+#End If
+        If Not ask Then
+            ApplyResize(False)
+        ElseIf Me.Width <> lastW OrElse Me.Height <> lastH Then
+            UpdateRequired = True
+        End If
     End Sub
     ''' <summary>Aplica el tamaño del control al viewport GL y recalcula la proyección.
     '''
@@ -2716,7 +2737,7 @@ Public Class PreviewControl
     ''' <para>⛔ Y <c>lastW/lastH</c> TAMPOCO se sellan en ese caso: sellarlos dejaba el control creyendo
     ''' que ya publicó un viewport que nunca publicó, y como el <c>If</c> de abajo compara contra ellos,
     ''' el <c>GL.Viewport</c> correcto no se emitía NUNCA más (salvo un <c>Force</c>). Dejándolos como
-    ''' estaban, el próximo <c>OnResize</c> —o el <c>ApplyResize(True)</c> del <c>OnLoad</c>, que corre
+    ''' estaban, el próximo cuadro (<c>RenderScene</c>) —o el <c>ApplyResize(True)</c> del <c>OnLoad</c>, que corre
     ''' cuando el contexto ya existe— reintenta.</para>
     '''
     ''' <para>⛔ <c>UpdateProjection</c> SÍ corre igual: no emite un solo comando GL, sólo escribe el campo
@@ -3983,6 +4004,9 @@ Public Class PreviewControl
 #End If
         ' F9 (r8 rev-21 (2)): the frame drawn is the "Compiling shaders" card, not the scene: no sample.
         If _lastFramePending Then Return (CType(Color.Empty, Color), 0.0R, CType(Nothing, Bitmap), True)
+#If DEBUG Then
+        GateDrawingPoint?.Invoke("read")
+#End If
 
         ' Ventana EXACTA de box x box centrada en el punto, recortada contra los bordes del control (en
         ' coordenadas GL, origen abajo). El tamano pedido tiene que ser el tamano leido: el intervalo
@@ -4089,6 +4113,9 @@ Public Class PreviewControl
         If Me.IsInDesignMode OrElse Me.Width <= 0 OrElse Me.Height <= 0 Then Return Nothing
         DrawCompleteFrame()
         ThrowIfRenderFailed()
+#If DEBUG Then
+        GateDrawingPoint?.Invoke("read")
+#End If
         If Not _lastFrameHdrScene OrElse _targets.SceneTexture = 0 Then Return Nothing
         Dim prevPackAlignment As Integer = 4
         Try
@@ -4143,12 +4170,13 @@ Public Class PreviewControl
     Friend Shared GateCaptureLog As Action(Of Bitmap) = Nothing
 
     ''' <summary>THE CAPTURE THAT WAITS (F9 r8 rev-21: the only one; Tools and the gates - the apps use RequestCapture): a complete frame
-    ''' is drawn (DrawCompleteFrame: it waits for the programs being built, ProgramBuilder.AwaitAll, without pumping messages) and read.</summary>
+    ''' is drawn (DrawCompleteFrame: it waits for the programs being built, ProgramBuilder.AwaitAll) and read.</summary>
     Public Function CaptureBitmap() As Bitmap
         If Me.IsInDesignMode OrElse Me.Width <= 0 OrElse Me.Height <= 0 Then Return Nothing
         DrawCompleteFrame()
         ThrowIfRenderFailed()
 #If DEBUG Then
+        GateDrawingPoint?.Invoke("read")
         If GateCaptureLog IsNot Nothing Then
             Dim capturada = ReadSceneBitmap()
             GateCaptureLog(capturada)
@@ -4158,8 +4186,8 @@ Public Class PreviewControl
         Return ReadSceneBitmap()
     End Function
 
-    ''' <summary>F9: draws the pending frame and, while it comes out pending on programs being built, waits for them (ProgramBuilder.AwaitAll,
-    ''' no message pumped) and draws again - until a complete frame or a program error (the card). The waiting captures only
+    ''' <summary>F9: draws the pending frame and, while it comes out pending on programs being built, waits for them (ProgramBuilder.AwaitAll)
+    ''' and draws again - until a complete frame or a program error (the card). The waiting captures only
     ''' (CaptureBitmap, CaptureSceneLinear).</summary>
     Private Sub DrawCompleteFrame()
         DrawPendingFrame()
@@ -4206,10 +4234,34 @@ Public Class PreviewControl
         Return bmp
     End Function
 
+    ''' <summary>A PAINT NEVER DRAWS: it posts the frame (DrawRequestedFrame), which the window's message loop draws next, before any input.
+    ''' Windows delivers a pending WM_PAINT - and the messages other threads send, a new size among them (OnResize) - in EVERY wait of a
+    ''' window's thread: a SyncLock another thread holds, a WaitHandle, a Parallel loop's end. A frame drawn there runs in the middle of
+    ''' whatever the thread was doing with the GL context - a frame, a load, the face tint compositor, a control's start or release - and
+    ''' leaves it another control's context, or its own with the framebuffer, the program and the lists changed. A posted message is
+    ''' dispatched only by a message loop, never by a wait, so none of that code needs to know: no frame begins inside it. The request
+    ''' stands until its frame is drawn (UpdateRequired); a second post of the same request finds it served and does nothing.</summary>
     Protected Overrides Sub OnPaint(e As PaintEventArgs)
         If _isTearingDown OrElse Me.IsDisposed OrElse Me.Disposing Then Exit Sub
         If Me.IsInDesignMode OrElse Not UpdateRequired Then Exit Sub
         MyBase.OnPaint(e)
+#If DEBUG Then
+        ' GATE (ShadowGate --paint-reentry, subject mutant): the paint draws its frame in place (before 24-dec-2026).
+        If Fo4GBufferConstants.GateMutantOn("paint-inside-frame") Then
+            DrawRequestedFrame()
+            Exit Sub
+        End If
+#End If
+        BeginInvoke(_drawRequestedFrame)
+    End Sub
+
+    Private ReadOnly _drawRequestedFrame As Action = AddressOf DrawRequestedFrame
+
+    ''' <summary>The frame a paint asked for (OnPaint), drawn by the message loop: nothing when another frame served the request first. A
+    ''' control not shown leaves the request standing: Windows paints it when it is.</summary>
+    Friend Sub DrawRequestedFrame()
+        If _isTearingDown OrElse Me.IsDisposed OrElse Me.Disposing OrElse Not UpdateRequired Then Exit Sub
+        If Not Me.Visible OrElse Me.Width <= 0 OrElse Me.Height <= 0 Then Exit Sub
         ' Consume the current render request up front so any new request raised
         ' during RenderScene survives this frame and schedules the next one.
         UpdateRequired = False
@@ -4222,7 +4274,7 @@ Public Class PreviewControl
     End Sub
 
     ''' <summary>Dibuja y presenta un frame: RenderScene + SwapBuffers + FinishRenderFrame. Lo
-    ''' llaman OnPaint (camino diferido normal, vía WM_PAINT), RefreshRender durante el play
+    ''' llaman DrawRequestedFrame (camino diferido normal: el cuadro que pidió OnPaint), RefreshRender durante el play
     ''' (camino sincrónico) y las capturas que presentan (DrawPendingFrame, ReadPixelPatch). Centralizado
     ''' para tener un único punto de present: UN swap por frame, el de acá (S0 fase 7 rev-03: una
     ''' tarjeta dibujada dentro del frame ya no hace el suyo, Processing_Status).</summary>
@@ -4864,8 +4916,9 @@ Public Class PreviewControl
         ' (hide/show, recreacion de handle, compositor DWM) sin pagar un redraw en cada tick.
         ' GUARD: solo dispara si ESTE control tiene el contexto GL. Varios PreviewControl conviven entre el
         ' MainForm y los editores modales, cada uno con su contexto, y el "contexto actual" de OpenTK es por
-        ' hilo y global al proceso: un Invalidate -> OnPaint -> MakeCurrent desde un control que no es el actual
-        ' le roba el contexto al hermano que lo tiene (tipicamente a mitad de frame) y corrompe los dos renders.
+        ' hilo y global al proceso: un Invalidate -> OnPaint -> cuadro -> MakeCurrent desde un control que no es el actual
+        ' le saca el contexto al hermano que lo tiene (nunca a mitad de un trabajo: el cuadro lo dibuja el bucle de mensajes, OnPaint; si
+        ' entre dos usos del hermano que cuenten con seguir teniendolo).
         ' Si no somos los actuales, el contador se mantiene en el umbral para re-disparar en el proximo tick.
         _ticksSinceLastPresent += 1
         Dim safetyDue As Boolean = (_ticksSinceLastPresent >= SafetyRepaintTicks)
@@ -12237,17 +12290,18 @@ Public Class PreviewModel
             If HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then ReportMaterialFileNotices(NoticeName(Nothing), shp.ShapeMaterial)
             ' S6 3.5b (P-V-2): the geometry the game crashes on, from the same producer and with the same visibility as its material's
             Dim choque = GeometryCrashReason(shp)
-            If choque IsNot Nothing AndAlso HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then
+            ' (IsUndrawnShapeListed: also when only the binding hides it - no view draws it, so this line is the one that says why)
+            If choque IsNot Nothing AndAlso HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) Then
                 ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(choque), FrameNoticeId.SseGeometryCrashesTheGame)
             End If
             ' S6 audit r1 au-07 (user decision of 5-dec-2026): the geometry whose loaded triangles are undefined, from the same producer
             Dim indefinida = GeometryUndefinedReason(shp)
-            If indefinida IsNot Nothing AndAlso HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then
+            If indefinida IsNot Nothing AndAlso HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) Then
                 ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(indefinida), FrameNoticeId.SseGeometryUndefinedIndices)
             End If
             ' skin sin huesos (user decision of 17-dec-2026): a skin whose bones the game reads from memory it never wrote, from the same producer
             Dim pielIndefinida = SkinBonesUndefinedReason(shp)
-            If pielIndefinida IsNot Nothing AndAlso HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then
+            If pielIndefinida IsNot Nothing AndAlso HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) Then
                 ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(pielIndefinida), FrameNoticeId.SkinBonesUndefinedNotDrawn)
             End If
             ' S5 F2.2: a layer's material file with the layer's own visibility (LayerVisibility).
@@ -19872,6 +19926,9 @@ Public Class PreviewModel
                              Optional decalBase As DecalBaseStep = DecalBaseStep.None)
         For Each it In seq
             If _drawOnlyLightDecals AndAlso Not DecalLayerOnlyAddsLight(it) Then Continue For
+#If DEBUG Then
+            PreviewControl.GateDrawingPoint?.Invoke("colour")
+#End If
             If it.Layer Is Nothing Then
                 If Not InFrameView(it.Mesh, Nothing, it.Mesh.BoundsMin, it.Mesh.BoundsMax) Then Continue For
                 it.Mesh.Render(projection, camera, decalBase:=decalBase)
@@ -19968,6 +20025,9 @@ Public Class PreviewModel
                 If mesh Is Nothing OrElse mesh.MeshData?.Shape Is Nothing OrElse mesh.MeshData.Shape.Wireframe Then Continue For
                 If Not InFrameView(mesh, Nothing, mesh.BoundsMin, mesh.BoundsMax) Then Continue For
                 If Not enPrepass(mesh.MeshData.Material) Then Continue For
+#If DEBUG Then
+                PreviewControl.GateDrawingPoint?.Invoke("prepass")
+#End If
                 mesh.Render(projection, camera, ssePrepass:=True)
             Next
             For Each it In AllOverlayItems()
@@ -20617,6 +20677,9 @@ Public Class PreviewModel
         For Each mesh In meshes
             If mesh?.MeshData?.Shape Is Nothing Then Continue For
             If Not mesh.HasNoVertexBox() AndAlso Not InFrameView(mesh, Nothing, mesh.BoundsMin, mesh.BoundsMax) Then Continue For
+#If DEBUG Then
+            PreviewControl.GateDrawingPoint?.Invoke("undrawn")
+#End If
             mesh.ReportUndrawn(Nothing)
             mesh.ReportMissingOverlayMaterials()
             mesh.ReportMaterialFileCrash()

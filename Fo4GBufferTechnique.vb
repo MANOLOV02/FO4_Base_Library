@@ -180,11 +180,6 @@ Friend Module Fo4GBufferTechnique
         Else
             m = Fo4EngineMaterial.FromInlineMaterial(mb, f, nifBlock)
         End If
-        ' rev-43 b (user decision): a FaceGen part of the NPC Manager preview draws with the wetness the bake writes.
-        If mb.WetnessIsBaked() Then
-            Dim w = mb.EngineWetness()
-            m.Wetness = {w.SpecScale, w.SpecPowerScale, w.SpecMinvar, w.EnvMapScale, w.FresnelPower, w.Metalness}
-        End If
         ' Slot-42 fixer 0x1421793F0 (every shape; dump_fixer_1421793F0.txt), in its order.
         f = SetBit(f, 37, ColorOffset(vertexDesc) <> 0UI)
         Fo4EngineMaterial.FixMaterial(m, f)                                                   ' 0x1421794FD..0x142179516

@@ -802,6 +802,53 @@ Public Class Nifcontent_Class_Manolo
         End Using
     End Function
 
+    ''' <summary>Runs a change on this NIF; if it throws, the blocks, the header and the materials go back to what they were and the exception goes on.
+    ''' The blocks are the SAME objects, with the state they had: the editor's Cancel holds its shape's blocks by reference (BloquesAnotados). The
+    ''' header is the same object too, with every field it had: NiHeader.Clone leaves out what depends on the blocks, and two of those are not
+    ''' rebuilt - the roots of the footer and the group sizes, which have no setter.</summary>
+    Public Sub ConReversion(cambio As Action)
+        Dim suyos = Blocks.ToList(), antes = DirectCast(Clone(), NiflySharp.NifFile), materiales As New SortedDictionary(Of String, RelatedMaterial_Class)(BaseMaterials)
+        Dim encabezado = Header, suEstado = CamposDe(encabezado.GetType()).Select(Function(f) (Campo:=f, Valor:=ListaPropia(f.GetValue(encabezado)))).ToList()
+        Try
+            cambio()
+        Catch
+            For i = 0 To suyos.Count - 1
+                CopiarEstado(antes.Blocks(i), suyos(i))
+            Next
+            Header = encabezado
+            For Each c In suEstado
+                c.Campo.SetValue(encabezado, c.Valor)
+            Next
+            Blocks = suyos
+            LinkGeometryData()   ' the copied state points to the copies' geometry data
+            BaseMaterials = materiales
+            Throw
+        End Try
+    End Sub
+
+    ''' <summary>Every field of <paramref name="origen"/>, those of its base classes included, into <paramref name="destino"/> (the same class).</summary>
+    Private Shared Sub CopiarEstado(origen As INiObject, destino As INiObject)
+        If origen.GetType() IsNot destino.GetType() Then Throw New InvalidOperationException($"{destino.GetType().Name} was copied as {origen.GetType().Name}.")
+        For Each f In CamposDe(destino.GetType())
+            f.SetValue(destino, f.GetValue(origen))
+        Next
+    End Sub
+
+    ''' <summary>Every instance field of <paramref name="t"/>, private ones and those of its base classes included.</summary>
+    Private Shared Iterator Function CamposDe(t As Type) As IEnumerable(Of Reflection.FieldInfo)
+        While t IsNot Nothing
+            For Each f In t.GetFields(Reflection.BindingFlags.Instance Or Reflection.BindingFlags.Public Or Reflection.BindingFlags.NonPublic Or Reflection.BindingFlags.DeclaredOnly)
+                Yield f
+            Next
+            t = t.BaseType
+        End While
+    End Function
+
+    ''' <summary>A list as another list with the same elements, which changing the first does not change; anything else as it is.</summary>
+    Private Shared Function ListaPropia(valor As Object) As Object
+        Return If(TypeOf valor Is System.Collections.IList, Activator.CreateInstance(valor.GetType(), valor), valor)
+    End Function
+
     ''' <summary>
     ''' Shapes del NIF, o vacio si todavia no se cargo ninguno. <c>NifFile.GetShapes</c> hace
     ''' `Blocks.OfType(...)` sin guard y tira ArgumentNullException con un

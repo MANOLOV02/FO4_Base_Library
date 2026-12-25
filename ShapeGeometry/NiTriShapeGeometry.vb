@@ -94,6 +94,12 @@ Public Class NiTriShapeGeometry
         End Get
     End Property
 
+    Public ReadOnly Property MaxTriangleCount As Integer Implements IShapeGeometry.MaxTriangleCount
+        Get
+            Return UShort.MaxValue
+        End Get
+    End Property
+
     Public ReadOnly Property HasNormals As Boolean Implements IShapeGeometry.HasNormals
         Get
             Dim d = GetData()
@@ -654,6 +660,10 @@ Public Class NiTriShapeGeometry
     Public Sub SetTriangles(triangles As List(Of Triangle), provenance As TriangleRemap) Implements IShapeGeometry.SetTriangles
         Dim d = GetData()
         If d Is Nothing Then Return
+        ' NiflySharp keeps only the first 65535 triangles: throw, as ResizeVertices does.
+        If triangles.Count > MaxTriangleCount Then
+            Throw New InvalidOperationException($"SetTriangles: {triangles.Count} triangles exceed the {MaxTriangleCount} the block can declare in the file.")
+        End If
 
         ' Snapshot OLD metadata BEFORE writing — needed for redistribution.
         Dim bsLod = TryCast(_shape, BSLODTriShape)
