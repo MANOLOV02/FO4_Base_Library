@@ -23,10 +23,10 @@ Friend Module SamplerLaw
         Detail = 8
         Height = 11
         InnerLayer = 12
-        ''' <summary>Fallout 4's edit views (Shader_Class_Fo4EditView): the z-prepass's t0 for the prepass's cut (ola 7f round 2, p7f-03;
-        ''' Render ApplyFo4EditViewDepthCut) - its own unit, so its sampler (UtilityDiffuse) does not replace the colour slot 0's.</summary>
+        ''' <summary>The edit views (Shader_Class_EditView, both games): the z-prepass's t0 for the prepass's cut (ola 7f round 2, p7f-03;
+        ''' Render ApplyEditViewDepthCut) - its own unit, so its sampler (UtilityDiffuse) does not replace the colour slot 0's.</summary>
         EditViewPrepassT0 = 13
-        ''' <summary>Skyrim SE's debug views (Fragment_SSE, U5 of Ola SSE S2): the z-prepass's t7 of an effect - its palette, the utility
+        ''' <summary>Skyrim SE's debug views (Shader_Class_EditView, U5 of Ola SSE S2): the z-prepass's t7 of an effect - its palette, the utility
         ''' PS 11465 / 11466's - for the prepass's cut (Render ApplySseEditViewDepthCut), at its own unit.</summary>
         EditViewPrepassT7 = 14
         ''' <summary>Skyrim SE's utility PS t1 (the refraction normals' records, layout(binding = 1) of SseUtlPs_rec11290; Ola SSE S3 F2.4): a g7

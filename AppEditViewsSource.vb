@@ -43,7 +43,7 @@ Friend Module AppEditViewsSource
 "
 
     ''' <summary>THE MASK VIEW'S FACTOR of a vertex of mask <c>m</c> (the app's edit view, no engine counterpart): ONE text and ONE law for
-    ''' the six vertex stages that draw the view (Ola SSE S2 rev-06: Vertex_Fo4EditView, Vertex_SSE and the feet of Fallout 4's G-buffer and
+    ''' the vertex stages that draw the view (Ola SSE S2 rev-06: the edit views' two, Shader_Class_EditView.VertexOf, Vertex_SSE and the feet of Fallout 4's G-buffer and
     ''' effect VS and of Skyrim SE's lighting and effect VS), each calling it with its mask and the shape's zap switch (bApplyZap,
     ''' IRenderableShape.ApplyZaps). A mask m &gt;= 0 gives 1 - m / 1.5. A negative mask is the zap mark (MorphEngine.ApplyMorphPlan writes
     ''' -t): with the zap on, 1 - |m| / 1.5 (the vertex is not drawn anyway: the element buffer and the PS kill drop it); with the zap off the

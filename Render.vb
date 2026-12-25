@@ -309,7 +309,8 @@ Public Class PreviewControl
     ''' it the first time the frame asks for it, in this control's context. A build that fails aborts the frame (RenderScene, AbortFrame):
     ''' nothing of it is presented, its game gets its status card with the error (rev-38 / rev-50), and the failure is remembered. Nothing
     ''' before OnLoad and after Clean. A gate may put its own program in a slot (the setter); the slot's own is still released by it.</summary>
-    Private _fo4EditView As LazyProgram(Of Shader_Class_Fo4EditView)
+    Private _editViewFo4 As LazyProgram(Of Shader_Class_EditView)
+    Private _editViewSse As LazyProgram(Of Shader_Class_EditView)
     Private _sseShader As LazyProgram(Of Shader_Class_SSE)
     Private _floor As LazyProgram(Of Floor_Shader_Class)
     Private _background As LazyProgram(Of Background_Shader_Class)
@@ -320,15 +321,25 @@ Public Class PreviewControl
     Private _shadowVisibility As LazyProgram(Of ShadowVisibility_Shader_Class)
     Private _appAoBlur As LazyProgram(Of AppAoBlur_Shader_Class)
     Private _shadowVisibilityView As LazyProgram(Of ShadowVisibilityView_Shader_Class)
-    ''' <summary>Fallout 4's edit views (Shader_Class_Fo4EditView, ola 7f): the wireframe and the shader debug views - the game's shapes are drawn by its transcribed programs (SharedFo4Deferred).</summary>
-    Public Property SharedFo4EditViewShader As Shader_Class_Fo4EditView
+    ''' <summary>Fallout 4's edit views (Shader_Class_EditView, SpecFo4): the wireframe and the shader debug views - the game's shapes are drawn by its transcribed programs (SharedFo4Deferred).</summary>
+    Public Property SharedEditViewFo4 As Shader_Class_EditView
         Get
-            Return _fo4EditView?.GetProgram()
+            Return _editViewFo4?.GetProgram()
         End Get
-        Set(value As Shader_Class_Fo4EditView)
-            _fo4EditView?.SetProgram(value)
+        Set(value As Shader_Class_EditView)
+            _editViewFo4?.SetProgram(value)
         End Set
     End Property
+    ''' <summary>Skyrim SE's edit views (Shader_Class_EditView, SpecSse; Ola SSE S7 F1): the same program, the game's own laws.</summary>
+    Public Property SharedEditViewSse As Shader_Class_EditView
+        Get
+            Return _editViewSse?.GetProgram()
+        End Get
+        Set(value As Shader_Class_EditView)
+            _editViewSse?.SetProgram(value)
+        End Set
+    End Property
+    ''' <summary>Skyrim SE's old app program (Shader_Class_SSE): nothing draws with it since S7 F-R6 (ParityGate `edit-view-program` [ev-route]); it goes in S7 F4.</summary>
     Public Property SharedSSEShader As Shader_Class_SSE
         Get
             Return _sseShader?.GetProgram()
@@ -486,9 +497,14 @@ Public Class PreviewControl
 
     Public Event ColorPicked As EventHandler(Of ColorPickedEventArgs)
 
-    ''' <summary>F9 (r8 rev-21 (1)): the notice of a read that met a frame still compiling its programs (UI in English): the picker's
-    ''' ColorPickPending and the hosts that read pixels (NPC Manager's skin tint panel) say it in these words.</summary>
-    Public Const ShadersCompilingNotice As String = "Shaders are compiling; try again when the preview is ready"
+    ''' <summary>F9 (r8 rev-21 (1)): THE NOTICE OF A READ THAT MET A PENDING FRAME (UI in English), its one seat: the picker's ColorPickPending and the hosts
+    ''' that read pixels (NPC Manager's skin tint panel) say it. The same answer as the frame's own card (PendingFrame): "compiling" only when a program
+    ''' of the wave has to be compiled; programs that are only loaded from the cache are the preview still loading.</summary>
+    Public ReadOnly Property PendingReadNotice As String
+        Get
+            Return If(_lastPendingCompiles, "Shaders are compiling; try again when the preview is ready", "The preview is still loading; try again when it is ready")
+        End Get
+    End Property
 
     ''' <summary>F9: the picker's click met a frame whose programs are still being built (ReadPixelDisplay IsPending): no colour is picked,
     ''' the pick mode stays armed, and <see cref="Message"/> says why.</summary>
@@ -573,14 +589,12 @@ Public Class PreviewControl
         NotifyCaptureBusy()
         Me.BeginInvoke(Sub() cb(bmp, why))
     End Sub
-    ''' <summary>The frame's own program, chosen by the active game (FrameGameIsSse): Skyrim SE's game shader (Shader_Class_SSE), or
-    ''' Fallout 4's edit views (Shader_Class_Fo4EditView: the wireframe and the debug views; the game's shapes draw with
-    ''' SharedFo4Deferred), built on its first use (ProgramUnavailableException when it does not build: the frame aborts) - never the
+    ''' <summary>The app's own program of the frame: the edit views (Shader_Class_EditView: the wireframe and the debug views; the game's shapes draw
+    ''' with its transcribed programs) of the active game (FrameGameIsSse), built on its first use (ProgramUnavailableException when it does not build: the frame aborts) - never the
     ''' other game's program. Nothing before OnLoad and after Clean.</summary>
     Public ReadOnly Property CurrentShader As Shader_Base_Class
         Get
-            If FrameGameIsSse Then Return SharedSSEShader
-            Return SharedFo4EditViewShader
+            Return If(FrameGameIsSse, SharedEditViewSse, SharedEditViewFo4)
         End Get
     End Property
 
@@ -606,7 +620,8 @@ Public Class PreviewControl
             Me.Wrap = wrap
         End Sub
     End Class
-    Private Shared ReadOnly RowFo4EditView As New SlotRow(Of Shader_Class_Fo4EditView)("SharedFo4EditViewShader", Shader_Class_Fo4EditView.Spec, Function(id) New Shader_Class_Fo4EditView(id))
+    Private Shared ReadOnly RowEditViewFo4 As New SlotRow(Of Shader_Class_EditView)("SharedEditViewFo4", Shader_Class_EditView.SpecFo4, Function(id) New Shader_Class_EditView(id, Shader_Class_EditView.SpecFo4))
+    Private Shared ReadOnly RowEditViewSse As New SlotRow(Of Shader_Class_EditView)("SharedEditViewSse", Shader_Class_EditView.SpecSse, Function(id) New Shader_Class_EditView(id, Shader_Class_EditView.SpecSse))
     Private Shared ReadOnly RowSse As New SlotRow(Of Shader_Class_SSE)("SharedSSEShader", Shader_Class_SSE.Spec, Function(id) New Shader_Class_SSE(id))
     Private Shared ReadOnly RowFloor As New SlotRow(Of Floor_Shader_Class)("SharedFloorShader", Floor_Shader_Class.Spec, Function(id) New Floor_Shader_Class(id))
     Private Shared ReadOnly RowBackground As New SlotRow(Of Background_Shader_Class)("SharedBackgroundShader", Background_Shader_Class.Spec, Function(id) New Background_Shader_Class(id))
@@ -620,7 +635,7 @@ Public Class PreviewControl
 
     ''' <summary>The control's own slots, (name, spec) in slot order (ProgramCatalog's app-sets).</summary>
     Friend Shared Function ControlSlotSpecs() As (Name As String, Spec As ProgramSpec)()
-        Return {(RowFo4EditView.Name, RowFo4EditView.Spec), (RowSse.Name, RowSse.Spec), (RowFloor.Name, RowFloor.Spec),
+        Return {(RowEditViewFo4.Name, RowEditViewFo4.Spec), (RowEditViewSse.Name, RowEditViewSse.Spec), (RowSse.Name, RowSse.Spec), (RowFloor.Name, RowFloor.Spec),
                 (RowBackground.Name, RowBackground.Spec),
                 (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowSseDecalBaseDepth.Name, RowSseDecalBaseDepth.Spec),
                 (RowSseDecalBaseSurface.Name, RowSseDecalBaseSurface.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
@@ -667,8 +682,10 @@ Public Class PreviewControl
         _framePending = True
     End Sub
     Private _framePending As Boolean
-    ''' <summary>The last frame RenderScene drew was a pending one ("Compiling shaders"): not a frame to read nor to capture.</summary>
+    ''' <summary>The last frame RenderScene drew was a pending one (PendingFrame): not a frame to read nor to capture.</summary>
     Private _lastFramePending As Boolean
+    ''' <summary>The last pending frame had something to compile (PendingFrame's card; PendingReadNotice).</summary>
+    Private _lastPendingCompiles As Boolean
 
     ''' <summary>The control is being released (BeginTeardown): nothing is asked from the builder (r3 rev-13).</summary>
     Friend ReadOnly Property TearingDown As Boolean
@@ -678,8 +695,10 @@ Public Class PreviewControl
     End Property
 
 #If DEBUG Then
-    ''' <summary>GATE ONLY (F9): the frames this control drew as "Compiling shaders" (PendingFrame).</summary>
+    ''' <summary>GATE ONLY (F9): the frames this control could not finish because a program was being built (PendingFrame).</summary>
     Friend GatePendingFrames As Integer
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): the ones of them that said "Compiling shaders".</summary>
+    Friend GateCompilingCards As Integer
     ''' <summary>GATE ONLY (S5 closing lote, ShadowGate --controller-rest-wiring's NOT CONCLUSIVE reason): the last frame RenderScene drew was
     ''' complete, not a pending one (PendingFrame) - CaptureBusy's term: a pending frame is not a frame to read.</summary>
     Friend ReadOnly Property GateLastFrameComplete As Boolean
@@ -696,9 +715,18 @@ Public Class PreviewControl
 #End If
 
     ''' <summary>F9 (r1 §1.3): the frame could not be drawn whole yet - a program it asked for is being built: the context back to its
-    ''' state between frames, the frame's notices discarded (a gap that is only pending is not told), and the card CompilingCardText
-    ''' (n finished, m asked in this wave; m grows while a frame discovers slots one at a time - declared in r1 §1.3, user's choice
-    ''' Q1 (a)). No Retry: the builder finishes by itself and asks for the next frame.</summary>
+    ''' state between frames and the frame's notices discarded (a gap that is only pending is not told). WHAT THE WINDOW SAYS MEANWHILE (the
+    ''' user, 25-dec-2026: the card "should appear only if there is something to compile"):
+    ''' <list type="bullet">
+    ''' <item>a program of this wave has to be COMPILED (ProgramBuilder.Wave): the card CompilingCardText (n compiled, m to compile; m grows while a
+    ''' frame discovers slots one at a time - declared in r1 §1.3, user's choice Q1 (a));</item>
+    ''' <item>they are only being LOADED from the cache: the picture the window has stays, card or scene, with its notice - presented again from its
+    ''' own target (SceneTargets: the frame was drawn into the other one), so it holds when Windows lost it or the window has a new size (a
+    ''' card is laid out again for it);</item>
+    ''' <item>there is no picture to keep (the control's first frame; a window drawn without offscreen targets): the card the control had, or the one
+    ''' a load starts with.</item>
+    ''' </list>
+    ''' No Retry: the builder finishes by itself and asks for the next frame.</summary>
     Private Sub PendingFrame()
         _frameRowsD3D = False
         _fo4GBufferThisFrame = False
@@ -708,8 +736,25 @@ Public Class PreviewControl
         End If
         ApplyContextBaseState()
         Dim w = _builder.Wave
-        DrawStatusCard(CompilingCardText(w.Done, Math.Max(w.Requested, w.Done)), 0)
+        Dim compila = w.ToCompile > 0
+#If DEBUG Then
+        ' GATE (ShadowGate --compiling-card, subject mutant): the card of every pending frame, with nothing to compile too (before 25-dec-2026).
+        If Fo4GBufferConstants.GateMutantOn("compiling-card-always") Then compila = True
+#End If
+        If compila Then
+            DrawStatusCard(CompilingCardText(w.Compiled, w.ToCompile), 0)
+#If DEBUG Then
+            GateCompilingCards += 1
+#End If
+        ElseIf _frameOffscreen AndAlso _targets.HasShown AndAlso (_shownCard Is Nothing OrElse Not _targets.ShownResized) Then
+            _keepShown = True
+            _statusDrawnInFrame = _shownCard IsNot Nothing
+        Else
+            DrawStatusCard(If(_shownCard, LoadingCardText), 0)
+        End If
+        UpdateRequired = False   ' the next frame is asked for by the builder's notice (RenderScene's tail closes the race)
         _lastFramePending = True
+        _lastPendingCompiles = compila
 #If DEBUG Then
         GatePendingFrames += 1
         ' [unit-binds] (probador S3 r2 H9): a pending frame is not presented - the card is, and the frame's notices are discarded above - so
@@ -801,7 +846,10 @@ Public Class PreviewControl
     End Sub
 #End If
 
-    ''' <summary>THE TEXT OF THE CARD OF A FRAME WHOSE PROGRAMS ARE BEING BUILT, its one seat (the user, 4-nov).</summary>
+    ''' <summary>The card a load of shapes starts with (RunRenderPipeline).</summary>
+    Friend Const LoadingCardText As String = "Loading..."
+
+    ''' <summary>THE TEXT OF THE CARD OF A FRAME WHOSE PROGRAMS ARE BEING COMPILED, its one seat (the user, 4-nov).</summary>
     Friend Shared Function CompilingCardText(done As Integer, total As Integer) As String
         Return $"Compiling shaders {done}/{total} (once per version update)"
     End Function
@@ -809,7 +857,8 @@ Public Class PreviewControl
     ''' <summary>Makes the control's program slots and holders (OnLoad; ReleasePrograms): nothing is built - every program is built by
     ''' its first use (see the slots' summary), each slot from its row, by the control's builder (F9).</summary>
     Private Sub CreateProgramSlots()
-        _fo4EditView = ProgramSlot(RowFo4EditView)
+        _editViewFo4 = ProgramSlot(RowEditViewFo4)
+        _editViewSse = ProgramSlot(RowEditViewSse)
         _sseShader = ProgramSlot(RowSse)
         _floor = ProgramSlot(RowFloor)
         _background = ProgramSlot(RowBackground)
@@ -849,7 +898,7 @@ Public Class PreviewControl
     ''' <summary>Every slot of the control's own programs and of its holder of the post app passes; Fallout 4's deferred programs are
     ''' their holder's (Fo4DeferredPrograms) and Skyrim SE's engine programs, the SAO's records included, SseEnginePrograms'.</summary>
     Private Iterator Function ProgramSlots() As IEnumerable(Of IProgramSlot)
-        For Each s As IProgramSlot In {_fo4EditView, _sseShader, _floor, _background, _sseDecalBaseMark, _sseDecalBaseDepth, _sseDecalBaseSurface, _groundShadow, _shadowVisibility,
+        For Each s As IProgramSlot In {_editViewFo4, _editViewSse, _sseShader, _floor, _background, _sseDecalBaseMark, _sseDecalBaseDepth, _sseDecalBaseSurface, _groundShadow, _shadowVisibility,
                                        _appAoBlur, _shadowVisibilityView}
             If s IsNot Nothing Then Yield s
         Next
@@ -872,7 +921,8 @@ Public Class PreviewControl
         SharedSseEngine?.Dispose()
         ShadowVisibility.Free()
         SseCharacterLight.Free()
-        _fo4EditView = Nothing
+        _editViewFo4 = Nothing
+        _editViewSse = Nothing
         _sseShader = Nothing
         _floor = Nothing
         _background = Nothing
@@ -1635,7 +1685,7 @@ Public Class PreviewControl
         Me.EnsureContextCurrent()
         ' The card is display-space UI: it goes to the DISPLAY target (also when called in the middle of a
         ' frame whose scene target is the HDR one), and is presented from there like any frame.
-        Dim offscreen = _targets.Ensure(Me.Width, Me.Height)
+        Dim offscreen = _targets.Ensure(Me.Width, Me.Height, Config_App.Current.Setting_BackColor)
         If offscreen Then
             _targets.BindDisplay()
         Else
@@ -1671,6 +1721,7 @@ Public Class PreviewControl
             _cardButtonTop = y + overlay.LabelHeight + NoticeMargin
         End If
         _statusDrawnInFrame = True
+        _drawnCard = Texto
         ' S0 fase 7 rev-03: a card drawn INSIDE a frame (RenderScene: the program error card, the standing render failure, "Texturing...")
         ' is that frame's image: the frame's tail presents it (Present, the retries' close, PresentFrame's one swap). Only a card drawn
         ' outside a frame ("Loading...", "Empty", "Render error") is a frame of its own and presents itself.
@@ -1680,6 +1731,7 @@ Public Class PreviewControl
         If Fo4GBufferConstants.GateMutantOn("program-card-own-present") Then ownPresent = True
 #End If
         If ownPresent Then
+            _shownCard = Texto
             If offscreen Then _targets.Present()
 #If DEBUG Then
             If GateCaptureWindow Then
@@ -1845,17 +1897,18 @@ Public Class PreviewControl
         Return New AjustesDeGeometria With {
             .Gpu = Config_App.Current.Setting_GPUSkinning,
             .Recalc = Config_App.Current.Setting_RecalculateNormals,
-            .SingleBone = Config_App.Current.Setting_SingleBoneSkinning,
+            .SingleBone = Config_App.SingleBoneSkinningEfectivo(),
             .Tbn = Config_App.Current.Setting_TBN}
     End Function
 
     ''' <summary>Empuja al PreviewModel VIVO los ajustes de render de Config_App y re-corre el pipeline.
     '''
     ''' <para>Existe porque esos ajustes NO se leen de Config_App en el camino de dibujo: viven duplicados
-    ''' como estado del modelo (<c>Model.RecalculateNormals</c>, <c>Model.SingleBoneSkinning</c>). Cambiar la
-    ''' config sin empujarlos no hace nada visible, y el usuario ve una casilla que "no funciona". El piso ya no
-    ''' se empuja: FloorRenderer lee Enabled, Size, StepSize y Color del config cada vez (un solo dueno; plan
-    ''' pre-S7+S7, paso PISO).</para>
+    ''' como estado del modelo (<c>Model.RecalculateNormals</c>). Cambiar la
+    ''' config sin empujarlos no hace nada visible, y el usuario ve una casilla que "no funciona". El piso y la vista
+    ''' de un hueso ya no se empujan: FloorRenderer lee Enabled, Size, StepSize y Color del config cada vez, y
+    ''' <c>Model.SingleBoneSkinning</c> lee el suyo (un solo dueno; plan pre-S7+S7, paso PISO). Igual hay que pasar
+    ''' por aca al cambiarla: la geometria se recarga.</para>
     '''
     ''' <para>Vive ACA y no en cada app: la libreria y la config son compartidas por las dos, y una copia por
     ''' app se vuelve dos.</para>
@@ -1872,7 +1925,6 @@ Public Class PreviewControl
         If m Is Nothing Then Exit Sub
 
         m.RecalculateNormals = Config_App.Current.Setting_RecalculateNormals
-        m.SingleBoneSkinning = Config_App.Current.Setting_SingleBoneSkinning
         ' EL ESPEJO SON TRES, NO DOS: Config -> Model -> Intent. `Model.RecalculateNormals` lo lee la
         ' EXTRACCION de geometria (ExtractSkinnedGeometry) y `Intent.RecalculateNormals` lo lee el paso de
         ' MORPHS (ApplyMorphPlan). Empujar solo el Model dejaba la casilla a medias: en una escena sin
@@ -2212,8 +2264,14 @@ Public Class PreviewControl
             Dim isNewShapeSet = (_lastLoadedShapesSource Is Nothing) OrElse
                                 Not ReferenceEquals(_lastLoadedShapesSource, intent.Shapes)
             If isNewShapeSet Then
-                Model.Clean(True)
-                Model.Processing_Status_GL("Loading...")
+                ' no card of its own ("Cleaned" is the one of a control emptied to stay empty: PreviewControl.Clean): a load says "Loading..." from its start
+                Dim conTarjeta = False
+#If DEBUG Then
+                ' GATE (ShadowGate --compiling-card, subject mutant): "Cleaned" in every load, between two "Loading..." (before 25-dec-2026).
+                conTarjeta = Fo4GBufferConstants.GateMutantOn("load-says-cleaned")
+#End If
+                Model.Clean(conTarjeta)
+                Model.Processing_Status_GL(LoadingCardText)
                 ' Caller opt-in: preserve already-uploaded GL textures across the swap. Pending
                 ' uploads are still cancelled — those were keyed on the OLD shape set and racing
                 ' them with the new set is unsafe. Already-resident textures get reused if the
@@ -3594,6 +3652,14 @@ Public Class PreviewControl
     ''' <summary>True from the start of RenderScene's frame to its tail: a status card drawn meanwhile is the frame's image, presented
     ''' by the frame's tail (Processing_Status, S0 fase 7 rev-03).</summary>
     Private _frameOpen As Boolean
+    ''' <summary>The frame being drawn goes through the offscreen targets.</summary>
+    Private _frameOffscreen As Boolean
+    ''' <summary>The frame is pending and the window keeps the picture it has (PendingFrame).</summary>
+    Private _keepShown As Boolean
+    ''' <summary>The text of the last card drawn; and WHAT THE WINDOW SHOWS: a card's text, or Nothing = a scene, with the lines of its notice
+    ''' (DrawPreviewGapNotice: they are on the window, not in the kept picture).</summary>
+    Private _drawnCard, _shownCard As String
+    Private _shownNotice As New List(Of String)
     ''' <summary>The game of the last frame drawn (RenderScene): a change of game is a gesture that retries the new game's programs
     ''' (ForgetProgramFailures, S0 fase 7 rev-08). Nothing before the first frame.</summary>
     Private _lastFrameGameIsSse As Boolean?
@@ -3696,7 +3762,7 @@ Public Class PreviewControl
         ' the start of a frame - before anything of it is drawn: the probe's depth is the window's, which a direct frame clears and an
         ' offscreen frame never reads -, only up to the first presented frame (DefaultFramebufferAttemptsClose below).
         Gl43.MeasureDefaultFramebufferIfNeeded()
-        Dim offscreen = _targets.Ensure(Me.Width, Me.Height)
+        Dim offscreen = _targets.Ensure(Me.Width, Me.Height, Config_App.Current.Setting_BackColor)
 #If DEBUG Then
         ' GATE ONLY (shadows v3 adenda 11 rev-f42; ShadowGate --shadow-sample --window-shadow-gate): the frame as when its offscreen targets could not be
         ' allocated - drawn straight into the window.
@@ -3715,7 +3781,11 @@ Public Class PreviewControl
         System.Array.Copy(PreviewModel.GateUnitChecked, _gateUnitCheckedMark, _gateUnitCheckedMark.Length)
         _gateFrameLogMarks = GateFrameLogMarks()
 #End If
-        Dim completions = _builder.Completions
+        Dim avisos = _builder.Notices
+        _frameOffscreen = offscreen
+        _keepShown = False
+        Dim dibujado = False
+        If offscreen Then _targets.BeginFrame()
         _frameOpen = True
         Try
             If ProgramErrorCardText(frameIsSse) IsNot Nothing Then
@@ -3734,19 +3804,26 @@ Public Class PreviewControl
             Else
                 DrawSceneFrame(offscreen)
             End If
+            dibujado = Not _keepShown
+#If DEBUG Then
+            ' GATE (ShadowGate --compiling-card, subject mutant): a pending frame presents what it had drawn, not the window's picture.
+            If Fo4GBufferConstants.GateMutantOn("pending-picture-not-kept") Then dibujado = True
+#End If
         Finally
             _frameOpen = False
+            _targets.EndFrame(dibujado)   ' a frame that threw is let go too
         End Try
         If offscreen Then _targets.Present()
-        If Not _statusDrawnInFrame Then DrawPreviewGapNotice()
+        If Not _keepShown Then _shownCard = If(_statusDrawnInFrame, _drawnCard, Nothing)
+        If Not _statusDrawnInFrame Then DrawPreviewGapNotice(kept:=_keepShown)
         _frameFbo = 0
         Gl43.DefaultFramebufferAttemptsClose()                        ' rev-E11: the first presented frame closes the retries
         ShowRetry(_programCardInFrame)
         _lastPresentedComplete = Not _lastFramePending
         If _lastFramePending Then
-            ' F9 (r2 rev-04 2): the card set UpdateRequired = False; a request the builder finished meanwhile (or none left) asks for the
-            ' next frame here, so a finish between the frame's start and the card is not lost.
-            If _builder.Completions <> completions OrElse Not _builder.HasPending Then UpdateRequired = True
+            ' F9 (r2 rev-04 2): PendingFrame set UpdateRequired = False; a notice of the builder meanwhile (or nothing left in it) asks for the
+            ' next frame here, so one between the frame's start and PendingFrame is not lost.
+            If _builder.Notices <> avisos OrElse Not _builder.HasPending Then UpdateRequired = True
         Else
             _builder.EndWave()
         End If
@@ -3894,13 +3971,16 @@ Public Class PreviewControl
     ''' portraits, gate PNGs) never carry it - except when the offscreen targets could not be allocated and the capture reads the
     ''' front buffer. The text wraps at the window's width less the margin on each side. "Show errors" / "Show warnings" / "Show
     ''' info" off (Config_App.Setting_ShowErrors / Setting_ShowWarnings / Setting_ShowInfo) leave that class of lines out
-    ''' (PreviewModel.SeverityOf of each line's notice, ola 7e); the census is not touched.</summary>
-    Private Sub DrawPreviewGapNotice()
+    ''' (PreviewModel.SeverityOf of each line's notice, ola 7e); the census is not touched. <paramref name="kept"/>: the picture presented is the
+    ''' one the window had (PendingFrame), so are its lines.</summary>
+    Private Sub DrawPreviewGapNotice(kept As Boolean)
         If overlay Is Nothing OrElse _Model Is Nothing Then Exit Sub
         Dim cfg = Config_App.Current
-        Dim lines = _Model.FrameNoticeLines(errors:=cfg Is Nothing OrElse cfg.Setting_ShowErrors,
-                                            warnings:=cfg Is Nothing OrElse cfg.Setting_ShowWarnings,
-                                            info:=cfg Is Nothing OrElse cfg.Setting_ShowInfo)
+        Dim lines = If(kept, _shownNotice,
+                       _Model.FrameNoticeLines(errors:=cfg Is Nothing OrElse cfg.Setting_ShowErrors,
+                                               warnings:=cfg Is Nothing OrElse cfg.Setting_ShowWarnings,
+                                               info:=cfg Is Nothing OrElse cfg.Setting_ShowInfo))
+        _shownNotice = lines
         If lines.Count = 0 Then Exit Sub
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0)
         GL.Viewport(0, 0, Me.Width, Me.Height)
@@ -3956,7 +4036,7 @@ Public Class PreviewControl
     ''' lazo del auto-calc muestrea cientos de veces: ahi se pide sin imagen y no se aloca nada. El caller es
     ''' duenio del Bitmap y tiene que hacerle Dispose.</para></summary>
     ''' <returns>F9 (r8 rev-21 (2)): IsPending True (and no sample) when the frame drawn for the read is still compiling its programs (the
-    ''' frame is the "Compiling shaders" card, not the scene): a read never waits - the caller stops and says so (ShadersCompilingNotice).</returns>
+    ''' frame is not the scene: PendingFrame): a read never waits - the caller stops and says so (PendingReadNotice).</returns>
     Public Function ReadPixelPatch(x As Integer, y As Integer, Optional box As Integer = 3,
                                    Optional presentFrame As Boolean = True,
                                    Optional wantImage As Boolean = False) As (Mean As Color, Spread As Double, Image As Bitmap, IsPending As Boolean)
@@ -4002,7 +4082,7 @@ Public Class PreviewControl
             End While
         End If
 #End If
-        ' F9 (r8 rev-21 (2)): the frame drawn is the "Compiling shaders" card, not the scene: no sample.
+        ' F9 (r8 rev-21 (2)): the frame drawn is a pending one, not the scene: no sample.
         If _lastFramePending Then Return (CType(Color.Empty, Color), 0.0R, CType(Nothing, Bitmap), True)
 #If DEBUG Then
         GateDrawingPoint?.Invoke("read")
@@ -4299,6 +4379,7 @@ Public Class PreviewControl
     Private Sub SwapWindow()
 #If DEBUG Then
         GateSwapsInPresent += 1
+        GateOnPresent?.Invoke()
 #End If
         SwapBuffers()
     End Sub
@@ -4307,6 +4388,19 @@ Public Class PreviewControl
     ''' <summary>GATE ONLY (ShadowGate --program-abort, S0 fase 7 rev-03): PresentFrame keeps what goes to the window - the window's back
     ''' buffer right before its swap - in GateWindowFrame.</summary>
     Friend GateCaptureWindow As Boolean
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): called before each swap of the window, GateWindowFrame taken.</summary>
+    Friend GateOnPresent As Action
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): the card the window shows (Nothing = a scene).</summary>
+    Friend ReadOnly Property GateShownCardNow As String
+        Get
+            Return _shownCard
+        End Get
+    End Property
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): the picture the offscreen target keeps, drawn by nobody for this read.</summary>
+    Friend Function GateReadShown() As Bitmap
+        EnsureContextCurrent()
+        Return ReadSceneBitmap()
+    End Function
     ''' <summary>GATE ONLY: the window's back buffer of the last PresentFrame (GateCaptureWindow), top row first.</summary>
     Friend GateWindowFrame As Bitmap
     ''' <summary>GATE ONLY: the window swaps made by the last PresentFrame, its own included (one, by rev-03).</summary>
@@ -4363,7 +4457,7 @@ Public Class PreviewControl
 #End If
             If pendiente Then
                 ' F9 (r8 rev-21 (1)): no false colour - the pick mode stays armed and the notice says why.
-                RaiseEvent ColorPickPending(Me, New ColorPickPendingEventArgs(ShadersCompilingNotice))
+                RaiseEvent ColorPickPending(Me, New ColorPickPendingEventArgs(PendingReadNotice))
                 Return
             End If
             RaiseEvent ColorPicked(Me, New ColorPickedEventArgs(e.X, e.Y, c.Color))
@@ -5392,7 +5486,18 @@ Public Class PreviewModel
     Public Floor As FloorRenderer
     Public Property LoadedShapes As New List(Of IRenderableShape)
     Public Property Cleaned As Boolean = True
-    Public Property SingleBoneSkinning As Boolean = False
+    Private _unSoloHuesoDeLaVista As Boolean?
+    ''' <summary>The view of one bone: the config's (Config_App.SingleBoneSkinningEfectivo), read each time - one owner, nothing to copy at the
+    ''' start nor when the box changes -, unless this view set its own (Wardrobe Manager's editor, whose box is its window's; Create from NIF
+    ''' and the HKX pose import, always False).</summary>
+    Public Property SingleBoneSkinning As Boolean
+        Get
+            Return If(_unSoloHuesoDeLaVista.HasValue, _unSoloHuesoDeLaVista.Value, Config_App.SingleBoneSkinningEfectivo())
+        End Get
+        Set(value As Boolean)
+            _unSoloHuesoDeLaVista = value
+        End Set
+    End Property
     Public Property RecalculateNormals As Boolean = Config_App.Current.Setting_RecalculateNormals
     Private ReadOnly OpaqueMeshes As New List(Of RenderableMesh)
     Private ReadOnly DecalMeshes As New List(Of RenderableMesh)
@@ -5848,7 +5953,7 @@ Public Class PreviewModel
 
 #If DEBUG Then
     ''' <summary>DEBUG ONLY (ola 7f tester): the colour draws (shapes and overlay layers) a frame without a debug view gave the edit
-    ''' views' program without a wireframe - it has no output for them (Shader_Class_Fo4EditView); ShadowGate prints it after every
+    ''' views' program without a wireframe - it has no output for them (Shader_Class_EditView, both games); ShadowGate prints it after every
     ''' run ([editview-census]) and a count above 0 turns the run red.</summary>
     Friend Shared GateEditViewWithoutReason As Integer = 0
     ''' <summary>DEBUG ONLY ([unit-binds], ShadowGate every run; Ola SSE S1 F5): per game (0 Fallout 4, 1 Skyrim SE), the sampled units
@@ -5906,7 +6011,7 @@ Public Class PreviewModel
     ''' <summary>DEBUG (ShadowGate --sse-prepass-law [prepass-effect-missing]): the Skyrim SE z-prepass draws made this frame (DrawSseEnginePrepass,
     ''' right before its DrawElements): the mesh and the slot 0x2B technique drawn. Nothing = not capturing.</summary>
     Friend Shared GateSsePrepassDrawn As List(Of (Mesh As RenderableMesh, Technique As UInteger))
-    ''' <summary>DEBUG / GATE (ShadowGate --sse-effect-edit-frames): when not Nothing, every debug / edit view draw of Fragment_SSE appends what
+    ''' <summary>DEBUG / GATE (ShadowGate --sse-effect-edit-frames): when not Nothing, every debug / edit view draw of Skyrim SE (Shader_Class_EditView) appends what
     ''' RenderableMesh.ApplySseEditViewDepthCut gave it: the prepass's cut on or off, the prepass technique and its cut record (-2 when off).</summary>
     Friend Shared GateSseViewCuts As List(Of (Mesh As RenderableMesh, Cut As Boolean, Technique As UInteger, Record As Integer)) = Nothing
     Friend Shared GateSseCasterDraws As List(Of GateSseCasterDraw) = Nothing
@@ -5992,7 +6097,7 @@ Public Class PreviewModel
     End Property
 
     ''' <summary>The frame is Fallout 4's deferred frame: every FO4 frame except a debug view, which draws the shapes' vectors
-    ''' through the edit-view program (Shader_Class_Fo4EditView; rev-20: no forward lighting exists for a lighting shape).</summary>
+    ''' through the edit-view program (Shader_Class_EditView; rev-20: no forward lighting exists for a lighting shape).</summary>
     Friend ReadOnly Property FrameUsesFo4Deferred As Boolean
         Get
             Return Not FrameIsSse AndAlso ShaderDebugViewLaw.ShaderView = ShaderDebugView.None
@@ -7326,7 +7431,7 @@ Public Class PreviewModel
 
             ''' <summary>4/255 as the engines' kills compare it: `add r, a, l(-0.015686)` + `lt` + `discard_nz`, token 0xBC808081 - Fallout 4's
             ''' G-buffer BLEND records (b09 rec2603 l. 55-58, rec2604 l. 58-61; Fo4GBufferSource FO4_L_M0_015686) and Skyrim SE's Hair
-            ''' DEPTH_WRITE_DECALS colour pass (Fragment_SSE SSE_L_M0_015686; RE_SSE_PASS_GROUPS_DEPTH 13.2). In IEEE float32 a + (-c) is
+            ''' DEPTH_WRITE_DECALS colour pass (the edit views' SSE_L_M0_015686; RE_SSE_PASS_GROUPS_DEPTH 13.2). In IEEE float32 a + (-c) is
             ''' a - c, so the cut keeps +c (0x3C808081).</summary>
             Private Shared ReadOnly KillFourOver255 As Single = BitConverter.Int32BitsToSingle(&H3C808081)
 
@@ -7351,7 +7456,7 @@ Public Class PreviewModel
             Private Const Fo4BlendSlotHole As String = "Fallout 4 G-buffer blend whose output alpha reads t9 or a texture array (Fo4GBufferBlendOutput): not evaluated on the CPU"
 
             ''' <summary>ONE ALPHA CUT OF A PASS as the engine's pixel shader computes it, in float32: the CPU twin of the compares the draws
-            ''' run (the G-buffer records' kill, Fragment_SSE DO_ALPHA_TEST / Hair DEPTH_WRITE_DECALS,
+            ''' run (the G-buffer records' kill, Skyrim SE's DO_ALPHA_TEST / Hair DEPTH_WRITE_DECALS,
             ''' the Skyrim SE z-prepass's engine depth PS 11303 / 11464 / 11465 / 11466 (SseUtilityTechnique.PrepassAlphaKill), the FO4 z-prepass
             ''' PS 3930). EngineColourCoverage fills it from the pass laws the draws read.
             ''' The value is v = t * MaterialAlpha * vc (the engines' order: `mul` by the material alpha, then `mad` by the vertex alpha),
@@ -8133,6 +8238,14 @@ Public Class PreviewModel
                     Return geom IsNot Nothing AndAlso geom.HasVertexColors
                 End Get
             End Property
+
+            ''' <summary>Skyrim SE: the colour pass of this material reads the shape's vertex colour stream - COLOR0, its alpha included -: the technique carries it (descriptor
+            ''' bit 0, the bound flag 37) and the user shows it on a shape that has it (UseVertexColor). Otherwise the pass has white: the VS without bit 0 writes 1 (rec 3900
+            ''' l. 139), and the toggle turns the attribute off. One owner: the colour draw (DrawSseEngineLit) and the debug views' alpha test (ApplySseEditViewColourTest).
+            ''' <paramref name="s"/> = SseInputs() of this material, the draw's.</summary>
+            Friend Function SseVertexAlphaStream(s As SseRenderPassLaw.SseShapeInputs) As Boolean
+                Return s.VertexColorsFlag AndAlso UseVertexColor
+            End Function
 
             ''' <summary>Idem, MENOS los TreeAnim: ahi el alpha de vertice es un parametro de viento, no
             ''' transparencia. Es el predicado del uniform <c>bShowVertexAlpha</c>.
@@ -8921,6 +9034,13 @@ Public Class PreviewModel
         End Property
 #End If
 
+        ''' <summary>This shape has the engine's vertex buffer: the frame's game took a stage it can pack (EngineStage_Take, EngineVbo_Setup; released by
+        ''' EngineStage_Release_GL). Without it no draw of the engine's programs runs, and Skyrim SE's debug views draw it without the texture and the vertex alpha of
+        ''' their alpha test (user decision P-S7-4).</summary>
+        Friend Function HasEngineStage() As Boolean
+            Return engineVbo <> 0
+        End Function
+
         ''' <summary>A shape whose vertex desc carries UV2 or LAND (flags 0x4 / 0x80, slot 0 or 1): NiflySharp does not read them
         ''' (BSVertexData.Sync has no field), the app has no source: not drawn (0 corpus shapes).</summary>
         Friend Function EngineLayoutUnsupported() As Boolean
@@ -8987,6 +9107,37 @@ Public Class PreviewModel
             DeleteMeshVao(engineVaoCpuRows)
             DeleteMeshVao(engineVaoCpuTbnAlt)
             DeleteMeshVao(engineVaoCpuRowsAlt)
+            BindEditViewEngineStage(vao)
+            BindEditViewEngineStage(_layerRawVao)
+        End Sub
+
+        ''' <summary>S7 F1b: TEXCOORD0 and COLOR0 of the engine stage in <paramref name="v"/>, a VAO of the edit views (the shape's, or LayerRawVao of its overlay layers),
+        ''' at the locations Shader_Class_EditView's Skyrim SE vertex stage declares (12 / 13): the elements the colour pass's VS reads, with their formats. Off without a
+        ''' stage, in a Fallout 4 frame, and for an element the desc lacks (the attribute's current value, as in EngineVao). Called where the stage changes
+        ''' (EngineVbo_Setup, EngineStage_Release_GL) and where LayerRawVao is made.</summary>
+        Private Sub BindEditViewEngineStage(v As Integer)
+            If v = 0 Then Exit Sub
+            GL.BindVertexArray(v)
+            GL.DisableVertexAttribArray(12) : GL.DisableVertexAttribArray(13)
+            If HasEngineStage() AndAlso EngineStageGame() = Config_App.Game_Enum.Skyrim Then
+                For Each e In EngineVertexLayout.Elements(_engineDesc, EngineStageGame())
+                    If e.Semantic = Fo4EngineVertexLayout.Sem.Texcoord0 Then BindEngineElement(e, 12)
+                    If e.Semantic = Fo4EngineVertexLayout.Sem.Color0 Then BindEngineElement(e, 13)
+                Next
+            End If
+            GL.BindVertexArray(0)
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
+        End Sub
+
+        ''' <summary>The stream of one element of the engine stage at <paramref name="loc"/> of the bound VAO. Skyrim SE: the element's slot (0x14100C80D binds two
+        ''' streams); -1 = the invalid slot of a desc without POSITION (0x141011789..7B6): no stream, the attribute's current value.</summary>
+        Private Sub BindEngineElement(e As EngineVertexLayout.Element, loc As Integer)
+            Dim sse = EngineStageGame() = Config_App.Game_Enum.Skyrim
+            If sse AndAlso e.Slot < 0 Then Exit Sub
+            Dim slot1 = sse AndAlso e.Slot = 1
+            GL.BindBuffer(BufferTarget.ArrayBuffer, If(slot1, engineVboSlot1, engineVbo))
+            GL.EnableVertexAttribArray(loc)
+            GL.VertexAttribPointer(loc, e.Components, e.GlType, e.Normalized, If(slot1, EngineVertexLayout.Slot1Stride(_engineDesc), EngineVertexLayout.Stride(_engineDesc)), e.Offset)
         End Sub
 
         ''' <summary>This frame's game takes the engine stage: its game row, its desc (EngineStageDesc). The one owner: SetupMesh_GL, and a game switch (RefreshLeafPose_GL), since the stage
@@ -9048,6 +9199,8 @@ Public Class PreviewModel
             engineVaoCpuRows = EngineVao(_engineDesc, Fo4CpuRouteLayout.Rows)
             engineVaoCpuTbnAlt = EngineVao(_engineDesc, Fo4CpuRouteLayout.TbnAlt)
             engineVaoCpuRowsAlt = EngineVao(_engineDesc, Fo4CpuRouteLayout.RowsAlt)
+            BindEditViewEngineStage(vao)
+            BindEditViewEngineStage(_layerRawVao)
             Dim cpu = EngineCpuRoute()
             If cpu Then RefreshCpuPaletteRows()
             Dim w(3) As Single
@@ -9065,7 +9218,6 @@ Public Class PreviewModel
         Private Function EngineVao(desc As ULong, cpuLayout As Fo4CpuRouteLayout) As Integer
             Dim v = GenMeshVao()
             GL.BindVertexArray(v)
-            Dim stride = EngineVertexLayout.Stride(_engineDesc)
             ' A2-N: an engine element at one of the CPU stream's locations is not bound (the stream takes the slot, bound below)
             Dim streamLocs As New HashSet(Of Integer)
             If cpuLayout <> Fo4CpuRouteLayout.None Then
@@ -9088,14 +9240,7 @@ Public Class PreviewModel
                     End If
                 End If
                 If streamLocs.Contains(loc) Then Continue For
-                ' Skyrim SE: the element's slot (0x14100C80D binds two streams); -1 = the invalid slot of a desc without POSITION (0x141011789..7B6):
-                ' no stream, the attribute's current value.
-                Dim sse = EngineStageGame() = Config_App.Game_Enum.Skyrim
-                If sse AndAlso e.Slot < 0 Then Continue For
-                Dim slot1 = sse AndAlso e.Slot = 1
-                GL.BindBuffer(BufferTarget.ArrayBuffer, If(slot1, engineVboSlot1, engineVbo))
-                GL.EnableVertexAttribArray(loc)
-                GL.VertexAttribPointer(loc, e.Components, e.GlType, e.Normalized, If(slot1, EngineVertexLayout.Slot1Stride(_engineDesc), stride), e.Offset)
+                BindEngineElement(e, loc)
             Next
             If cpuLayout <> Fo4CpuRouteLayout.None Then
                 GL.BindBuffer(BufferTarget.ArrayBuffer, engineCpuVbo)
@@ -9429,6 +9574,13 @@ Public Class PreviewModel
                                      .Normals = If(cpu, _layerRawNrm, vboNormal)}
         End Function
 
+#If DEBUG Then
+        ''' <summary>GATE (ShadowGate --ola-sse-s7 [s7-debug-uv]): the VAO the app's programs draw <paramref name="layer"/> of this shape with (Nothing: the shape itself).</summary>
+        Friend Function GateEditViewVao(layer As OverlayMaterialLayer) As Integer
+            Return AppSkinOf(layer, False).Vao
+        End Function
+#End If
+
         ''' <summary>The skin of the app's normal by vertex of a draw of <paramref name="layer"/> (BindAppSurfaceNormal, and the n_s gate's reference): AppSkinOf on the
         ''' GPU when the app skins on the GPU and the three skin buffers are built (SkinningHelper.ExtractSkinnedGeometry builds them together).</summary>
         Private Function AppSurfaceSkin(layer As OverlayMaterialLayer) As AppSkin
@@ -9508,8 +9660,7 @@ Public Class PreviewModel
                 attrib(9, vboBoneIndices, 4, VertexAttribPointerType.UnsignedByte, 0, 0)
                 attrib(10, vboBoneWeights, 4, VertexAttribPointerType.Float, 0, 0)
                 GL.BindBuffer(BufferTarget.ElementArrayBuffer, ebo)
-                GL.BindVertexArray(0)
-                GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
+                BindEditViewEngineStage(_layerRawVao)
                 _layerRawSerial = -1
             End If
             If _layerRawSerial <> _vboUploadSerial Then
@@ -9877,8 +10028,8 @@ Public Class PreviewModel
         ''' <summary>[unit-binds]: whether the program in use reads the sampler on <paramref name="unidad"/> in this draw, by the program's
         ''' own guard of that read evaluated from the uniforms the draw left. Every active sampler is read but two, each guarded in its
         ''' text: the edit views' prepass-cut t0 (SamplerLaw.AppUnit.EditViewPrepassT0, guarded only in the views'
-        ''' programs - a G-buffer record's t13, BONE_TINTING, is read unguarded) - Shader_Class_Fo4EditView `!bWireframe &amp;&amp;
-        ''' bFo4PrepassCut &amp;&amp; bFo4PrepassAlphaTest`, Fragment_SSE `!bWireframe &amp;&amp; bSsePrepassCut &amp;&amp; uSsePrepassPs != 0`
+        ''' programs - a G-buffer record's t13, BONE_TINTING, is read unguarded) - Shader_Class_EditView `!bWireframe &amp;&amp; bPrepassCut` and
+        ''' then Fallout 4's `bFo4PrepassAlphaTest`, Skyrim SE's `uSsePrepassPs != 0`
         ''' (ApplyFo4EditViewDepthCut / ApplySseEditViewDepthCut bind it exactly then) - and the G-buffer records' ADDITIONAL_ALPHA_MASK t12,
         ''' read under `ne r0.y, 0, cb2[6].w` (AdditionalAlphaMaskRef.w; Fo4GBufferBlocks, e.g. asm 62 / 79 / 82), 0 without effectData -
         ''' every pass of the preview (Fo4GBufferConstants.AdditionalAlphaMaskRef): the engine binds no t12 then either.</summary>
@@ -9898,17 +10049,15 @@ Public Class PreviewModel
                             Return v
                         End Function
 
-            ' Ola SSE S2 (U5): Fragment_SSE's t7 of an effect's prepass cut, read only by the dispatched record whose class text samples it.
-            If unidad = CInt(SamplerLaw.AppUnit.EditViewPrepassT7) AndAlso GL.GetUniformLocation(prog, "bSsePrepassCut") >= 0 Then
-                If valor("bWireframe") <> 0 OrElse valor("bSsePrepassCut") = 0 Then Return False
+            Dim esT0 = unidad = CInt(SamplerLaw.AppUnit.EditViewPrepassT0), esT7 = unidad = CInt(SamplerLaw.AppUnit.EditViewPrepassT7)
+            If Not (esT0 OrElse esT7) OrElse GL.GetUniformLocation(prog, "bPrepassCut") < 0 Then Return True   ' not the edit views' program
+            If valor("bWireframe") <> 0 OrElse valor("bPrepassCut") = 0 Then Return False
+            ' Ola SSE S2 (U5): Skyrim SE's t7 of an effect's prepass cut, read only by the dispatched record whose class text samples it.
+            If esT7 Then
                 Dim fk As String = Nothing
                 Return SseUtilityTechnique.PrepassCutRecords.TryGetValue(valor("uSsePrepassPs"), fk) AndAlso SseUtilitySource.ProgramText(fk).Contains("texture(t7")
             End If
-            If unidad <> CInt(SamplerLaw.AppUnit.EditViewPrepassT0) OrElse
-               (GL.GetUniformLocation(prog, "bFo4PrepassCut") < 0 AndAlso GL.GetUniformLocation(prog, "bSsePrepassCut") < 0) Then Return True
-            If valor("bWireframe") <> 0 Then Return False
-            If GL.GetUniformLocation(prog, "bFo4PrepassCut") >= 0 Then Return valor("bFo4PrepassCut") <> 0 AndAlso valor("bFo4PrepassAlphaTest") <> 0
-            Return valor("bSsePrepassCut") <> 0 AndAlso valor("uSsePrepassPs") <> 0
+            Return valor(If(GL.GetUniformLocation(prog, "uSsePrepassPs") >= 0, "uSsePrepassPs", "bFo4PrepassAlphaTest")) <> 0
         End Function
 #End If
 
@@ -9992,7 +10141,7 @@ Public Class PreviewModel
         ''' SamplerLaw.UtilityDiffuse), and the cull of a utility draw (Fo4UtilityTechnique.CullsBack). The pass's state - target,
         ''' depth, bias, clip origin - is the caller's (PreviewModel.RenderDepthInto).</summary>
         Friend Sub RenderShadowMapFo4(rows As Fo4FrameRows)
-            If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) OrElse engineVbo = 0 Then Exit Sub
+            If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) OrElse Not HasEngineStage() Then Exit Sub
             Dim md = MeshData.Material
             Dim pm = Me.ParentModel
             Dim at = Fo4RenderPassLaw.ShadowPassAlphaTest(md.HasAlphaTest, md.EngineAlphaAtRest().Threshold)
@@ -10154,7 +10303,17 @@ Public Class PreviewModel
             BindMaterialSamplers(md, New List(Of SamplerLaw.SlotSampler) From {sl}, recordFrameFilter)
         End Sub
 
-        ''' <summary>THE CUT OF A SHAPE'S DEPTH IN FALLOUT 4'S FRAME, for the edit views (Shader_Class_Fo4EditView; ola 7f round 2, p7f-03,
+        ''' <summary>THE CUT OF A SHAPE'S DEPTH IN THE FRAME, for the edit views (Shader_Class_EditView): the one entry of the two games' laws - the game is the
+        ''' frame's, as the program is (PreviewControl.CurrentShader). Called by ApplyMaterial for every draw of that program and for no other.</summary>
+        Private Sub ApplyEditViewDepthCut(shader As Shader_Base_Class, material As MaterialData)
+            If Me.ParentModel.FrameIsSse Then
+                ApplySseEditViewDepthCut(shader, material)
+            Else
+                ApplyFo4EditViewDepthCut(shader, material)
+            End If
+        End Sub
+
+        ''' <summary>THE CUT OF A SHAPE'S DEPTH IN FALLOUT 4'S FRAME, for the edit views (Shader_Class_EditView; ola 7f round 2, p7f-03,
         ''' user decision 21-oct-2026: the debug views cut by transparency with the game's prepass rule, the normal frame's, not with the
         ''' colour pass's test). A shape the game's z-prepass draws (PreviewModel.DrawnByPrepass) takes its depth in the game's frame
         ''' from the prepass, so the views keep the prepass's fragments. Since ola 7h round 2 (p7h-02) the views' frame does not draw
@@ -10176,17 +10335,17 @@ Public Class PreviewModel
             ' Ola 7h tester round 2 (ShadowGate --ola7f e3/e8 subject, --ola7h h5 / hz): the views draw a prepass shape with no cut at all.
             If Fo4GBufferConstants.GateMutantOn("editview-no-cut") Then conTest = False
 #End If
-            shader.SetBool("bFo4PrepassCut", enPrepass)
+            shader.SetBool("bPrepassCut", enPrepass)
             shader.SetBool("bFo4PrepassAlphaTest", conTest)
             If Not conTest Then Exit Sub
             shader.SetVector4("cb2_ps0", material.Fo4PrepassPsConstants())
-            shader.SetVector4("uFo4PrepassTexcoord", material.Fo4PrepassTexcoord())
-            shader.SetBool("bFo4PrepassVertexAlpha", PrepassStreamHasColor())
+            shader.SetVector4("uPrepassTexcoord", material.Fo4PrepassTexcoord())
+            shader.SetBool("bPrepassVertexAlpha", PrepassStreamHasColor())
 #If DEBUG Then
             ' Ola 7f tester round 2 (ShadowGate --ola7f e10): the views read the vertex alpha the OTHER way from the prepass VAO (the law's
             ' value negated: before the 7h the real vertex alpha where the VAO had no COLOR0; since the 7h - COLOR0 always in the alpha-test
             ' layout - none, the generic w = 1). "Always True" became the law with the 7h: an equivalent mutant (ola 7h tester).
-            If Fo4GBufferConstants.GateMutantOn("editview-vertex-alpha") Then shader.SetBool("bFo4PrepassVertexAlpha", Not PrepassStreamHasColor())
+            If Fo4GBufferConstants.GateMutantOn("editview-vertex-alpha") Then shader.SetBool("bPrepassVertexAlpha", Not PrepassStreamHasColor())
 #End If
 #If DEBUG Then
             ' Ola 7f tester round 2 (ShadowGate --ola7f e11): the probe of the frame's per-slot filter state around the views' t0 - every
@@ -10372,7 +10531,7 @@ Public Class PreviewModel
 #If DEBUG Then
             If GateOverlayOwnPosition Then Return False
 #End If
-            If pm Is Nothing OrElse Not pm.FrameUsesFo4Deferred OrElse engineVbo = 0 Then Return False
+            If pm Is Nothing OrElse Not pm.FrameUsesFo4Deferred OrElse Not HasEngineStage() Then Return False
             Dim programs = pm.ParentControl.SharedFo4Deferred
             Dim d = MeshData.Material.Fo4GBufferPass(programs)
             If Not d.HasValue OrElse d.Value.Gap <> "" OrElse d.Value.Program Is Nothing Then Return False
@@ -12020,7 +12179,7 @@ Public Class PreviewModel
         End Function
 
         ''' <summary>The technique Skyrim SE draws the key light's pass of a lighting shape with (DrawSseEngineLit, pass 0).</summary>
-        Private Function SseKeyTechnique(s As SseRenderPassLaw.SseShapeInputs) As UInteger
+        Friend Function SseKeyTechnique(s As SseRenderPassLaw.SseShapeInputs) As UInteger
             Return SseLightingTechnique.Technique(s, SseRenderPassLaw.LitShadowState(s, ParentModel.SseLightInMask(0)))
         End Function
 
@@ -12938,11 +13097,17 @@ Public Class PreviewModel
             End If
         End Sub
 
+        ''' <summary>TexcoordOffset of a material (SseLightingConstants.TexcoordOffset, its offsets and scales at rest): the lighting draw's (every type, 0x141548F9D..FE3),
+        ''' the g7 draws' (SseUtilityTexcoordOffset) and the debug views' alpha test.</summary>
+        Private Shared Function SseTexcoordOffset(material As MaterialData) As Vector4
+            Dim uv = material.RestUv()
+            Return SseLightingConstants.TexcoordOffset({uv.Offset, uv.Offset}, {uv.Scale, uv.Scale}, SseLightingConstants.TexcoordOffsetFrameIndex)
+        End Function
+
         ''' <summary>TexcoordOffset of a g7 draw (utility SM 0x1415670C0..119: technique bit 1 and t AND &amp;H2040280); Nothing = not written.</summary>
         Private Function SseUtilityTexcoordOffset(material As MaterialData, t As UInteger) As Vector4?
             If (t And 2UI) = 0UI OrElse (t And &H2040280UI) = 0UI Then Return Nothing
-            Dim uv = material.RestUv()
-            Return SseLightingConstants.TexcoordOffset({uv.Offset, uv.Offset}, {uv.Scale, uv.Scale}, SseLightingConstants.TexcoordOffsetFrameIndex)
+            Return SseTexcoordOffset(material)
         End Function
 
         ''' <summary>The PS constants of a g7 draw with a bound PS: AlphaTestRef .x / .w (the z-prepass block, SseUtilityConstants.PrepassAlphaTestRef) and cb11.
@@ -12960,21 +13125,22 @@ Public Class PreviewModel
         ''' draws (PreviewModel.DrawnByPrepass) and whose colour draw tests EQUAL against it (SseColourDepthLaw: in the frame it keeps the prepass's
         ''' fragments; a prepass shape drawn with its own depth function - a hair decal of DecalTranslucent, LEQUAL and blended - keeps its colour pass's,
         ''' and so does its view) keeps the prepass's fragments: the depth PS of its technique (SseUtilityTechnique.PrepassCutRecord: 0 = the
-        ''' null PS, no cut; -1 = no record, nothing kept), run with its own text in Fragment_SSE, its constants (SetSseUtilityPsConstants), the prepass VS's
-        ''' TexcoordOffset (Vertex_SSE vSsePrepassTexcoord) and its t0 (the base texture, BindUtilityBaseTexture at SamplerLaw.AppUnit.EditViewPrepassT0, not
-        ''' recorded in the frame's filter state: the views are the app's drawing). Any other draw of Fragment_SSE keeps its own alpha test.</summary>
+        ''' null PS, no cut; -1 = no record, nothing kept), run with its own text in the views' program, its constants (SetSseUtilityPsConstants), the prepass VS's
+        ''' TexcoordOffset and vertex alpha (vPrepassTexcoord: rec 11025 l. 70-71, always COLOR0.w) and its t0 (the base texture, BindUtilityBaseTexture at
+        ''' SamplerLaw.AppUnit.EditViewPrepassT0, not recorded in the frame's filter state: the views are the app's drawing). Any other draw of the views keeps
+        ''' its colour pass's test (ApplySseEditViewColourTest).</summary>
         Private Sub ApplySseEditViewDepthCut(shader As Shader_Base_Class, material As MaterialData)
             Dim pm = Me.ParentModel
             ' Ola SSE S2 (U5, user decision 10-nov-2026: Fallout 4's rule of 21-oct): an effect the z-prepass draws (technique bit 26) keeps its
             ' prepass's fragments too, with its own slot 0x2B technique (SseUtilityTechnique.EffectSlot2BTechnique).
-            Dim enPrepass = pm.FrameIsSse AndAlso Not pm.FrameSseEngineLit AndAlso Not MeshData.Shape.Wireframe AndAlso
+            Dim enPrepass = Not pm.FrameSseEngineLit AndAlso Not MeshData.Shape.Wireframe AndAlso
                             material.MaterialBase IsNot Nothing AndAlso pm.DrawnByPrepass(material) AndAlso
                             SseColourDepthLaw(material).Func = SseRenderPassLaw.SseDepthFunc.Equal
 #If DEBUG Then
             ' ShadowGate --sse-effect-edit-frames [eff-dbg-prepass-cut]: a bit-26 effect without its prepass's cut (the test on 1.0 instead).
             If Fo4GBufferConstants.GateMutantOn("sse-dbg-eff-no-prepass-cut") AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.IsBGEM() Then enPrepass = False
 #End If
-            shader.SetBool("bSsePrepassCut", enPrepass)
+            shader.SetBool("bPrepassCut", enPrepass)
 #If DEBUG Then
             If Not enPrepass AndAlso PreviewModel.GateSseViewCuts IsNot Nothing Then PreviewModel.GateSseViewCuts.Add((Me, False, 0UI, -2))
 #End If
@@ -12987,10 +13153,23 @@ Public Class PreviewModel
             If PreviewModel.GateSseViewCuts IsNot Nothing Then PreviewModel.GateSseViewCuts.Add((Me, True, t, rec))
 #End If
             If rec <= 0 Then Exit Sub
-            shader.SetVector4("uSsePrepassTexcoordOffset", If(SseUtilityTexcoordOffset(material, t), New Vector4(0.0F, 0.0F, 1.0F, 1.0F)))
+            shader.SetBool("bPrepassVertexAlpha", True)
+            shader.SetVector4("uPrepassTexcoord", If(SseUtilityTexcoordOffset(material, t), New Vector4(0.0F, 0.0F, 1.0F, 1.0F)))
             SetSseUtilityPsConstants(shader, s, t)
             BindUtilityBaseTexture(material, SamplerLaw.AppUnit.EditViewPrepassT0, recordFrameFilter:=False)
             If s.IsEffect Then SetSseUtilityEffectMaterial(shader, material, t, CInt(SamplerLaw.AppUnit.EditViewPrepassT7))
+        End Sub
+
+        ''' <summary>S7 F1b: THE ALPHA TEST OF THE COLOUR PASS IN SKYRIM SE'S DEBUG VIEWS (user decision P-S7-2: the views cut a shape as the frame does), for a lighting
+        ''' shape: what the lighting PS's DO_ALPHA_TEST reads besides the pass law's bAlphaTest / alphaThreshold and the material's alpha - the uv of the engine's VS (TEXCOORD0
+        ''' of its stage with TexcoordOffset, BindSseLitPass's writer), the vertex alpha of its stage as the colour draw feeds it (SseVertexAlphaStream) and whether the
+        ''' technique's PS multiplies it (SseRenderPassLaw.LitTestReadsVertexAlpha). A shape without the engine's stage: none of the three (P-S7-4). The fragment runs it
+        ''' only where the z-prepass's cut does not (bPrepassCut, ApplySseEditViewDepthCut).</summary>
+        Private Sub ApplySseEditViewColourTest(shader As Shader_Base_Class, material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, litType As Integer)
+            shader.SetBool("bSseTestEngineStage", HasEngineStage())
+            shader.SetVector4("uTestTexcoord", SseTexcoordOffset(material))
+            shader.SetBool("bSseTestVertexAlpha", material.SseVertexAlphaStream(s))
+            shader.SetBool("bSseTestReadsVertexAlpha", SseRenderPassLaw.LitTestReadsVertexAlpha(litType))
         End Sub
 
         ''' <summary>THIS SHAPE INTO THE DIRECTIONAL SHADOW MAP WITH SKYRIM SE'S EMITTER (Ola SSE S1 F3.2; s1_re.md 4.1): the utility technique of mode 0xE (slot 0x2B, the shape
@@ -12998,7 +13177,7 @@ Public Class PreviewModel
         ''' (the split's camera: the eye = its origin, 0, rev-27; H-S3), t0 and cb11 with bit 7 (the PS tests only cb11, 34 of 34), and the cull of the batch: kTwoSided NONE, else BACK; the batch's
         ''' No_Transparency_Multisampling BACK (RE_SSE_PASS_GROUPS_DEPTH 14.4: 0x141560D4F..D86; ResolveDrawFaceMode's law). The pass's state - target, depth, no raster bias - is the caller's.</summary>
         Friend Sub RenderShadowMapSse(rows As Fo4FrameRows)
-            If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) OrElse engineVbo = 0 Then Exit Sub
+            If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) OrElse Not HasEngineStage() Then Exit Sub
             Dim md = MeshData.Material
             Dim pm = Me.ParentModel
             Dim s = md.SseInputs()
@@ -13053,7 +13232,7 @@ Public Class PreviewModel
         ''' technique without a record is not drawn (0x1415667A2), said in the frame's notice; the colour draw's EQUAL then finds no depth, as in the game.</summary>
         Private Sub DrawSseEnginePrepass(material As MaterialData, faceMode As EffectiveFaceMode, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
-            If engineVbo = 0 Then Exit Sub
+            If Not HasEngineStage() Then Exit Sub
             Dim s = material.SseInputs()
             Dim t = SsePrepassTechnique(s)
             Dim cpu = EngineCpuRoute()
@@ -13143,7 +13322,7 @@ Public Class PreviewModel
         ''' </list></summary>
         Private Sub DrawSseEngineLit(material As MaterialData, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
-            If engineVbo = 0 Then
+            If Not HasEngineStage() Then
                 If _engineDesc = 0UL AndAlso TryCast(MeshData.Meshgeometry.Geometry, BSTriShapeGeometry) IsNot Nothing Then
                     pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), "NIF of another game's format: no Skyrim SE vertex stage reads it", FrameNoticeId.PassGap)
                 End If
@@ -13217,7 +13396,7 @@ Public Class PreviewModel
             BindSseLitTextures(ids, material, ctx)
             ReportSseTechniqueCross(ctx, layer)
             Dim faceMode = ResolveDrawFaceMode(material)
-            Dim vcOff = s.VertexColorsFlag AndAlso Not material.UseVertexColor
+            Dim vcOff = s.VertexColorsFlag AndAlso Not material.SseVertexAlphaStream(s)
 
             ' One half: the key, then its fills.
             Dim half = Sub(writes As Boolean)
@@ -13352,7 +13531,7 @@ Public Class PreviewModel
         ''' view + notice). Not in this module's reach (the app, CPU state): RenderHide no draw, the zap in the element buffer.</summary>
         Private Sub DrawSseEngineEffect(material As MaterialData, decalBase As DecalBaseStep, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
-            If engineVbo = 0 Then
+            If Not HasEngineStage() Then
                 If _engineDesc = 0UL AndAlso TryCast(MeshData.Meshgeometry.Geometry, BSTriShapeGeometry) IsNot Nothing Then
                     pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), "NIF of another game's format: no Skyrim SE vertex stage reads it", FrameNoticeId.PassGap)
                 End If
@@ -13967,8 +14146,7 @@ Public Class PreviewModel
             p.SetVector4("FogParam", SseLightingConstants.FogParam())
             p.SetVector4("FogNearColor", SseLightingConstants.FogNearColor())
             p.SetVector4("FogFarColor", SseLightingConstants.FogFarColor())
-            Dim uv = material.RestUv()
-            p.SetVector4("TexcoordOffset", SseLightingConstants.TexcoordOffset({uv.Offset, uv.Offset}, {uv.Scale, uv.Scale}, SseLightingConstants.TexcoordOffsetFrameIndex))
+            p.SetVector4("TexcoordOffset", SseTexcoordOffset(material))
             Dim tree = SseLightingConstants.LitTreeParams(ty, New SseLightingConstants.SseTreeAnim(), SseLightingConstants.LeafAnimDampenBand)
             If tree.HasValue Then
                 p.SetVector4("TreeParams", tree.Value.TreeParams)
@@ -14557,24 +14735,23 @@ Public Class PreviewModel
             Public Group As Integer
         End Structure
 
-        ''' <summary>The program a draw of <paramref name="md"/> uses: the frame's own program (PreviewControl.CurrentShader: Skyrim SE's
-        ''' game shader, Fallout 4's edit views), in Fallout 4's G-buffer stage a lighting shape's record program (<paramref name="gbuf"/>
-        ''' set), or in Fallout 4's deferred frame an effect's transcribed program (<paramref name="fx"/> set, ola 3; a wireframe keeps the
-        ''' edit views). Nothing = nothing is drawn: a lighting shape without a G-buffer pass, a technique the engine has no programs for
+        ''' <summary>The program a colour draw of <paramref name="md"/> uses: the edit views (PreviewControl.CurrentShader, the frame's game: a shape in
+        ''' wireframe and its overlay layers, every shape of a debug view's frame), in Fallout 4's G-buffer stage a lighting shape's record program (<paramref name="gbuf"/>
+        ''' set), or in Fallout 4's deferred frame an effect's transcribed program (<paramref name="fx"/> set, ola 3).
+        ''' In Skyrim SE's frame, one draw that is not the edit views': a translucent decal's base (<paramref name="decalBase"/>). Nothing = nothing is drawn: a lighting shape without a G-buffer pass, a technique the engine has no programs for
         ''' (MissingPrograms / Undrawn), or a preview gap (Gap) - the frame's notice lists the last two (PreviewModel.ReportUndrawnShapes,
-        ''' before the frame draws). Skyrim SE's z-prepass keeps its game shader (its depth-only branch); Fallout 4's never gets here
-        ''' (DrawFo4EnginePrepass).</summary>
-        Private Function ColourDrawProgram(md As MaterialData, prepass As Boolean, decalBase As DecalBaseStep, ByRef gbuf As Fo4GBufferDraw?, ByRef fx As Fo4EffectDraw?) As Shader_Base_Class
+        ''' before the frame draws). No z-prepass draw gets here (DrawMaterial: DrawFo4EnginePrepass, DrawSseEnginePrepass).</summary>
+        Private Function ColourDrawProgram(md As MaterialData, layer As OverlayMaterialLayer, decalBase As DecalBaseStep, ByRef gbuf As Fo4GBufferDraw?, ByRef fx As Fo4EffectDraw?) As Shader_Base_Class
             gbuf = Nothing : fx = Nothing
             Dim pm = Me.ParentModel
-            If prepass Then Return pm.ParentControl.CurrentShader
             ' Skyrim SE's translucent decals' base: its own two programs over one vertex stage (Shader_Class_SSE.Vertex_SseDecalBase) - the depth draw's
             ' (Fragment_SSE) and the surface's (Fragment_SSE with SSE_DECAL_BASE_SURFACE, Ola SSE S1 F4).
             If decalBase <> DecalBaseStep.None AndAlso pm.FrameIsSse Then
                 Return If(decalBase = DecalBaseStep.Depth, DirectCast(pm.ParentControl.SharedSseDecalBaseDepthShader, Shader_Base_Class), pm.ParentControl.SharedSseDecalBaseSurfaceShader)
             End If
+            If MeshData.Shape.Wireframe Then Return pm.ParentControl.CurrentShader
             If md.MaterialBase.IsBGEM() Then
-                If Not pm.FrameUsesFo4Deferred OrElse MeshData.Shape.Wireframe Then Return pm.ParentControl.CurrentShader
+                If Not pm.FrameUsesFo4Deferred Then Return pm.ParentControl.CurrentShader
                 fx = md.Fo4EffectPass(pm.ParentControl.SharedFo4Deferred)
                 If Not fx.HasValue OrElse fx.Value.Program Is Nothing Then
                     fx = Nothing
@@ -14625,22 +14802,23 @@ Public Class PreviewModel
                 Exit Sub
             End If
             ' SKYRIM SE'S Z-PREPASS: the engine's own draw, g7 (DrawSseEnginePrepass) - a lighting shape's slot 0x2B and, Ola SSE S2 F3.4, an
-            ' effect's (its technique bit 26, SseUtilityTechnique.EffectSlot2BTechnique).
-            If ssePrepass AndAlso Me.ParentModel.FrameIsSse AndAlso material.MaterialBase IsNot Nothing AndAlso Me.ParentModel.FrameSseEngineLit Then
+            ' effect's (its technique bit 26, SseUtilityTechnique.EffectSlot2BTechnique). Every z-prepass draw ends here or above (DrawOpaqueStage draws what
+            ' DrawnByPrepass says, in a frame that runs it, FramePrepassRuns): what follows are colour draws.
+            If ssePrepass Then
                 DrawSseEnginePrepass(material, ResolveDrawFaceMode(material), layer)
                 Exit Sub
             End If
             ' SKYRIM SE'S EFFECT DRAWS (Ola SSE S2 F3.2, F3.8): the colour pass and the translucent decals' base - its depth draw and its surface -
-            ' with the engine's g5 programs (DrawSseEngineEffect). A wireframe shape (an edit view, S7) and the debug views' frame (FrameSseEngineLit
-            ' off, U5: Shader_Class_SSE, the frame's program until S7) stay on the app's program.
-            If Not ssePrepass AndAlso Me.ParentModel.FrameSseEngineLit AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.IsBGEM() AndAlso
+            ' with the engine's g5 programs (DrawSseEngineEffect). A wireframe shape and the debug views' frame (FrameSseEngineLit off, U5) are the edit
+            ' views' (ColourDrawProgram).
+            If Me.ParentModel.FrameSseEngineLit AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.IsBGEM() AndAlso
                Not MeshData.Shape.Wireframe Then
                 DrawSseEngineEffect(material, decalBase, layer)
                 Exit Sub
             End If
-            ' SKYRIM SE'S COLOUR DRAW OF A LIGHTING SHAPE: the engine's own (DrawSseEngineLit). The translucent decals' base (the app's pass, DecalBaseStep) and a wireframe shape (an
-            ' edit view, S7) stay on Fragment_SSE.
-            If Not ssePrepass AndAlso decalBase = DecalBaseStep.None AndAlso Me.ParentModel.FrameSseEngineLit AndAlso material.MaterialBase IsNot Nothing AndAlso
+            ' SKYRIM SE'S COLOUR DRAW OF A LIGHTING SHAPE: the engine's own (DrawSseEngineLit). The translucent decals' base (the app's pass, DecalBaseStep), a wireframe
+            ' shape and the debug views' frame go on to ColourDrawProgram.
+            If decalBase = DecalBaseStep.None AndAlso Me.ParentModel.FrameSseEngineLit AndAlso material.MaterialBase IsNot Nothing AndAlso
                Not material.MaterialBase.IsBGEM() AndAlso Not MeshData.Shape.Wireframe Then
                 DrawSseEngineLit(material, layer)
                 Exit Sub
@@ -14663,12 +14841,12 @@ Public Class PreviewModel
             ' A layer's position = its host's engine vertex stage's (EnginePositions), captured before the layer's program is in use, when its
             ' own VS positions as its host's does (LayerTakesHostPosition); the rest of the game's effect VS (uv, colour, falloff, TBN) is its
             ' technique's transcribed b05 VS (ola 3).
-            Dim enginePos = layer IsNot Nothing AndAlso Not ssePrepass AndAlso LayerTakesHostPosition(material) AndAlso EnginePositions(layer)
-            Dim shader = ColourDrawProgram(material, ssePrepass, decalBase, gbuf, fx)
+            Dim enginePos = layer IsNot Nothing AndAlso Not MeshData.Shape.Wireframe AndAlso LayerTakesHostPosition(material) AndAlso EnginePositions(layer)
+            Dim shader = ColourDrawProgram(material, layer, decalBase, gbuf, fx)
             If decalBase <> DecalBaseStep.None AndAlso Not Me.ParentModel.FrameIsSse AndAlso DecalOnlyAddsLight(material, gbuf, False) Then Exit Sub
 #If DEBUG Then
             ' Ola 7f tester (ShadowGate, every run: [editview-census]): a colour draw of a normal frame given the edit views' program.
-            If TypeOf shader Is Shader_Class_Fo4EditView AndAlso
+            If TypeOf shader Is Shader_Class_EditView AndAlso
                ShaderDebugViewLaw.ShaderView = ShaderDebugView.None AndAlso Not MeshData.Shape.Wireframe Then PreviewModel.GateEditViewWithoutReason += 1
 #End If
             ' The record without its early depth tests when this draw's depth write has to follow its kill (DrawsWithoutEarlyTests:
@@ -14710,7 +14888,7 @@ Public Class PreviewModel
             Dim sk = AppSkinOf(layer, ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning)
             shader.SetBool("bGPUSkinning", sk.Gpu)
             shader.SetInt("uBoneCount", sk.BoneCount)
-            ' D4: the eye of the skin's eye term (Vertex_SSE uSkinEye) = the frame's camera; a program without it ignores it.
+            ' D4: the eye of the skin's eye term (uSkinEye of Skyrim SE's edit views and of Vertex_SSE) = the frame's camera; a program without it ignores it.
             shader.SetVector3("uSkinEye", camera.GetEyePosition())
             If sk.BoneSsbo > 0 Then
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, sk.BoneSsbo)
@@ -14860,7 +15038,7 @@ Public Class PreviewModel
         Private Function RenderRefractionNormalsSse(r As RefractionLaw.RefractionPass, fade As Single) As Boolean
             Dim md = MeshData.Material
             Dim pm = Me.ParentModel
-            If engineVbo = 0 Then Return False
+            If Not HasEngineStage() Then Return False
             Dim t = CUInt(r.Technique)
             Dim cpu = EngineCpuRoute()
             Dim errorText As String = Nothing, st As ProgramState
@@ -15041,7 +15219,7 @@ Public Class PreviewModel
             Return litSpace
         End Function
 
-        ''' <summary>uSseLitSpace of Fragment_SSE: an app-WORLD direction -> the space the SSE lighting PS works in.
+        ''' <summary>uSseLitSpace of Skyrim SE's edit views and of Fragment_SSE: an app-WORLD direction -> the space the SSE lighting PS works in.
         ''' SetupGeometry 0x141549550 reads technique bit 1 SKINNED (0x1415495A4..5C1; the bit is SLSF1 1, descriptor
         ''' 0x14151A976..A985): skinned, the directional light stays in world space (D3DXVec3Normalize only, 0x141549B9E..BA1);
         ''' not skinned, it goes through D3DXVec3TransformNormal by the inverse of the geometry's world transform
@@ -15294,9 +15472,10 @@ Public Class PreviewModel
             Dim greyscaleTextureId = material.GreyscaleTexture_ID
             Dim WrinklesTextureId = material.WrinklesTexture_ID
 
-            ' Skyrim SE = Fragment_SSE (its game shader); Fallout 4 = its transcribed programs (gbuf / fx) or its edit views
-            ' (Shader_Class_Fo4EditView). The shader instance is the single source of truth for which game we are rendering.
-            Dim isSSE As Boolean = Shader_Class_SSE.IsSseAppProgram(shader)
+            ' The game is the FRAME's (PreviewModel.FrameIsSse), as in ColourDrawProgram and DrawMaterial. A Skyrim SE frame comes through here with the
+            ' app's programs only (the edit views; until S7 F3 the decals' base) - its engine programs bind through
+            ' BindSseLitPass / BindSseEffectStage; a Fallout 4 frame, with its transcribed programs (gbuf / fx) or the edit views.
+            Dim isSSE As Boolean = Me.ParentModel.FrameIsSse
             ' Skyrim SE: what the pass and technique laws read (MaterialData.SseInputs), ONCE per draw, and the lighting technique TYPE
             ' (SseRenderPassLaw.LitTechniqueType, the full selector; -1 for an effect and outside Skyrim SE): Eye (16) the radial
             ' reflection (S-O1), Parallax (3) and MultiLayerParallax (11) their PS law (S-P / S-M), types 1 / 11 / 16 the world space
@@ -15352,7 +15531,7 @@ Public Class PreviewModel
             ' THE SLOTS THE TRANSCRIBED PROGRAMS SAMPLE BY UNIT (Ola SSE S1 F5: F4 had removed them with the name census, and Fallout 4's
             ' frames changed). Fallout 4's G-buffer and effect records and its edit views read the cube, the env mask, slot 7 and the glow
             ' at their app units (SamplerLaw.AppUnit, the units their layout bindings name), not through a name this method uploads - so the
-            ' uniform census cannot see them. Skyrim SE's app program (Fragment_SSE: effects, edit views, the decals' base) samples none of
+            ' uniform census cannot see them. Skyrim SE's app programs (the edit views, the decals' base) sample none of
             ' the four; its lighting programs do not come through here (SseLitTextures / BindSseLitTextures). Ids, colour spaces and defaults as
             ' before F4: the slot's view in the colour space Fallout 4 loads it (an effect keeps its glow and slot 7 raw), then the engine's
             ' default texture, and the NULL SRV cube.
@@ -15530,8 +15709,8 @@ Public Class PreviewModel
 
 
             ' SSE PARALLAX (type 3) height = texture-set slot 3 (Parallax vf8 0x141525FE7..FF3 -> +0xA0 -> PS t3, SetupMaterial
-            ' 0x141548A07..A16): raw like every SSE slot, an empty / absent slot the engine's default (EngineDefaultTextureLaw); the views
-            ' of Fragment_SSE sample at the shifted uv. A technique that does not sample the slot: white stands in, unread.
+            ' 0x141548A07..A16): raw like every SSE slot, an empty / absent slot the engine's default (EngineDefaultTextureLaw); the edit
+            ' views (and Fragment_SSE) sample at the shifted uv. A technique that does not sample the slot: white stands in, unread.
             If isSSE Then
                 If sseLitType = 3 Then
                     Dim heightId = material.EngineSlotTextureId(EngineDefaultTextureLaw.MaterialSlot.Height,
@@ -15554,7 +15733,7 @@ Public Class PreviewModel
             '===============================
             ' ?? TOGGLES DE EFECTOS Y SOMBREADO
             '===============================
-            ' S-P (Fragment_SSE bSseParallax: its views sample at the shifted uv).
+            ' S-P (bSseParallax: the edit views, and Fragment_SSE, sample at the shifted uv).
             If isSSE Then
                 shader.SetBool("bSseParallax", sseLitType = 3)
             End If
@@ -15569,7 +15748,7 @@ Public Class PreviewModel
             Dim isBGEM As Boolean = materialBase.IsBGEM
             shader.SetBool("bIsEffectShader", isBGEM)
             ' Skyrim SE's effects are the engine's g5 programs (Ola SSE S2, DrawSseEngineEffect: their SOFT reads the z-prepass's copy at t3);
-            ' Fragment_SSE draws them only in the debug views, which write no effect colour (U5). Fallout 4's effect constants are its
+            ' the edit views draw them without an effect colour (U5). Fallout 4's effect constants are its
             ' transcribed programs' (ola 3: ApplyFo4EffectDraw, Fo4EffectConstants): its effect's technique says SOFT (bit 12,
             ' MaterialData.Fo4EffectTechniqueValue: flag 30), and its fade reads the LIVE depth copied here.
             Dim softOn = fx.HasValue AndAlso (fx.Value.Technique And Fo4EffectTechnique.TechSoft) <> 0UI
@@ -15616,6 +15795,7 @@ Public Class PreviewModel
                 testSubido = ssePass.MainAlphaTest
                 umbralSubido = ssePass.MainAlphaThreshold
                 shader.SetBool("bSseHairDepthWriteDecal", Not isBGEM AndAlso ssePass.HairDepthWriteDecal)
+                If TypeOf shader Is Shader_Class_EditView AndAlso ssePass.MainAlphaTest AndAlso Not isBGEM Then ApplySseEditViewColourTest(shader, material, sseIn, sseLitType)
             Else
                 ' FO4 colour pass: its alpha test and threshold (MaterialData.Fo4ColourPassAlphaTest, the one call site of
                 ' Fo4RenderPassLaw.ColourPassAlphaTest; an effect tests always, 0 without a test). Overrides the generic upload. The
@@ -15746,10 +15926,8 @@ Public Class PreviewModel
 
             ' Texture sampling: the engine's sampler of each slot (SamplerLaw, game-aware).
             BindMaterialSamplers(material, SamplerLaw.Slots(material.SamplerInputs(isSSE)))
-            ' Fallout 4's edit views: the cut of each shape's depth in the frame - the z-prepass's for a prepass shape (ola 7f round 2).
-            If TypeOf shader Is Shader_Class_Fo4EditView Then ApplyFo4EditViewDepthCut(shader, material)
-            ' Skyrim SE's debug and edit views on Fragment_SSE: the same cut (Ola SSE S1 F4).
-            If Shader_Class_SSE.IsSseAppProgram(shader) Then ApplySseEditViewDepthCut(shader, material)
+            ' The edit views: the cut of each shape's depth in the frame - the z-prepass's for a prepass shape (ola 7f round 2, Ola SSE S1 F4).
+            If TypeOf shader Is Shader_Class_EditView Then ApplyEditViewDepthCut(shader, material)
 
             ' FALLOUT 4'S G-BUFFER STAGE: a lighting shape's record state replaces the forward blend / mask above; an effect decal of
             ' the G-buffer lists writes RT 0x1A only (notas G-buffer 6.3: its PS has one output; NT6, the others masked).
@@ -18133,17 +18311,24 @@ Public Class PreviewModel
     ''' is held back for <see cref="RenderDisplayOverlays"/>.</summary>
     Friend Property FrameIsHdr As Boolean
 
-    ''' <summary>Wireframe meshes held back by an HDR frame, in the order RenderAll reached them.</summary>
-    Private ReadOnly _displayOverlays As New List(Of RenderableMesh)
+    ''' <summary>The shapes in wireframe, and their overlay layers, held back by an HDR frame, in the order RenderAll reached them.</summary>
+    Private ReadOnly _displayOverlays As New List(Of OverlayItem)
 
     ''' <summary>Draws, on the display target after the post, what an HDR frame held back: the wireframe
-    ''' meshes (display-space colours by construction - a texture or a flat tint with WireAlpha - that the
+    ''' meshes and their overlay layers (display-space colours by construction - a texture or a flat tint with WireAlpha - that the
     ''' image-space law must not touch). Depth-tested against the scene's depth.</summary>
     Friend Sub RenderDisplayOverlays(projection As Matrix4, camera As OrbitCamera)
-        For Each mesh In _displayOverlays
-            mesh.Render(projection, camera)
+        For Each it In _displayOverlays
+            DrawColourItem(it.Mesh, it.Layer, projection, camera)
         Next
         _displayOverlays.Clear()
+    End Sub
+
+    ''' <summary>The colour draw of a list item (or its translucent decals' base step, <paramref name="decalBase"/>): a shape (<paramref name="layer"/> Nothing) or
+    ''' one of its overlay layers. The one line every list draws with: DrawSequence, DrawForwardStage and RenderDisplayOverlays.</summary>
+    Private Shared Sub DrawColourItem(mesh As RenderableMesh, layer As OverlayMaterialLayer, projection As Matrix4, camera As OrbitCamera,
+                                      Optional decalBase As DecalBaseStep = DecalBaseStep.None)
+        If layer Is Nothing Then mesh.Render(projection, camera, decalBase:=decalBase) Else mesh.RenderOverlayLayer(projection, camera, layer, decalBase:=decalBase)
     End Sub
 
     ''' <summary>This frame's preview gaps: reason -&gt; the shapes the engine draws and the preview cannot yet (Fo4GBufferDraw.Gap, a
@@ -19166,13 +19351,12 @@ Public Class PreviewModel
         Next
         Dim ordered = BlendedDepthBuffer.OrderByDescending(Function(d) d.Depth).ThenBy(Function(d) d.Registration).ToList()
         For Each item In AlphaListDraw(ordered, grupos)
-            If FrameIsHdr AndAlso item.Layer Is Nothing AndAlso item.Mesh.MeshData.Shape IsNot Nothing AndAlso item.Mesh.MeshData.Shape.Wireframe Then
-                _displayOverlays.Add(item.Mesh)
-            ElseIf item.Layer Is Nothing Then
-                item.Mesh.Render(projection, camera)
-            Else
-                item.Mesh.RenderOverlayLayer(projection, camera, item.Layer)
-            End If
+            Dim afterPost = FrameIsHdr AndAlso item.Mesh.MeshData.Shape IsNot Nothing AndAlso item.Mesh.MeshData.Shape.Wireframe
+#If DEBUG Then
+            ' ShadowGate --wire-layer directed mutant: the layer of a wireframe shape inside the frame, before the post (before S7 F-R6)
+            If item.Layer IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("wire-layer-in-frame") Then afterPost = False
+#End If
+            If afterPost Then _displayOverlays.Add(New OverlayItem With {.Mesh = item.Mesh, .Layer = item.Layer}) Else DrawColourItem(item.Mesh, item.Layer, projection, camera)
         Next
     End Sub
 
@@ -19929,12 +20113,8 @@ Public Class PreviewModel
 #If DEBUG Then
             PreviewControl.GateDrawingPoint?.Invoke("colour")
 #End If
-            If it.Layer Is Nothing Then
-                If Not InFrameView(it.Mesh, Nothing, it.Mesh.BoundsMin, it.Mesh.BoundsMax) Then Continue For
-                it.Mesh.Render(projection, camera, decalBase:=decalBase)
-            Else
-                it.Mesh.RenderOverlayLayer(projection, camera, it.Layer, decalBase:=decalBase)
-            End If
+            If it.Layer Is Nothing AndAlso Not InFrameView(it.Mesh, Nothing, it.Mesh.BoundsMin, it.Mesh.BoundsMax) Then Continue For
+            DrawColourItem(it.Mesh, it.Layer, projection, camera, decalBase)
         Next
     End Sub
 
@@ -19990,8 +20170,8 @@ Public Class PreviewModel
     ''' overlay layer's)? Skyrim SE: SseRenderPassLaw InPrepass; Fallout 4: Fo4RenderPassLaw InPrepass and drawable by the preview
     ''' (no Fo4PreviewGap). Its readers: DrawOpaqueStage (which draws it, when the frame runs its prepass: FramePrepassRuns), the
     ''' G-buffer draw of a shape or overlay layer in a frame without it (RenderableMesh.DrawsWithoutEarlyTests, read by Render and
-    ''' RenderOverlayLayer: the record without early tests) and Fallout 4's edit views,
-    ''' whose cut of such a shape is the prepass's (RenderableMesh ApplyFo4EditViewDepthCut; ola 7f round 2).</summary>
+    ''' RenderOverlayLayer: the record without early tests) and the edit views,
+    ''' whose cut of such a shape is the prepass's (RenderableMesh.ApplyEditViewDepthCut; ola 7f round 2, Ola SSE S1 F4).</summary>
     Friend Function DrawnByPrepass(md As RenderableMesh.MaterialData) As Boolean
         If md?.MaterialBase Is Nothing Then Return False
         Return If(FrameIsSse, md.SsePass().InPrepass,
@@ -20031,6 +20211,7 @@ Public Class PreviewModel
                 mesh.Render(projection, camera, ssePrepass:=True)
             Next
             For Each it In AllOverlayItems()
+                If it.Mesh.MeshData.Shape.Wireframe Then Continue For
                 If enPrepass(it.Mesh.OverlayMaterialData(it.Layer)) Then it.Mesh.RenderOverlayLayer(projection, camera, it.Layer, ssePrepass:=True)
             Next
             GL.ColorMask(True, True, True, True)
@@ -20513,7 +20694,7 @@ Public Class PreviewModel
 #End If
 
     ''' <summary>This frame's lighting shapes draw with Skyrim SE's own frame (Ola SSE S1 F3: DrawSseEnginePrepass, RenderShadowMapSse, DrawSseEngineLit; the shadow's visibility is the app's, shadows v3).
-    ''' Every Skyrim SE frame but the debug views', which stay on Fragment_SSE until S7 (D-20) with Fallout 4's structure (Ola SSE S1 F4): no z-prepass
+    ''' Every Skyrim SE frame but the debug views', which the edit views draw (Shader_Class_EditView, S7 F1) with Fallout 4's structure (Ola SSE S1 F4): no z-prepass
     ''' (FramePrepassRuns), the views write their own depth with the prepass's cut, the maps by the engine's emitter, no mask, no decal base.</summary>
     Friend ReadOnly Property FrameSseEngineLit As Boolean
         Get
@@ -20802,7 +20983,7 @@ Public Class PreviewModel
                 If mesh.SkinnedWithoutSkinWeights(md) Then Continue For
                 Dim it As New OverlayItem With {.Mesh = mesh, .Layer = layer, .Attach = posicion}
                 If md.MaterialBase Is Nothing Then Continue For
-                Select Case RouteBucket(md, False)
+                Select Case RouteBucket(md, mesh.MeshData.Shape.Wireframe)
                     Case RenderBucket.Opaque : _ovlOpaque.Add(it)
                     Case RenderBucket.Decal : _ovlDecal.Add(it)
                     Case RenderBucket.DecalBlended : _ovlDecalBlended.Add(it)

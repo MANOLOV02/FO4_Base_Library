@@ -4,7 +4,7 @@
 ''' and the bake take them through EngineSkin (EngineWeights, TryEngineWeights): the bake keeps its own accumulation
 ''' (SkinningHelper.BlendBoneMatrices) with these weights - the CPU SkinBlend of the engine and the CK, CreationKit.exe 0x142B822E0 =
 ''' Fallout4.exe 0x141837850, instruction for instruction: w3 computed, not read, no renormalisation. The edit views' GLSL
-''' (Shader_Class_Fo4EditView) names this seat.</summary>
+''' (Shader_Class_EditView) names this seat.</summary>
 Public Module Fo4EngineSkin
 
     ''' <summary>The engine's four weights of a vertex from the first three BLENDWEIGHT components the VS reads (R16G16B16A16_FLOAT:

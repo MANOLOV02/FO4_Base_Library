@@ -155,7 +155,26 @@ Public Class Config_App
         GamePathsResolver.Invalidate()
     End Sub
     ' BSAFiles, BSAFiles_Clonables, Allowed_To_Clone, and all WM-only settings moved to WM_Config
+    ''' <summary>The box «Single bone skinning». Read it only through <see cref="SingleBoneSkinningEfectivo"/>.</summary>
     Public Property Setting_SingleBoneSkinning As Boolean = False
+
+    ''' <summary>Does this app have the view of one bone? Declared by the host before its <see cref="LoadConfig"/>, as
+    ''' <see cref="DefaultDrawHiddenSegments"/>: NPC Manager False (it always draws with every bone; user decision 25-dec-2026); an app that
+    ''' declares nothing has it (Wardrobe Manager, Nif Explorer). The dialog's box is enabled by it.</summary>
+    Public Shared Property SingleBoneViewAvailable As Boolean = True
+
+    ''' <summary>The box's tooltip, by <see cref="SingleBoneViewAvailable"/>.</summary>
+    Public Shared Function SingleBoneTip() As String
+        Return If(SingleBoneViewAvailable, "Draw each shape rigid, with its first bone at rest: the pose is ignored.",
+                  "Single bone skinning is not available in this app: characters are always drawn with all their bones.")
+    End Function
+
+    ''' <summary>The one reading of <see cref="Setting_SingleBoneSkinning"/>: what the user chose, or False in an app without the view (a
+    ''' config.json that holds True draws with every bone and shows the box unchecked). Read by the preview's model, the dialog and
+    ''' Wardrobe Manager's build.</summary>
+    Public Shared Function SingleBoneSkinningEfectivo() As Boolean
+        Return SingleBoneViewAvailable AndAlso Current IsNot Nothing AndAlso Current.Setting_SingleBoneSkinning
+    End Function
     Public Property Setting_GPUSkinning As Boolean = True
 
     ' ==========================================================================================

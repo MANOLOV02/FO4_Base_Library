@@ -235,82 +235,150 @@ Friend NotInheritable Class ProgramCompiler
         Return Build(New ProgramSpec(stages, varyings))
     End Function
 
-    ''' <summary>Builds the program of <paramref name="spec"/> in the current context (see the other overload). The context's
-    ''' FRAGMENT_SHADER_DERIVATIVE_HINT is the spec's: in Debug a different one throws (F9 r8 rev-06: a caller that changes the hint with
-    ''' GL.Hint states it in its spec).</summary>
+    ''' <summary>Builds the program of <paramref name="spec"/> in the current context (see the other overload): from the program binary cache, else
+    ''' compiled and linked - PreparedBuild's steps one after the other. The context's FRAGMENT_SHADER_DERIVATIVE_HINT is the spec's: in Debug a
+    ''' different one throws (F9 r8 rev-06: a caller that changes the hint with GL.Hint states it in its spec).</summary>
     Friend Shared Function Build(spec As ProgramSpec) As Integer
-        Dim stages = spec.Stages
-        Dim varyings = spec.Varyings
-        Dim st = Current()
-#If DEBUG Then
-        Dim hint = CType(GL.GetInteger(GetPName.FragmentShaderDerivativeHint), HintMode)
-        If hint <> spec.DerivativeHint Then
-            Throw New InvalidOperationException($"ProgramCompiler.Build: the context's fragment-shader derivative hint is {hint}, the spec's {spec.DerivativeHint}")
-        End If
-        Dim reloj = Stopwatch.StartNew()
-        ' GATE (F9 rev-20, ShadowGate --exit-during-first-frame): the run's salt in every stage (GateSalt).
-        If GateSalt IsNot Nothing Then stages = stages.Select(Function(x) (x.Type, Salted(x.Source))).ToList()
-        ' GATE (shadows v3 adenda 11 rev-f41, the facet census): the census's writer in place of the facet gradient's (AppShadowGlsl.GateFacetCensusText).
-        If AppShadowGlsl.GateFacetCensus Then stages = stages.Select(Function(x) (x.Type, AppShadowGlsl.GateFacetCensusText(x.Source))).ToList()
-#End If
-        For Each s In stages
-            Gl43.CheckShaderText(s.Source)
-        Next
-        Dim hashes = stages.Select(Function(s) SHA256.HashData(Encoding.UTF8.GetBytes(s.Source))).ToArray()
-        Dim digest = ProgramDigest(stages, hashes, varyings, spec.DerivativeHint)
-#If DEBUG Then
-        ' F9 r3 rev-08: the one check of the catalog's domain - a program outside the installed manifest is counted and logged, never cut.
-        ProgramCatalog.NoteBuilt(digest, hashes, GateBuildingSlot)
-#End If
-        Dim useCache = CacheUsable(st)
-#If DEBUG Then
-        ' The one-shot compile failure (GateFailStageSlot) needs a compile: the slot it waits for is built without the cache until it fires
-        ' (in the app the cache is warm after the first run, and a hit compiles nothing).
-        If GateFailStagePending() Then useCache = False
-        ' veredicto F0 r2 adenda 26 rev-f65: a harness's program (a stage text a harness declared, the same test as ProgramCatalog.NoteBuilt) is not the
-        ' app's - it is compiled, never loaded from or stored in the program binary cache (in Release no harness text exists)
-        ' (ShadowGate --program-cache [harness-not-cached], subject mutant harness-in-cache: el programa del arnes entra a la cache)
-        If Gl43.GateAnyHarnessText(hashes) AndAlso Not Fo4GBufferConstants.GateMutantOn("harness-in-cache") Then useCache = False
-#End If
-        Dim key As Byte() = Nothing
-        If useCache Then
-            key = ProgramKey(st.Identity, digest)
-            Dim fmt As Integer, bin As Byte() = Nothing
-            If ProgramBinaryCache.TryLoad(key, st.Identity, st.Formats, fmt, bin) Then
-                Dim loaded = GL.CreateProgram()
-                Dim pin = GCHandle.Alloc(bin, GCHandleType.Pinned)
-                Try
-                    GL.ProgramBinary(loaded, CType(fmt, BinaryFormat), pin.AddrOfPinnedObject(), bin.Length)
-                Finally
-                    pin.Free()
-                End Try
-                Dim ok As Integer
-                GL.GetProgram(loaded, GetProgramParameterName.LinkStatus, ok)
-#If DEBUG Then
-                ' GATE (ShadowGate --program-cache, subject mutant): the binary's LINK_STATUS not checked.
-                If Fo4GBufferConstants.GateMutantOn("program-cache-skip-link-check") Then ok = 1
-#End If
-                If ok <> 0 Then
-                    ProgramBinaryCache.Accepted()
-#If DEBUG Then
-                    CountBuild(loaded, reloj.Elapsed.TotalMilliseconds, True, digest)
-#End If
-                    Return loaded
-                End If
-                GL.DeleteProgram(loaded)
-                ProgramBinaryCache.Refused(key, st.Identity)
-            End If
-        End If
-        Dim program = CompileAndLink(st, stages, hashes, varyings, useCache)
-        If useCache Then
-            Dim b = ProgramBinaryOf(program)
-            If b.Complete Then ProgramBinaryCache.Store(key, st.Identity, CInt(b.Format), b.Bytes)
-        End If
-#If DEBUG Then
-        CountBuild(program, reloj.Elapsed.TotalMilliseconds, False, digest)
-#End If
-        Return program
+        Dim p = Prepare(spec)
+        Dim program = p.FromCache()
+        Return If(program <> 0, program, p.Compile())
     End Function
+
+    ''' <summary>The build of <paramref name="spec"/> in the current context, nothing built yet: its texts checked and its digest taken.</summary>
+    Friend Shared Function Prepare(spec As ProgramSpec) As PreparedBuild
+        Return New PreparedBuild(spec, Current())
+    End Function
+
+    ''' <summary>ONE BUILD IN ITS STEPS, for who has to know whether it compiles before it does (ProgramBuilder.Worker: the "Compiling shaders"
+    ''' card counts the programs that compile, and only them): Prepare, <see cref="FromCache"/> (0 = not there, refused by the driver, or no
+    ''' usable cache), <see cref="Compile"/>. All on the context that prepared it.</summary>
+    Friend NotInheritable Class PreparedBuild
+        Private ReadOnly _spec As ProgramSpec
+        Private ReadOnly _st As ContextState
+        Private ReadOnly _stages As IReadOnlyList(Of (Type As ShaderType, Source As String))
+        Private ReadOnly _hashes As Byte()()
+        Private ReadOnly _digest As Byte()
+        Private ReadOnly _useCache As Boolean
+        Private ReadOnly _key As Byte()
+#If DEBUG Then
+        ''' <summary>The build's own time: its steps, without what its thread did between them.</summary>
+        Private ReadOnly _reloj As New Stopwatch()
+#End If
+
+        ''' <summary>ProgramCompiler.ProgramDigest of the spec, hex: two builds of one digest are the same program.</summary>
+        Friend ReadOnly Property Digest As String
+            Get
+                Return Convert.ToHexString(_digest)
+            End Get
+        End Property
+
+        Friend Sub New(spec As ProgramSpec, st As ContextState)
+            _spec = spec
+            _st = st
+            _stages = spec.Stages
+#If DEBUG Then
+            CheckHint()
+            _reloj.Start()
+            ' GATE (F9 rev-20, ShadowGate --exit-during-first-frame): the run's salt in every stage (GateSalt).
+            If GateSalt IsNot Nothing Then _stages = _stages.Select(Function(x) (x.Type, Salted(x.Source))).ToList()
+            ' GATE (shadows v3 adenda 11 rev-f41, the facet census): the census's writer in place of the facet gradient's (AppShadowGlsl.GateFacetCensusText).
+            If AppShadowGlsl.GateFacetCensus Then _stages = _stages.Select(Function(x) (x.Type, AppShadowGlsl.GateFacetCensusText(x.Source))).ToList()
+#End If
+            For Each s In _stages
+                Gl43.CheckShaderText(s.Source)
+            Next
+            _hashes = _stages.Select(Function(s) SHA256.HashData(Encoding.UTF8.GetBytes(s.Source))).ToArray()
+            _digest = ProgramDigest(_stages, _hashes, spec.Varyings, spec.DerivativeHint)
+#If DEBUG Then
+            ' F9 r3 rev-08: the one check of the catalog's domain - a program outside the installed manifest is counted and logged, never cut.
+            ProgramCatalog.NoteBuilt(_digest, _hashes, GateBuildingSlot)
+#End If
+            _useCache = CacheUsable(st)
+#If DEBUG Then
+            ' The one-shot compile failure (GateFailStageSlot) needs a compile: the slot it waits for is built without the cache until it fires
+            ' (in the app the cache is warm after the first run, and a hit compiles nothing).
+            If GateFailStagePending() Then _useCache = False
+            ' veredicto F0 r2 adenda 26 rev-f65: a harness's program (a stage text a harness declared, the same test as ProgramCatalog.NoteBuilt) is not the
+            ' app's - it is compiled, never loaded from or stored in the program binary cache (in Release no harness text exists)
+            ' (ShadowGate --program-cache [harness-not-cached], subject mutant harness-in-cache: el programa del arnes entra a la cache)
+            If Gl43.GateAnyHarnessText(_hashes) AndAlso Not Fo4GBufferConstants.GateMutantOn("harness-in-cache") Then _useCache = False
+#End If
+            If _useCache Then _key = ProgramKey(st.Identity, _digest)
+#If DEBUG Then
+            _reloj.Stop()
+#End If
+        End Sub
+
+#If DEBUG Then
+        Private Sub CheckHint()
+            Dim hint = CType(GL.GetInteger(GetPName.FragmentShaderDerivativeHint), HintMode)
+            If hint <> _spec.DerivativeHint Then
+                Throw New InvalidOperationException($"ProgramCompiler: the context's fragment-shader derivative hint is {hint}, the spec's {_spec.DerivativeHint}")
+            End If
+        End Sub
+#End If
+
+        ''' <summary>The program loaded from the program binary cache, or 0: nothing valid stored for it, a binary the driver refused, or no cache for
+        ''' this build. It never compiles.</summary>
+        Friend Function FromCache() As Integer
+            If Not _useCache Then Return 0
+#If DEBUG Then
+            _reloj.Start()
+            Try
+                Dim program = LoadStored()
+                If program <> 0 Then CountBuild(program, _reloj.Elapsed.TotalMilliseconds, True, _digest)
+                Return program
+            Finally
+                _reloj.Stop()
+            End Try
+#Else
+            Return LoadStored()
+#End If
+        End Function
+
+        Private Function LoadStored() As Integer
+            Dim fmt As Integer, bin As Byte() = Nothing
+            If Not ProgramBinaryCache.TryLoad(_key, _st.Identity, _st.Formats, fmt, bin) Then Return 0
+            Dim loaded = GL.CreateProgram()
+            Dim pin = GCHandle.Alloc(bin, GCHandleType.Pinned)
+            Try
+                GL.ProgramBinary(loaded, CType(fmt, BinaryFormat), pin.AddrOfPinnedObject(), bin.Length)
+            Finally
+                pin.Free()
+            End Try
+            Dim ok As Integer
+            GL.GetProgram(loaded, GetProgramParameterName.LinkStatus, ok)
+#If DEBUG Then
+            ' GATE (ShadowGate --program-cache, subject mutant): the binary's LINK_STATUS not checked.
+            If Fo4GBufferConstants.GateMutantOn("program-cache-skip-link-check") Then ok = 1
+#End If
+            If ok = 0 Then
+                GL.DeleteProgram(loaded)
+                ProgramBinaryCache.Refused(_key, _st.Identity)
+                Return 0
+            End If
+            ProgramBinaryCache.Accepted()
+            Return loaded
+        End Function
+
+        ''' <summary>The program compiled and linked from its texts, and stored in the cache. A stage that does not compile or a link that fails
+        ''' throws ProgramBuildException.</summary>
+        Friend Function Compile() As Integer
+#If DEBUG Then
+            CheckHint()
+            _reloj.Start()
+#End If
+            Dim program = CompileAndLink(_st, _stages, _hashes, _spec.Varyings, _useCache)
+            If _useCache Then
+                Dim b = ProgramBinaryOf(program)
+                If b.Complete Then ProgramBinaryCache.Store(_key, _st.Identity, CInt(b.Format), b.Bytes)
+            End If
+#If DEBUG Then
+            CountBuild(program, _reloj.Elapsed.TotalMilliseconds, False, _digest)
+#End If
+            Return program
+        End Function
+    End Class
 
     ''' <summary>The driver's binary of a linked <paramref name="program"/> (glGetProgramBinary, OpenGL 4.6 7.5): PROGRAM_BINARY_LENGTH
     ''' bytes asked, the bytes the driver wrote returned (Nothing when the length is 0) with their format; Complete = it wrote all the

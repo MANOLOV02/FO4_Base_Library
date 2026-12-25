@@ -271,8 +271,8 @@ vec3 appSurfaceNormal()
     ''' blended bone matrix and <c>mat4 appEditViewBlend(ivec4 bIdx, vec4 bWgt)</c>, EngineSkin.Blend transcribed: the engine's row index of a bone byte is
     ''' 3 * the byte (EngineSkin.RowIndex, measured over the 256 bytes), so the three rows of a slot are the bone's; a bone past the palette is three zero
     ''' rows (EngineSkin.PaletteRow, D3D11.3 7.5); every slot is multiplied, a zero weight too; the order of the sum is the game's (EngineSkin.BlendRow).
-    ''' There is no fallback for four zero weights: the engine has none. One definition per game, included as it is by the game's head
-    ''' (Shader_Class_Fo4EditView, Shader_Class_SSE) and by EditViewSkinProbe.VertexOf. AppIeeeGlsl and NormalLawGlsl go before it.</summary>
+    ''' There is no fallback for four zero weights: the engine has none. One definition per game, included as it is by the edit views'
+    ''' vertex stage (Shader_Class_EditView.VertexSkinOf, EditViewSkinProbe.VertexOf through it) and by Shader_Class_SSE.Vertex_SSE. AppIeeeGlsl and NormalLawGlsl go before it.</summary>
     Friend Function EditViewBlendGlsl(game As Config_App.Game_Enum) As String
         Return If(game = Config_App.Game_Enum.Skyrim, EditViewBlendSseGlsl, EditViewBlendFo4Glsl)
     End Function
@@ -359,8 +359,8 @@ mat4 appEditViewBlend(ivec4 bIdx, vec4 bWgt)
 "
 End Module
 
-''' <summary>THE EDIT VIEWS' SKIN ALONE IN A VERTEX STAGE (pre-S7 T3; P-S7-1, rv-106): the texts the edit views' heads include - AppIeeeGlsl, NormalLawGlsl, the
-''' game's EditViewBlendGlsl and EditViewSkinGlsl - behind a main that hands their results to transform feedback. The gate of the CPU twin
+''' <summary>THE EDIT VIEWS' SKIN ALONE IN A VERTEX STAGE (pre-S7 T3; P-S7-1, rv-106): the texts the edit views' vertex stage joins (Shader_Class_EditView.VertexSkinOf) -
+''' AppIeeeGlsl, NormalLawGlsl, the game's EditViewBlendGlsl and EditViewSkinGlsl - behind a main that hands their results to transform feedback. The gate of the CPU twin
 ''' (ShadowGate --edit-skin-twin) compiles this text, so it runs the law the views run and holds no copy of it.</summary>
 Friend Module EditViewSkinProbe
     ''' <summary>The stage's outputs, in the order transform feedback writes them (interleaved, 33 floats a vertex): the three blended rows (12), position,
@@ -369,7 +369,7 @@ Friend Module EditViewSkinProbe
     Friend Const FloatsPerVertex As Integer = 33
 
     Friend Function VertexOf(game As Config_App.Game_Enum) As String
-        Return Head & AppSkinLaw.AppIeeeGlsl & AppSkinLaw.NormalLawGlsl & AppSkinLaw.EditViewBlendGlsl(game) & MainOpen & AppSkinLaw.EditViewSkinGlsl & MainClose
+        Return Shader_Class_EditView.VertexSkinOf(game, Head, MainOpen, MainClose)
     End Function
 
     Friend Const Head As String = "

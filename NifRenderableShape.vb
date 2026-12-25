@@ -190,6 +190,13 @@ Public Class NifRenderableShape
         End Get
     End Property
 
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --wire-layer [wl-form]): this shape with another material (an overlay layer's).</summary>
+    Friend Sub GateSetMaterial(material As Nifcontent_Class_Manolo.RelatedMaterial_Class)
+        _material = material
+    End Sub
+#End If
+
     Public ReadOnly Property IsSkinned As Boolean Implements IRenderableShape.IsSkinned
         Get
             ' Synthetic runtime override: a shape that's unskinned in the NIF but had
