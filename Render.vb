@@ -6721,6 +6721,10 @@ Public Class PreviewModel
                 Dim bp = SseBoundPrimary()
                 Dim ligado = Function(b As Integer, otro As Boolean) If(bp.Bound, ((bp.Flags >> b) And 1UL) <> 0UL, otro)
                 Dim ea = EngineAlphaAtRest()
+#If DEBUG Then
+                ' ParityGate sse-pass-owner [owner]: the alpha test's bit taken from the blend's
+                If Fo4GBufferConstants.GateMutantOn("sse-inputs-test-from-blend") Then ea.Test = ea.Blend
+#End If
                 Dim geo = shp?.NifShape
                 Return New SseRenderPassLaw.SseShapeInputs With {
                     .IsEffect = mb.IsBGEM(),
@@ -14780,7 +14784,7 @@ Public Class PreviewModel
         ''' Skyrim SE's translucent decals' base (<paramref name="decalBase"/>) is its engine draws' and gets no program here. Nothing = nothing is drawn: a lighting shape without a G-buffer pass, a technique the engine has no programs for
         ''' (MissingPrograms / Undrawn), or a preview gap (Gap) - the frame's notice lists the last two (PreviewModel.ReportUndrawnShapes,
         ''' before the frame draws). No z-prepass draw gets here (DrawMaterial: DrawFo4EnginePrepass, DrawSseEnginePrepass).</summary>
-        Private Function ColourDrawProgram(md As MaterialData, layer As OverlayMaterialLayer, decalBase As DecalBaseStep, ByRef gbuf As Fo4GBufferDraw?, ByRef fx As Fo4EffectDraw?) As Shader_Base_Class
+        Private Function ColourDrawProgram(md As MaterialData, decalBase As DecalBaseStep, ByRef gbuf As Fo4GBufferDraw?, ByRef fx As Fo4EffectDraw?) As Shader_Base_Class
             gbuf = Nothing : fx = Nothing
             Dim pm = Me.ParentModel
             ' Skyrim SE's translucent decals' base is DrawSseEngineLit's and DrawSseEngineEffect's (S7 F3): what gets here with a base step is a draw of the edit
@@ -14879,7 +14883,7 @@ Public Class PreviewModel
             ' own VS positions as its host's does (LayerTakesHostPosition); the rest of the game's effect VS (uv, colour, falloff, TBN) is its
             ' technique's transcribed b05 VS (ola 3).
             Dim enginePos = layer IsNot Nothing AndAlso Not MeshData.Shape.Wireframe AndAlso LayerTakesHostPosition(material) AndAlso EnginePositions(layer)
-            Dim shader = ColourDrawProgram(material, layer, decalBase, gbuf, fx)
+            Dim shader = ColourDrawProgram(material, decalBase, gbuf, fx)
             If decalBase <> DecalBaseStep.None AndAlso Not Me.ParentModel.FrameIsSse AndAlso DecalOnlyAddsLight(material, gbuf, False) Then Exit Sub
 #If DEBUG Then
             ' Ola 7f tester (ShadowGate, every run: [editview-census]): a colour draw of a normal frame given the edit views' program.
