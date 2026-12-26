@@ -2,8 +2,8 @@
 ''' line-by-line transcription of the VB law FastSkin.MatrizDeNormales / EsDegenerada / Rotar: cofactors / determinant, identity when degenerate (three guards,
 ''' EpsDetRel), zero-length vector kept. It names its operators (appMul, appAdd, appSub, appSum3, appDiv, appSqrt, appMatVec) and its two constants, and the
 ''' text before it says what they are:
-'''  * GpuOperatorsGlsl - the GPU's own (Glsl = the two): the transcribed engine VS, the shadow normal of the engine feet and Skyrim SE's translucent decals' base (the
-'''    effects' surface foot; Shader_Class_SSE.Vertex_SseDecalBase);
+'''  * GpuOperatorsGlsl - the GPU's own (Glsl = the two): the transcribed engine VS, the shadow normal of the engine feet and the base surface of Skyrim SE's translucent
+'''    effect decals (their surface foot);
 '''  * AppIeeeGlsl - the CPU's, bit by bit: the edit views (pre-S7 T3, C4: their GPU skin and their CPU skin are one arithmetic).
 ''' ASCII, no double quotes (VB Const Strings).</summary>
 Friend Module AppSkinLaw

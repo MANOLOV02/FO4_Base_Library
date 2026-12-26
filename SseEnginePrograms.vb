@@ -27,6 +27,7 @@ Friend NotInheritable Class SseEnginePrograms
         Friend ReadOnly Errors As New Dictionary(Of (UInteger, UInteger, Boolean), String)
     End Class
     Private ReadOnly _utility As New RecordPrograms, _lighting As New RecordPrograms, _effect As New RecordPrograms, _effectSurface As New RecordPrograms
+    Private ReadOnly _lightingSurface As New RecordPrograms
     ''' <summary>shadows v3 F1 (E-F0-6): the z-prepass's g7 programs, which write the facet gradient besides the engine's depth (PrepassProgram).</summary>
     Private ReadOnly _prepass As New RecordPrograms
     ''' <summary>S4 F4.2: the image-space programs (SseImageSpaceSource), keyed (VS, PS, False) for a VS / PS pair and (0, CS, False) for a CS.</summary>
@@ -59,15 +60,21 @@ Friend NotInheritable Class SseEnginePrograms
         Return Shader_Base_Class.SpecOf(SseLightingSource.VertexOf(vs, cpuRoute), SseLightingSource.FragmentOf(ps))
     End Function
 
+    ''' <summary>The translucent decals' base surface of a lighting decal (S7 F3): its engine VS with the surface foot and the one surface fragment of the two
+    ''' types of decal, SseBaseSurfaceSource.SurfaceFragment.</summary>
+    Friend Shared Function LightingSurfaceSpec(vs As UInteger, cpuRoute As Boolean) As ProgramSpec
+        Return Shader_Base_Class.SpecOf(SseLightingSource.VertexOf(vs, cpuRoute, surface:=True), SseBaseSurfaceSource.SurfaceFragment)
+    End Function
+
     ''' <summary>A g5 program (Ola SSE S2 F3.1): VS <paramref name="vs"/> on its route with PS <paramref name="ps"/>.</summary>
     Friend Shared Function EffectSpec(vs As UInteger, ps As UInteger, cpuRoute As Boolean) As ProgramSpec
         Return Shader_Base_Class.SpecOf(SseEffectSource.VertexOf(vs, cpuRoute), SseEffectSource.FragmentOf(ps))
     End Function
 
     ''' <summary>The translucent decals' base surface of an effect decal (Ola SSE S2 F3.8, Fallout 4's Fo4DeferredPrograms.EffectSurfaceSpec):
-    ''' its engine VS with the surface foot and SseEffectSource.AppSurfaceFragment.</summary>
+    ''' its engine VS with the surface foot and SseBaseSurfaceSource.SurfaceFragment.</summary>
     Friend Shared Function EffectSurfaceSpec(vs As UInteger, cpuRoute As Boolean) As ProgramSpec
-        Return Shader_Base_Class.SpecOf(SseEffectSource.VertexOf(vs, cpuRoute, surface:=True), SseEffectSource.AppSurfaceFragment)
+        Return Shader_Base_Class.SpecOf(SseEffectSource.VertexOf(vs, cpuRoute, surface:=True), SseBaseSurfaceSource.SurfaceFragment)
     End Function
 
     ''' <summary>S4 F4.2: the image-space program of PS or CS record <paramref name="rec"/> (SseImageSpaceSource.Programs: the CS alone, or the
@@ -186,9 +193,14 @@ Friend NotInheritable Class SseEnginePrograms
     End Function
 
 #If DEBUG Then
-    ''' <summary>GATE ONLY: when not Nothing, a program it returns for (family "ut" / "lit" / "eff" / "effsurf" / "is", (VS key, PS key, CPU route); "is" = (VS, PS, False) or (0, CS, False)) is drawn
+    ''' <summary>GATE ONLY: when not Nothing, a program it returns for (family "ut" / "lit" / "litsurf" / "eff" / "effsurf" / "is", (VS key, PS key, CPU route); "is" = (VS, PS, False) or (0, CS, False)) is drawn
     ''' instead of the record's (a probed copy the gate built); Nothing = the record's.</summary>
     Friend Shared GateProgramOverride As Func(Of String, (UInteger, UInteger, Boolean), Sse_Engine_Shader_Class) = Nothing
+
+    ''' <summary>GATE ONLY (ShadowGate --sse-lit-decal-base [lit-base-depth]): <paramref name="programId"/> is a base surface program of the lighting decals.</summary>
+    Friend Function GateIsLightingSurface(programId As Integer) As Boolean
+        Return _lightingSurface.Programs.Values.Any(Function(p) p.ProgramId = programId)
+    End Function
 #End If
 
     ''' <summary>The g7 program of utility technique <paramref name="t"/> (SetupTechnique 0x141566710: VS key, PS key, the null PS), on the
@@ -227,6 +239,16 @@ Friend NotInheritable Class SseEnginePrograms
         Return Record(_lighting, "lit", (vs, ps, cpu), Function() LightingSpec(vs, ps, cpu), errorText, state)
     End Function
 
+    ''' <summary>The decals' base surface program of lighting technique <paramref name="t"/>'s VS on the draw's route (LightingSurfaceSpec); the
+    ''' same answers as LightingProgram.</summary>
+    Friend Function LightingSurfaceProgram(t As UInteger, cpuRoute As Boolean, ByRef errorText As String, ByRef state As ProgramState) As Sse_Engine_Shader_Class
+        errorText = SseLightingTechnique.MissingEnginePrograms(t)
+        If errorText IsNot Nothing Then state = ProgramState.Failed : Return Nothing
+        Dim vs = SseLightingTechnique.VertexShaderKey(t)
+        Dim cpu = SseLightingSource.EffectiveCpuLayout(vs, cpuRoute) <> Fo4CpuRouteLayout.None
+        Return Record(_lightingSurface, "litsurf", (vs, 0UI, cpu), Function() LightingSurfaceSpec(vs, cpu), errorText, state)
+    End Function
+
     ''' <summary>The g5 program of effect technique <paramref name="t"/> (Ola SSE S2 F3.1; SetupTechnique 0x141556840, keys 0x14158DAB0 /
     ''' 0x14158DAC0), on the draw's vertex route. The same answers as LightingProgram (0x141556877 -&gt; 0x141556C22: no record, the pass is
     ''' not drawn).</summary>
@@ -254,6 +276,7 @@ Friend NotInheritable Class SseEnginePrograms
         _utility.Errors.Clear()
         _prepass.Errors.Clear()
         _lighting.Errors.Clear()
+        _lightingSurface.Errors.Clear()
         _effect.Errors.Clear()
         _effectSurface.Errors.Clear()
         _imageSpace.Errors.Clear()
@@ -266,6 +289,7 @@ Friend NotInheritable Class SseEnginePrograms
         _utility.Programs.Clear() : _utility.Errors.Clear()
         _prepass.Programs.Clear() : _prepass.Errors.Clear()
         _lighting.Programs.Clear() : _lighting.Errors.Clear()
+        _lightingSurface.Programs.Clear() : _lightingSurface.Errors.Clear()
         _effect.Programs.Clear() : _effect.Errors.Clear()
         _effectSurface.Programs.Clear() : _effectSurface.Errors.Clear()
         _imageSpace.Programs.Clear() : _imageSpace.Errors.Clear()

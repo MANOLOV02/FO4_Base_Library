@@ -86,7 +86,7 @@ End Class
 Friend Enum GateDecalDraw
     ''' <summary>The base depth draw of a translucent decal (RenderableMesh.ApplyDecalBaseState).</summary>
     BaseDepth
-    ''' <summary>The base surface draw of a translucent decal (DrawDecalBaseSurface / DrawSseEffectBaseSurface).</summary>
+    ''' <summary>The base surface draw of a translucent decal (DrawSseBaseSurface).</summary>
     BaseSurface
     ''' <summary>A colour draw (DrawSseEngineLit, DrawSseEngineEffect, ApplyMaterial): the decal lists' raster state.</summary>
     Colour
@@ -113,6 +113,8 @@ Friend NotInheritable Class GateDecalRaster
     Friend Units As Single
     Friend DepthNear As Double
     Friend DepthFar As Double
+    ''' <summary>The program in use at the draw (ShadowGate --sse-lit-decal-base [lit-base-depth], S7 F3).</summary>
+    Friend Program As Integer
 
     ''' <summary>The current GL state (POLYGON_OFFSET_FILL, POLYGON_OFFSET_FACTOR / UNITS, DEPTH_RANGE; GL 4.6 Tables 23.7 / 23.10) and
     ''' the draw framebuffer's depth format.</summary>
@@ -125,6 +127,7 @@ Friend NotInheritable Class GateDecalRaster
         Dim range(1) As Double
         OpenTK.Graphics.OpenGL4.GL.GetDouble(OpenTK.Graphics.OpenGL4.GetPName.DepthRange, range)
         r.DepthNear = range(0) : r.DepthFar = range(1)
+        r.Program = OpenTK.Graphics.OpenGL4.GL.GetInteger(OpenTK.Graphics.OpenGL4.GetPName.CurrentProgram)
         Return r
     End Function
 

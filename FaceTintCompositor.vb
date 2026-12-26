@@ -512,6 +512,8 @@ Public Module FaceTintCompositor
             ("LEGACY-DISPLAY-TONEMAP", LegacyDisplaySource.Tonemap_Glsl),
             ("SSE-LIT-TAIL", SseLitTailSource.Tail_Glsl),
             ("SSE-BASE-SURFACE-LIGHT", SseBaseSurfaceSource.Light_Glsl),
+            ("SSE-BASE-SURFACE-VERTEX-OUT", SseBaseSurfaceSource.SurfaceVertexOut_Glsl),
+            ("SSE-BASE-SURFACE-FRAGMENT", SseBaseSurfaceSource.SurfaceFragment),
             ("GL43-CLIP", Gl43.ClipGlsl),
             ("GL43-CLIP-CAPTURE", Gl43.ClipGlslCapture),
             ("GL43-OFFSET-PROBE-VERTEX", Gl43.OffsetProbeVertex),

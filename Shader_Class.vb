@@ -268,8 +268,8 @@ End Class
 
 Public Class Shader_Class_SSE
     Inherits Shader_Base_Class
-    ''' <summary>WHAT IS LEFT OF SKYRIM SE'S APP PROGRAM (Ola SSE S1 F4, S7 F1): the translucent decals' base (Vertex_SseDecalBase: its depth and surface
-    ''' draws), until S7 F3; this class's own program draws nothing since S7 F-R6 and goes in F4; written inside Fragment_SSE, at its top. The shapes, their maps and their mask are the engine's transcribed programs (DrawSseEnginePrepass,
+    ''' <summary>WHAT IS LEFT OF SKYRIM SE'S APP PROGRAM (Ola SSE S1 F4, S7 F1): its texts, which go in S7 F4: this class's own program draws nothing since
+    ''' S7 F-R6, and the translucent decals' base is the engine's since S7 F3 (DrawSseLitDecalBase); written inside Fragment_SSE, at its top. The shapes, their maps and their mask are the engine's transcribed programs (DrawSseEnginePrepass,
     ''' RenderShadowMapSse, DrawSseEngineLit, DrawSseEngineEffect); the mask is the app's visibility pass since shadows v3 F1; the wireframe and the debug
     ''' views are Shader_Class_EditView's.
     ''' <para>El GLSL va en ASCII PURO y SIN COMILLAS DOBLES (vive en un <c>Const String</c> de VB: una
@@ -983,7 +983,7 @@ if (bHide)
 
 End Class
 ''' <summary>THE TRANSLUCENT DECALS' BASE DEPTH OF SKYRIM SE: Shader_Class_SSE's fragment (uDecalBaseMode) behind the base's vertex stage
-''' (Shader_Class_SSE.Vertex_SseDecalBase), the one of its surface draw.</summary>
+''' (Shader_Class_SSE.Vertex_SseDecalBase), the one of its surface draw. No draw uses it since S7 F3 (DrawSseLitDecalBase); it goes in F4.</summary>
 Public Class Shader_Class_SseDecalBaseDepth
     Inherits Shader_Base_Class
     ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
@@ -993,7 +993,8 @@ Public Class Shader_Class_SseDecalBaseDepth
         MyBase.New(programId, Spec)
     End Sub
 End Class
-''' <summary>THE TRANSLUCENT DECALS' BASE SURFACE OF SKYRIM SE: Shader_Class_SSE.Vertex_SseDecalBase + Fragment_SseDecalBaseSurface (Ola SSE S1 F4).</summary>
+''' <summary>THE TRANSLUCENT DECALS' BASE SURFACE OF SKYRIM SE: Shader_Class_SSE.Vertex_SseDecalBase + Fragment_SseDecalBaseSurface (Ola SSE S1 F4).
+''' No draw uses it since S7 F3 (SseBaseSurfaceSource.SurfaceFragment); it goes in F4.</summary>
 Public Class Shader_Class_SseDecalBaseSurface
     Inherits Shader_Base_Class
     ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
@@ -1018,12 +1019,12 @@ End Class
 ''' gate ShadowGate --lit-tail runs this same text). Tools/re-docs/RE_SSE_LIGHTING_PREPASS_FOGTAIL_2026-10-03.md 2.
 ''' ASCII only (GLSL).</summary>
 Friend Module SseBaseSurfaceSource
-    ''' <summary>THE PLAIN SURFACE OF SKYRIM SE'S TRANSLUCENT DECALS' BASE (user decision 7-oct-2026; an app law, lit "as today"), ONE text
-    ''' (Ola SSE S2 rev-06) for Fragment_SSE's SSE_DECAL_BASE_SURFACE (a lighting decal) and SseEffectSource.AppSurfaceFragment (an effect
-    ''' decal): the rig's four directional lights' N.L (no specular, back, soft or rim light) plus the app's hemisphere ambient. ASCII (GLSL).</summary>
+    ''' <summary>THE LIGHT OF THE PLAIN SURFACE OF SKYRIM SE'S TRANSLUCENT DECALS' BASE (user decision 7-oct-2026; an app law), the one text
+    ''' SurfaceFragment calls for the two types of decal: the rig's four directional lights' N.L (no specular, back, soft or rim light) plus the
+    ''' app's hemisphere ambient. ASCII (GLSL).</summary>
     Friend Const Light_Glsl As String = "// THE BASE SURFACE'S LIGHT (SseBaseSurfaceSource): the rig's four directional lights' N.L plus the hemisphere ambient - sky from world
 // up (+Z), ground from world down, blended by the up component of the normal in world space (worldUp). n and the light directions in one
-// frame: Fragment_SSE's view space (its VS's lightFrontal / lightDirectional0..2), the effect surface's world frame (the rig's uniforms).
+// frame (SurfaceFragment: the rig's world frame).
 // The including text declares frontal, directional0..2, ambientSky and ambientGround.
 vec3 sseBaseSurfaceLight(in vec3 n, in vec3 lF, in vec3 l0, in vec3 l1, in vec3 l2, in float worldUp)
 {
@@ -1032,6 +1033,83 @@ vec3 sseBaseSurfaceLight(in vec3 n, in vec3 lF, in vec3 l0, in vec3 l1, in vec3 
 	d += max(dot(n, l1), 0.0) * directional1.diffuse;
 	d += max(dot(n, l2), 0.0) * directional2.diffuse;
 	return d + mix(ambientGround, ambientSky, clamp(worldUp * 0.5 + 0.5, 0.0, 1.0));
+}
+"
+
+    ''' <summary>S7 F3: what the surface feet write for SurfaceFragment, one text for the two feet (SseLightingSource.AppSurfaceVertexFoot and
+    ''' SseEffectSource.AppSurfaceVertexFoot, both generated). ASCII (GLSL).</summary>
+    Friend Const SurfaceVertexOut_Glsl As String = "// What the base surface's fragment reads (SseBaseSurfaceSource.SurfaceFragment).
+out mat3 appNormalToWorld;   // the normal m the engine's PS starts from -> the rig's world: n = appNormalToWorld * m
+out vec2 appNormalMapUv;     // the uv the PS samples t0 and t1 at
+out vec3 appViewWorld;       // the view vector, world (read by the snow's rim only)
+"
+
+    ''' <summary>THE BASE SURFACE OF A SKYRIM SE TRANSLUCENT DECAL, ONE fragment for its two types (S7 F3; before it, a lighting decal's was Fragment_SSE with
+    ''' SSE_DECAL_BASE_SURFACE and an effect's its own text), behind the decal's own engine VS with its surface foot, so its position is the one of the decal's
+    ''' depth and colour draws. The plain surface of the user's decision of 7-oct-2026: albedo = the preview's background at the pixel, normal = the GEOMETRIC
+    ''' normal, light = Light_Glsl, the lighting tail without specular, the mask / weight views, post off the 2.3.8 display law of a lit surface, opacity
+    ''' uBaseOpacity: 0 -&gt; 1, 1 -&gt; the alpha the decal's depth draw wrote with the engine's PS (tBaseAlpha: RenderableMesh.DecalBaseOpacity; RGBA32F, the
+    ''' shader's float alpha: the blend of the target clamps it or not, GL 4.6 17.3.6).
+    ''' <para>The normal is the one the engine's PS builds (SseLightingSource): n = rows . m, with m the texel of t1 decoded .xzy * 2 - 1 when the technique has
+    ''' model space normals (PS rec4029 L61-70, rec4028 L55-59: the map's normal IS the geometry's) and m = (0, 0, 1) otherwise (PS rec4027 L59-64: the normal
+    ''' column of the tangent frame, the map left out). No fragment of the engine flips it on a back face; the base does, for a two-sided material, as before S7.</para>
+    ''' <para>A snow technique also writes its o3 (technique bit 21; PS rec4435 L136-142, L169: dot(rim, (0.3, 0.59, 0.11)), t0.a). RenderableMesh.DrawSseBaseSurface
+    ''' draws it; the programs: SseEnginePrograms.LightingSurfaceSpec / EffectSurfaceSpec. ASCII (GLSL).</para></summary>
+    Friend Const SurfaceFragment As String = "#version 430
+// THE BASE SURFACE OF A SKYRIM SE TRANSLUCENT DECAL (SseBaseSurfaceSource.SurfaceFragment).
+" & BackgroundFadeSource.Fade_Helper & LegacyDisplaySource.Tonemap_Glsl & SseLitTailSource.Tail_Glsl & "
+in mat3 appNormalToWorld;
+in vec2 appNormalMapUv;
+in vec3 appViewWorld;
+in float maskFactor;
+in vec3 weightColor;
+struct DirectionalLight
+{
+    vec3 diffuse;
+    vec3 direction;
+};
+uniform DirectionalLight frontal;
+uniform DirectionalLight directional0;
+uniform DirectionalLight directional1;
+uniform DirectionalLight directional2;
+uniform vec3 ambientSky;
+uniform vec3 ambientGround;
+uniform bool bDoubleSided;
+uniform bool bModelSpace;             // the technique has model space normals (technique bit 2); never set for an effect
+uniform bool bSseSnow;                // the technique is the snow's (technique bit 21); never set for an effect
+uniform vec4 SnowRimLightParameters;  // cb1[13] of the snow PS, by the engine's name (RenderableMesh.BindSseLitPass writes it)
+uniform bool bShowMask;
+uniform bool bShowWeight;
+uniform bool bLegacyDisplay;
+uniform float uSceneToLinear;
+uniform int uBaseOpacity;
+layout(binding = 0) uniform sampler2D tBase;       // t0 of the lighting PS: its alpha, the snow's o3.y
+layout(binding = 1) uniform sampler2D tNormal;     // t1 of the lighting PS: read only with model space normals
+layout(binding = 2) uniform sampler2D tBaseAlpha;  // DecalBaseTarget.AlphaTexture
+layout(location = 0) out vec4 fragColor;
+" & SceneComposition.DrawFoot_Sse_Glsl & "layout(location = 4) out vec4 snowSpecAlphaOut;
+" & Light_Glsl & "void main()
+{
+    vec3 m = bModelSpace ? texture(tNormal, appNormalMapUv).xzy * 2.0 - 1.0 : vec3(0.0, 0.0, 1.0);
+    vec3 n = normalize(appNormalToWorld * m);
+    if (bDoubleSided && !gl_FrontFacing) n = -n;
+    vec3 lit = backgroundAt(gl_FragCoord.xy) * sseBaseSurfaceLight(n, normalize(frontal.direction), normalize(directional0.direction),
+                                                                   normalize(directional1.direction), normalize(directional2.direction), n.z);
+    vec3 c = sseLitOutput(lit, vec3(0.0), 1.0, sseLitTailZ);
+    if (bSseSnow)
+    {
+        // The surface has one normal: the engine's two, the geometry's (y) and the map's (z), are it.
+        float nv = clamp(dot(n, normalize(appViewWorld)), 0.0, 1.0);
+        float rim = (SnowRimLightParameters.w > 0.00001 ? SnowRimLightParameters.x : 0.0)
+            * pow(1.0 - nv, SnowRimLightParameters.y) * pow(1.0 - nv, SnowRimLightParameters.z);
+        snowSpecAlphaOut = vec4(dot(vec3(rim), vec3(0.3, 0.59, 0.11)), texture(tBase, appNormalMapUv).a, 0.0, 0.0);
+    }
+    if (bShowMask) c *= maskFactor;
+    if (bShowWeight) c *= weightColor;
+    if (bLegacyDisplay) c = legacyLitDisplay(c, uSceneToLinear);
+    float a = (uBaseOpacity == 0) ? 1.0 : texelFetch(tBaseAlpha, ivec2(gl_FragCoord.xy), 0).a;
+    fragColor = vec4(c, a);
+    appCoverage(fragColor);
 }
 "
 End Module
@@ -1497,11 +1575,8 @@ Public MustInherit Class Shader_Base_Class
     Public Sub SetVector4Array(name As String, values As Vector4())
         Dim loc As Integer = GetUniformLocationCached(name)
         If loc = -1 OrElse values Is Nothing OrElse values.Length = 0 Then Exit Sub
-        Dim f(values.Length * 4 - 1) As Single
-        For i = 0 To values.Length - 1
-            f(4 * i) = values(i).X : f(4 * i + 1) = values(i).Y : f(4 * i + 2) = values(i).Z : f(4 * i + 3) = values(i).W
-        Next
-        GL.Uniform4(loc, values.Length, f)
+        ' The caller's own array: a Vector4 is its 4 Single in a row (OpenTK, StructLayout Sequential).
+        GL.Uniform4(loc, values.Length, values(0).X)
     End Sub
 
     ''' <summary>A uvec4 array uniform (glUniform4uiv): <paramref name="words"/> = 4 words per element, kept bit for bit (ola 2b:
