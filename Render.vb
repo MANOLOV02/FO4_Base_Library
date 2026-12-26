@@ -14938,8 +14938,12 @@ Public Class PreviewModel
             Dim sk = AppSkinOf(layer, ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning)
             shader.SetBool("bGPUSkinning", sk.Gpu)
             shader.SetInt("uBoneCount", sk.BoneCount)
-            ' D4: the eye of the skin's eye term (uSkinEye of Skyrim SE's edit views and of Vertex_SSE) = the frame's camera; a program without it ignores it.
+            ' D4: the eye of the skin's eye term (uSkinEye of the two games' edit views and of Vertex_SSE) = the frame's camera; a program without it ignores it.
             shader.SetVector3("uSkinEye", camera.GetEyePosition())
+#If DEBUG Then
+            ' ShadowGate --fo4-edit-eye's mutant, and what attributes an image to S7 F2: Fallout 4's edit views without the eye term.
+            If Not Me.ParentModel.FrameIsSse AndAlso Fo4GBufferConstants.GateMutantOn("fo4-edit-no-eye") Then shader.SetVector3("uSkinEye", Vector3.Zero)
+#End If
             If sk.BoneSsbo > 0 Then
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, sk.BoneSsbo)
             End If

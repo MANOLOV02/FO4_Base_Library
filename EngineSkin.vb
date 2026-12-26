@@ -17,8 +17,8 @@ Imports OpenTK.Mathematics
 '''    ((w0 R0 + w1 R1) + w2 R2) + w3 R3 (mul, mul, add, mul, add, mul, add).
 ''' Both VS add -eye (cb12[40]: FO4 rec2304 L52-53, SSE L62 / L82) to each row's w before weighting, so the vertex they draw is
 ''' world = sum(w M v) + (1 - S) eye, S = the weight chain alone (s1_re.md 13.1). The CPU blend leaves the eye out (the rows here have
-''' none) and its readers add it, in both games: the FO4 CPU-route VS subtracts s * eye (asm2glsl.cpu_route_body), Skyrim SE's view adds
-''' (1 - S) * eye (Shader_Class_EditView, Vertex_SSE), and the CPU's readers of what is drawn - picking (SkinningHelper.DrawnPositions) and the culling boxes
+''' none) and its readers add it, in both games: the FO4 CPU-route VS subtracts s * eye (asm2glsl.cpu_route_body), the edit views' VS of
+''' both add (1 - S) * eye (Shader_Class_EditView; Vertex_SSE), and the CPU's readers of what is drawn - picking (SkinningHelper.DrawnPositions) and the culling boxes
 ''' (SkinnedGeometry.EyeTMin / EyeTMax, SkinningHelper.EyeTermBox) - take t = 1 - S of every vertex (EyeT, EyeTs).
 ''' <para>THE ONE GATE (UsesEngineLaw): a 4-slot skin of either game takes this law in every path of the view - the per-vertex skin
 ''' matrix (the edit views' CPU skinning, picking, bounds, the world cache), the GPU weights, the CPU route's stream - and in the bake

@@ -320,7 +320,7 @@ mat4 appEditViewBlend(ivec4 bIdx, vec4 bWgt)
     ''' <summary>THE EDIT VIEWS' SKIN BLOCK, one text (pre-S7 T3; P-S7-1): statements of main() that declare skinnedPos, skinnedNormal, skinnedTangent and
     ''' skinnedBitangent and write them and v_msnMatrix, on both routes. GPU: the blend (EditViewBlendGlsl), the position as FastSkin.Punto adds it, the normal by
     ''' the matrix of normals and the tangent and bitangent by the blended 3x3 (FastSkin.UnVerticeCon). CPU: the buffers hold those results.
-    ''' <para>The four vectors are precise: what a head adds to skinnedPos after the block (Skyrim SE's eye term) is a product and a sum, in the order written
+    ''' <para>The four vectors are precise: what a head adds to skinnedPos after the block (its game's eye term) is a product and a sum, in the order written
     ''' (GLSL 4.60 4.9). The eye term is no part of the block: the CPU twin leaves it out (EngineSkin), and a zero added to a position of -0 would make it
     ''' +0.</para>
     ''' <para>Reads the attributes vertexPosition / vertexNormal / vertexTangent / vertexBitangent / boneIndicesF / boneWeightsIn, bGPUSkinning, bModelSpace

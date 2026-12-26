@@ -397,7 +397,7 @@ void main(void)
 	// The eye term's factor t = 1 - S (D4): S = ((w0 + w1) + w2) + w3, the engine's chain (rec 3902 L66-78). The weights are the
 	// engine's as the VS reads them on both routes (SkinningHelper.ExtractSkinnedGeometry: GPUBoneWeights); a rigid shape's are
 	// (1, 0, 0, 0): t = 0, as its rigid VS has no eye.
-	float sseEyeT = 1.0 - (((boneWeightsIn.x + boneWeightsIn.y) + boneWeightsIn.z) + boneWeightsIn.w);
+	precise float sseEyeT = 1.0 - (((boneWeightsIn.x + boneWeightsIn.y) + boneWeightsIn.z) + boneWeightsIn.w);
 " & AppSkinLaw.EditViewSkinGlsl & "
 	// The eye term is the frame's: neither route's skin has it (q = sum(w M v)).
 	skinnedPos = skinnedPos + sseEyeT * uSkinEye;

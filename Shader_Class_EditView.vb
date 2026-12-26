@@ -93,6 +93,14 @@ out vec3 vPrepassTexcoord;   // what the z-prepass VS hands its PS, for the prep
 
 " & AppEditViewsSource.MaskFactor
 
+    ''' <summary>Fallout 4's own declaration of the vertex stage: the eye of the skin's eye term (S7 F2).</summary>
+    Friend Const VertexFo4Declarations As String = "// The eye of the skin's eye term (EngineSkin): the engine VS adds -cb12[40] (the eye) to each bone row's w before weighting
+// (rec2304 L52-53), so the drawn vertex is sum(w M v) + (1 - S) eye, S = the sum of the four weights. The frame's camera
+// in the view (RenderableMesh.DrawMaterial).
+uniform vec3 uSkinEye;
+
+"
+
     ''' <summary>Skyrim SE's own declarations of the vertex stage: the eye of the skin's eye term, the view vector of the parallax and what the colour pass's VS hands
     ''' its alpha test (S7 F1b).</summary>
     Friend Const VertexSseDeclarations As String = "// The eye of the skin's eye term (D4, s1_re.md 13.1; EngineSkin): the engine VS adds -cb12[40] (the eye) to each bone row's w before
@@ -148,12 +156,22 @@ void main(void)
 
 "
 
+    ''' <summary>Fallout 4's eye term, after the skin block (the frame's: neither route's skin has it, q = sum(w M v)). S7 F2.</summary>
+    Friend Const VertexFo4EyeTerm As String = "
+	// The eye term's factor t = 1 - S: S = w3 + (w2 + (w0 + w1)), the engine's chain (rec2304 L54-61; EngineSkin.WeightSum). The weights are the
+	// engine's as the VS reads them on both routes (SkinningHelper.ExtractSkinnedGeometry: GPUBoneWeights, w3 = 1 - sat((w1 + w0) + w2)); a rigid
+	// shape's are (1, 0, 0, 0): t = 0, as its rigid VS has no eye.
+	precise float fo4EyeS = boneWeightsIn.y; fo4EyeS = boneWeightsIn.x + fo4EyeS; fo4EyeS = boneWeightsIn.z + fo4EyeS; fo4EyeS = boneWeightsIn.w + fo4EyeS;
+	precise float fo4EyeT = 1.0 - fo4EyeS;
+	skinnedPos = skinnedPos + fo4EyeT * uSkinEye;
+"
+
     ''' <summary>Skyrim SE's eye term, after the skin block (the frame's: neither route's skin has it, q = sum(w M v)).</summary>
     Friend Const VertexSseEyeTerm As String = "
 	// The eye term's factor t = 1 - S (D4): S = ((w0 + w1) + w2) + w3, the engine's chain (rec 3902 L66-78). The weights are the
 	// engine's as the VS reads them on both routes (SkinningHelper.ExtractSkinnedGeometry: GPUBoneWeights); a rigid shape's are
 	// (1, 0, 0, 0): t = 0, as its rigid VS has no eye.
-	float sseEyeT = 1.0 - (((boneWeightsIn.x + boneWeightsIn.y) + boneWeightsIn.z) + boneWeightsIn.w);
+	precise float sseEyeT = 1.0 - (((boneWeightsIn.x + boneWeightsIn.y) + boneWeightsIn.z) + boneWeightsIn.w);
 	skinnedPos = skinnedPos + sseEyeT * uSkinEye;
 "
 
@@ -205,7 +223,7 @@ void main(void)
         If game = Config_App.Game_Enum.Skyrim Then
             Return VertexSkinOf(game, VertexHead & VertexSseDeclarations, VertexMainOpen, VertexSseEyeTerm & VertexPosition & VertexSseViewVector & VertexSseTestTexcoord & VertexMainClose)
         End If
-        Return VertexSkinOf(game, VertexHead, VertexMainOpen, VertexPosition & VertexMainClose)
+        Return VertexSkinOf(game, VertexHead & VertexFo4Declarations, VertexMainOpen, VertexFo4EyeTerm & VertexPosition & VertexMainClose)
     End Function
 
     ' ---------------------------------------------------------------------------------------------------------------------
