@@ -311,7 +311,6 @@ Public Class PreviewControl
     ''' before OnLoad and after Clean. A gate may put its own program in a slot (the setter); the slot's own is still released by it.</summary>
     Private _editViewFo4 As LazyProgram(Of Shader_Class_EditView)
     Private _editViewSse As LazyProgram(Of Shader_Class_EditView)
-    Private _sseShader As LazyProgram(Of Shader_Class_SSE)
     Private _floor As LazyProgram(Of Floor_Shader_Class)
     Private _background As LazyProgram(Of Background_Shader_Class)
     Private _sseDecalBaseMark As LazyProgram(Of Shader_Base_Class)
@@ -335,15 +334,6 @@ Public Class PreviewControl
         End Get
         Set(value As Shader_Class_EditView)
             _editViewSse?.SetProgram(value)
-        End Set
-    End Property
-    ''' <summary>Skyrim SE's old app program (Shader_Class_SSE): nothing draws with it since S7 F-R6 (ParityGate `edit-view-program` [ev-route]); it goes in S7 F4.</summary>
-    Public Property SharedSSEShader As Shader_Class_SSE
-        Get
-            Return _sseShader?.GetProgram()
-        End Get
-        Set(value As Shader_Class_SSE)
-            _sseShader?.SetProgram(value)
         End Set
     End Property
     Public Property SharedFloorShader As Floor_Shader_Class
@@ -601,7 +591,6 @@ Public Class PreviewControl
     End Class
     Private Shared ReadOnly RowEditViewFo4 As New SlotRow(Of Shader_Class_EditView)("SharedEditViewFo4", Shader_Class_EditView.SpecFo4, Function(id) New Shader_Class_EditView(id, Shader_Class_EditView.SpecFo4))
     Private Shared ReadOnly RowEditViewSse As New SlotRow(Of Shader_Class_EditView)("SharedEditViewSse", Shader_Class_EditView.SpecSse, Function(id) New Shader_Class_EditView(id, Shader_Class_EditView.SpecSse))
-    Private Shared ReadOnly RowSse As New SlotRow(Of Shader_Class_SSE)("SharedSSEShader", Shader_Class_SSE.Spec, Function(id) New Shader_Class_SSE(id))
     Private Shared ReadOnly RowFloor As New SlotRow(Of Floor_Shader_Class)("SharedFloorShader", Floor_Shader_Class.Spec, Function(id) New Floor_Shader_Class(id))
     Private Shared ReadOnly RowBackground As New SlotRow(Of Background_Shader_Class)("SharedBackgroundShader", Background_Shader_Class.Spec, Function(id) New Background_Shader_Class(id))
     Private Shared ReadOnly RowSseDecalBaseMark As New SlotRow(Of Shader_Base_Class)("SharedSseDecalBaseMark", DecalBase_Mark_Shader_Class.Spec, Function(id) New DecalBase_Mark_Shader_Class(id))
@@ -612,7 +601,7 @@ Public Class PreviewControl
 
     ''' <summary>The control's own slots, (name, spec) in slot order (ProgramCatalog's app-sets).</summary>
     Friend Shared Function ControlSlotSpecs() As (Name As String, Spec As ProgramSpec)()
-        Return {(RowEditViewFo4.Name, RowEditViewFo4.Spec), (RowEditViewSse.Name, RowEditViewSse.Spec), (RowSse.Name, RowSse.Spec), (RowFloor.Name, RowFloor.Spec),
+        Return {(RowEditViewFo4.Name, RowEditViewFo4.Spec), (RowEditViewSse.Name, RowEditViewSse.Spec), (RowFloor.Name, RowFloor.Spec),
                 (RowBackground.Name, RowBackground.Spec),
                 (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
                 (RowShadowVisibility.Name, RowShadowVisibility.Spec),
@@ -835,7 +824,6 @@ Public Class PreviewControl
     Private Sub CreateProgramSlots()
         _editViewFo4 = ProgramSlot(RowEditViewFo4)
         _editViewSse = ProgramSlot(RowEditViewSse)
-        _sseShader = ProgramSlot(RowSse)
         _floor = ProgramSlot(RowFloor)
         _background = ProgramSlot(RowBackground)
         _sseDecalBaseMark = ProgramSlot(RowSseDecalBaseMark)
@@ -872,7 +860,7 @@ Public Class PreviewControl
     ''' <summary>Every slot of the control's own programs and of its holder of the post app passes; Fallout 4's deferred programs are
     ''' their holder's (Fo4DeferredPrograms) and Skyrim SE's engine programs, the SAO's records included, SseEnginePrograms'.</summary>
     Private Iterator Function ProgramSlots() As IEnumerable(Of IProgramSlot)
-        For Each s As IProgramSlot In {_editViewFo4, _editViewSse, _sseShader, _floor, _background, _sseDecalBaseMark, _groundShadow, _shadowVisibility,
+        For Each s As IProgramSlot In {_editViewFo4, _editViewSse, _floor, _background, _sseDecalBaseMark, _groundShadow, _shadowVisibility,
                                        _appAoBlur, _shadowVisibilityView}
             If s IsNot Nothing Then Yield s
         Next
@@ -897,7 +885,6 @@ Public Class PreviewControl
         SseCharacterLight.Free()
         _editViewFo4 = Nothing
         _editViewSse = Nothing
-        _sseShader = Nothing
         _floor = Nothing
         _background = Nothing
         _sseDecalBaseMark = Nothing
@@ -9564,7 +9551,7 @@ Public Class PreviewModel
         ''' tramo l34 C1 / C2: the shape's, or a layer's palette over the raw buffers) on the GPU route when the app skins on the GPU and the three skin buffers are
         ''' built (SkinningHelper.ExtractSkinnedGeometry builds them together: the foot reads them only when all are), else the CPU-skinned normals its buffer holds;
         ''' bGPUSkinning and uBoneCount as the colour draws of the app's programs set them (DrawMaterial), the model's normal matrix (the inverse transpose of
-        ''' MeshData.Transform: Vertex_SSE's mv_normalMatrix without the view, the rig's world frame), the normals at SSBO 15 and, on the GPU route, the palette at 0
+        ''' MeshData.Transform: the rig's world frame), the normals at SSBO 15 and, on the GPU route, the palette at 0
         ''' and the bone indices and weights at 16 / 17. <paramref name="shadowNormal"/>: the draw writes the facet gradient's target - uAppShadowNormal on
         ''' (AppShadowGlsl.ShadowNormalVertexGlsl), off again with the buffers by <see cref="EndAppShadowNormal"/> after the draw (the program is shared with every
         ''' other draw of its technique, as bEnginePosition) -, whose normal the CPU has skinned when the view skins on the CPU (vboShadowNormal at SSBO 15,
@@ -14938,7 +14925,7 @@ Public Class PreviewModel
             Dim sk = AppSkinOf(layer, ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning)
             shader.SetBool("bGPUSkinning", sk.Gpu)
             shader.SetInt("uBoneCount", sk.BoneCount)
-            ' D4: the eye of the skin's eye term (uSkinEye of the two games' edit views and of Vertex_SSE) = the frame's camera; a program without it ignores it.
+            ' D4: the eye of the skin's eye term (uSkinEye of the two games' edit views) = the frame's camera; a program without it ignores it.
             shader.SetVector3("uSkinEye", camera.GetEyePosition())
 #If DEBUG Then
             ' ShadowGate --fo4-edit-eye's mutant, and what attributes an image to S7 F2: Fallout 4's edit views without the eye term.
@@ -15273,7 +15260,7 @@ Public Class PreviewModel
             Return litSpace
         End Function
 
-        ''' <summary>uSseLitSpace of Skyrim SE's edit views and of Fragment_SSE: an app-WORLD direction -> the space the SSE lighting PS works in.
+        ''' <summary>uSseLitSpace of Skyrim SE's edit views: an app-WORLD direction -> the space the SSE lighting PS works in.
         ''' SetupGeometry 0x141549550 reads technique bit 1 SKINNED (0x1415495A4..5C1; the bit is SLSF1 1, descriptor
         ''' 0x14151A976..A985): skinned, the directional light stays in world space (D3DXVec3Normalize only, 0x141549B9E..BA1);
         ''' not skinned, it goes through D3DXVec3TransformNormal by the inverse of the geometry's world transform
@@ -15735,7 +15722,7 @@ Public Class PreviewModel
 
             ' The palette (greyscale) slot at its app unit, both games: the programs that read it sample the unit by their layout binding
             ' (SamplerLaw.Slots: Fallout 4's G-buffer t5 and effect t4, Skyrim SE's effect t4); no program declares a name for it since
-            ' Ola SSE S2 F4 (Fragment_SSE's texGreyscale / colorLookup left with its effect branch, rev-02).
+            ' Ola SSE S2 F4.
             BindAppUnit(SamplerLaw.AppUnit.Greyscale, If(greyscaleTextureId <> 0, CInt(greyscaleTextureId), Me.ParentModel.ParentControl.defaultWhiteTex))
 
 
@@ -15743,7 +15730,7 @@ Public Class PreviewModel
 
             ' SSE PARALLAX (type 3) height = texture-set slot 3 (Parallax vf8 0x141525FE7..FF3 -> +0xA0 -> PS t3, SetupMaterial
             ' 0x141548A07..A16): raw like every SSE slot, an empty / absent slot the engine's default (EngineDefaultTextureLaw); the edit
-            ' views (and Fragment_SSE) sample at the shifted uv. A technique that does not sample the slot: white stands in, unread.
+            ' views sample at the shifted uv. A technique that does not sample the slot: white stands in, unread.
             If isSSE Then
                 If sseLitType = 3 Then
                     Dim heightId = material.EngineSlotTextureId(EngineDefaultTextureLaw.MaterialSlot.Height,
@@ -15766,7 +15753,7 @@ Public Class PreviewModel
             '===============================
             ' ?? TOGGLES DE EFECTOS Y SOMBREADO
             '===============================
-            ' S-P (bSseParallax: the edit views, and Fragment_SSE, sample at the shifted uv).
+            ' S-P (bSseParallax: the edit views sample at the shifted uv).
             If isSSE Then
                 shader.SetBool("bSseParallax", sseLitType = 3)
             End If

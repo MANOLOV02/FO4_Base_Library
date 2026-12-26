@@ -1,8 +1,8 @@
-﻿''' <summary>THE APP'S EDIT-VIEW GLSL shared by the vertex stages that draw the weight view (Vertex_SSE, the foot of the transcribed
-''' engine VS, Fo4GBufferSource.AppVertexFoot, and of the effects', Fo4EffectSource): ONE text (ola 2, propuesta H6). ASCII, no
+﻿''' <summary>THE APP'S EDIT-VIEW GLSL shared by the vertex stages that draw the weight view (the feet of the transcribed
+''' engine VS: Fo4GBufferSource.AppVertexFoot, Fo4EffectSource, SseLightingSource and SseEffectSource): ONE text (ola 2, propuesta H6). ASCII, no
 ''' double quotes.</summary>
 Friend Module AppEditViewsSource
-    ''' <summary>The bone-weight colour ramp of the weight view (moved here from Vertex_FO4 / Vertex_SSE, same text).</summary>
+    ''' <summary>The bone-weight colour ramp of the weight view.</summary>
     Friend Const ColorRamp As String = "vec3 colorRamp(in float value)
 {
 	float r;
@@ -43,7 +43,7 @@ Friend Module AppEditViewsSource
 "
 
     ''' <summary>THE MASK VIEW'S FACTOR of a vertex of mask <c>m</c> (the app's edit view, no engine counterpart): ONE text and ONE law for
-    ''' the vertex stages that draw the view (Ola SSE S2 rev-06: the edit views' two, Shader_Class_EditView.VertexOf, Vertex_SSE and the feet of Fallout 4's G-buffer and
+    ''' the vertex stages that draw the view (Ola SSE S2 rev-06: the edit views' two, Shader_Class_EditView.VertexOf, and the feet of Fallout 4's G-buffer and
     ''' effect VS and of Skyrim SE's lighting and effect VS), each calling it with its mask and the shape's zap switch (bApplyZap,
     ''' IRenderableShape.ApplyZaps). A mask m &gt;= 0 gives 1 - m / 1.5. A negative mask is the zap mark (MorphEngine.ApplyMorphPlan writes
     ''' -t): with the zap on, 1 - |m| / 1.5 (the vertex is not drawn anyway: the element buffer and the PS kill drop it); with the zap off the

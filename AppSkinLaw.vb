@@ -230,7 +230,7 @@ mat3 appGameSkinNormalMatrix(ivec4 bIdx, vec4 bWgt)
 
     ''' <summary>THE APP'S NORMAL OF THE DRAWN VERTEX, read by vertex from the app's own buffers - ONE text for the feet that need the shape's smooth vertex
     ''' normal where the engine stage they run on carries none for every technique: the base surface foot of Skyrim SE's effect decals
-    ''' (SseEffectSource.AppSurfaceVertexFoot, Ola SSE S2 F3.8: Vertex_SSE's normal, "lit as today") and the shadow normal of the engine feet that write the
+    ''' (SseEffectSource.AppSurfaceVertexFoot, Ola SSE S2 F3.8) and the shadow normal of the engine feet that write the
     ''' facet gradient (AppShadowGlsl.ShadowNormalVertexGlsl, shadows v3 adenda 11 rev-f37). SSBO 15 = the normals (vboNormal, 3 floats: the raw NIF's on the
     ''' GPU route, the CPU-skinned ones on the CPU route), 16 = the bone indices (vboBoneIndices, 4 bytes), 17 = the bone weights (vboBoneWeights, 4 floats),
     ''' the palette SSBO 0; gl_VertexID = the element buffer's index, the vertex order of the engine stage (RenderableMesh.PackOne packs vertex i of the app's
@@ -272,7 +272,7 @@ vec3 appSurfaceNormal()
     ''' 3 * the byte (EngineSkin.RowIndex, measured over the 256 bytes), so the three rows of a slot are the bone's; a bone past the palette is three zero
     ''' rows (EngineSkin.PaletteRow, D3D11.3 7.5); every slot is multiplied, a zero weight too; the order of the sum is the game's (EngineSkin.BlendRow).
     ''' There is no fallback for four zero weights: the engine has none. One definition per game, included as it is by the edit views'
-    ''' vertex stage (Shader_Class_EditView.VertexSkinOf, EditViewSkinProbe.VertexOf through it) and by Shader_Class_SSE.Vertex_SSE. AppIeeeGlsl and NormalLawGlsl go before it.</summary>
+    ''' vertex stage (Shader_Class_EditView.VertexSkinOf, EditViewSkinProbe.VertexOf through it). AppIeeeGlsl and NormalLawGlsl go before it.</summary>
     Friend Function EditViewBlendGlsl(game As Config_App.Game_Enum) As String
         Return If(game = Config_App.Game_Enum.Skyrim, EditViewBlendSseGlsl, EditViewBlendFo4Glsl)
     End Function

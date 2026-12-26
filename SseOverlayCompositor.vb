@@ -458,8 +458,7 @@ Public Module SseOverlayCompositor
 
     ''' <summary>El rgbFix del PS de la técnica 5 (SkinTint) de SkyrimSE, como literal GLSL: idx 8577,
     ''' <c>mul r0.xyz, r0.xyzx, l(1.011719, 0.996094, 1.011719)</c> (DXBC; memoria 31-sse-skin-tint-re).
-    ''' <para>UNA SOLA SEDE para los tres lugares que lo usan: el shader del render (<c>Shader_Class_SSE</c>, decal
-    ''' vivo de las capas de skee y piel tipo 5), el compositor GL del pliegue y el CPU del pliegue
+    ''' <para>UNA SOLA SEDE para los dos lugares que lo usan: el compositor GL del pliegue y el CPU del pliegue
     ''' (<see cref="SkinTintRgbFix"/>, que se PARSEA de este mismo texto). Es Const porque los dos GLSL son Const
     ''' y sólo pueden concatenar otra Const.</para></summary>
     Public Const SkinTintRgbFixGlsl As String = "vec3(1.011719, 0.996094, 1.011719)"

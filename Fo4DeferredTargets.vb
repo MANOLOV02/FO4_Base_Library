@@ -22,7 +22,7 @@ void main()
 "
 
     ''' <summary>POST OFF (direct frame, user rule: the material goes always): the composite's radiance through the 2.3.8 display tail
-    ''' of lit surfaces (LegacyDisplaySource.legacyLitDisplay, one copy; Fragment_SSE's post-off tail reads it too). Drawn at z = 1
+    ''' of lit surfaces (LegacyDisplaySource.legacyLitDisplay, one copy; the base surface of Skyrim SE's translucent decals reads it too). Drawn at z = 1
     ''' with GREATER: only engine geometry.
     ''' With the translucent decals' base in the frame (uCoverageBlend; user decision 7-oct-2026, DecalBaseTarget): the radiance is
     ''' premultiplied by the composite's coverage (rev-19, as the post reads it, Fragment_PostFo4); un-premultiplied, through the
