@@ -18,8 +18,8 @@ Friend Enum ProgramState
 End Enum
 
 ''' <summary>F9 (r1 §1.3, r2 rev-01..04): a program a FRAME asked for is still being built by the control's builder thread. The frame is
-''' not presented: DrawSceneFrame catches it and shows "Compiling shaders n/m (once per version update)" (PreviewControl.PendingFrame), never a partial frame and
-''' never a frozen window. Only a slot inside a frame throws it; outside a frame every access waits (ProgramBuilder.Await).</summary>
+''' not presented: DrawSceneFrame catches it and the window keeps its picture, or says "Compiling shaders n/m (once per version update)" when a
+''' program has to be compiled (PreviewControl.PendingFrame), never a partial frame and never a frozen window. Only a slot inside a frame throws it; outside a frame every access waits (ProgramBuilder.Await).</summary>
 Friend NotInheritable Class ProgramPendingException
     Inherits Exception
     Friend Sub New(name As String)
@@ -91,6 +91,9 @@ End Class
 ''' control's objects (OpenGL 4.6 §5.1 / Appendix D: programs and shaders are shared; the hidden context is an invisible OpenTK
 ''' NativeWindow made from the control's own GLControlSettings, PreviewControl.HiddenWindowSettings). ProgramCompiler builds there with
 ''' its cache, unchanged in law; the UI wraps each finished program (Wrap).
+''' <para>WHAT IS IN THE CACHE FIRST (25-dec-2026): the worker looks up every program queued before it compiles any (Worker.Buscar, then
+''' Worker.Compilar). So a program that only has to be loaded never waits for a compile, and how many compile is known when the first one
+''' starts: the count of the "Compiling shaders" card (Wave), which is not shown at all while everything comes from the cache.</para>
 ''' <para>LAZY (r2 rev-09): this object is the control's from its construction and every program container receives it (r4 rev-19: a
 ''' mandatory parameter), but the hidden window and the thread (the WORKER) are made only by the first request, on the main thread (GLFW
 ''' creates windows there). A control that never asks for a program - the bake's - never makes one. A worker that died is replaced by
@@ -107,12 +110,12 @@ Friend NotInheritable Class ProgramBuilder
     Private ReadOnly _control As PreviewControl
     Private ReadOnly _lock As New Object()
     Private _worker As Worker
-    ''' <summary>The wave the card counts (r1 §1.3): requested since it started, finished since it started; it ends at the first complete
-    ''' frame presented (EndWave).</summary>
-    Private _waveRequested, _waveDone As Integer
-    ''' <summary>Bumped by every request the worker finishes (the control compares it around a pending frame: a finish the card's
-    ''' UpdateRequired = False could hide).</summary>
-    Private _completions As Integer
+    ''' <summary>The wave the card counts (r1 §1.3; 25-dec-2026: the programs that COMPILE, not the ones the cache has): found to need a compile,
+    ''' and compiled, since the last complete frame presented (EndWave).</summary>
+    Private _waveToCompile, _waveCompiled As Integer
+    ''' <summary>Bumped by every notice of the worker - a request finished, programs found to need a compile, one compiled (the control compares
+    ''' it around a pending frame: a notice the frame's UpdateRequired = False could hide).</summary>
+    Private _notices As Integer
 
     Friend Sub New(control As PreviewControl)
         _control = control
@@ -132,26 +135,28 @@ Friend NotInheritable Class ProgramBuilder
         End Get
     End Property
 
-    ''' <summary>Requests the worker finished (see _completions).</summary>
-    Friend ReadOnly Property Completions As Integer
+    ''' <summary>The worker's notices so far (see _notices).</summary>
+    Friend ReadOnly Property Notices As Integer
         Get
-            Return Volatile.Read(_completions)
+            Return Volatile.Read(_notices)
         End Get
     End Property
 
-    ''' <summary>The card's n/m: finished and requested in this wave.</summary>
-    Friend ReadOnly Property Wave As (Done As Integer, Requested As Integer)
+    ''' <summary>The card's n/m: the programs compiled in this wave, and the ones it has to compile (0: everything came from the cache so far, no
+    ''' card).</summary>
+    Friend ReadOnly Property Wave As (Compiled As Integer, ToCompile As Integer)
         Get
             SyncLock _lock
-                Return (_waveDone, _waveRequested)
+                Return (_waveCompiled, _waveToCompile)
             End SyncLock
         End Get
     End Property
 
-    ''' <summary>A complete frame was presented: the wave ends (the next request starts another).</summary>
+    ''' <summary>A complete frame was presented: the next wave starts, with what is still to be compiled (asked for together, not used by it).</summary>
     Friend Sub EndWave()
         SyncLock _lock
-            If _worker Is Nothing OrElse _worker.PendingCount = 0 Then _waveDone = 0 : _waveRequested = 0
+            _waveToCompile -= _waveCompiled
+            _waveCompiled = 0
         End SyncLock
     End Sub
 
@@ -196,9 +201,6 @@ Friend NotInheritable Class ProgramBuilder
 #If DEBUG Then
         If _control.TearingDown Then Interlocked.Increment(GateRequestsTakenInTeardown)
 #End If
-        SyncLock _lock
-            _waveRequested += 1
-        End SyncLock
         Return req
     End Function
 
@@ -240,13 +242,31 @@ Friend NotInheritable Class ProgramBuilder
         End SyncLock
     End Sub
 
-    ''' <summary>GATE ONLY (ShadowGate --paint-reentry): the queue held by GateHoldQueue let go, its worker woken to take it.</summary>
+    ''' <summary>GATE ONLY (ShadowGate --paint-reentry, --compiling-card): what GateHoldQueue / GateHoldCompiles hold let go, the worker woken to
+    ''' take it.</summary>
     Friend Sub GateLetQueueGo()
         GateHoldQueue = False
+        GateHoldCompiles = False
         SyncLock _lock
             _worker?.GateWake()
         End SyncLock
     End Sub
+
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): one request compiled under GateHoldCompiles (none when none waits for its compile).</summary>
+    Friend Sub GateCompileOne()
+        SyncLock _lock
+            _worker?.GateCompileOne()
+        End SyncLock
+    End Sub
+
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): the worker has something to look up, or something in hand.</summary>
+    Friend ReadOnly Property GateBusy As Boolean
+        Get
+            SyncLock _lock
+                Return _worker IsNot Nothing AndAlso _worker.GateBusy
+            End SyncLock
+        End Get
+    End Property
 #End If
 
     ''' <summary>WAITS for <paramref name="req"/> (r2 "Un solo primitivo"; it has no message loop of its own, but .NET lets Windows deliver a
@@ -359,19 +379,22 @@ Friend NotInheritable Class ProgramBuilder
 #End If
     End Sub
 
-    ''' <summary>The worker finished a request (its thread): the wave counts it and the control is told to draw again - through its
-    ''' volatile UpdateRequired, read by its RenderTimer (r2 rev-04 2: no BeginInvoke, which a destroyed handle would refuse).</summary>
-    Private Sub Finished(req As ProgramRequest)
-        Interlocked.Increment(_completions)
+    ''' <summary>The wave's counts moved by the worker (its thread) and the control told, so the card appears when the first compile is known and
+    ''' follows them: <paramref name="toCompile"/> programs found to need a compile (negative: they will not be compiled after all),
+    ''' <paramref name="compiled"/> compiled.</summary>
+    Private Sub CountCompiles(toCompile As Integer, compiled As Integer)
+        If toCompile = 0 AndAlso compiled = 0 Then Return
         SyncLock _lock
-            _waveDone += 1
+            _waveToCompile += toCompile
+            _waveCompiled += compiled
         End SyncLock
         NotifyControl()
     End Sub
 
-    ''' <summary>The control told to draw again, from the worker's thread: its volatile UpdateRequired (read by its RenderTimer) - valid also
-    ''' after the control was released (r2 rev-04 2).</summary>
+    ''' <summary>The control told to draw again, from the worker's thread (a request finished, the card's counts): its volatile UpdateRequired, read
+    ''' by its RenderTimer - valid also after the control was released (r2 rev-04 2: no BeginInvoke, which a destroyed handle would refuse).</summary>
     Private Sub NotifyControl()
+        Interlocked.Increment(_notices)
 #If DEBUG Then
         ' GATE (subject mutant notify-by-begininvoke): the notice by BeginInvoke - refused once the control's handle is gone.
         If Fo4GBufferConstants.GateMutantOn("notify-by-begininvoke") Then
@@ -435,6 +458,9 @@ Friend NotInheritable Class ProgramBuilder
     Friend Shared GateProgramsWrapped As Integer
     ''' <summary>DEBUG ONLY (ShadowGate --program-builder, E29): the workers do not take what is queued: a request queued with none in hand, deterministically.</summary>
     Friend Shared GateHoldQueue As Boolean
+    ''' <summary>DEBUG ONLY (ShadowGate --compiling-card): the workers look up what is queued and compile nothing: the card before the first compile
+    ''' ends, deterministically (let go with GateLetQueueGo).</summary>
+    Friend Shared GateHoldCompiles As Boolean
     ''' <summary>DEBUG ONLY (r3 rev-13): waits made while a status card was being drawn (0: the card never waits).</summary>
     Friend Shared GateCardAwaits As Integer
     ''' <summary>DEBUG ONLY (r3 rev-13): requests queued while their control was in its teardown (0: nothing is asked then).</summary>
@@ -454,14 +480,30 @@ Friend NotInheritable Class ProgramBuilder
     Friend Shared GateIdentityDiffers As Integer
 #End If
 
-    ''' <summary>THE WORKER: the hidden window (HiddenContexts owns it), the thread, the queue.</summary>
+    ''' <summary>A request looked up whose programs are not all in the cache (the worker's thread reads and writes it; its place in the queue is
+    ''' under the worker's lock).</summary>
+    Private NotInheritable Class PorCompilar
+        Friend Req As ProgramRequest
+        Friend Builds As ProgramCompiler.PreparedBuild()
+        ''' <summary>The programs it has already; Nothing = to compile, or in <see cref="Repetidos"/>.</summary>
+        Friend Ids As Integer?()
+        ''' <summary>Its programs that another request before it (or an earlier program of its own) compiles: in the cache when their turn comes.</summary>
+        Friend ReadOnly Repetidos As New HashSet(Of Integer)
+        ''' <summary>Its programs the card counts, still to compile.</summary>
+        Friend Contados As Integer
+    End Class
+
+    ''' <summary>THE WORKER: the hidden window (HiddenContexts owns it), the thread, the queues.</summary>
     Friend NotInheritable Class Worker
         Private ReadOnly _owner As ProgramBuilder
         Private ReadOnly _lock As New Object()
+        ''' <summary>Asked for, not looked up yet.</summary>
         Private ReadOnly _queue As New Queue(Of ProgramRequest)
+        ''' <summary>Looked up, to be compiled when nothing is left to look up.</summary>
+        Private ReadOnly _porCompilar As New Queue(Of PorCompilar)
         Private ReadOnly _published As New List(Of ProgramRequest)
         Private ReadOnly _wake As New AutoResetEvent(False)
-        ''' <summary>The request being built; Nothing between two.</summary>
+        ''' <summary>The request being looked up or compiled; Nothing between two.</summary>
         Private _enMano As ProgramRequest
         Private _closing As Boolean
         Private _forgetStages As Boolean
@@ -491,11 +533,11 @@ Friend NotInheritable Class ProgramBuilder
             End Get
         End Property
 
-        ''' <summary>Requests queued or in hand.</summary>
+        ''' <summary>Requests queued or in hand (a close refuses the queued ones, Close: the thread only has to drop what it holds of them).</summary>
         Friend ReadOnly Property PendingCount As Integer
             Get
                 SyncLock _lock
-                    Return _queue.Count + If(_enMano Is Nothing, 0, 1)
+                    Return _queue.Count + If(_closing, 0, _porCompilar.Count) + If(_enMano Is Nothing, 0, 1)
                 End SyncLock
             End Get
         End Property
@@ -503,7 +545,7 @@ Friend NotInheritable Class ProgramBuilder
         ''' <summary>The requests queued or in hand, now.</summary>
         Friend Function Snapshot() As List(Of ProgramRequest)
             SyncLock _lock
-                Dim r = _queue.ToList()
+                Dim r = _queue.Concat(_porCompilar.Select(Function(c) c.Req)).ToList()
                 If _enMano IsNot Nothing Then r.Add(_enMano)
                 Return r
             End SyncLock
@@ -565,6 +607,24 @@ Friend NotInheritable Class ProgramBuilder
             End SyncLock
         End Sub
 
+        Private _gateCompileOne As Boolean
+        ''' <summary>GATE ONLY: see ProgramBuilder.GateCompileOne.</summary>
+        Friend Sub GateCompileOne()
+            SyncLock _lock
+                _gateCompileOne = _porCompilar.Count > 0
+            End SyncLock
+            _wake.Set()
+        End Sub
+
+        ''' <summary>GATE ONLY: see ProgramBuilder.GateBusy.</summary>
+        Friend ReadOnly Property GateBusy As Boolean
+            Get
+                SyncLock _lock
+                    Return Dead Is Nothing AndAlso (_queue.Count > 0 OrElse _enMano IsNot Nothing OrElse _gateCompileOne)
+                End SyncLock
+            End Get
+        End Property
+
         ''' <summary>GATE ONLY: see ProgramBuilder.GateLetQueueGo.</summary>
         Friend Sub GateWake()
             _wake.Set()
@@ -576,8 +636,8 @@ Friend NotInheritable Class ProgramBuilder
             Dim vaciados As List(Of ProgramRequest)
             SyncLock _lock
                 _closing = True
-                vaciados = _queue.ToList()
-                _queue.Clear()
+                vaciados = _queue.Concat(_porCompilar.Select(Function(c) c.Req)).ToList()
+                _queue.Clear()   ' _porCompilar's: the thread drops them (Lazo's Finally: the programs they have are its context's to delete)
             End SyncLock
             For Each r In vaciados
                 r.PublishFailed(New InvalidOperationException("the preview closed"))
@@ -585,7 +645,8 @@ Friend NotInheritable Class ProgramBuilder
             _wake.Set()
         End Sub
 
-        ''' <summary>The thread: its context current, ProgramCompiler's state for it, then one request at a time until the close. Finally
+        ''' <summary>The thread: its context current, ProgramCompiler's state for it, then one request at a time until the close: every
+        ''' one queued looked up in the cache (Buscar), and one compiled (Compilar) only when none is left to look up. Finally
         ''' (r3 rev-14 a), whatever the end: on a close, the programs nobody wrapped deleted; the stage objects deleted; the context let go;
         ''' Finished set.</summary>
         Private Sub Lazo()
@@ -604,6 +665,7 @@ Friend NotInheritable Class ProgramBuilder
                 End If
                 Do
                     Dim req As ProgramRequest = Nothing
+                    Dim aCompilar As PorCompilar = Nothing
                     Dim olvidar = False
                     SyncLock _lock
                         If _closing Then Exit Do
@@ -613,6 +675,15 @@ Friend NotInheritable Class ProgramBuilder
                         If GateHoldQueue Then tomar = False
 #End If
                         If tomar Then req = _queue.Dequeue()
+                        Dim tocaCompilar = req Is Nothing AndAlso _porCompilar.Count > 0
+#If DEBUG Then
+                        If GateHoldQueue OrElse (GateHoldCompiles AndAlso Not _gateCompileOne) Then tocaCompilar = False
+                        If tocaCompilar Then _gateCompileOne = False
+#End If
+                        If tocaCompilar Then
+                            aCompilar = _porCompilar.Dequeue()
+                            req = aCompilar.Req
+                        End If
                         _enMano = req
                     End SyncLock
                     If olvidar Then ProgramCompiler.ForgetFailedStages()
@@ -631,7 +702,7 @@ Friend NotInheritable Class ProgramBuilder
                     ' GATE (subject mutant builder-dies): the thread dies with a request in hand (a lost context, an out-of-memory).
                     If Fo4GBufferConstants.GateMutantOn("builder-dies") Then Throw New InvalidOperationException("builder-dies (gate mutant)")
 #End If
-                    Construir(req)
+                    If aCompilar Is Nothing Then Buscar(req) Else Compilar(aCompilar)
                 Loop
             Catch ex As Exception
                 Dead = ex
@@ -642,19 +713,24 @@ Friend NotInheritable Class ProgramBuilder
                 Logger.LogLazy(Function() "[PROGRAM-BUILDER] the builder thread died: " & m)
             Finally
                 Dim fallidos As List(Of ProgramRequest)
+                Dim aMedias As List(Of PorCompilar)
                 Dim cerrando As Boolean
                 SyncLock _lock
-                    fallidos = _queue.ToList()
+                    aMedias = _porCompilar.ToList()
+                    fallidos = _queue.Concat(aMedias.Select(Function(c) c.Req)).ToList()
                     If _enMano IsNot Nothing Then fallidos.Add(_enMano)
                     _queue.Clear()
+                    _porCompilar.Clear()
                     _enMano = Nothing
                     cerrando = _closing
                 End SyncLock
                 For Each r In fallidos
                     r.PublishFailed(If(Dead, New InvalidOperationException("the preview closed")))
                 Next
+                _owner.CountCompiles(-aMedias.Sum(Function(c) c.Contados), 0)
                 If ctx <> IntPtr.Zero Then
                     Try
+                        For Each pid In aMedias.SelectMany(Function(c) c.Ids).Where(Function(x) x.HasValue) : GL.DeleteProgram(pid.Value) : Next
                         If cerrando Then
                             ' the programs nobody wrapped are this thread's to delete (the consumer is gone)
                             For Each r In _published
@@ -706,40 +782,113 @@ Friend NotInheritable Class ProgramBuilder
             If fijar Then GL.Hint(HintTarget.FragmentShaderDerivativeHint, spec.DerivativeHint)
         End Sub
 
-        ''' <summary>A request done: out of the worker's hands, kept while a close would have to delete it (built and not wrapped), its wave told.</summary>
+        ''' <summary>A request done: out of the worker's hands, kept while a close would have to delete it (built and not wrapped), its control told.</summary>
         Private Sub Terminar(req As ProgramRequest)
             SyncLock _lock
                 _enMano = Nothing
                 _published.RemoveAll(Function(r) r.Wrapped OrElse r.State <> ProgramState.Built)
                 If req.State = ProgramState.Built Then _published.Add(req)
             End SyncLock
-            _owner.Finished(req)
+            _owner.NotifyControl()
         End Sub
 
-        ''' <summary>One request, its programs one at a time (ProgramCompiler.Build), then published: its programs and one fence (Built), or Failed with
-        ''' its first failure, the others it built deleted (S0 fase 7d's rule, the unit of r3 rev-12).</summary>
-        Private Sub Construir(r As ProgramRequest)
-            Dim ids = New Integer?(r.Specs.Length - 1) {}
+        ''' <summary>One step of the build of program <paramref name="i"/> of <paramref name="r"/>, with its derivative hint set (and, in Debug, its slot
+        ''' named); the step's failure as a build, or Nothing.</summary>
+        Private Shared Function Paso(r As ProgramRequest, i As Integer, hacer As Action) As Exception
+            FijarHint(r.Specs(i))
+#If DEBUG Then
+            Dim previo = ProgramCompiler.GateBuildingSlot
+            ProgramCompiler.GateBuildingSlot = r.Names(i)
+#End If
+            Try
+                hacer()
+                Return Nothing
+            Catch ex As Exception When FallaDeBuild(ex)
+                Return ex
+#If DEBUG Then
+            Finally
+                ProgramCompiler.GateBuildingSlot = previo
+#End If
+            End Try
+        End Function
+
+        ''' <summary>One request looked up in the cache. With all its programs there it is published now; else it goes to the ones to compile and the
+        ''' card counts the programs it misses - not the ones another request of the queue is going to compile (Repetidos).</summary>
+        Private Sub Buscar(r As ProgramRequest)
+            Dim n = r.Specs.Length
+            Dim c As New PorCompilar With {.Req = r, .Builds = New ProgramCompiler.PreparedBuild(n - 1) {}, .Ids = New Integer?(n - 1) {}}
+            Dim esperados As HashSet(Of String)
+            SyncLock _lock
+                esperados = _porCompilar.SelectMany(Function(x) x.Builds.Where(Function(b, i) Not x.Ids(i).HasValue)).Select(Function(b) b.Digest).ToHashSet(StringComparer.Ordinal)
+            End SyncLock
             Dim falla As Exception = Nothing
-            For i = 0 To r.Specs.Length - 1
-                FijarHint(r.Specs(i))
+            For i = 0 To n - 1
+                Dim k = i
+                falla = Paso(r, k, Sub()
+                                       c.Builds(k) = ProgramCompiler.Prepare(r.Specs(k))
+                                       If esperados.Contains(c.Builds(k).Digest) Then
+                                           c.Repetidos.Add(k)
+                                           Return
+                                       End If
+                                       Dim id = c.Builds(k).FromCache()
+                                       If id <> 0 Then
+                                           c.Ids(k) = id
 #If DEBUG Then
-                Dim previo = ProgramCompiler.GateBuildingSlot
-                ProgramCompiler.GateBuildingSlot = r.Names(i)
+                                           ' GATE (ShadowGate --compiling-card, subject mutant): what the cache had counted by the card too.
+                                           If Fo4GBufferConstants.GateMutantOn("card-counts-cached") Then _owner.CountCompiles(1, 1)
 #End If
-                Try
-                    ids(i) = ProgramCompiler.Build(r.Specs(i))
-                Catch ex As Exception When FallaDeBuild(ex)
-                    falla = ex
-                    Exit For
-#If DEBUG Then
-                Finally
-                    ProgramCompiler.GateBuildingSlot = previo
-#End If
-                End Try
+                                       Else
+                                           esperados.Add(c.Builds(k).Digest)
+                                           c.Contados += 1
+                                       End If
+                                   End Sub)
+                If falla IsNot Nothing Then Exit For
             Next
-            Publicar(r, ids, falla)
-            Terminar(r)
+            If falla IsNot Nothing OrElse c.Ids.All(Function(x) x.HasValue) Then
+                Publicar(r, c.Ids, falla)
+                Terminar(r)
+                Return
+            End If
+            SyncLock _lock
+                _enMano = Nothing
+                _porCompilar.Enqueue(c)
+            End SyncLock
+            _owner.CountCompiles(c.Contados, 0)
+        End Sub
+
+        ''' <summary>One request's missing programs, one at a time, then published: its programs and one fence (Built), or Failed with its first
+        ''' failure, the others it built deleted (S0 fase 7d's rule, the unit of r3 rev-12).</summary>
+        Private Sub Compilar(c As PorCompilar)
+            Dim falla As Exception = Nothing
+            Try
+                For i = 0 To c.Ids.Length - 1
+                    If c.Ids(i).HasValue Then Continue For
+                    Dim k = i
+                    falla = Paso(c.Req, k, Sub()
+                                               If c.Repetidos.Contains(k) Then
+                                                   ' compiled and stored by the one before it - unless that one failed or there is no cache
+                                                   Dim id = c.Builds(k).FromCache()
+                                                   If id <> 0 Then
+                                                       c.Ids(k) = id
+                                                       Return
+                                                   End If
+                                                   c.Contados += 1
+                                                   _owner.CountCompiles(1, 0)
+                                               End If
+                                               Try
+                                                   c.Ids(k) = c.Builds(k).Compile()
+                                               Finally
+                                                   c.Contados -= 1
+                                                   _owner.CountCompiles(0, 1)
+                                               End Try
+                                           End Sub)
+                    If falla IsNot Nothing Then Exit For
+                Next
+            Finally
+                _owner.CountCompiles(-c.Contados, 0)   ' what a failure left uncompiled
+            End Try
+            Publicar(c.Req, c.Ids, falla)
+            Terminar(c.Req)
         End Sub
 
         ''' <summary>A request published: Failed (its programs that were built deleted), or its programs with one fence for the

@@ -309,32 +309,31 @@ Public Class PreviewControl
     ''' it the first time the frame asks for it, in this control's context. A build that fails aborts the frame (RenderScene, AbortFrame):
     ''' nothing of it is presented, its game gets its status card with the error (rev-38 / rev-50), and the failure is remembered. Nothing
     ''' before OnLoad and after Clean. A gate may put its own program in a slot (the setter); the slot's own is still released by it.</summary>
-    Private _fo4EditView As LazyProgram(Of Shader_Class_Fo4EditView)
-    Private _sseShader As LazyProgram(Of Shader_Class_SSE)
+    Private _editViewFo4 As LazyProgram(Of Shader_Class_EditView)
+    Private _editViewSse As LazyProgram(Of Shader_Class_EditView)
     Private _floor As LazyProgram(Of Floor_Shader_Class)
     Private _background As LazyProgram(Of Background_Shader_Class)
     Private _sseDecalBaseMark As LazyProgram(Of Shader_Base_Class)
-    Private _sseDecalBaseDepth As LazyProgram(Of Shader_Class_SseDecalBaseDepth)
-    Private _sseDecalBaseSurface As LazyProgram(Of Shader_Class_SseDecalBaseSurface)
     Private _groundShadow As LazyProgram(Of Ground_Shadow_Shader_Class)
     Private _shadowVisibility As LazyProgram(Of ShadowVisibility_Shader_Class)
     Private _appAoBlur As LazyProgram(Of AppAoBlur_Shader_Class)
     Private _shadowVisibilityView As LazyProgram(Of ShadowVisibilityView_Shader_Class)
-    ''' <summary>Fallout 4's edit views (Shader_Class_Fo4EditView, ola 7f): the wireframe and the shader debug views - the game's shapes are drawn by its transcribed programs (SharedFo4Deferred).</summary>
-    Public Property SharedFo4EditViewShader As Shader_Class_Fo4EditView
+    ''' <summary>Fallout 4's edit views (Shader_Class_EditView, SpecFo4): the wireframe and the shader debug views - the game's shapes are drawn by its transcribed programs (SharedFo4Deferred).</summary>
+    Public Property SharedEditViewFo4 As Shader_Class_EditView
         Get
-            Return _fo4EditView?.GetProgram()
+            Return _editViewFo4?.GetProgram()
         End Get
-        Set(value As Shader_Class_Fo4EditView)
-            _fo4EditView?.SetProgram(value)
+        Set(value As Shader_Class_EditView)
+            _editViewFo4?.SetProgram(value)
         End Set
     End Property
-    Public Property SharedSSEShader As Shader_Class_SSE
+    ''' <summary>Skyrim SE's edit views (Shader_Class_EditView, SpecSse; Ola SSE S7 F1): the same program, the game's own laws.</summary>
+    Public Property SharedEditViewSse As Shader_Class_EditView
         Get
-            Return _sseShader?.GetProgram()
+            Return _editViewSse?.GetProgram()
         End Get
-        Set(value As Shader_Class_SSE)
-            _sseShader?.SetProgram(value)
+        Set(value As Shader_Class_EditView)
+            _editViewSse?.SetProgram(value)
         End Set
     End Property
     Public Property SharedFloorShader As Floor_Shader_Class
@@ -361,25 +360,6 @@ Public Class PreviewControl
         End Get
         Set(value As Shader_Base_Class)
             _sseDecalBaseMark?.SetProgram(value)
-        End Set
-    End Property
-    ''' <summary>Skyrim SE's translucent decals' base depth (Shader_Class_SseDecalBaseDepth; RenderableMesh.ApplyDecalBaseState).</summary>
-    Friend Property SharedSseDecalBaseDepthShader As Shader_Class_SseDecalBaseDepth
-        Get
-            Return _sseDecalBaseDepth?.GetProgram()
-        End Get
-        Set(value As Shader_Class_SseDecalBaseDepth)
-            _sseDecalBaseDepth?.SetProgram(value)
-        End Set
-    End Property
-    ''' <summary>Skyrim SE's translucent decals' base surface (Shader_Class_SseDecalBaseSurface: Fragment_SSE with SSE_DECAL_BASE_SURFACE;
-    ''' RenderableMesh.DrawDecalBaseSurface), Ola SSE S1 F4.</summary>
-    Friend Property SharedSseDecalBaseSurfaceShader As Shader_Class_SseDecalBaseSurface
-        Get
-            Return _sseDecalBaseSurface?.GetProgram()
-        End Get
-        Set(value As Shader_Class_SseDecalBaseSurface)
-            _sseDecalBaseSurface?.SetProgram(value)
         End Set
     End Property
     ''' <summary>Programa del receptor de sombra del suelo. Ver GroundShadowShaderSource.</summary>
@@ -486,9 +466,14 @@ Public Class PreviewControl
 
     Public Event ColorPicked As EventHandler(Of ColorPickedEventArgs)
 
-    ''' <summary>F9 (r8 rev-21 (1)): the notice of a read that met a frame still compiling its programs (UI in English): the picker's
-    ''' ColorPickPending and the hosts that read pixels (NPC Manager's skin tint panel) say it in these words.</summary>
-    Public Const ShadersCompilingNotice As String = "Shaders are compiling; try again when the preview is ready"
+    ''' <summary>F9 (r8 rev-21 (1)): THE NOTICE OF A READ THAT MET A PENDING FRAME (UI in English), its one seat: the picker's ColorPickPending and the hosts
+    ''' that read pixels (NPC Manager's skin tint panel) say it. The same answer as the frame's own card (PendingFrame): "compiling" only when a program
+    ''' of the wave has to be compiled; programs that are only loaded from the cache are the preview still loading.</summary>
+    Public ReadOnly Property PendingReadNotice As String
+        Get
+            Return If(_lastPendingCompiles, "Shaders are compiling; try again when the preview is ready", "The preview is still loading; try again when it is ready")
+        End Get
+    End Property
 
     ''' <summary>F9: the picker's click met a frame whose programs are still being built (ReadPixelDisplay IsPending): no colour is picked,
     ''' the pick mode stays armed, and <see cref="Message"/> says why.</summary>
@@ -573,14 +558,12 @@ Public Class PreviewControl
         NotifyCaptureBusy()
         Me.BeginInvoke(Sub() cb(bmp, why))
     End Sub
-    ''' <summary>The frame's own program, chosen by the active game (FrameGameIsSse): Skyrim SE's game shader (Shader_Class_SSE), or
-    ''' Fallout 4's edit views (Shader_Class_Fo4EditView: the wireframe and the debug views; the game's shapes draw with
-    ''' SharedFo4Deferred), built on its first use (ProgramUnavailableException when it does not build: the frame aborts) - never the
+    ''' <summary>The app's own program of the frame: the edit views (Shader_Class_EditView: the wireframe and the debug views; the game's shapes draw
+    ''' with its transcribed programs) of the active game (FrameGameIsSse), built on its first use (ProgramUnavailableException when it does not build: the frame aborts) - never the
     ''' other game's program. Nothing before OnLoad and after Clean.</summary>
     Public ReadOnly Property CurrentShader As Shader_Base_Class
         Get
-            If FrameGameIsSse Then Return SharedSSEShader
-            Return SharedFo4EditViewShader
+            Return If(FrameGameIsSse, SharedEditViewSse, SharedEditViewFo4)
         End Get
     End Property
 
@@ -606,13 +589,11 @@ Public Class PreviewControl
             Me.Wrap = wrap
         End Sub
     End Class
-    Private Shared ReadOnly RowFo4EditView As New SlotRow(Of Shader_Class_Fo4EditView)("SharedFo4EditViewShader", Shader_Class_Fo4EditView.Spec, Function(id) New Shader_Class_Fo4EditView(id))
-    Private Shared ReadOnly RowSse As New SlotRow(Of Shader_Class_SSE)("SharedSSEShader", Shader_Class_SSE.Spec, Function(id) New Shader_Class_SSE(id))
+    Private Shared ReadOnly RowEditViewFo4 As New SlotRow(Of Shader_Class_EditView)("SharedEditViewFo4", Shader_Class_EditView.SpecFo4, Function(id) New Shader_Class_EditView(id, Shader_Class_EditView.SpecFo4))
+    Private Shared ReadOnly RowEditViewSse As New SlotRow(Of Shader_Class_EditView)("SharedEditViewSse", Shader_Class_EditView.SpecSse, Function(id) New Shader_Class_EditView(id, Shader_Class_EditView.SpecSse))
     Private Shared ReadOnly RowFloor As New SlotRow(Of Floor_Shader_Class)("SharedFloorShader", Floor_Shader_Class.Spec, Function(id) New Floor_Shader_Class(id))
     Private Shared ReadOnly RowBackground As New SlotRow(Of Background_Shader_Class)("SharedBackgroundShader", Background_Shader_Class.Spec, Function(id) New Background_Shader_Class(id))
     Private Shared ReadOnly RowSseDecalBaseMark As New SlotRow(Of Shader_Base_Class)("SharedSseDecalBaseMark", DecalBase_Mark_Shader_Class.Spec, Function(id) New DecalBase_Mark_Shader_Class(id))
-    Private Shared ReadOnly RowSseDecalBaseDepth As New SlotRow(Of Shader_Class_SseDecalBaseDepth)("SharedSseDecalBaseDepthShader", Shader_Class_SseDecalBaseDepth.Spec, Function(id) New Shader_Class_SseDecalBaseDepth(id))
-    Private Shared ReadOnly RowSseDecalBaseSurface As New SlotRow(Of Shader_Class_SseDecalBaseSurface)("SharedSseDecalBaseSurfaceShader", Shader_Class_SseDecalBaseSurface.Spec, Function(id) New Shader_Class_SseDecalBaseSurface(id))
     Private Shared ReadOnly RowGroundShadow As New SlotRow(Of Ground_Shadow_Shader_Class)("SharedGroundShadowShader", Ground_Shadow_Shader_Class.Spec, Function(id) New Ground_Shadow_Shader_Class(id))
     Private Shared ReadOnly RowShadowVisibility As New SlotRow(Of ShadowVisibility_Shader_Class)("SharedShadowVisibilityShader", ShadowVisibility_Shader_Class.Spec, Function(id) New ShadowVisibility_Shader_Class(id))
     Private Shared ReadOnly RowAppAoBlur As New SlotRow(Of AppAoBlur_Shader_Class)("SharedAppAoBlurShader", AppAoBlur_Shader_Class.Spec, Function(id) New AppAoBlur_Shader_Class(id))
@@ -620,10 +601,9 @@ Public Class PreviewControl
 
     ''' <summary>The control's own slots, (name, spec) in slot order (ProgramCatalog's app-sets).</summary>
     Friend Shared Function ControlSlotSpecs() As (Name As String, Spec As ProgramSpec)()
-        Return {(RowFo4EditView.Name, RowFo4EditView.Spec), (RowSse.Name, RowSse.Spec), (RowFloor.Name, RowFloor.Spec),
+        Return {(RowEditViewFo4.Name, RowEditViewFo4.Spec), (RowEditViewSse.Name, RowEditViewSse.Spec), (RowFloor.Name, RowFloor.Spec),
                 (RowBackground.Name, RowBackground.Spec),
-                (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowSseDecalBaseDepth.Name, RowSseDecalBaseDepth.Spec),
-                (RowSseDecalBaseSurface.Name, RowSseDecalBaseSurface.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
+                (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
                 (RowShadowVisibility.Name, RowShadowVisibility.Spec),
                 (RowAppAoBlur.Name, RowAppAoBlur.Spec), (RowShadowVisibilityView.Name, RowShadowVisibilityView.Spec)}
     End Function
@@ -667,8 +647,10 @@ Public Class PreviewControl
         _framePending = True
     End Sub
     Private _framePending As Boolean
-    ''' <summary>The last frame RenderScene drew was a pending one ("Compiling shaders"): not a frame to read nor to capture.</summary>
+    ''' <summary>The last frame RenderScene drew was a pending one (PendingFrame): not a frame to read nor to capture.</summary>
     Private _lastFramePending As Boolean
+    ''' <summary>The last pending frame had something to compile (PendingFrame's card; PendingReadNotice).</summary>
+    Private _lastPendingCompiles As Boolean
 
     ''' <summary>The control is being released (BeginTeardown): nothing is asked from the builder (r3 rev-13).</summary>
     Friend ReadOnly Property TearingDown As Boolean
@@ -678,8 +660,10 @@ Public Class PreviewControl
     End Property
 
 #If DEBUG Then
-    ''' <summary>GATE ONLY (F9): the frames this control drew as "Compiling shaders" (PendingFrame).</summary>
+    ''' <summary>GATE ONLY (F9): the frames this control could not finish because a program was being built (PendingFrame).</summary>
     Friend GatePendingFrames As Integer
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): the ones of them that said "Compiling shaders".</summary>
+    Friend GateCompilingCards As Integer
     ''' <summary>GATE ONLY (S5 closing lote, ShadowGate --controller-rest-wiring's NOT CONCLUSIVE reason): the last frame RenderScene drew was
     ''' complete, not a pending one (PendingFrame) - CaptureBusy's term: a pending frame is not a frame to read.</summary>
     Friend ReadOnly Property GateLastFrameComplete As Boolean
@@ -696,9 +680,18 @@ Public Class PreviewControl
 #End If
 
     ''' <summary>F9 (r1 §1.3): the frame could not be drawn whole yet - a program it asked for is being built: the context back to its
-    ''' state between frames, the frame's notices discarded (a gap that is only pending is not told), and the card CompilingCardText
-    ''' (n finished, m asked in this wave; m grows while a frame discovers slots one at a time - declared in r1 §1.3, user's choice
-    ''' Q1 (a)). No Retry: the builder finishes by itself and asks for the next frame.</summary>
+    ''' state between frames and the frame's notices discarded (a gap that is only pending is not told). WHAT THE WINDOW SAYS MEANWHILE (the
+    ''' user, 25-dec-2026: the card "should appear only if there is something to compile"):
+    ''' <list type="bullet">
+    ''' <item>a program of this wave has to be COMPILED (ProgramBuilder.Wave): the card CompilingCardText (n compiled, m to compile; m grows while a
+    ''' frame discovers slots one at a time - declared in r1 §1.3, user's choice Q1 (a));</item>
+    ''' <item>they are only being LOADED from the cache: the picture the window has stays, card or scene, with its notice - presented again from its
+    ''' own target (SceneTargets: the frame was drawn into the other one), so it holds when Windows lost it or the window has a new size (a
+    ''' card is laid out again for it);</item>
+    ''' <item>there is no picture to keep (the control's first frame; a window drawn without offscreen targets): the card the control had, or the one
+    ''' a load starts with.</item>
+    ''' </list>
+    ''' No Retry: the builder finishes by itself and asks for the next frame.</summary>
     Private Sub PendingFrame()
         _frameRowsD3D = False
         _fo4GBufferThisFrame = False
@@ -708,8 +701,25 @@ Public Class PreviewControl
         End If
         ApplyContextBaseState()
         Dim w = _builder.Wave
-        DrawStatusCard(CompilingCardText(w.Done, Math.Max(w.Requested, w.Done)), 0)
+        Dim compila = w.ToCompile > 0
+#If DEBUG Then
+        ' GATE (ShadowGate --compiling-card, subject mutant): the card of every pending frame, with nothing to compile too (before 25-dec-2026).
+        If Fo4GBufferConstants.GateMutantOn("compiling-card-always") Then compila = True
+#End If
+        If compila Then
+            DrawStatusCard(CompilingCardText(w.Compiled, w.ToCompile), 0)
+#If DEBUG Then
+            GateCompilingCards += 1
+#End If
+        ElseIf _frameOffscreen AndAlso _targets.HasShown AndAlso (_shownCard Is Nothing OrElse Not _targets.ShownResized) Then
+            _keepShown = True
+            _statusDrawnInFrame = _shownCard IsNot Nothing
+        Else
+            DrawStatusCard(If(_shownCard, LoadingCardText), 0)
+        End If
+        UpdateRequired = False   ' the next frame is asked for by the builder's notice (RenderScene's tail closes the race)
         _lastFramePending = True
+        _lastPendingCompiles = compila
 #If DEBUG Then
         GatePendingFrames += 1
         ' [unit-binds] (probador S3 r2 H9): a pending frame is not presented - the card is, and the frame's notices are discarded above - so
@@ -801,7 +811,10 @@ Public Class PreviewControl
     End Sub
 #End If
 
-    ''' <summary>THE TEXT OF THE CARD OF A FRAME WHOSE PROGRAMS ARE BEING BUILT, its one seat (the user, 4-nov).</summary>
+    ''' <summary>The card a load of shapes starts with (RunRenderPipeline).</summary>
+    Friend Const LoadingCardText As String = "Loading..."
+
+    ''' <summary>THE TEXT OF THE CARD OF A FRAME WHOSE PROGRAMS ARE BEING COMPILED, its one seat (the user, 4-nov).</summary>
     Friend Shared Function CompilingCardText(done As Integer, total As Integer) As String
         Return $"Compiling shaders {done}/{total} (once per version update)"
     End Function
@@ -809,13 +822,11 @@ Public Class PreviewControl
     ''' <summary>Makes the control's program slots and holders (OnLoad; ReleasePrograms): nothing is built - every program is built by
     ''' its first use (see the slots' summary), each slot from its row, by the control's builder (F9).</summary>
     Private Sub CreateProgramSlots()
-        _fo4EditView = ProgramSlot(RowFo4EditView)
-        _sseShader = ProgramSlot(RowSse)
+        _editViewFo4 = ProgramSlot(RowEditViewFo4)
+        _editViewSse = ProgramSlot(RowEditViewSse)
         _floor = ProgramSlot(RowFloor)
         _background = ProgramSlot(RowBackground)
         _sseDecalBaseMark = ProgramSlot(RowSseDecalBaseMark)
-        _sseDecalBaseDepth = ProgramSlot(RowSseDecalBaseDepth)
-        _sseDecalBaseSurface = ProgramSlot(RowSseDecalBaseSurface)
         _groundShadow = ProgramSlot(RowGroundShadow)
         _shadowVisibility = ProgramSlot(RowShadowVisibility)
         _appAoBlur = ProgramSlot(RowAppAoBlur)
@@ -849,7 +860,7 @@ Public Class PreviewControl
     ''' <summary>Every slot of the control's own programs and of its holder of the post app passes; Fallout 4's deferred programs are
     ''' their holder's (Fo4DeferredPrograms) and Skyrim SE's engine programs, the SAO's records included, SseEnginePrograms'.</summary>
     Private Iterator Function ProgramSlots() As IEnumerable(Of IProgramSlot)
-        For Each s As IProgramSlot In {_fo4EditView, _sseShader, _floor, _background, _sseDecalBaseMark, _sseDecalBaseDepth, _sseDecalBaseSurface, _groundShadow, _shadowVisibility,
+        For Each s As IProgramSlot In {_editViewFo4, _editViewSse, _floor, _background, _sseDecalBaseMark, _groundShadow, _shadowVisibility,
                                        _appAoBlur, _shadowVisibilityView}
             If s IsNot Nothing Then Yield s
         Next
@@ -872,13 +883,11 @@ Public Class PreviewControl
         SharedSseEngine?.Dispose()
         ShadowVisibility.Free()
         SseCharacterLight.Free()
-        _fo4EditView = Nothing
-        _sseShader = Nothing
+        _editViewFo4 = Nothing
+        _editViewSse = Nothing
         _floor = Nothing
         _background = Nothing
         _sseDecalBaseMark = Nothing
-        _sseDecalBaseDepth = Nothing
-        _sseDecalBaseSurface = Nothing
         _groundShadow = Nothing
         _shadowVisibility = Nothing
         _appAoBlur = Nothing
@@ -1635,7 +1644,7 @@ Public Class PreviewControl
         Me.EnsureContextCurrent()
         ' The card is display-space UI: it goes to the DISPLAY target (also when called in the middle of a
         ' frame whose scene target is the HDR one), and is presented from there like any frame.
-        Dim offscreen = _targets.Ensure(Me.Width, Me.Height)
+        Dim offscreen = _targets.Ensure(Me.Width, Me.Height, Config_App.Current.Setting_BackColor)
         If offscreen Then
             _targets.BindDisplay()
         Else
@@ -1671,6 +1680,7 @@ Public Class PreviewControl
             _cardButtonTop = y + overlay.LabelHeight + NoticeMargin
         End If
         _statusDrawnInFrame = True
+        _drawnCard = Texto
         ' S0 fase 7 rev-03: a card drawn INSIDE a frame (RenderScene: the program error card, the standing render failure, "Texturing...")
         ' is that frame's image: the frame's tail presents it (Present, the retries' close, PresentFrame's one swap). Only a card drawn
         ' outside a frame ("Loading...", "Empty", "Render error") is a frame of its own and presents itself.
@@ -1680,6 +1690,7 @@ Public Class PreviewControl
         If Fo4GBufferConstants.GateMutantOn("program-card-own-present") Then ownPresent = True
 #End If
         If ownPresent Then
+            _shownCard = Texto
             If offscreen Then _targets.Present()
 #If DEBUG Then
             If GateCaptureWindow Then
@@ -1845,17 +1856,18 @@ Public Class PreviewControl
         Return New AjustesDeGeometria With {
             .Gpu = Config_App.Current.Setting_GPUSkinning,
             .Recalc = Config_App.Current.Setting_RecalculateNormals,
-            .SingleBone = Config_App.Current.Setting_SingleBoneSkinning,
+            .SingleBone = Config_App.SingleBoneSkinningEfectivo(),
             .Tbn = Config_App.Current.Setting_TBN}
     End Function
 
     ''' <summary>Empuja al PreviewModel VIVO los ajustes de render de Config_App y re-corre el pipeline.
     '''
     ''' <para>Existe porque esos ajustes NO se leen de Config_App en el camino de dibujo: viven duplicados
-    ''' como estado del modelo (<c>Model.RecalculateNormals</c>, <c>Model.SingleBoneSkinning</c>). Cambiar la
-    ''' config sin empujarlos no hace nada visible, y el usuario ve una casilla que "no funciona". El piso ya no
-    ''' se empuja: FloorRenderer lee Enabled, Size, StepSize y Color del config cada vez (un solo dueno; plan
-    ''' pre-S7+S7, paso PISO).</para>
+    ''' como estado del modelo (<c>Model.RecalculateNormals</c>). Cambiar la
+    ''' config sin empujarlos no hace nada visible, y el usuario ve una casilla que "no funciona". El piso y la vista
+    ''' de un hueso ya no se empujan: FloorRenderer lee Enabled, Size, StepSize y Color del config cada vez, y
+    ''' <c>Model.SingleBoneSkinning</c> lee el suyo (un solo dueno; plan pre-S7+S7, paso PISO). Igual hay que pasar
+    ''' por aca al cambiarla: la geometria se recarga.</para>
     '''
     ''' <para>Vive ACA y no en cada app: la libreria y la config son compartidas por las dos, y una copia por
     ''' app se vuelve dos.</para>
@@ -1872,7 +1884,6 @@ Public Class PreviewControl
         If m Is Nothing Then Exit Sub
 
         m.RecalculateNormals = Config_App.Current.Setting_RecalculateNormals
-        m.SingleBoneSkinning = Config_App.Current.Setting_SingleBoneSkinning
         ' EL ESPEJO SON TRES, NO DOS: Config -> Model -> Intent. `Model.RecalculateNormals` lo lee la
         ' EXTRACCION de geometria (ExtractSkinnedGeometry) y `Intent.RecalculateNormals` lo lee el paso de
         ' MORPHS (ApplyMorphPlan). Empujar solo el Model dejaba la casilla a medias: en una escena sin
@@ -2212,8 +2223,14 @@ Public Class PreviewControl
             Dim isNewShapeSet = (_lastLoadedShapesSource Is Nothing) OrElse
                                 Not ReferenceEquals(_lastLoadedShapesSource, intent.Shapes)
             If isNewShapeSet Then
-                Model.Clean(True)
-                Model.Processing_Status_GL("Loading...")
+                ' no card of its own ("Cleaned" is the one of a control emptied to stay empty: PreviewControl.Clean): a load says "Loading..." from its start
+                Dim conTarjeta = False
+#If DEBUG Then
+                ' GATE (ShadowGate --compiling-card, subject mutant): "Cleaned" in every load, between two "Loading..." (before 25-dec-2026).
+                conTarjeta = Fo4GBufferConstants.GateMutantOn("load-says-cleaned")
+#End If
+                Model.Clean(conTarjeta)
+                Model.Processing_Status_GL(LoadingCardText)
                 ' Caller opt-in: preserve already-uploaded GL textures across the swap. Pending
                 ' uploads are still cancelled — those were keyed on the OLD shape set and racing
                 ' them with the new set is unsafe. Already-resident textures get reused if the
@@ -3594,6 +3611,14 @@ Public Class PreviewControl
     ''' <summary>True from the start of RenderScene's frame to its tail: a status card drawn meanwhile is the frame's image, presented
     ''' by the frame's tail (Processing_Status, S0 fase 7 rev-03).</summary>
     Private _frameOpen As Boolean
+    ''' <summary>The frame being drawn goes through the offscreen targets.</summary>
+    Private _frameOffscreen As Boolean
+    ''' <summary>The frame is pending and the window keeps the picture it has (PendingFrame).</summary>
+    Private _keepShown As Boolean
+    ''' <summary>The text of the last card drawn; and WHAT THE WINDOW SHOWS: a card's text, or Nothing = a scene, with the lines of its notice
+    ''' (DrawPreviewGapNotice: they are on the window, not in the kept picture).</summary>
+    Private _drawnCard, _shownCard As String
+    Private _shownNotice As New List(Of String)
     ''' <summary>The game of the last frame drawn (RenderScene): a change of game is a gesture that retries the new game's programs
     ''' (ForgetProgramFailures, S0 fase 7 rev-08). Nothing before the first frame.</summary>
     Private _lastFrameGameIsSse As Boolean?
@@ -3696,7 +3721,7 @@ Public Class PreviewControl
         ' the start of a frame - before anything of it is drawn: the probe's depth is the window's, which a direct frame clears and an
         ' offscreen frame never reads -, only up to the first presented frame (DefaultFramebufferAttemptsClose below).
         Gl43.MeasureDefaultFramebufferIfNeeded()
-        Dim offscreen = _targets.Ensure(Me.Width, Me.Height)
+        Dim offscreen = _targets.Ensure(Me.Width, Me.Height, Config_App.Current.Setting_BackColor)
 #If DEBUG Then
         ' GATE ONLY (shadows v3 adenda 11 rev-f42; ShadowGate --shadow-sample --window-shadow-gate): the frame as when its offscreen targets could not be
         ' allocated - drawn straight into the window.
@@ -3715,7 +3740,11 @@ Public Class PreviewControl
         System.Array.Copy(PreviewModel.GateUnitChecked, _gateUnitCheckedMark, _gateUnitCheckedMark.Length)
         _gateFrameLogMarks = GateFrameLogMarks()
 #End If
-        Dim completions = _builder.Completions
+        Dim avisos = _builder.Notices
+        _frameOffscreen = offscreen
+        _keepShown = False
+        Dim dibujado = False
+        If offscreen Then _targets.BeginFrame()
         _frameOpen = True
         Try
             If ProgramErrorCardText(frameIsSse) IsNot Nothing Then
@@ -3734,19 +3763,26 @@ Public Class PreviewControl
             Else
                 DrawSceneFrame(offscreen)
             End If
+            dibujado = Not _keepShown
+#If DEBUG Then
+            ' GATE (ShadowGate --compiling-card, subject mutant): a pending frame presents what it had drawn, not the window's picture.
+            If Fo4GBufferConstants.GateMutantOn("pending-picture-not-kept") Then dibujado = True
+#End If
         Finally
             _frameOpen = False
+            _targets.EndFrame(dibujado)   ' a frame that threw is let go too
         End Try
         If offscreen Then _targets.Present()
-        If Not _statusDrawnInFrame Then DrawPreviewGapNotice()
+        If Not _keepShown Then _shownCard = If(_statusDrawnInFrame, _drawnCard, Nothing)
+        If Not _statusDrawnInFrame Then DrawPreviewGapNotice(kept:=_keepShown)
         _frameFbo = 0
         Gl43.DefaultFramebufferAttemptsClose()                        ' rev-E11: the first presented frame closes the retries
         ShowRetry(_programCardInFrame)
         _lastPresentedComplete = Not _lastFramePending
         If _lastFramePending Then
-            ' F9 (r2 rev-04 2): the card set UpdateRequired = False; a request the builder finished meanwhile (or none left) asks for the
-            ' next frame here, so a finish between the frame's start and the card is not lost.
-            If _builder.Completions <> completions OrElse Not _builder.HasPending Then UpdateRequired = True
+            ' F9 (r2 rev-04 2): PendingFrame set UpdateRequired = False; a notice of the builder meanwhile (or nothing left in it) asks for the
+            ' next frame here, so one between the frame's start and PendingFrame is not lost.
+            If _builder.Notices <> avisos OrElse Not _builder.HasPending Then UpdateRequired = True
         Else
             _builder.EndWave()
         End If
@@ -3894,13 +3930,16 @@ Public Class PreviewControl
     ''' portraits, gate PNGs) never carry it - except when the offscreen targets could not be allocated and the capture reads the
     ''' front buffer. The text wraps at the window's width less the margin on each side. "Show errors" / "Show warnings" / "Show
     ''' info" off (Config_App.Setting_ShowErrors / Setting_ShowWarnings / Setting_ShowInfo) leave that class of lines out
-    ''' (PreviewModel.SeverityOf of each line's notice, ola 7e); the census is not touched.</summary>
-    Private Sub DrawPreviewGapNotice()
+    ''' (PreviewModel.SeverityOf of each line's notice, ola 7e); the census is not touched. <paramref name="kept"/>: the picture presented is the
+    ''' one the window had (PendingFrame), so are its lines.</summary>
+    Private Sub DrawPreviewGapNotice(kept As Boolean)
         If overlay Is Nothing OrElse _Model Is Nothing Then Exit Sub
         Dim cfg = Config_App.Current
-        Dim lines = _Model.FrameNoticeLines(errors:=cfg Is Nothing OrElse cfg.Setting_ShowErrors,
-                                            warnings:=cfg Is Nothing OrElse cfg.Setting_ShowWarnings,
-                                            info:=cfg Is Nothing OrElse cfg.Setting_ShowInfo)
+        Dim lines = If(kept, _shownNotice,
+                       _Model.FrameNoticeLines(errors:=cfg Is Nothing OrElse cfg.Setting_ShowErrors,
+                                               warnings:=cfg Is Nothing OrElse cfg.Setting_ShowWarnings,
+                                               info:=cfg Is Nothing OrElse cfg.Setting_ShowInfo))
+        _shownNotice = lines
         If lines.Count = 0 Then Exit Sub
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0)
         GL.Viewport(0, 0, Me.Width, Me.Height)
@@ -3956,7 +3995,7 @@ Public Class PreviewControl
     ''' lazo del auto-calc muestrea cientos de veces: ahi se pide sin imagen y no se aloca nada. El caller es
     ''' duenio del Bitmap y tiene que hacerle Dispose.</para></summary>
     ''' <returns>F9 (r8 rev-21 (2)): IsPending True (and no sample) when the frame drawn for the read is still compiling its programs (the
-    ''' frame is the "Compiling shaders" card, not the scene): a read never waits - the caller stops and says so (ShadersCompilingNotice).</returns>
+    ''' frame is not the scene: PendingFrame): a read never waits - the caller stops and says so (PendingReadNotice).</returns>
     Public Function ReadPixelPatch(x As Integer, y As Integer, Optional box As Integer = 3,
                                    Optional presentFrame As Boolean = True,
                                    Optional wantImage As Boolean = False) As (Mean As Color, Spread As Double, Image As Bitmap, IsPending As Boolean)
@@ -4002,7 +4041,7 @@ Public Class PreviewControl
             End While
         End If
 #End If
-        ' F9 (r8 rev-21 (2)): the frame drawn is the "Compiling shaders" card, not the scene: no sample.
+        ' F9 (r8 rev-21 (2)): the frame drawn is a pending one, not the scene: no sample.
         If _lastFramePending Then Return (CType(Color.Empty, Color), 0.0R, CType(Nothing, Bitmap), True)
 #If DEBUG Then
         GateDrawingPoint?.Invoke("read")
@@ -4299,6 +4338,7 @@ Public Class PreviewControl
     Private Sub SwapWindow()
 #If DEBUG Then
         GateSwapsInPresent += 1
+        GateOnPresent?.Invoke()
 #End If
         SwapBuffers()
     End Sub
@@ -4307,6 +4347,19 @@ Public Class PreviewControl
     ''' <summary>GATE ONLY (ShadowGate --program-abort, S0 fase 7 rev-03): PresentFrame keeps what goes to the window - the window's back
     ''' buffer right before its swap - in GateWindowFrame.</summary>
     Friend GateCaptureWindow As Boolean
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): called before each swap of the window, GateWindowFrame taken.</summary>
+    Friend GateOnPresent As Action
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): the card the window shows (Nothing = a scene).</summary>
+    Friend ReadOnly Property GateShownCardNow As String
+        Get
+            Return _shownCard
+        End Get
+    End Property
+    ''' <summary>GATE ONLY (ShadowGate --compiling-card): the picture the offscreen target keeps, drawn by nobody for this read.</summary>
+    Friend Function GateReadShown() As Bitmap
+        EnsureContextCurrent()
+        Return ReadSceneBitmap()
+    End Function
     ''' <summary>GATE ONLY: the window's back buffer of the last PresentFrame (GateCaptureWindow), top row first.</summary>
     Friend GateWindowFrame As Bitmap
     ''' <summary>GATE ONLY: the window swaps made by the last PresentFrame, its own included (one, by rev-03).</summary>
@@ -4363,7 +4416,7 @@ Public Class PreviewControl
 #End If
             If pendiente Then
                 ' F9 (r8 rev-21 (1)): no false colour - the pick mode stays armed and the notice says why.
-                RaiseEvent ColorPickPending(Me, New ColorPickPendingEventArgs(ShadersCompilingNotice))
+                RaiseEvent ColorPickPending(Me, New ColorPickPendingEventArgs(PendingReadNotice))
                 Return
             End If
             RaiseEvent ColorPicked(Me, New ColorPickedEventArgs(e.X, e.Y, c.Color))
@@ -5392,7 +5445,18 @@ Public Class PreviewModel
     Public Floor As FloorRenderer
     Public Property LoadedShapes As New List(Of IRenderableShape)
     Public Property Cleaned As Boolean = True
-    Public Property SingleBoneSkinning As Boolean = False
+    Private _unSoloHuesoDeLaVista As Boolean?
+    ''' <summary>The view of one bone: the config's (Config_App.SingleBoneSkinningEfectivo), read each time - one owner, nothing to copy at the
+    ''' start nor when the box changes -, unless this view set its own (Wardrobe Manager's editor, whose box is its window's; Create from NIF
+    ''' and the HKX pose import, always False).</summary>
+    Public Property SingleBoneSkinning As Boolean
+        Get
+            Return If(_unSoloHuesoDeLaVista.HasValue, _unSoloHuesoDeLaVista.Value, Config_App.SingleBoneSkinningEfectivo())
+        End Get
+        Set(value As Boolean)
+            _unSoloHuesoDeLaVista = value
+        End Set
+    End Property
     Public Property RecalculateNormals As Boolean = Config_App.Current.Setting_RecalculateNormals
     Private ReadOnly OpaqueMeshes As New List(Of RenderableMesh)
     Private ReadOnly DecalMeshes As New List(Of RenderableMesh)
@@ -5848,7 +5912,7 @@ Public Class PreviewModel
 
 #If DEBUG Then
     ''' <summary>DEBUG ONLY (ola 7f tester): the colour draws (shapes and overlay layers) a frame without a debug view gave the edit
-    ''' views' program without a wireframe - it has no output for them (Shader_Class_Fo4EditView); ShadowGate prints it after every
+    ''' views' program without a wireframe - it has no output for them (Shader_Class_EditView, both games); ShadowGate prints it after every
     ''' run ([editview-census]) and a count above 0 turns the run red.</summary>
     Friend Shared GateEditViewWithoutReason As Integer = 0
     ''' <summary>DEBUG ONLY ([unit-binds], ShadowGate every run; Ola SSE S1 F5): per game (0 Fallout 4, 1 Skyrim SE), the sampled units
@@ -5906,13 +5970,13 @@ Public Class PreviewModel
     ''' <summary>DEBUG (ShadowGate --sse-prepass-law [prepass-effect-missing]): the Skyrim SE z-prepass draws made this frame (DrawSseEnginePrepass,
     ''' right before its DrawElements): the mesh and the slot 0x2B technique drawn. Nothing = not capturing.</summary>
     Friend Shared GateSsePrepassDrawn As List(Of (Mesh As RenderableMesh, Technique As UInteger))
-    ''' <summary>DEBUG / GATE (ShadowGate --sse-effect-edit-frames): when not Nothing, every debug / edit view draw of Fragment_SSE appends what
+    ''' <summary>DEBUG / GATE (ShadowGate --sse-effect-edit-frames): when not Nothing, every debug / edit view draw of Skyrim SE (Shader_Class_EditView) appends what
     ''' RenderableMesh.ApplySseEditViewDepthCut gave it: the prepass's cut on or off, the prepass technique and its cut record (-2 when off).</summary>
     Friend Shared GateSseViewCuts As List(Of (Mesh As RenderableMesh, Cut As Boolean, Technique As UInteger, Record As Integer)) = Nothing
     Friend Shared GateSseCasterDraws As List(Of GateSseCasterDraw) = Nothing
     ''' <summary>DEBUG ONLY (ShadowGate [sse-decal-base-raster] / [sse-decal-colour-raster], Ola SSE S3 F6): when not Nothing, every draw of a
     ''' Skyrim SE frame that takes the decal lists' raster state appends the state GL holds at it (GateDecalRaster.Read): a translucent
-    ''' decal's base depth draw (end of ApplyDecalBaseState) and base surface draw (DrawDecalBaseSurface, DrawSseEffectBaseSurface), and every
+    ''' decal's base depth draw (end of ApplyDecalBaseState) and base surface draw (DrawSseBaseSurface), and every
     ''' colour draw (DrawSseEngineLit, DrawSseEngineEffect, ApplyMaterial) right where its raster state is final.</summary>
     Friend Shared GateDecalRasterLog As List(Of GateDecalRaster) = Nothing
     ''' <summary>DEBUG ONLY (ShadowGate --sse-rig-passes, P1: "the difference by the S-T tail, taken in Debug before the tail"): the colour passes'
@@ -5992,7 +6056,7 @@ Public Class PreviewModel
     End Property
 
     ''' <summary>The frame is Fallout 4's deferred frame: every FO4 frame except a debug view, which draws the shapes' vectors
-    ''' through the edit-view program (Shader_Class_Fo4EditView; rev-20: no forward lighting exists for a lighting shape).</summary>
+    ''' through the edit-view program (Shader_Class_EditView; rev-20: no forward lighting exists for a lighting shape).</summary>
     Friend ReadOnly Property FrameUsesFo4Deferred As Boolean
         Get
             Return Not FrameIsSse AndAlso ShaderDebugViewLaw.ShaderView = ShaderDebugView.None
@@ -6657,6 +6721,10 @@ Public Class PreviewModel
                 Dim bp = SseBoundPrimary()
                 Dim ligado = Function(b As Integer, otro As Boolean) If(bp.Bound, ((bp.Flags >> b) And 1UL) <> 0UL, otro)
                 Dim ea = EngineAlphaAtRest()
+#If DEBUG Then
+                ' ParityGate sse-pass-owner [owner]: the alpha test's bit taken from the blend's
+                If Fo4GBufferConstants.GateMutantOn("sse-inputs-test-from-blend") Then ea.Test = ea.Blend
+#End If
                 Dim geo = shp?.NifShape
                 Return New SseRenderPassLaw.SseShapeInputs With {
                     .IsEffect = mb.IsBGEM(),
@@ -7326,7 +7394,7 @@ Public Class PreviewModel
 
             ''' <summary>4/255 as the engines' kills compare it: `add r, a, l(-0.015686)` + `lt` + `discard_nz`, token 0xBC808081 - Fallout 4's
             ''' G-buffer BLEND records (b09 rec2603 l. 55-58, rec2604 l. 58-61; Fo4GBufferSource FO4_L_M0_015686) and Skyrim SE's Hair
-            ''' DEPTH_WRITE_DECALS colour pass (Fragment_SSE SSE_L_M0_015686; RE_SSE_PASS_GROUPS_DEPTH 13.2). In IEEE float32 a + (-c) is
+            ''' DEPTH_WRITE_DECALS colour pass (the edit views' SSE_L_M0_015686; RE_SSE_PASS_GROUPS_DEPTH 13.2). In IEEE float32 a + (-c) is
             ''' a - c, so the cut keeps +c (0x3C808081).</summary>
             Private Shared ReadOnly KillFourOver255 As Single = BitConverter.Int32BitsToSingle(&H3C808081)
 
@@ -7351,7 +7419,7 @@ Public Class PreviewModel
             Private Const Fo4BlendSlotHole As String = "Fallout 4 G-buffer blend whose output alpha reads t9 or a texture array (Fo4GBufferBlendOutput): not evaluated on the CPU"
 
             ''' <summary>ONE ALPHA CUT OF A PASS as the engine's pixel shader computes it, in float32: the CPU twin of the compares the draws
-            ''' run (the G-buffer records' kill, Fragment_SSE DO_ALPHA_TEST / Hair DEPTH_WRITE_DECALS,
+            ''' run (the G-buffer records' kill, Skyrim SE's DO_ALPHA_TEST / Hair DEPTH_WRITE_DECALS,
             ''' the Skyrim SE z-prepass's engine depth PS 11303 / 11464 / 11465 / 11466 (SseUtilityTechnique.PrepassAlphaKill), the FO4 z-prepass
             ''' PS 3930). EngineColourCoverage fills it from the pass laws the draws read.
             ''' The value is v = t * MaterialAlpha * vc (the engines' order: `mul` by the material alpha, then `mad` by the vertex alpha),
@@ -8133,6 +8201,14 @@ Public Class PreviewModel
                     Return geom IsNot Nothing AndAlso geom.HasVertexColors
                 End Get
             End Property
+
+            ''' <summary>Skyrim SE: the colour pass of this material reads the shape's vertex colour stream - COLOR0, its alpha included -: the technique carries it (descriptor
+            ''' bit 0, the bound flag 37) and the user shows it on a shape that has it (UseVertexColor). Otherwise the pass has white: the VS without bit 0 writes 1 (rec 3900
+            ''' l. 139), and the toggle turns the attribute off. One owner: the colour draw (DrawSseEngineLit) and the debug views' alpha test (ApplySseEditViewColourTest).
+            ''' <paramref name="s"/> = SseInputs() of this material, the draw's.</summary>
+            Friend Function SseVertexAlphaStream(s As SseRenderPassLaw.SseShapeInputs) As Boolean
+                Return s.VertexColorsFlag AndAlso UseVertexColor
+            End Function
 
             ''' <summary>Idem, MENOS los TreeAnim: ahi el alpha de vertice es un parametro de viento, no
             ''' transparencia. Es el predicado del uniform <c>bShowVertexAlpha</c>.
@@ -8921,6 +8997,13 @@ Public Class PreviewModel
         End Property
 #End If
 
+        ''' <summary>This shape has the engine's vertex buffer: the frame's game took a stage it can pack (EngineStage_Take, EngineVbo_Setup; released by
+        ''' EngineStage_Release_GL). Without it no draw of the engine's programs runs, and Skyrim SE's debug views draw it without the texture and the vertex alpha of
+        ''' their alpha test (user decision P-S7-4).</summary>
+        Friend Function HasEngineStage() As Boolean
+            Return engineVbo <> 0
+        End Function
+
         ''' <summary>A shape whose vertex desc carries UV2 or LAND (flags 0x4 / 0x80, slot 0 or 1): NiflySharp does not read them
         ''' (BSVertexData.Sync has no field), the app has no source: not drawn (0 corpus shapes).</summary>
         Friend Function EngineLayoutUnsupported() As Boolean
@@ -8987,6 +9070,37 @@ Public Class PreviewModel
             DeleteMeshVao(engineVaoCpuRows)
             DeleteMeshVao(engineVaoCpuTbnAlt)
             DeleteMeshVao(engineVaoCpuRowsAlt)
+            BindEditViewEngineStage(vao)
+            BindEditViewEngineStage(_layerRawVao)
+        End Sub
+
+        ''' <summary>S7 F1b: TEXCOORD0 and COLOR0 of the engine stage in <paramref name="v"/>, a VAO of the edit views (the shape's, or LayerRawVao of its overlay layers),
+        ''' at the locations Shader_Class_EditView's Skyrim SE vertex stage declares (12 / 13): the elements the colour pass's VS reads, with their formats. Off without a
+        ''' stage, in a Fallout 4 frame, and for an element the desc lacks (the attribute's current value, as in EngineVao). Called where the stage changes
+        ''' (EngineVbo_Setup, EngineStage_Release_GL) and where LayerRawVao is made.</summary>
+        Private Sub BindEditViewEngineStage(v As Integer)
+            If v = 0 Then Exit Sub
+            GL.BindVertexArray(v)
+            GL.DisableVertexAttribArray(12) : GL.DisableVertexAttribArray(13)
+            If HasEngineStage() AndAlso EngineStageGame() = Config_App.Game_Enum.Skyrim Then
+                For Each e In EngineVertexLayout.Elements(_engineDesc, EngineStageGame())
+                    If e.Semantic = Fo4EngineVertexLayout.Sem.Texcoord0 Then BindEngineElement(e, 12)
+                    If e.Semantic = Fo4EngineVertexLayout.Sem.Color0 Then BindEngineElement(e, 13)
+                Next
+            End If
+            GL.BindVertexArray(0)
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
+        End Sub
+
+        ''' <summary>The stream of one element of the engine stage at <paramref name="loc"/> of the bound VAO. Skyrim SE: the element's slot (0x14100C80D binds two
+        ''' streams); -1 = the invalid slot of a desc without POSITION (0x141011789..7B6): no stream, the attribute's current value.</summary>
+        Private Sub BindEngineElement(e As EngineVertexLayout.Element, loc As Integer)
+            Dim sse = EngineStageGame() = Config_App.Game_Enum.Skyrim
+            If sse AndAlso e.Slot < 0 Then Exit Sub
+            Dim slot1 = sse AndAlso e.Slot = 1
+            GL.BindBuffer(BufferTarget.ArrayBuffer, If(slot1, engineVboSlot1, engineVbo))
+            GL.EnableVertexAttribArray(loc)
+            GL.VertexAttribPointer(loc, e.Components, e.GlType, e.Normalized, If(slot1, EngineVertexLayout.Slot1Stride(_engineDesc), EngineVertexLayout.Stride(_engineDesc)), e.Offset)
         End Sub
 
         ''' <summary>This frame's game takes the engine stage: its game row, its desc (EngineStageDesc). The one owner: SetupMesh_GL, and a game switch (RefreshLeafPose_GL), since the stage
@@ -9048,6 +9162,8 @@ Public Class PreviewModel
             engineVaoCpuRows = EngineVao(_engineDesc, Fo4CpuRouteLayout.Rows)
             engineVaoCpuTbnAlt = EngineVao(_engineDesc, Fo4CpuRouteLayout.TbnAlt)
             engineVaoCpuRowsAlt = EngineVao(_engineDesc, Fo4CpuRouteLayout.RowsAlt)
+            BindEditViewEngineStage(vao)
+            BindEditViewEngineStage(_layerRawVao)
             Dim cpu = EngineCpuRoute()
             If cpu Then RefreshCpuPaletteRows()
             Dim w(3) As Single
@@ -9065,7 +9181,6 @@ Public Class PreviewModel
         Private Function EngineVao(desc As ULong, cpuLayout As Fo4CpuRouteLayout) As Integer
             Dim v = GenMeshVao()
             GL.BindVertexArray(v)
-            Dim stride = EngineVertexLayout.Stride(_engineDesc)
             ' A2-N: an engine element at one of the CPU stream's locations is not bound (the stream takes the slot, bound below)
             Dim streamLocs As New HashSet(Of Integer)
             If cpuLayout <> Fo4CpuRouteLayout.None Then
@@ -9088,14 +9203,7 @@ Public Class PreviewModel
                     End If
                 End If
                 If streamLocs.Contains(loc) Then Continue For
-                ' Skyrim SE: the element's slot (0x14100C80D binds two streams); -1 = the invalid slot of a desc without POSITION (0x141011789..7B6):
-                ' no stream, the attribute's current value.
-                Dim sse = EngineStageGame() = Config_App.Game_Enum.Skyrim
-                If sse AndAlso e.Slot < 0 Then Continue For
-                Dim slot1 = sse AndAlso e.Slot = 1
-                GL.BindBuffer(BufferTarget.ArrayBuffer, If(slot1, engineVboSlot1, engineVbo))
-                GL.EnableVertexAttribArray(loc)
-                GL.VertexAttribPointer(loc, e.Components, e.GlType, e.Normalized, If(slot1, EngineVertexLayout.Slot1Stride(_engineDesc), stride), e.Offset)
+                BindEngineElement(e, loc)
             Next
             If cpuLayout <> Fo4CpuRouteLayout.None Then
                 GL.BindBuffer(BufferTarget.ArrayBuffer, engineCpuVbo)
@@ -9429,6 +9537,13 @@ Public Class PreviewModel
                                      .Normals = If(cpu, _layerRawNrm, vboNormal)}
         End Function
 
+#If DEBUG Then
+        ''' <summary>GATE (ShadowGate --ola-sse-s7 [s7-debug-uv]): the VAO the app's programs draw <paramref name="layer"/> of this shape with (Nothing: the shape itself).</summary>
+        Friend Function GateEditViewVao(layer As OverlayMaterialLayer) As Integer
+            Return AppSkinOf(layer, False).Vao
+        End Function
+#End If
+
         ''' <summary>The skin of the app's normal by vertex of a draw of <paramref name="layer"/> (BindAppSurfaceNormal, and the n_s gate's reference): AppSkinOf on the
         ''' GPU when the app skins on the GPU and the three skin buffers are built (SkinningHelper.ExtractSkinnedGeometry builds them together).</summary>
         Private Function AppSurfaceSkin(layer As OverlayMaterialLayer) As AppSkin
@@ -9440,7 +9555,7 @@ Public Class PreviewModel
         ''' tramo l34 C1 / C2: the shape's, or a layer's palette over the raw buffers) on the GPU route when the app skins on the GPU and the three skin buffers are
         ''' built (SkinningHelper.ExtractSkinnedGeometry builds them together: the foot reads them only when all are), else the CPU-skinned normals its buffer holds;
         ''' bGPUSkinning and uBoneCount as the colour draws of the app's programs set them (DrawMaterial), the model's normal matrix (the inverse transpose of
-        ''' MeshData.Transform: Vertex_SSE's mv_normalMatrix without the view, the rig's world frame), the normals at SSBO 15 and, on the GPU route, the palette at 0
+        ''' MeshData.Transform: the rig's world frame), the normals at SSBO 15 and, on the GPU route, the palette at 0
         ''' and the bone indices and weights at 16 / 17. <paramref name="shadowNormal"/>: the draw writes the facet gradient's target - uAppShadowNormal on
         ''' (AppShadowGlsl.ShadowNormalVertexGlsl), off again with the buffers by <see cref="EndAppShadowNormal"/> after the draw (the program is shared with every
         ''' other draw of its technique, as bEnginePosition) -, whose normal the CPU has skinned when the view skins on the CPU (vboShadowNormal at SSBO 15,
@@ -9508,8 +9623,7 @@ Public Class PreviewModel
                 attrib(9, vboBoneIndices, 4, VertexAttribPointerType.UnsignedByte, 0, 0)
                 attrib(10, vboBoneWeights, 4, VertexAttribPointerType.Float, 0, 0)
                 GL.BindBuffer(BufferTarget.ElementArrayBuffer, ebo)
-                GL.BindVertexArray(0)
-                GL.BindBuffer(BufferTarget.ArrayBuffer, 0)
+                BindEditViewEngineStage(_layerRawVao)
                 _layerRawSerial = -1
             End If
             If _layerRawSerial <> _vboUploadSerial Then
@@ -9877,8 +9991,8 @@ Public Class PreviewModel
         ''' <summary>[unit-binds]: whether the program in use reads the sampler on <paramref name="unidad"/> in this draw, by the program's
         ''' own guard of that read evaluated from the uniforms the draw left. Every active sampler is read but two, each guarded in its
         ''' text: the edit views' prepass-cut t0 (SamplerLaw.AppUnit.EditViewPrepassT0, guarded only in the views'
-        ''' programs - a G-buffer record's t13, BONE_TINTING, is read unguarded) - Shader_Class_Fo4EditView `!bWireframe &amp;&amp;
-        ''' bFo4PrepassCut &amp;&amp; bFo4PrepassAlphaTest`, Fragment_SSE `!bWireframe &amp;&amp; bSsePrepassCut &amp;&amp; uSsePrepassPs != 0`
+        ''' programs - a G-buffer record's t13, BONE_TINTING, is read unguarded) - Shader_Class_EditView `!bWireframe &amp;&amp; bPrepassCut` and
+        ''' then Fallout 4's `bFo4PrepassAlphaTest`, Skyrim SE's `uSsePrepassPs != 0`
         ''' (ApplyFo4EditViewDepthCut / ApplySseEditViewDepthCut bind it exactly then) - and the G-buffer records' ADDITIONAL_ALPHA_MASK t12,
         ''' read under `ne r0.y, 0, cb2[6].w` (AdditionalAlphaMaskRef.w; Fo4GBufferBlocks, e.g. asm 62 / 79 / 82), 0 without effectData -
         ''' every pass of the preview (Fo4GBufferConstants.AdditionalAlphaMaskRef): the engine binds no t12 then either.</summary>
@@ -9898,17 +10012,15 @@ Public Class PreviewModel
                             Return v
                         End Function
 
-            ' Ola SSE S2 (U5): Fragment_SSE's t7 of an effect's prepass cut, read only by the dispatched record whose class text samples it.
-            If unidad = CInt(SamplerLaw.AppUnit.EditViewPrepassT7) AndAlso GL.GetUniformLocation(prog, "bSsePrepassCut") >= 0 Then
-                If valor("bWireframe") <> 0 OrElse valor("bSsePrepassCut") = 0 Then Return False
+            Dim esT0 = unidad = CInt(SamplerLaw.AppUnit.EditViewPrepassT0), esT7 = unidad = CInt(SamplerLaw.AppUnit.EditViewPrepassT7)
+            If Not (esT0 OrElse esT7) OrElse GL.GetUniformLocation(prog, "bPrepassCut") < 0 Then Return True   ' not the edit views' program
+            If valor("bWireframe") <> 0 OrElse valor("bPrepassCut") = 0 Then Return False
+            ' Ola SSE S2 (U5): Skyrim SE's t7 of an effect's prepass cut, read only by the dispatched record whose class text samples it.
+            If esT7 Then
                 Dim fk As String = Nothing
                 Return SseUtilityTechnique.PrepassCutRecords.TryGetValue(valor("uSsePrepassPs"), fk) AndAlso SseUtilitySource.ProgramText(fk).Contains("texture(t7")
             End If
-            If unidad <> CInt(SamplerLaw.AppUnit.EditViewPrepassT0) OrElse
-               (GL.GetUniformLocation(prog, "bFo4PrepassCut") < 0 AndAlso GL.GetUniformLocation(prog, "bSsePrepassCut") < 0) Then Return True
-            If valor("bWireframe") <> 0 Then Return False
-            If GL.GetUniformLocation(prog, "bFo4PrepassCut") >= 0 Then Return valor("bFo4PrepassCut") <> 0 AndAlso valor("bFo4PrepassAlphaTest") <> 0
-            Return valor("bSsePrepassCut") <> 0 AndAlso valor("uSsePrepassPs") <> 0
+            Return valor(If(GL.GetUniformLocation(prog, "uSsePrepassPs") >= 0, "uSsePrepassPs", "bFo4PrepassAlphaTest")) <> 0
         End Function
 #End If
 
@@ -9992,7 +10104,7 @@ Public Class PreviewModel
         ''' SamplerLaw.UtilityDiffuse), and the cull of a utility draw (Fo4UtilityTechnique.CullsBack). The pass's state - target,
         ''' depth, bias, clip origin - is the caller's (PreviewModel.RenderDepthInto).</summary>
         Friend Sub RenderShadowMapFo4(rows As Fo4FrameRows)
-            If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) OrElse engineVbo = 0 Then Exit Sub
+            If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) OrElse Not HasEngineStage() Then Exit Sub
             Dim md = MeshData.Material
             Dim pm = Me.ParentModel
             Dim at = Fo4RenderPassLaw.ShadowPassAlphaTest(md.HasAlphaTest, md.EngineAlphaAtRest().Threshold)
@@ -10154,7 +10266,17 @@ Public Class PreviewModel
             BindMaterialSamplers(md, New List(Of SamplerLaw.SlotSampler) From {sl}, recordFrameFilter)
         End Sub
 
-        ''' <summary>THE CUT OF A SHAPE'S DEPTH IN FALLOUT 4'S FRAME, for the edit views (Shader_Class_Fo4EditView; ola 7f round 2, p7f-03,
+        ''' <summary>THE CUT OF A SHAPE'S DEPTH IN THE FRAME, for the edit views (Shader_Class_EditView): the one entry of the two games' laws - the game is the
+        ''' frame's, as the program is (PreviewControl.CurrentShader). Called by ApplyMaterial for every draw of that program and for no other.</summary>
+        Private Sub ApplyEditViewDepthCut(shader As Shader_Base_Class, material As MaterialData)
+            If Me.ParentModel.FrameIsSse Then
+                ApplySseEditViewDepthCut(shader, material)
+            Else
+                ApplyFo4EditViewDepthCut(shader, material)
+            End If
+        End Sub
+
+        ''' <summary>THE CUT OF A SHAPE'S DEPTH IN FALLOUT 4'S FRAME, for the edit views (Shader_Class_EditView; ola 7f round 2, p7f-03,
         ''' user decision 21-oct-2026: the debug views cut by transparency with the game's prepass rule, the normal frame's, not with the
         ''' colour pass's test). A shape the game's z-prepass draws (PreviewModel.DrawnByPrepass) takes its depth in the game's frame
         ''' from the prepass, so the views keep the prepass's fragments. Since ola 7h round 2 (p7h-02) the views' frame does not draw
@@ -10176,17 +10298,17 @@ Public Class PreviewModel
             ' Ola 7h tester round 2 (ShadowGate --ola7f e3/e8 subject, --ola7h h5 / hz): the views draw a prepass shape with no cut at all.
             If Fo4GBufferConstants.GateMutantOn("editview-no-cut") Then conTest = False
 #End If
-            shader.SetBool("bFo4PrepassCut", enPrepass)
+            shader.SetBool("bPrepassCut", enPrepass)
             shader.SetBool("bFo4PrepassAlphaTest", conTest)
             If Not conTest Then Exit Sub
             shader.SetVector4("cb2_ps0", material.Fo4PrepassPsConstants())
-            shader.SetVector4("uFo4PrepassTexcoord", material.Fo4PrepassTexcoord())
-            shader.SetBool("bFo4PrepassVertexAlpha", PrepassStreamHasColor())
+            shader.SetVector4("uPrepassTexcoord", material.Fo4PrepassTexcoord())
+            shader.SetBool("bPrepassVertexAlpha", PrepassStreamHasColor())
 #If DEBUG Then
             ' Ola 7f tester round 2 (ShadowGate --ola7f e10): the views read the vertex alpha the OTHER way from the prepass VAO (the law's
             ' value negated: before the 7h the real vertex alpha where the VAO had no COLOR0; since the 7h - COLOR0 always in the alpha-test
             ' layout - none, the generic w = 1). "Always True" became the law with the 7h: an equivalent mutant (ola 7h tester).
-            If Fo4GBufferConstants.GateMutantOn("editview-vertex-alpha") Then shader.SetBool("bFo4PrepassVertexAlpha", Not PrepassStreamHasColor())
+            If Fo4GBufferConstants.GateMutantOn("editview-vertex-alpha") Then shader.SetBool("bPrepassVertexAlpha", Not PrepassStreamHasColor())
 #End If
 #If DEBUG Then
             ' Ola 7f tester round 2 (ShadowGate --ola7f e11): the probe of the frame's per-slot filter state around the views' t0 - every
@@ -10372,7 +10494,7 @@ Public Class PreviewModel
 #If DEBUG Then
             If GateOverlayOwnPosition Then Return False
 #End If
-            If pm Is Nothing OrElse Not pm.FrameUsesFo4Deferred OrElse engineVbo = 0 Then Return False
+            If pm Is Nothing OrElse Not pm.FrameUsesFo4Deferred OrElse Not HasEngineStage() Then Return False
             Dim programs = pm.ParentControl.SharedFo4Deferred
             Dim d = MeshData.Material.Fo4GBufferPass(programs)
             If Not d.HasValue OrElse d.Value.Gap <> "" OrElse d.Value.Program Is Nothing Then Return False
@@ -12020,7 +12142,7 @@ Public Class PreviewModel
         End Function
 
         ''' <summary>The technique Skyrim SE draws the key light's pass of a lighting shape with (DrawSseEngineLit, pass 0).</summary>
-        Private Function SseKeyTechnique(s As SseRenderPassLaw.SseShapeInputs) As UInteger
+        Friend Function SseKeyTechnique(s As SseRenderPassLaw.SseShapeInputs) As UInteger
             Return SseLightingTechnique.Technique(s, SseRenderPassLaw.LitShadowState(s, ParentModel.SseLightInMask(0)))
         End Function
 
@@ -12938,11 +13060,17 @@ Public Class PreviewModel
             End If
         End Sub
 
+        ''' <summary>TexcoordOffset of a material (SseLightingConstants.TexcoordOffset, its offsets and scales at rest): the lighting draw's (every type, 0x141548F9D..FE3),
+        ''' the g7 draws' (SseUtilityTexcoordOffset) and the debug views' alpha test.</summary>
+        Private Shared Function SseTexcoordOffset(material As MaterialData) As Vector4
+            Dim uv = material.RestUv()
+            Return SseLightingConstants.TexcoordOffset({uv.Offset, uv.Offset}, {uv.Scale, uv.Scale}, SseLightingConstants.TexcoordOffsetFrameIndex)
+        End Function
+
         ''' <summary>TexcoordOffset of a g7 draw (utility SM 0x1415670C0..119: technique bit 1 and t AND &amp;H2040280); Nothing = not written.</summary>
         Private Function SseUtilityTexcoordOffset(material As MaterialData, t As UInteger) As Vector4?
             If (t And 2UI) = 0UI OrElse (t And &H2040280UI) = 0UI Then Return Nothing
-            Dim uv = material.RestUv()
-            Return SseLightingConstants.TexcoordOffset({uv.Offset, uv.Offset}, {uv.Scale, uv.Scale}, SseLightingConstants.TexcoordOffsetFrameIndex)
+            Return SseTexcoordOffset(material)
         End Function
 
         ''' <summary>The PS constants of a g7 draw with a bound PS: AlphaTestRef .x / .w (the z-prepass block, SseUtilityConstants.PrepassAlphaTestRef) and cb11.
@@ -12960,21 +13088,22 @@ Public Class PreviewModel
         ''' draws (PreviewModel.DrawnByPrepass) and whose colour draw tests EQUAL against it (SseColourDepthLaw: in the frame it keeps the prepass's
         ''' fragments; a prepass shape drawn with its own depth function - a hair decal of DecalTranslucent, LEQUAL and blended - keeps its colour pass's,
         ''' and so does its view) keeps the prepass's fragments: the depth PS of its technique (SseUtilityTechnique.PrepassCutRecord: 0 = the
-        ''' null PS, no cut; -1 = no record, nothing kept), run with its own text in Fragment_SSE, its constants (SetSseUtilityPsConstants), the prepass VS's
-        ''' TexcoordOffset (Vertex_SSE vSsePrepassTexcoord) and its t0 (the base texture, BindUtilityBaseTexture at SamplerLaw.AppUnit.EditViewPrepassT0, not
-        ''' recorded in the frame's filter state: the views are the app's drawing). Any other draw of Fragment_SSE keeps its own alpha test.</summary>
+        ''' null PS, no cut; -1 = no record, nothing kept), run with its own text in the views' program, its constants (SetSseUtilityPsConstants), the prepass VS's
+        ''' TexcoordOffset and vertex alpha (vPrepassTexcoord: rec 11025 l. 70-71, always COLOR0.w) and its t0 (the base texture, BindUtilityBaseTexture at
+        ''' SamplerLaw.AppUnit.EditViewPrepassT0, not recorded in the frame's filter state: the views are the app's drawing). Any other draw of the views keeps
+        ''' its colour pass's test (ApplySseEditViewColourTest).</summary>
         Private Sub ApplySseEditViewDepthCut(shader As Shader_Base_Class, material As MaterialData)
             Dim pm = Me.ParentModel
             ' Ola SSE S2 (U5, user decision 10-nov-2026: Fallout 4's rule of 21-oct): an effect the z-prepass draws (technique bit 26) keeps its
             ' prepass's fragments too, with its own slot 0x2B technique (SseUtilityTechnique.EffectSlot2BTechnique).
-            Dim enPrepass = pm.FrameIsSse AndAlso Not pm.FrameSseEngineLit AndAlso Not MeshData.Shape.Wireframe AndAlso
+            Dim enPrepass = Not pm.FrameSseEngineLit AndAlso Not MeshData.Shape.Wireframe AndAlso
                             material.MaterialBase IsNot Nothing AndAlso pm.DrawnByPrepass(material) AndAlso
                             SseColourDepthLaw(material).Func = SseRenderPassLaw.SseDepthFunc.Equal
 #If DEBUG Then
             ' ShadowGate --sse-effect-edit-frames [eff-dbg-prepass-cut]: a bit-26 effect without its prepass's cut (the test on 1.0 instead).
             If Fo4GBufferConstants.GateMutantOn("sse-dbg-eff-no-prepass-cut") AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.IsBGEM() Then enPrepass = False
 #End If
-            shader.SetBool("bSsePrepassCut", enPrepass)
+            shader.SetBool("bPrepassCut", enPrepass)
 #If DEBUG Then
             If Not enPrepass AndAlso PreviewModel.GateSseViewCuts IsNot Nothing Then PreviewModel.GateSseViewCuts.Add((Me, False, 0UI, -2))
 #End If
@@ -12987,10 +13116,23 @@ Public Class PreviewModel
             If PreviewModel.GateSseViewCuts IsNot Nothing Then PreviewModel.GateSseViewCuts.Add((Me, True, t, rec))
 #End If
             If rec <= 0 Then Exit Sub
-            shader.SetVector4("uSsePrepassTexcoordOffset", If(SseUtilityTexcoordOffset(material, t), New Vector4(0.0F, 0.0F, 1.0F, 1.0F)))
+            shader.SetBool("bPrepassVertexAlpha", True)
+            shader.SetVector4("uPrepassTexcoord", If(SseUtilityTexcoordOffset(material, t), New Vector4(0.0F, 0.0F, 1.0F, 1.0F)))
             SetSseUtilityPsConstants(shader, s, t)
             BindUtilityBaseTexture(material, SamplerLaw.AppUnit.EditViewPrepassT0, recordFrameFilter:=False)
             If s.IsEffect Then SetSseUtilityEffectMaterial(shader, material, t, CInt(SamplerLaw.AppUnit.EditViewPrepassT7))
+        End Sub
+
+        ''' <summary>S7 F1b: THE ALPHA TEST OF THE COLOUR PASS IN SKYRIM SE'S DEBUG VIEWS (user decision P-S7-2: the views cut a shape as the frame does), for a lighting
+        ''' shape: what the lighting PS's DO_ALPHA_TEST reads besides the pass law's bAlphaTest / alphaThreshold and the material's alpha - the uv of the engine's VS (TEXCOORD0
+        ''' of its stage with TexcoordOffset, BindSseLitPass's writer), the vertex alpha of its stage as the colour draw feeds it (SseVertexAlphaStream) and whether the
+        ''' technique's PS multiplies it (SseRenderPassLaw.LitTestReadsVertexAlpha). A shape without the engine's stage: none of the three (P-S7-4). The fragment runs it
+        ''' only where the z-prepass's cut does not (bPrepassCut, ApplySseEditViewDepthCut).</summary>
+        Private Sub ApplySseEditViewColourTest(shader As Shader_Base_Class, material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, litType As Integer)
+            shader.SetBool("bSseTestEngineStage", HasEngineStage())
+            shader.SetVector4("uTestTexcoord", SseTexcoordOffset(material))
+            shader.SetBool("bSseTestVertexAlpha", material.SseVertexAlphaStream(s))
+            shader.SetBool("bSseTestReadsVertexAlpha", SseRenderPassLaw.LitTestReadsVertexAlpha(litType))
         End Sub
 
         ''' <summary>THIS SHAPE INTO THE DIRECTIONAL SHADOW MAP WITH SKYRIM SE'S EMITTER (Ola SSE S1 F3.2; s1_re.md 4.1): the utility technique of mode 0xE (slot 0x2B, the shape
@@ -12998,7 +13140,7 @@ Public Class PreviewModel
         ''' (the split's camera: the eye = its origin, 0, rev-27; H-S3), t0 and cb11 with bit 7 (the PS tests only cb11, 34 of 34), and the cull of the batch: kTwoSided NONE, else BACK; the batch's
         ''' No_Transparency_Multisampling BACK (RE_SSE_PASS_GROUPS_DEPTH 14.4: 0x141560D4F..D86; ResolveDrawFaceMode's law). The pass's state - target, depth, no raster bias - is the caller's.</summary>
         Friend Sub RenderShadowMapSse(rows As Fo4FrameRows)
-            If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) OrElse engineVbo = 0 Then Exit Sub
+            If Not IsDrawable() OrElse IsNothing(MeshData.Shape.NifShape) OrElse Not HasEngineStage() Then Exit Sub
             Dim md = MeshData.Material
             Dim pm = Me.ParentModel
             Dim s = md.SseInputs()
@@ -13053,7 +13195,7 @@ Public Class PreviewModel
         ''' technique without a record is not drawn (0x1415667A2), said in the frame's notice; the colour draw's EQUAL then finds no depth, as in the game.</summary>
         Private Sub DrawSseEnginePrepass(material As MaterialData, faceMode As EffectiveFaceMode, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
-            If engineVbo = 0 Then Exit Sub
+            If Not HasEngineStage() Then Exit Sub
             Dim s = material.SseInputs()
             Dim t = SsePrepassTechnique(s)
             Dim cpu = EngineCpuRoute()
@@ -13140,10 +13282,11 @@ Public Class PreviewModel
         ''' when the key wrote its depth, the key's function otherwise, no write (rev-09, rev-23). The sum differs from one pass by the PS's tail: measured, declared (P1). A light of diffuse 0 adds 0: no pass.</item>
         ''' <item>The two-sided blended pair (front faces without writing, then back faces): each half with its own fills, each half's depth write decides for its fills.</item>
         ''' <item>Not in this module's reach (the app, CPU state): RenderHide no draw, the zap in the element buffer (EnsureZapIndexBuffer), the toggle of the vertex colour.</item>
+        ''' <item>The translucent decals' base (<paramref name="decalBase"/>, PreviewModel.DrawOpaqueStage, S7 F3): its own two draws (DrawSseLitDecalBase), nothing of this list.</item>
         ''' </list></summary>
-        Private Sub DrawSseEngineLit(material As MaterialData, layer As OverlayMaterialLayer)
+        Private Sub DrawSseEngineLit(material As MaterialData, decalBase As DecalBaseStep, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
-            If engineVbo = 0 Then
+            If Not HasEngineStage() Then
                 If _engineDesc = 0UL AndAlso TryCast(MeshData.Meshgeometry.Geometry, BSTriShapeGeometry) IsNot Nothing Then
                     pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), "NIF of another game's format: no Skyrim SE vertex stage reads it", FrameNoticeId.PassGap)
                 End If
@@ -13151,6 +13294,10 @@ Public Class PreviewModel
             End If
             If MeshData.Shape.RenderHide Then Exit Sub
             Dim s = material.SseInputs()
+            If decalBase <> DecalBaseStep.None Then
+                DrawSseLitDecalBase(material, s, decalBase, layer)
+                Exit Sub
+            End If
             Dim pass = SseRenderPassLaw.Classify(s)
             Dim cpu = EngineCpuRoute()
             Dim lights = pm.FrameLights
@@ -13164,10 +13311,7 @@ Public Class PreviewModel
                 Dim errorText As String = Nothing, st As ProgramState
                 Dim p = pm.ParentControl.SharedSseEngine.LightingProgram(t, cpu, errorText, st)
                 If p Is Nothing Then
-                    If st = ProgramState.Failed Then
-                        Dim missing = SseLightingTechnique.MissingEnginePrograms(t) IsNot Nothing
-                        pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), $"Lighting technique 0x{t:X8}: {errorText}", If(missing, FrameNoticeId.EngineDrawsNoPass, FrameNoticeId.PassGap))
-                    End If
+                    If st = ProgramState.Failed Then ReportSseLitUndrawn(material, t, errorText)
                     If k = 0 Then Exit Sub
                     Continue For
                 End If
@@ -13217,7 +13361,7 @@ Public Class PreviewModel
             BindSseLitTextures(ids, material, ctx)
             ReportSseTechniqueCross(ctx, layer)
             Dim faceMode = ResolveDrawFaceMode(material)
-            Dim vcOff = s.VertexColorsFlag AndAlso Not material.UseVertexColor
+            Dim vcOff = SseVertexColourOff(material, s)
 
             ' One half: the key, then its fills.
             Dim half = Sub(writes As Boolean)
@@ -13265,21 +13409,14 @@ Public Class PreviewModel
                                    If Fo4GBufferConstants.GateMutantOn("sse-fill-blend-over") Then GL.BlendFuncSeparate(0, BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.Zero, BlendingFactorDest.One)
 #End If
                                End If
-                               Dim vao = SseLitVaoFor(cpu, SseLightingTechnique.VertexShaderKey(techs(k)))
-                               GL.BindVertexArray(vao)
-                               ' The user's toggle of the vertex colour (the edit view's, MaterialData.UseVertexColor): the attribute's current value, white.
-                               If vcOff Then
-                                   GL.DisableVertexAttribArray(CInt(Fo4EngineVertexLayout.Sem.Color0))
-                                   GL.VertexAttrib4(CInt(Fo4EngineVertexLayout.Sem.Color0), 1.0F, 1.0F, 1.0F, 1.0F)
-                               End If
-                               EnsureZapIndexBuffer()
+                               BeginSseVertices(SseLitVaoFor(cpu, SseLightingTechnique.VertexShaderKey(techs(k))), vcOff)
 #If DEBUG Then
                                If PreviewModel.GateSseLitPasses IsNot Nothing Then GateCaptureSseLitPass(p, material, k, techs(k), writes)
                                If PreviewModel.GateSseLitUniforms IsNot Nothing Then PreviewModel.GateSseLitUniforms.Add((Me, techs(k), GateReadUniforms(p), GateReadUnits(PreviewModel.GateSseLitPoisonUnits)))
                                GateNoteDecalRaster(GateDecalDraw.Colour, material)
 #End If
                                GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
-                               If vcOff Then GL.EnableVertexAttribArray(CInt(Fo4EngineVertexLayout.Sem.Color0))
+                               EndSseVertices(vcOff)
                            Next
                        End Sub
 
@@ -13294,10 +13431,41 @@ Public Class PreviewModel
                 half(depthState.Write)
             End If
             EndComposition()
-
-            GL.BindVertexArray(0)
             ' SSE billboard list: every pass leaves mode 4 for the next (RestoreGeometry 0x141557FF1..8019), as DrawMaterial.
             If pass.List = SseRenderPassLaw.SseList.Billboard Then pm.FrameBillboardEffectDrawn = True
+            EndSseLitDraw()
+        End Sub
+
+        ''' <summary>A lighting technique without its program (the engine has none, or its build failed) in the frame's notice.</summary>
+        Private Sub ReportSseLitUndrawn(material As MaterialData, t As UInteger, errorText As String)
+            Dim missing = SseLightingTechnique.MissingEnginePrograms(t) IsNot Nothing
+            Me.ParentModel.ReportUndrawn(NoticeName(OverlayLayerOf(material)), $"Lighting technique 0x{t:X8}: {errorText}", If(missing, FrameNoticeId.EngineDrawsNoPass, FrameNoticeId.PassGap))
+        End Sub
+
+        ''' <summary>The user's toggle of the vertex colour (the edit view's, MaterialData.UseVertexColor) takes the stream out of a lighting draw.</summary>
+        Private Shared Function SseVertexColourOff(material As MaterialData, s As SseRenderPassLaw.SseShapeInputs) As Boolean
+            Return s.VertexColorsFlag AndAlso Not material.SseVertexAlphaStream(s)
+        End Function
+
+        ''' <summary>The vertices of a transcribed Skyrim SE draw: its VAO, the attribute's current value - white - in the place of the vertex colour when the user
+        ''' turned it off (<paramref name="colourOff"/>, SseVertexColourOff), and the element buffer without the zapped triangles.</summary>
+        Private Sub BeginSseVertices(vao As Integer, colourOff As Boolean)
+            GL.BindVertexArray(vao)
+            If colourOff Then
+                GL.DisableVertexAttribArray(CInt(Fo4EngineVertexLayout.Sem.Color0))
+                GL.VertexAttrib4(CInt(Fo4EngineVertexLayout.Sem.Color0), 1.0F, 1.0F, 1.0F, 1.0F)
+            End If
+            EnsureZapIndexBuffer()
+        End Sub
+
+        ''' <summary>After the draw of BeginSseVertices: the VAO's vertex colour back.</summary>
+        Private Shared Sub EndSseVertices(colourOff As Boolean)
+            If colourOff Then GL.EnableVertexAttribArray(CInt(Fo4EngineVertexLayout.Sem.Color0))
+        End Sub
+
+        ''' <summary>The end of a lighting draw (DrawSseEngineLit, DrawSseLitDecalBase): the vertices and samplers unbound, and the state the next draw expects.</summary>
+        Private Sub EndSseLitDraw()
+            GL.BindVertexArray(0)
             UnbindMaterialSamplers()
             GL.ColorMask(0, True, True, True, True)
             GL.ColorMask(1, True, True, True, True)
@@ -13308,6 +13476,71 @@ Public Class PreviewModel
             GL.Disable(EnableCap.Blend)
             GL.Disable(EnableCap.PolygonOffsetFill)
             GL.CullFace(TriangleFace.Back)
+        End Sub
+
+        ''' <summary>THE BASE DRAWS OF A TRANSLUCENT SKYRIM SE LIGHTING DECAL (S7 F3; PreviewModel.DrawOpaqueStage), the structure of the effects'
+        ''' (DrawSseEngineEffect): both with the engine VS of the draw's key pass (SseKeyTechnique, the technique that writes the decal's alpha), so their position is the
+        ''' colour draw's to the bit (invariant gl_Position).
+        ''' <list type="bullet">
+        ''' <item>Depth: the key pass's own program and constants made depth only (DrawSseBaseDepth); the alpha it leaves is the o0.a of the engine's PS. One draw:
+        ''' the fills light the same fragments, and no light enters that alpha.</item>
+        ''' <item>Surface: that VS with the surface foot and the one surface fragment (SseEnginePrograms.LightingSurfaceProgram, SseBaseSurfaceSource.SurfaceFragment),
+        ''' with the space of the engine's PS (uSseLitSpace, DrawLitSpace), its normal map (technique bit 2, model space normals) and its snow (bit 21).</item>
+        ''' </list>
+        ''' They leave the frame's AO list state (FrameAoListOn) and the technique cross notice to the colour draw: the base is the app's pass, not one of the engine's list.</summary>
+        Private Sub DrawSseLitDecalBase(material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, decalBase As DecalBaseStep, layer As OverlayMaterialLayer)
+            Dim pc = Me.ParentModel.ParentControl
+            Dim surface = decalBase = DecalBaseStep.Surface
+            Dim cpu = EngineCpuRoute()
+            Dim t = SseKeyTechnique(s)
+            Dim errorText As String = Nothing, st As ProgramState
+            Dim p = If(surface, pc.SharedSseEngine.LightingSurfaceProgram(t, cpu, errorText, st), pc.SharedSseEngine.LightingProgram(t, cpu, errorText, st))
+            If p Is Nothing Then
+                If st = ProgramState.Failed Then
+                    If Not surface Then
+                        ReportSseLitUndrawn(material, t, errorText)
+                    ElseIf SseLightingTechnique.MissingEnginePrograms(t) Is Nothing Then
+                        ' a technique without programs is the depth draw's notice already: nothing was built here
+                        ReportDecalBaseSurfaceNotBuilt(errorText)
+                    End If
+                End If
+                Exit Sub
+            End If
+            p.Use()
+            Dim ids = SseLitTextures(material)
+            Dim c = SseLitDrawContext(material, s, SseRenderPassLaw.Classify(s), cpu, ids, 0, layer, t)
+            If surface Then BindSseLitSurfaceTextures(ids, material) Else BindSseLitTextures(ids, material, c)
+            Dim vsKey = SseLightingTechnique.VertexShaderKey(t)
+            Dim vao = SseLitVaoFor(cpu, vsKey), vcOff = SseVertexColourOff(material, s)
+            If surface Then
+                BindSseLitVertexStage(p, material, s, t, c)
+                BindSseLitApp(p, c)
+                p.SetVector4("SnowRimLightParameters", SseLightingConstants.SnowRimLightParameters())
+                p.SetMatrix3("uSseLitSpace", DrawLitSpace(s.LitSkinned, c.LitType, layer))
+                p.SetBool("bModelSpace", (vsKey And 4UI) <> 0UI)
+                p.SetBool("bSseSnow", SseRenderPassLaw.SnowTechnique(s, SseRenderPassLaw.ImprovedSnowExeDefault))
+                DrawSseBaseSurface(p, material, SseRenderPassLaw.SpecularTechnique(s, SseRenderPassLaw.ImprovedSnowExeDefault), c.Pass.TailZ, vao, vcOff)
+            Else
+                BindSseLitPass(p, material, s, t, 0, c)
+                DrawSseBaseDepth(p, material, vao, vcOff)
+            End If
+            EndSseLitDraw()
+        End Sub
+
+        ''' <summary>THE BASE DEPTH DRAW of a translucent Skyrim SE decal, both types: the decal's own program (in use, its constants bound) and fragments made depth
+        ''' only, its alpha into DecalBaseTarget.AlphaTexture (ApplyDecalBaseState: uDecalBaseMode, GREATER with write, the base's stencil), with the bias, the
+        ''' viewport range and the culling of its colour draw.</summary>
+        Private Sub DrawSseBaseDepth(p As Shader_Base_Class, material As MaterialData, vao As Integer, colourOff As Boolean)
+            GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
+            Dim biasMissing = ApplyRasterBias(ResolveDepthBias(material))
+            If biasMissing IsNot Nothing Then Me.ParentModel.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
+            p.SetInt("uCoverageMode", 0)
+            BeginSseVertices(vao, colourOff)
+            ApplyDecalBaseState(p, material, Nothing)
+            ApplyFaceMode(ResolveDrawFaceMode(material))
+            GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
+            EndDecalBaseDraw(p, Nothing)
+            EndSseVertices(colourOff)
         End Sub
 
         ''' <summary>The palette texture of a Skyrim SE effect (material +0x78 for the colour pass's t4 - SamplerLaw: address 0, filter 1 -,
@@ -13347,12 +13580,12 @@ Public Class PreviewModel
         ''' constants of SetupTechnique 0x141556840 / SetupMaterial 0x141556C40 / SetupGeometry 0x141557090 by name (BindSseEffectStage) and its
         ''' textures at their slots; the depth, blend, AO-normal write and raster state of the colour pass (SseRenderPassLaw, as DrawSseEngineLit).
         ''' <paramref name="decalBase"/>: the translucent decals' base (PreviewModel.DrawOpaqueStage) - its depth draw is this program with the
-        ''' foot's uDecalBaseMode and DecalBaseTarget's alpha (ApplyDecalBaseState), its surface the decal's VS with the surface fragment
+        ''' foot's uDecalBaseMode and DecalBaseTarget's alpha (DrawSseBaseDepth), its surface the decal's VS with the surface fragment
         ''' (DrawSseEffectBaseSurface). A technique the engine has no programs for never reaches here (EngineSkipsEffectDraw: not drawn in any
         ''' view + notice). Not in this module's reach (the app, CPU state): RenderHide no draw, the zap in the element buffer.</summary>
         Private Sub DrawSseEngineEffect(material As MaterialData, decalBase As DecalBaseStep, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
-            If engineVbo = 0 Then
+            If Not HasEngineStage() Then
                 If _engineDesc = 0UL AndAlso TryCast(MeshData.Meshgeometry.Geometry, BSTriShapeGeometry) IsNot Nothing Then
                     pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), "NIF of another game's format: no Skyrim SE vertex stage reads it", FrameNoticeId.PassGap)
                 End If
@@ -13364,7 +13597,7 @@ Public Class PreviewModel
             Dim cpu = EngineCpuRoute()
             Dim t = SseEffectDrawTechnique(material)
             If decalBase = DecalBaseStep.Surface Then
-                DrawSseEffectBaseSurface(material, s, t, cpu, layer)
+                DrawSseEffectBaseSurface(material, s, pass, t, cpu, layer)
                 Exit Sub
             End If
             Dim errorText As String = Nothing, st As ProgramState
@@ -13382,6 +13615,13 @@ Public Class PreviewModel
             If PreviewModel.GateSseEffectUniforms IsNot Nothing Then PreviewModel.GateSseEffectUniforms.Add((Me, t, GateReadUniforms(p)))
             If PreviewModel.GateSseEffectTextures IsNot Nothing Then PreviewModel.GateSseEffectTextures.Add((Me, t, GateReadUnits({0, 3, 4})))
 #End If
+            Dim vao = SseEffectVaoFor(cpu, SseEffectTechnique.VertexShaderKey(t))
+            If decalBase = DecalBaseStep.Depth Then
+                DrawSseBaseDepth(p, material, vao, False)
+                GL.BindVertexArray(0)
+                UnbindMaterialSamplers()
+                Exit Sub
+            End If
 
             ' The raster state of the draw (the bias of the pass law) and its depth.
             GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
@@ -13389,21 +13629,7 @@ Public Class PreviewModel
             Dim biasMissing = ApplyRasterBias(bias)
             If biasMissing IsNot Nothing Then pm.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
             Dim faceMode = ResolveDrawFaceMode(material)
-            GL.BindVertexArray(SseEffectVaoFor(cpu, SseEffectTechnique.VertexShaderKey(t)))
-            EnsureZapIndexBuffer()
-
-            If decalBase = DecalBaseStep.Depth Then
-                ' THE BASE DEPTH DRAW of a translucent effect decal: the decal's own program, constants and fragments made depth only, its alpha
-                ' into DecalBaseTarget.AlphaTexture (ApplyDecalBaseState: uDecalBaseMode, GREATER with write, the base's stencil).
-                p.SetInt("uCoverageMode", 0)
-                ApplyDecalBaseState(p, material, Nothing)
-                ApplyFaceMode(faceMode)
-                GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
-                EndDecalBaseDraw(p, Nothing)
-                GL.BindVertexArray(0)
-                UnbindMaterialSamplers()
-                Exit Sub
-            End If
+            BeginSseVertices(vao, False)
 
             Dim depthState = ResolveColourDepthState(material)
             If depthState.Test Then
@@ -13620,32 +13846,46 @@ Public Class PreviewModel
 #End If
 
         ''' <summary>THE BASE SURFACE OF A TRANSLUCENT SKYRIM SE EFFECT DECAL (Ola SSE S2 F3.8, rev-13 / rev-20, Fallout 4's structure): the decal's
-        ''' engine VS with the surface foot and the plain surface (SseEffectSource.AppSurfaceFragment: the background lit by the rig's directional
-        ''' lights and the hemisphere with Vertex_SSE's normal - the app's vertex buffers by vertex, its GPU skin and the model's normal matrix,
-        ''' SseEffectSource.AppSurfaceVertexFoot -, the lighting tail, the opacity its depth draw wrote with the engine PS into
-        ''' DecalBaseTarget.AlphaTexture, tBaseAlpha at unit 2), under DecalBaseTarget.SurfaceDrawStencil (one per pixel); radiance blended by the
-        ''' opacity (SRC_ALPHA / ONE_MINUS_SRC_ALPHA, buffer 0's alpha ZERO / ONE), coverage SceneComposition.AlphaOver, or
-        ''' unblended with coverage 1 (RenderableMesh.DecalBaseOpacity) - the blend Skyrim SE's surface had before S2.</summary>
-        Private Sub DrawSseEffectBaseSurface(material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, t As UInteger, cpu As Boolean, layer As OverlayMaterialLayer)
-            Dim pm = Me.ParentModel
-            Dim target = pm.ParentControl.FrameDecalBase
-            Dim opacity = DecalBaseOpacity(material, Nothing, True)
-            ' The base surface rasterizes the depth its depth draw wrote (EQUAL): the decal's own bias and viewport range (rev-04, F3.5).
-            ApplyDecalBaseSurfaceRange(material)
-#If DEBUG Then
-            If PreviewModel.GateDecalBaseNoSurface Then Exit Sub
-            If PreviewModel.GateDecalBaseNoBias Then GL.Disable(EnableCap.PolygonOffsetFill)
-#End If
+        ''' engine VS with its surface foot (SseEffectSource.AppSurfaceVertexFoot: the app's vertex buffers by vertex, its GPU skin and the model's normal matrix)
+        ''' and the one plain surface (DrawSseBaseSurface).</summary>
+        Private Sub DrawSseEffectBaseSurface(material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, pass As SseRenderPassLaw.SsePass, t As UInteger, cpu As Boolean, layer As OverlayMaterialLayer)
             Dim errorText As String = Nothing, st As ProgramState
-            Dim p = pm.ParentControl.SharedSseEngine.EffectSurfaceProgram(t, cpu, errorText, st)
+            Dim p = Me.ParentModel.ParentControl.SharedSseEngine.EffectSurfaceProgram(t, cpu, errorText, st)
             If p Is Nothing Then
                 If st = ProgramState.Failed Then ReportDecalBaseSurfaceNotBuilt(errorText)
                 Exit Sub
             End If
             p.Use()
             BindSseEffectStage(p, material, s, t, cpu, layer)
+            p.SetFloat("uSceneToLinear", Shader_Base_Class.SceneToLinearExponent(True))
+            ' The surface's normal (the foot, AppSkinLaw.SurfaceNormalGlsl): the app's normals by vertex with the draw's skin.
+            BindAppSurfaceNormal(p, layer, False)
+            DrawSseBaseSurface(p, material, False, pass.TailZ, SseEffectVaoFor(cpu, SseEffectTechnique.VertexShaderKey(t)), False)
+            GL.BindVertexArray(0)
+            For Each b In {0, 15, 16, 17}
+                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, b, 0)
+            Next
+            UnbindMaterialSamplers()
+        End Sub
+
+        ''' <summary>THE BASE SURFACE DRAW OF A TRANSLUCENT SKYRIM SE DECAL, both types (S7 F3; Ola SSE S2 F3.8): the decal's engine VS with its surface foot and the one
+        ''' plain surface (<paramref name="p"/>, in use with its stage bound; SseBaseSurfaceSource.SurfaceFragment): the background lit by the rig's directional
+        ''' lights and the hemisphere with the geometric normal, the lighting tail (<paramref name="specularTechnique"/>, technique bit 9: its two stages;
+        ''' <paramref name="tailZ"/>, the Z of the decal's list), the opacity its depth draw wrote with the engine's PS into DecalBaseTarget.AlphaTexture (tBaseAlpha,
+        ''' unit 2), under DecalBaseTarget.SurfaceDrawStencil (one per pixel); radiance blended by the opacity (SRC_ALPHA / ONE_MINUS_SRC_ALPHA, buffer 0's
+        ''' alpha ZERO / ONE: post off, the display's alpha stays), coverage SceneComposition.AlphaOver, or unblended with coverage 1 (DecalBaseOpacity).
+        ''' Gate mutants: PreviewModel.GateDecalBaseNoSurface, GateDecalBaseNoBias, GateDecalBaseOpaque.</summary>
+        Private Sub DrawSseBaseSurface(p As Shader_Base_Class, material As MaterialData, specularTechnique As Boolean, tailZ As Single, vao As Integer, colourOff As Boolean)
+            Dim pm = Me.ParentModel
+            Dim target = pm.ParentControl.FrameDecalBase
+            Dim opacity = DecalBaseOpacity(material, Nothing, True)
+            GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
+            ' The base surface rasterizes the depth its depth draw wrote (EQUAL): the decal's own bias and viewport range (rev-04, F3.5).
+            ApplyDecalBaseSurfaceRange(material)
 #If DEBUG Then
-            ' ShadowGate --sse-coplanar [sse-decal-base-image] mutant: the surface without the frame's background (as the lit decals' surface).
+            If PreviewModel.GateDecalBaseNoSurface Then Exit Sub
+            If PreviewModel.GateDecalBaseNoBias Then GL.Disable(EnableCap.PolygonOffsetFill)
+            ' ShadowGate --sse-coplanar [sse-decal-base-image] mutant: the surface without the frame's background.
             If Not Fo4GBufferConstants.GateMutantOn("sse-decal-base-bg-unsent") Then pm.ParentControl.SubirUniformsDeFondo(p)
 #Else
             pm.ParentControl.SubirUniformsDeFondo(p)
@@ -13664,13 +13904,9 @@ Public Class PreviewModel
             p.SetFloat("sseInvFramebufferRange", SseInvFrameBufferRangeWorld)
             p.SetFloat("sseLitClampPostLit", SseLightingOutputClampPostLit)
             p.SetFloat("sseLitClampPostSpec", SseLightingOutputClampPostSpec)
-            p.SetBool("bSseSpecularTech", False)
-            p.SetFloat("sseLitTailZ", SseRenderPassLaw.Classify(s).TailZ)
-            p.SetFloat("uSceneToLinear", Shader_Base_Class.SceneToLinearExponent(True))
+            p.SetBool("bSseSpecularTech", specularTechnique)
+            p.SetFloat("sseLitTailZ", tailZ)
             p.SetInt("uBaseOpacity", opacity)
-            ' The surface's normal, Vertex_SSE's (the foot, AppSkinLaw.SurfaceNormalGlsl): the app's normals by vertex with the draw's skin (BindAppSurfaceNormal),
-            ' the two-sided flip of its material (ApplyMaterial's bDoubleSided).
-            BindAppSurfaceNormal(p, layer, False)
             p.SetBool("bDoubleSided", material.MaterialBase.TwoSided)
             GL.Enable(EnableCap.DepthTest)
             target.SurfaceDrawStencil()
@@ -13686,12 +13922,12 @@ Public Class PreviewModel
             p.SetInt("uCoverageMode", If(opacity = 1, SceneComposition.AlphaOver, 0))
             ApplyFaceMode(ResolveDrawFaceMode(material))
             Dim drawSurface = Sub()
-                                  GL.BindVertexArray(SseEffectVaoFor(cpu, SseEffectTechnique.VertexShaderKey(t)))
-                                  EnsureZapIndexBuffer()
+                                  BeginSseVertices(vao, colourOff)
 #If DEBUG Then
                                   GateNoteDecalRaster(GateDecalDraw.BaseSurface, material)
 #End If
                                   GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
+                                  EndSseVertices(colourOff)
                               End Sub
 #If DEBUG Then
             ' ShadowGate --sse-coplanar [sse-decal-base-image] (rev-13, --sse-effect-edit-frames): the surface without tBaseAlpha bound at unit 2.
@@ -13700,12 +13936,7 @@ Public Class PreviewModel
             target.WithAlphaBound(2, drawSurface)
 #End If
             EndComposition()
-            GL.BindVertexArray(0)
-            For Each b In {0, 15, 16, 17}
-                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, b, 0)
-            Next
             GL.Disable(EnableCap.Blend)
-            UnbindMaterialSamplers()
             GL.ColorMask(True, True, True, True)
         End Sub
 
@@ -13771,6 +14002,14 @@ Public Class PreviewModel
             End If
             Return r
         End Function
+
+        ''' <summary>The two textures of the draw the base surface's fragment reads (SseBaseSurfaceSource.SurfaceFragment: t0's alpha, t1), at their slots with their
+        ''' samplers (BindSseLitTextures' own); the others are the engine PS's, which that draw does not run.</summary>
+        Private Sub BindSseLitSurfaceTextures(ids As SseLitTextureIds, material As MaterialData)
+            Gl43.BindTextureUnit(0, TextureTarget.Texture2D, CInt(ids.Diffuse))
+            Gl43.BindTextureUnit(1, TextureTarget.Texture2D, CInt(ids.Normal))
+            BindEngineSlotSamplers(SamplerLaw.SseLitSlots(material.SamplerInputs(True)).FindAll(Function(x) x.EngineSlot <= 1))
+        End Sub
 
         ''' <summary>Each texture at its slot (SetupMaterial 0x141548820; the unit = the slot, no remap): t0 +0x48 (0x14154930F..318) and t1 +0x58 (0x14154931D..) always; t2 +0x68 (0x141549069..075, technique bits 9 and 2, read by
         ''' the record); t9 +0x68 (0x141549232..25B, bit 12); t12 +0x60 (bits 10 / 11) or the facegen's +0xB0; by type (jump table 0x1415494E4): 1 t4 cube +0xA0, t5 +0xA8 (0x1415489E3..A00); 2 t6 +0xA0
@@ -13935,29 +14174,27 @@ Public Class PreviewModel
         ''' <paramref name="k"/> = the rig's light of the pass (P1). PreviousWorld and the previous rows: only ENGINE_MOTION_VECTORS reads them; the app never defines it. AmbientSpecularTintAndFresnelPowerB2:
         ''' no writer in the engine (its seat).</summary>
         Private Sub BindSseLitPass(p As Shader_Base_Class, material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, t As UInteger, k As Integer, c As SseLitDraw)
-            Dim pm = Me.ParentModel
-            Dim pc = pm.ParentControl
-            Dim mb = material.MaterialBase
-            Dim fr = pm.FrameEngineRows
-            Dim lights = pm.FrameLights
-            Dim ty = c.LitType
-            Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
-            ' S6 F3.3: THE value every reader of this pass takes for a variable a shader controller can move - its value at rest (MaterialData.RestValue
-            ' / RestColourAt: the controller's write over the material's field, ShaderControllerMatrix), the material's field when none writes it.
-            Dim rest As Func(Of RestVariable, Single) = Function(v As RestVariable) material.RestValue(v)
-            Dim colourAtRest As Func(Of RestVariable, Vector3, Vector3) = Function(v As RestVariable, field As Vector3) material.RestColourAt(v, field)
+            BindSseLitVertexStage(p, material, s, t, c)
+            BindSseLitPixelStage(p, material, s, t, k, c)
+            BindSseLitApp(p, c)
+        End Sub
+
+        ''' <summary>What the readers of a lighting draw take for a variable a shader controller can move (S6 F3.3): its value at rest (MaterialData.RestValue: the
+        ''' controller's write over the material's field, ShaderControllerMatrix), the material's field when none writes it.</summary>
+        Private Shared Function SseLitRest(material As MaterialData, lsh As NiflySharp.Blocks.BSLightingShaderProperty) As Func(Of RestVariable, Single)
 #If DEBUG Then
             ' ShadowGate --controller-rest-wiring --sse [rest-wiring lighting-readers]'s directed mutant (S6 F5, G2): the lighting readers read the
             ' material's field, not the value at rest.
-            If Fo4GBufferConstants.GateMutantOn("lighting-field-raw") Then
-                rest = Function(v As RestVariable) MaterialRest.MaterialValue(mb, v, True, lsh)
-                colourAtRest = Function(v As RestVariable, field As Vector3) field
-            End If
+            If Fo4GBufferConstants.GateMutantOn("lighting-field-raw") Then Return Function(v As RestVariable) MaterialRest.MaterialValue(material.MaterialBase, v, True, lsh)
 #End If
-            ' S6 F3.3c: the readers bound by the technique type, each by the cross law decided once for the draw (c.Cross, SseLitBinds).
-            Dim binds = Function(r As SseLightingConstants.SseTechniqueReader) SseLitBinds(c.Cross, r)
+            Return Function(v As RestVariable) material.RestValue(v)
+        End Function
 
-            ' ---- VS ----
+        ''' <summary>BindSseLitPass, the geometry's part: the constants the engine's VS reads and its palette. The base surface of a decal (DrawSseLitDecalBase) runs
+        ''' this VS with the app's fragment and binds only this and BindSseLitApp.</summary>
+        Private Sub BindSseLitVertexStage(p As Shader_Base_Class, material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, t As UInteger, c As SseLitDraw)
+            Dim fr = Me.ParentModel.FrameEngineRows
+            Dim ty = c.LitType
             If SseLightingConstants.LitWorldWritten(t) Then p.SetVector4Array("World", SseLightingConstants.World(c.World, c.Eye))
 #If DEBUG Then
             GateNotePlacement(GateDrawPlacement.SiteSseLit, c.Layer, Nothing, Nothing, ni:=c.World)
@@ -13967,8 +14204,7 @@ Public Class PreviewModel
             p.SetVector4("FogParam", SseLightingConstants.FogParam())
             p.SetVector4("FogNearColor", SseLightingConstants.FogNearColor())
             p.SetVector4("FogFarColor", SseLightingConstants.FogFarColor())
-            Dim uv = material.RestUv()
-            p.SetVector4("TexcoordOffset", SseLightingConstants.TexcoordOffset({uv.Offset, uv.Offset}, {uv.Scale, uv.Scale}, SseLightingConstants.TexcoordOffsetFrameIndex))
+            p.SetVector4("TexcoordOffset", SseTexcoordOffset(material))
             Dim tree = SseLightingConstants.LitTreeParams(ty, New SseLightingConstants.SseTreeAnim(), SseLightingConstants.LeafAnimDampenBand)
             If tree.HasValue Then
                 p.SetVector4("TreeParams", tree.Value.TreeParams)
@@ -13979,7 +14215,9 @@ Public Class PreviewModel
             If ty = &H10 Then
                 ' S6 F3.3 / F3.3c: the Eye class's centres (its load 0x1415257F0 reads them as NiPoint3 at +0xB4 and +0xC0), lighting vars 4..7 at rest
                 ' over +0xB8..+0xC4 (ShaderControllerMatrix); +0xB4 and +0xC8 no controller writes. Another class: the cross law.
-                If lsh IsNot Nothing AndAlso binds(SseLightingConstants.SseTechniqueReader.EyeCenters) Then
+                Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+                If lsh IsNot Nothing AndAlso SseLitBinds(c.Cross, SseLightingConstants.SseTechniqueReader.EyeCenters) Then
+                    Dim rest = SseLitRest(material, lsh)
                     Dim ec = SseLightingConstants.EyeCenters(ty, New Vector3(lsh.LeftEyeReflectionCenter.X, rest(RestVariable.LeftEyeCentreY), rest(RestVariable.LeftEyeCentreZ)),
                                                             New Vector3(rest(RestVariable.RightEyeCentreX), rest(RestVariable.RightEyeCentreY), lsh.RightEyeReflectionCenter.Z))
                     If ec.HasValue Then
@@ -13999,6 +14237,25 @@ Public Class PreviewModel
             p.SetVector4Array("scb12_viewproj", SseLightingConstants.Cb12ViewProj(fr))
             p.SetVector4("scb12_eye", SseLightingConstants.Cb12Eye(fr))
             BindEnginePalette(c.CpuRoute, c.Layer)
+        End Sub
+
+        ''' <summary>BindSseLitPass, the pixel shader's part: what SetupGeometry, SetupMaterial and SetupTechnique write for the PS, the frame's rows and t14.</summary>
+        Private Sub BindSseLitPixelStage(p As Shader_Base_Class, material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, t As UInteger, k As Integer, c As SseLitDraw)
+            Dim pm = Me.ParentModel
+            Dim pc = pm.ParentControl
+            Dim mb = material.MaterialBase
+            Dim lights = pm.FrameLights
+            Dim ty = c.LitType
+            Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+            ' S6 F3.3: the value at rest (SseLitRest), and a colour's (MaterialData.RestColourAt).
+            Dim rest = SseLitRest(material, lsh)
+            Dim colourAtRest As Func(Of RestVariable, Vector3, Vector3) = Function(v As RestVariable, field As Vector3) material.RestColourAt(v, field)
+#If DEBUG Then
+            ' SseLitRest's mutant, for the colours.
+            If Fo4GBufferConstants.GateMutantOn("lighting-field-raw") Then colourAtRest = Function(v As RestVariable, field As Vector3) field
+#End If
+            ' S6 F3.3c: the readers bound by the technique type, each by the cross law decided once for the draw (c.Cross, SseLitBinds).
+            Dim binds = Function(r As SseLightingConstants.SseTechniqueReader) SseLitBinds(c.Cross, r)
 
             ' ---- PS, SetupGeometry ----
             Dim lightDir = lights.DirDeLuz(k)
@@ -14117,8 +14374,10 @@ Public Class PreviewModel
                 GL.BindSampler(14, pc.Samplers.Get_(m.Addr, m.Filt, m.Lod, False))
                 _samplerUnitsBound = _samplerUnitsBound Or (1 << 14)
             End If
+        End Sub
 
-            ' ---- the app ----
+        ''' <summary>BindSseLitPass, the app's part: the edit views' switches and the output's space and coverage, of every program the app draws a lighting shape with.</summary>
+        Private Sub BindSseLitApp(p As Shader_Base_Class, c As SseLitDraw)
             Dim shape = MeshData.Shape
             p.SetBool("bShowMask", shape.ShowMask)
             ' the mask view's zap mark (AppEditViewsSource.MaskFactor, U12): neutral with the zap off
@@ -14134,13 +14393,13 @@ Public Class PreviewModel
         End Sub
 
         ''' <summary>The base depth draw of a translucent decal (both games, PreviewModel.DrawOpaqueStage; user decisions 5-oct-2026 and
-        ''' 7-oct-2026), called after ApplyMaterial: the decal's own colour draw - its program, constants, textures, culling and depth
+        ''' 7-oct-2026), called after its material is bound (Fallout 4: ApplyMaterial; Skyrim SE: DrawSseBaseDepth): the decal's own colour draw - its program, constants, textures, culling and depth
         ''' bias, so its fragments, kills and depths are the ones its colour draw will have - made depth only: colour writes and blend
         ''' off, depth GREATER with writes on, into the auxiliary target DecalBaseTarget.Begin bound (marked pixels at 0.0; stencil
         ''' DecalBaseTarget.DepthDrawStencil: the farthest decal surface of each marked pixel stays, written by rasterisation). Which fragments
         ''' give a base: a G-buffer record's own kill (all 143 records with technique bit 15 kill A x AlphaScale.x - 0.015686 &lt; 0 and
-        ''' output o0.w = A x AlphaScale.x, A = their texture [x vertex] alpha, so every fragment that survives paints); an effect decal
-        ''' (the game shader) by its blend's source factor (uDecalBaseMode, DecalBaseMode: SRC_ALPHA discards alpha &lt;= 0; ONE / DEST_COLOR keeps
+        ''' output o0.w = A x AlphaScale.x, A = their texture [x vertex] alpha, so every fragment that survives paints); an effect decal, and
+        ''' in Skyrim SE a lighting one too, by its blend's source factor (uDecalBaseMode, DecalBaseMode: SRC_ALPHA discards alpha &lt;= 0; ONE / DEST_COLOR keeps
         ''' every fragment that survives its own discards). Gate mutants: GateDecalBaseNoDiscard (no discard),
         ''' GateDecalBaseModeOneForAll (mode 1 for every effect), Fo4DeferredTargets.GateDecalBaseNearest (LESS).</summary>
         Private Sub ApplyDecalBaseState(shader As Shader_Base_Class, material As MaterialData, gbuf As Fo4GBufferDraw?)
@@ -14185,7 +14444,7 @@ Public Class PreviewModel
         End Sub
 #End If
 
-        ''' <summary>A SKYRIM SE BASE SURFACE DRAW (DrawDecalBaseSurface, DrawSseEffectBaseSurface): the bias and viewport range of its decal's colour
+        ''' <summary>A SKYRIM SE BASE SURFACE DRAW (DrawSseBaseSurface): the bias and viewport range of its decal's colour
         ''' draw (ResolveDepthBias -&gt; ApplyRasterBias), the ones its depth draw rasterized with - the surface's EQUAL then finds the depth it wrote
         ''' (DecalBaseTarget's contract, rev-04).</summary>
         Private Sub ApplyDecalBaseSurfaceRange(material As MaterialData)
@@ -14349,148 +14608,110 @@ Public Class PreviewModel
         ''' coverage target (CoverageDrawStencil), alpha blended ONE / ONE_MINUS_SRC_ALPHA (mode 1: its alpha, the over-accumulation the
         ''' HDR coverage takes from the forward draws, ApplyMaterial) or 1 (mode 0, unblended: logic op SET); none for mode 2 (a colour
         ''' source factor adds no coverage). Composite 2 hands that coverage to the post.</item>
-        ''' <item>Skyrim SE: the decal's own fragment compiled as its base surface (Shader_Class_SseDecalBaseSurface) with its discards (uDecalBaseMode: the same
-        ''' fragments), forward-lit, blended by its alpha - radiance SRC_ALPHA / ONE_MINUS_SRC_ALPHA, coverage ONE / ONE_MINUS_SRC_ALPHA
-        ''' (SceneComposition.AlphaOver, the forward law) - or unblended with coverage 1. Buffer 0's alpha factors are ZERO / ONE (review rev-01:
-        ''' in the display target, post off, the frame's alpha stays; the HDR radiance target has no alpha).</item>
+        ''' <item>Skyrim SE: not here - its decals' base draws are their engine draws' (DrawSseLitDecalBase, DrawSseEngineEffect), one surface for the two types,
+        ''' DrawSseBaseSurface.</item>
         ''' </list>
         ''' Gate mutants: PreviewModel.GateDecalBaseNoSurface (the surface not drawn; Fallout 4's coverage draws still are), GateDecalBaseOpaque (opacity 1), GateDecalBaseNoCoverage
         ''' (Fallout 4: no coverage draws).</summary>
         Private Sub DrawDecalBaseSurface(shader As Shader_Base_Class, material As MaterialData, gbuf As Fo4GBufferDraw?, fx As Fo4EffectDraw?, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
             Dim target = pm.ParentControl.FrameDecalBase
-            Dim opacity = DecalBaseOpacity(material, gbuf, pm.FrameIsSse)
-            If pm.FrameIsSse Then ApplyDecalBaseSurfaceRange(material)
+            Dim opacity = DecalBaseOpacity(material, gbuf, False)
 #If DEBUG Then
             If PreviewModel.GateDecalBaseNoBias Then GL.Disable(EnableCap.PolygonOffsetFill)
 #End If
             GL.Enable(EnableCap.DepthTest)
-            If pm.FrameIsSse Then
+            Dim superficie = True
 #If DEBUG Then
-                If PreviewModel.GateDecalBaseNoSurface Then Exit Sub
+            If PreviewModel.GateDecalBaseNoSurface Then superficie = False
 #End If
+            ' A translucent EFFECT decal (ola 3, D16 / Q2): its surface on its own engine VS (the same gl_Position as its depth and colour
+            ' draws) with the surface foot and Fragment_DecalBaseSurfaceEffect (Fo4DeferredPrograms.EffectSurfaceProgram).
+            Dim tq = If(fx.HasValue, fx.Value.Technique, 0UI)
+            Dim pfx As Fo4_Deferred_Shader_Class = Nothing
+            If fx.HasValue AndAlso superficie Then
+                Dim errorText As String = Nothing
+                pfx = pm.ParentControl.SharedFo4Deferred.EffectSurfaceProgram(New Fo4EffectTech(tq), EngineCpuRoute(), errorText)
+                If pfx Is Nothing Then ReportDecalBaseSurfaceNotBuilt(errorText)
+            End If
+            If pfx IsNot Nothing Then
                 target.SurfaceDrawStencil()
-                shader.SetInt("uDecalBaseMode", DecalBaseMode(material, True))
-                ' The frame's background (albedo = backgroundAt) into the program that draws the surface (Shader_Class_SseDecalBaseSurface,
-                ' in use) - as Fallout 4's surface programs below. Ola SSE S1 F5: F4 moved the surface into its own program and the
-                ' background stayed uploaded to Fragment_SSE (BeginSseDecalBase): the surface read black.
-#If DEBUG Then
-                ' ShadowGate --sse-coplanar [sse-decal-base-image] mutant: F4's surface without the frame's background.
-                If Not Fo4GBufferConstants.GateMutantOn("sse-decal-base-bg-unsent") Then pm.ParentControl.SubirUniformsDeFondo(shader)
-#Else
-                pm.ParentControl.SubirUniformsDeFondo(shader)
-#End If
-                ' Buffer 0: the radiance blended by the opacity, its alpha ZERO / ONE (the display's alpha stays); buffer 1: the coverage,
-                ' over-accumulated (opacity 1) or replaced by the shader's 1 (opacity 0, uCoverageMode 0).
-                GL.Enable(EnableCap.Blend)
-                If opacity = 1 Then
-                    GL.BlendFuncSeparate(0, BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                    BeginComposition(SceneComposition.AlphaOver)
-                Else
-                    GL.BlendFuncSeparate(0, BlendingFactorSrc.One, BlendingFactorDest.Zero, BlendingFactorSrc.Zero, BlendingFactorDest.One)
-                    SceneComposition.SetBlendCovers()
-                    BeginComposition(0)
-                End If
-                shader.SetInt("uCoverageMode", If(opacity = 1, SceneComposition.AlphaOver, 0))
-#If DEBUG Then
-                GateNoteDecalRaster(GateDecalDraw.BaseSurface, material)
-#End If
-                GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
-                EndComposition()
                 GL.Disable(EnableCap.Blend)
-            Else
-                Dim superficie = True
+                Dim cb = Fo4DeferredTargets.SurfaceCoverageBuffer
+                GL.Enable(IndexedEnableCap.Blend, cb)
+                GL.BlendFunc(cb, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
+                GL.ColorMask(cb, False, False, False, True)
+                Dim p = pfx
+                Dim fr = pm.FrameEngineRows
+                p.Use()
+                pm.ParentControl.SubirUniformsDeFondo(p)
+                BindEffectVertexStage(p, material, EngineCpuRoute(), tq, layer)
+                p.SetMatrix4("appInvViewProj", fr.AppInvViewProj)
+                p.SetVector4Array("cb12_view", fr.View)
+                p.SetInt("uBaseOpacity", opacity)
+                BindAppSurfaceNormal(p, layer, True)   ' shadows v3 rev-f37: n_s for the facet gradient's target
+                target.WithAlphaBound(2, Sub()
+                                             GL.BindVertexArray(EffectVaoFor(EngineCpuRoute(), tq))
+                                             GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
+                                         End Sub)
+                EndAppShadowNormal(p, False)
+                GL.Disable(EnableCap.Blend)
+            End If
+            Dim pgb As Fo4_Deferred_Shader_Class = Nothing
+            If gbuf.HasValue AndAlso superficie Then
+                Dim errorText As String = Nothing
+                pgb = pm.ParentControl.SharedFo4Deferred.DecalBaseSurfaceProgram(New Fo4Technique(gbuf.Value.Technique), EngineCpuRoute(), errorText)
+                If pgb Is Nothing Then ReportDecalBaseSurfaceNotBuilt(errorText)
+            End If
+            If pgb IsNot Nothing Then
+                target.SurfaceDrawStencil()
+                ' The five G-buffer RTs unblended (the premultiplied surface); the coverage target (the buffer after them) accumulates a.
+                GL.Disable(EnableCap.Blend)
+                Dim cb = Fo4DeferredTargets.SurfaceCoverageBuffer
+                GL.Enable(IndexedEnableCap.Blend, cb)
+                GL.BlendFunc(cb, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
+                GL.ColorMask(cb, False, False, False, True)
+                Dim p = pgb
+                Dim mb = material.MaterialBase
+                p.Use()
 #If DEBUG Then
-                If PreviewModel.GateDecalBaseNoSurface Then superficie = False
+                If AppShadowGlsl.GateFacetCensus Then pm.GateCensusDraw(p, Me, material, layer IsNot Nothing, NoticeName(layer), "decal-base-surface-fo4", gbuf.Value.Technique, False, False)
 #End If
-                ' A translucent EFFECT decal (ola 3, D16 / Q2): its surface on its own engine VS (the same gl_Position as its depth and colour
-                ' draws) with the surface foot and Fragment_DecalBaseSurfaceEffect (Fo4DeferredPrograms.EffectSurfaceProgram).
-                Dim tq = If(fx.HasValue, fx.Value.Technique, 0UI)
-                Dim pfx As Fo4_Deferred_Shader_Class = Nothing
-                If fx.HasValue AndAlso superficie Then
-                    Dim errorText As String = Nothing
-                    pfx = pm.ParentControl.SharedFo4Deferred.EffectSurfaceProgram(New Fo4EffectTech(tq), EngineCpuRoute(), errorText)
-                    If pfx Is Nothing Then ReportDecalBaseSurfaceNotBuilt(errorText)
-                End If
-                If pfx IsNot Nothing Then
-                    target.SurfaceDrawStencil()
-                    GL.Disable(EnableCap.Blend)
-                    Dim cb = Fo4DeferredTargets.SurfaceCoverageBuffer
-                    GL.Enable(IndexedEnableCap.Blend, cb)
-                    GL.BlendFunc(cb, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
-                    GL.ColorMask(cb, False, False, False, True)
-                    Dim p = pfx
-                    Dim fr = pm.FrameEngineRows
-                    p.Use()
-                    pm.ParentControl.SubirUniformsDeFondo(p)
-                    BindEffectVertexStage(p, material, EngineCpuRoute(), tq, layer)
-                    p.SetMatrix4("appInvViewProj", fr.AppInvViewProj)
-                    p.SetVector4Array("cb12_view", fr.View)
-                    p.SetInt("uBaseOpacity", opacity)
-                    BindAppSurfaceNormal(p, layer, True)   ' shadows v3 rev-f37: n_s for the facet gradient's target
-                    target.WithAlphaBound(2, Sub()
-                                                 GL.BindVertexArray(EffectVaoFor(EngineCpuRoute(), tq))
-                                                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
-                                             End Sub)
-                    EndAppShadowNormal(p, False)
-                    GL.Disable(EnableCap.Blend)
-                End If
-                Dim pgb As Fo4_Deferred_Shader_Class = Nothing
-                If gbuf.HasValue AndAlso superficie Then
-                    Dim errorText As String = Nothing
-                    pgb = pm.ParentControl.SharedFo4Deferred.DecalBaseSurfaceProgram(New Fo4Technique(gbuf.Value.Technique), EngineCpuRoute(), errorText)
-                    If pgb Is Nothing Then ReportDecalBaseSurfaceNotBuilt(errorText)
-                End If
-                If pgb IsNot Nothing Then
-                    target.SurfaceDrawStencil()
-                    ' The five G-buffer RTs unblended (the premultiplied surface); the coverage target (the buffer after them) accumulates a.
-                    GL.Disable(EnableCap.Blend)
-                    Dim cb = Fo4DeferredTargets.SurfaceCoverageBuffer
-                    GL.Enable(IndexedEnableCap.Blend, cb)
-                    GL.BlendFunc(cb, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
-                    GL.ColorMask(cb, False, False, False, True)
-                    Dim p = pgb
-                    Dim mb = material.MaterialBase
-                    p.Use()
+                pm.ParentControl.SubirUniformsDeFondo(p)                       ' was BeginFo4DecalBase's (one program per tuple now)
+                BindEngineVertexStage(p, material, EngineCpuRoute(), gbuf.Value.Technique, layer)
+                p.SetBool("bModelSpace", mb.ModelSpaceNormals)
+                p.SetBool("bDoubleSided", mb.TwoSided)
+                p.SetInt("uBaseOpacity", opacity)
+                BindAppSurfaceNormal(p, layer, True)   ' shadows v3 rev-f37: n_s for the facet gradient's target
+                target.WithAlphaBound(2, Sub()
+                                             GL.BindVertexArray(EngineVaoFor(EngineCpuRoute(), gbuf.Value.Technique))
+                                             GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
+                                         End Sub)
+                EndAppShadowNormal(p, False)
+                GL.Disable(EnableCap.Blend)
+            End If
+            shader.Use()
+            Dim coverage = DecalCoverageMode(material, gbuf, False)
+            Dim conCobertura = coverage <> 2
 #If DEBUG Then
-                    If AppShadowGlsl.GateFacetCensus Then pm.GateCensusDraw(p, Me, material, layer IsNot Nothing, NoticeName(layer), "decal-base-surface-fo4", gbuf.Value.Technique, False, False)
+            If PreviewModel.GateDecalBaseNoCoverage Then conCobertura = False
 #End If
-                    pm.ParentControl.SubirUniformsDeFondo(p)                       ' was BeginFo4DecalBase's (one program per tuple now)
-                    BindEngineVertexStage(p, material, EngineCpuRoute(), gbuf.Value.Technique, layer)
-                    p.SetBool("bModelSpace", mb.ModelSpaceNormals)
-                    p.SetBool("bDoubleSided", mb.TwoSided)
-                    p.SetInt("uBaseOpacity", opacity)
-                    BindAppSurfaceNormal(p, layer, True)   ' shadows v3 rev-f37: n_s for the facet gradient's target
-                    target.WithAlphaBound(2, Sub()
-                                                 GL.BindVertexArray(EngineVaoFor(EngineCpuRoute(), gbuf.Value.Technique))
-                                                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
-                                             End Sub)
-                    EndAppShadowNormal(p, False)
+            If conCobertura Then
+                target.CoverageDrawStencil()
+                If coverage = 1 Then
+                    GL.Enable(EnableCap.Blend)
+                    GL.BlendFuncSeparate(0, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
+                Else
+                    ' Unblended: coverage 1 whatever the fragment's alpha - logic op SET, all ones in the fixed-point target (GL 4.6
+                    ' 17.3.9; blending does not apply while the logic op is enabled).
                     GL.Disable(EnableCap.Blend)
+                    GL.Enable(EnableCap.ColorLogicOp)
+                    GL.LogicOp(LogicOp.Set)
                 End If
-                shader.Use()
-                Dim coverage = DecalCoverageMode(material, gbuf, False)
-                Dim conCobertura = coverage <> 2
-#If DEBUG Then
-                If PreviewModel.GateDecalBaseNoCoverage Then conCobertura = False
-#End If
-                If conCobertura Then
-                    target.CoverageDrawStencil()
-                    If coverage = 1 Then
-                        GL.Enable(EnableCap.Blend)
-                        GL.BlendFuncSeparate(0, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha)
-                    Else
-                        ' Unblended: coverage 1 whatever the fragment's alpha - logic op SET, all ones in the fixed-point target (GL 4.6
-                        ' 17.3.9; blending does not apply while the logic op is enabled).
-                        GL.Disable(EnableCap.Blend)
-                        GL.Enable(EnableCap.ColorLogicOp)
-                        GL.LogicOp(LogicOp.Set)
-                    End If
-                    DrawGbuf(shader)
-                    GL.Disable(EnableCap.ColorLogicOp)
-                    GL.LogicOp(LogicOp.Copy)
-                    GL.Disable(EnableCap.Blend)
-                End If
+                DrawGbuf(shader)
+                GL.Disable(EnableCap.ColorLogicOp)
+                GL.LogicOp(LogicOp.Copy)
+                GL.Disable(EnableCap.Blend)
             End If
         End Sub
 
@@ -14557,24 +14778,21 @@ Public Class PreviewModel
             Public Group As Integer
         End Structure
 
-        ''' <summary>The program a draw of <paramref name="md"/> uses: the frame's own program (PreviewControl.CurrentShader: Skyrim SE's
-        ''' game shader, Fallout 4's edit views), in Fallout 4's G-buffer stage a lighting shape's record program (<paramref name="gbuf"/>
-        ''' set), or in Fallout 4's deferred frame an effect's transcribed program (<paramref name="fx"/> set, ola 3; a wireframe keeps the
-        ''' edit views). Nothing = nothing is drawn: a lighting shape without a G-buffer pass, a technique the engine has no programs for
+        ''' <summary>The program a colour draw of <paramref name="md"/> uses: the edit views (PreviewControl.CurrentShader, the frame's game: a shape in
+        ''' wireframe and its overlay layers, every shape of a debug view's frame), in Fallout 4's G-buffer stage a lighting shape's record program (<paramref name="gbuf"/>
+        ''' set), or in Fallout 4's deferred frame an effect's transcribed program (<paramref name="fx"/> set, ola 3).
+        ''' Skyrim SE's translucent decals' base (<paramref name="decalBase"/>) is its engine draws' and gets no program here. Nothing = nothing is drawn: a lighting shape without a G-buffer pass, a technique the engine has no programs for
         ''' (MissingPrograms / Undrawn), or a preview gap (Gap) - the frame's notice lists the last two (PreviewModel.ReportUndrawnShapes,
-        ''' before the frame draws). Skyrim SE's z-prepass keeps its game shader (its depth-only branch); Fallout 4's never gets here
-        ''' (DrawFo4EnginePrepass).</summary>
-        Private Function ColourDrawProgram(md As MaterialData, prepass As Boolean, decalBase As DecalBaseStep, ByRef gbuf As Fo4GBufferDraw?, ByRef fx As Fo4EffectDraw?) As Shader_Base_Class
+        ''' before the frame draws). No z-prepass draw gets here (DrawMaterial: DrawFo4EnginePrepass, DrawSseEnginePrepass).</summary>
+        Private Function ColourDrawProgram(md As MaterialData, decalBase As DecalBaseStep, ByRef gbuf As Fo4GBufferDraw?, ByRef fx As Fo4EffectDraw?) As Shader_Base_Class
             gbuf = Nothing : fx = Nothing
             Dim pm = Me.ParentModel
-            If prepass Then Return pm.ParentControl.CurrentShader
-            ' Skyrim SE's translucent decals' base: its own two programs over one vertex stage (Shader_Class_SSE.Vertex_SseDecalBase) - the depth draw's
-            ' (Fragment_SSE) and the surface's (Fragment_SSE with SSE_DECAL_BASE_SURFACE, Ola SSE S1 F4).
-            If decalBase <> DecalBaseStep.None AndAlso pm.FrameIsSse Then
-                Return If(decalBase = DecalBaseStep.Depth, DirectCast(pm.ParentControl.SharedSseDecalBaseDepthShader, Shader_Base_Class), pm.ParentControl.SharedSseDecalBaseSurfaceShader)
-            End If
+            ' Skyrim SE's translucent decals' base is DrawSseEngineLit's and DrawSseEngineEffect's (S7 F3): what gets here with a base step is a draw of the edit
+            ' views (the layer of a shape in wireframe), which has no base.
+            If decalBase <> DecalBaseStep.None AndAlso pm.FrameIsSse Then Return Nothing
+            If MeshData.Shape.Wireframe Then Return pm.ParentControl.CurrentShader
             If md.MaterialBase.IsBGEM() Then
-                If Not pm.FrameUsesFo4Deferred OrElse MeshData.Shape.Wireframe Then Return pm.ParentControl.CurrentShader
+                If Not pm.FrameUsesFo4Deferred Then Return pm.ParentControl.CurrentShader
                 fx = md.Fo4EffectPass(pm.ParentControl.SharedFo4Deferred)
                 If Not fx.HasValue OrElse fx.Value.Program Is Nothing Then
                     fx = Nothing
@@ -14625,24 +14843,25 @@ Public Class PreviewModel
                 Exit Sub
             End If
             ' SKYRIM SE'S Z-PREPASS: the engine's own draw, g7 (DrawSseEnginePrepass) - a lighting shape's slot 0x2B and, Ola SSE S2 F3.4, an
-            ' effect's (its technique bit 26, SseUtilityTechnique.EffectSlot2BTechnique).
-            If ssePrepass AndAlso Me.ParentModel.FrameIsSse AndAlso material.MaterialBase IsNot Nothing AndAlso Me.ParentModel.FrameSseEngineLit Then
+            ' effect's (its technique bit 26, SseUtilityTechnique.EffectSlot2BTechnique). Every z-prepass draw ends here or above (DrawOpaqueStage draws what
+            ' DrawnByPrepass says, in a frame that runs it, FramePrepassRuns): what follows are colour draws.
+            If ssePrepass Then
                 DrawSseEnginePrepass(material, ResolveDrawFaceMode(material), layer)
                 Exit Sub
             End If
             ' SKYRIM SE'S EFFECT DRAWS (Ola SSE S2 F3.2, F3.8): the colour pass and the translucent decals' base - its depth draw and its surface -
-            ' with the engine's g5 programs (DrawSseEngineEffect). A wireframe shape (an edit view, S7) and the debug views' frame (FrameSseEngineLit
-            ' off, U5: Shader_Class_SSE, the frame's program until S7) stay on the app's program.
-            If Not ssePrepass AndAlso Me.ParentModel.FrameSseEngineLit AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.IsBGEM() AndAlso
+            ' with the engine's g5 programs (DrawSseEngineEffect). A wireframe shape and the debug views' frame (FrameSseEngineLit off, U5) are the edit
+            ' views' (ColourDrawProgram).
+            If Me.ParentModel.FrameSseEngineLit AndAlso material.MaterialBase IsNot Nothing AndAlso material.MaterialBase.IsBGEM() AndAlso
                Not MeshData.Shape.Wireframe Then
                 DrawSseEngineEffect(material, decalBase, layer)
                 Exit Sub
             End If
-            ' SKYRIM SE'S COLOUR DRAW OF A LIGHTING SHAPE: the engine's own (DrawSseEngineLit). The translucent decals' base (the app's pass, DecalBaseStep) and a wireframe shape (an
-            ' edit view, S7) stay on Fragment_SSE.
-            If Not ssePrepass AndAlso decalBase = DecalBaseStep.None AndAlso Me.ParentModel.FrameSseEngineLit AndAlso material.MaterialBase IsNot Nothing AndAlso
+            ' SKYRIM SE'S DRAWS OF A LIGHTING SHAPE: the engine's own (DrawSseEngineLit), the colour pass and the translucent decals' base. A wireframe
+            ' shape and the debug views' frame go on to ColourDrawProgram.
+            If Me.ParentModel.FrameSseEngineLit AndAlso material.MaterialBase IsNot Nothing AndAlso
                Not material.MaterialBase.IsBGEM() AndAlso Not MeshData.Shape.Wireframe Then
-                DrawSseEngineLit(material, layer)
+                DrawSseEngineLit(material, decalBase, layer)
                 Exit Sub
             End If
             '=============================== MATRICES ===============================
@@ -14663,12 +14882,12 @@ Public Class PreviewModel
             ' A layer's position = its host's engine vertex stage's (EnginePositions), captured before the layer's program is in use, when its
             ' own VS positions as its host's does (LayerTakesHostPosition); the rest of the game's effect VS (uv, colour, falloff, TBN) is its
             ' technique's transcribed b05 VS (ola 3).
-            Dim enginePos = layer IsNot Nothing AndAlso Not ssePrepass AndAlso LayerTakesHostPosition(material) AndAlso EnginePositions(layer)
-            Dim shader = ColourDrawProgram(material, ssePrepass, decalBase, gbuf, fx)
+            Dim enginePos = layer IsNot Nothing AndAlso Not MeshData.Shape.Wireframe AndAlso LayerTakesHostPosition(material) AndAlso EnginePositions(layer)
+            Dim shader = ColourDrawProgram(material, decalBase, gbuf, fx)
             If decalBase <> DecalBaseStep.None AndAlso Not Me.ParentModel.FrameIsSse AndAlso DecalOnlyAddsLight(material, gbuf, False) Then Exit Sub
 #If DEBUG Then
             ' Ola 7f tester (ShadowGate, every run: [editview-census]): a colour draw of a normal frame given the edit views' program.
-            If TypeOf shader Is Shader_Class_Fo4EditView AndAlso
+            If TypeOf shader Is Shader_Class_EditView AndAlso
                ShaderDebugViewLaw.ShaderView = ShaderDebugView.None AndAlso Not MeshData.Shape.Wireframe Then PreviewModel.GateEditViewWithoutReason += 1
 #End If
             ' The record without its early depth tests when this draw's depth write has to follow its kill (DrawsWithoutEarlyTests:
@@ -14710,8 +14929,12 @@ Public Class PreviewModel
             Dim sk = AppSkinOf(layer, ssbo_BoneMatrices > 0 AndAlso Config_App.Current.Setting_GPUSkinning)
             shader.SetBool("bGPUSkinning", sk.Gpu)
             shader.SetInt("uBoneCount", sk.BoneCount)
-            ' D4: the eye of the skin's eye term (Vertex_SSE uSkinEye) = the frame's camera; a program without it ignores it.
+            ' D4: the eye of the skin's eye term (uSkinEye of the two games' edit views) = the frame's camera; a program without it ignores it.
             shader.SetVector3("uSkinEye", camera.GetEyePosition())
+#If DEBUG Then
+            ' ShadowGate --fo4-edit-eye's mutant, and what attributes an image to S7 F2: Fallout 4's edit views without the eye term.
+            If Not Me.ParentModel.FrameIsSse AndAlso Fo4GBufferConstants.GateMutantOn("fo4-edit-no-eye") Then shader.SetVector3("uSkinEye", Vector3.Zero)
+#End If
             If sk.BoneSsbo > 0 Then
                 GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, sk.BoneSsbo)
             End If
@@ -14860,7 +15083,7 @@ Public Class PreviewModel
         Private Function RenderRefractionNormalsSse(r As RefractionLaw.RefractionPass, fade As Single) As Boolean
             Dim md = MeshData.Material
             Dim pm = Me.ParentModel
-            If engineVbo = 0 Then Return False
+            If Not HasEngineStage() Then Return False
             Dim t = CUInt(r.Technique)
             Dim cpu = EngineCpuRoute()
             Dim errorText As String = Nothing, st As ProgramState
@@ -15041,7 +15264,7 @@ Public Class PreviewModel
             Return litSpace
         End Function
 
-        ''' <summary>uSseLitSpace of Fragment_SSE: an app-WORLD direction -> the space the SSE lighting PS works in.
+        ''' <summary>uSseLitSpace of Skyrim SE's edit views: an app-WORLD direction -> the space the SSE lighting PS works in.
         ''' SetupGeometry 0x141549550 reads technique bit 1 SKINNED (0x1415495A4..5C1; the bit is SLSF1 1, descriptor
         ''' 0x14151A976..A985): skinned, the directional light stays in world space (D3DXVec3Normalize only, 0x141549B9E..BA1);
         ''' not skinned, it goes through D3DXVec3TransformNormal by the inverse of the geometry's world transform
@@ -15283,8 +15506,7 @@ Public Class PreviewModel
         End Sub
 
         ''' <summary>The material of this draw into <paramref name="shader"/>, the program the draw uses (DrawMaterial's ColourDrawProgram,
-        ''' already in use): its textures, samplers and uniforms. Ola SSE S1 F5: it was derived again here from gbuf / fx / CurrentShader,
-        ''' and Skyrim SE's decals' base-surface program (F4, SharedSseDecalBaseSurfaceShader) got none of them.</summary>
+        ''' already in use): its textures, samplers and uniforms.</summary>
         Friend Sub ApplyMaterial(material As PreviewModel.RenderableMesh.MaterialData, shader As Shader_Base_Class, layer As OverlayMaterialLayer, Optional gbuf As Fo4GBufferDraw? = Nothing, Optional fx As Fo4EffectDraw? = Nothing)
 
             Dim materialBase = material.MaterialBase
@@ -15294,9 +15516,10 @@ Public Class PreviewModel
             Dim greyscaleTextureId = material.GreyscaleTexture_ID
             Dim WrinklesTextureId = material.WrinklesTexture_ID
 
-            ' Skyrim SE = Fragment_SSE (its game shader); Fallout 4 = its transcribed programs (gbuf / fx) or its edit views
-            ' (Shader_Class_Fo4EditView). The shader instance is the single source of truth for which game we are rendering.
-            Dim isSSE As Boolean = Shader_Class_SSE.IsSseAppProgram(shader)
+            ' The game is the FRAME's (PreviewModel.FrameIsSse), as in ColourDrawProgram and DrawMaterial. A Skyrim SE frame comes through here with the
+            ' app's programs only (the edit views) - its engine programs bind through
+            ' BindSseLitPass / BindSseEffectStage; a Fallout 4 frame, with its transcribed programs (gbuf / fx) or the edit views.
+            Dim isSSE As Boolean = Me.ParentModel.FrameIsSse
             ' Skyrim SE: what the pass and technique laws read (MaterialData.SseInputs), ONCE per draw, and the lighting technique TYPE
             ' (SseRenderPassLaw.LitTechniqueType, the full selector; -1 for an effect and outside Skyrim SE): Eye (16) the radial
             ' reflection (S-O1), Parallax (3) and MultiLayerParallax (11) their PS law (S-P / S-M), types 1 / 11 / 16 the world space
@@ -15352,7 +15575,7 @@ Public Class PreviewModel
             ' THE SLOTS THE TRANSCRIBED PROGRAMS SAMPLE BY UNIT (Ola SSE S1 F5: F4 had removed them with the name census, and Fallout 4's
             ' frames changed). Fallout 4's G-buffer and effect records and its edit views read the cube, the env mask, slot 7 and the glow
             ' at their app units (SamplerLaw.AppUnit, the units their layout bindings name), not through a name this method uploads - so the
-            ' uniform census cannot see them. Skyrim SE's app program (Fragment_SSE: effects, edit views, the decals' base) samples none of
+            ' uniform census cannot see them. Skyrim SE's app programs (the edit views) sample none of
             ' the four; its lighting programs do not come through here (SseLitTextures / BindSseLitTextures). Ids, colour spaces and defaults as
             ' before F4: the slot's view in the colour space Fallout 4 loads it (an effect keeps its glow and slot 7 raw), then the engine's
             ' default texture, and the NULL SRV cube.
@@ -15461,32 +15684,12 @@ Public Class PreviewModel
             ' ILUMINACIÓN PRINCIPAL
             '===============================
 
-            shader.SetBool("bLightEnabled", True)
-            ' El rig de luces se autora en espacio PERCEPTUAL (sRGB) y se decodea a lineal AL SUBIR, así la
-            ' config queda intacta y un mismo rig sirve a los dos juegos, que corren el pipeline lineal del
-            ' motor. Las direcciones son geométricas y nunca se convierten.
-            ' Ambient HEMISFÉRICO (engine-faithful: el ambient del motor depende de la normal, no es plano):
-            ' dos colores —cielo y suelo— que el shader mezcla por la componente up. Una config vieja sin
-            ' hemisferio deriva uno neutro del escalar. Son 3 perillas independientes: intensidad global,
-            ' nivel del suelo respecto del cielo, y tinte.
-            ' El rig ya viene resuelto para este frame: depende sólo del rig activo y la cámara, constantes
-            ' durante el frame.
+            ' Las direcciones del rig, que ya viene resuelto para este frame (depende sólo del rig activo y la cámara): lo que leen las vistas de edición. Los colores
+            ' y el ambient los reciben los programas que iluminan, en sus propios enlaces (BindSseLitPass, DrawSseBaseSurface, el receptor del piso; Fallout 4, sus luces).
             Dim lights = Me.ParentModel.FrameLights
-            shader.SetVector3("ambientSky", lights.AmbientSky)
-            shader.SetVector3("ambientGround", lights.AmbientGround)
-
-            shader.SetVector3("frontal.diffuse", lights.KeyDiffuse)
             shader.SetVector3("frontal.direction", lights.KeyDir)
-            ' Luz direccional 0
-            shader.SetVector3("directional0.diffuse", lights.Fill0Diffuse)
             shader.SetVector3("directional0.direction", lights.Fill0Dir)
-
-            ' Luz direccional 1
-            shader.SetVector3("directional1.diffuse", lights.Fill1Diffuse)
             shader.SetVector3("directional1.direction", lights.Fill1Dir)
-
-            ' Luz direccional 2
-            shader.SetVector3("directional2.diffuse", lights.BackDiffuse)
             shader.SetVector3("directional2.direction", lights.BackDir)
 
             ' NO SHADOW UNIFORMS HERE: the lit shapes read the frame's visibility target (shadows v3 §3.1), whose pass and the ground receiver take theirs
@@ -15523,15 +15726,15 @@ Public Class PreviewModel
 
             ' The palette (greyscale) slot at its app unit, both games: the programs that read it sample the unit by their layout binding
             ' (SamplerLaw.Slots: Fallout 4's G-buffer t5 and effect t4, Skyrim SE's effect t4); no program declares a name for it since
-            ' Ola SSE S2 F4 (Fragment_SSE's texGreyscale / colorLookup left with its effect branch, rev-02).
+            ' Ola SSE S2 F4.
             BindAppUnit(SamplerLaw.AppUnit.Greyscale, If(greyscaleTextureId <> 0, CInt(greyscaleTextureId), Me.ParentModel.ParentControl.defaultWhiteTex))
 
 
 
 
             ' SSE PARALLAX (type 3) height = texture-set slot 3 (Parallax vf8 0x141525FE7..FF3 -> +0xA0 -> PS t3, SetupMaterial
-            ' 0x141548A07..A16): raw like every SSE slot, an empty / absent slot the engine's default (EngineDefaultTextureLaw); the views
-            ' of Fragment_SSE sample at the shifted uv. A technique that does not sample the slot: white stands in, unread.
+            ' 0x141548A07..A16): raw like every SSE slot, an empty / absent slot the engine's default (EngineDefaultTextureLaw); the edit
+            ' views sample at the shifted uv. A technique that does not sample the slot: white stands in, unread.
             If isSSE Then
                 If sseLitType = 3 Then
                     Dim heightId = material.EngineSlotTextureId(EngineDefaultTextureLaw.MaterialSlot.Height,
@@ -15554,22 +15757,18 @@ Public Class PreviewModel
             '===============================
             ' ?? TOGGLES DE EFECTOS Y SOMBREADO
             '===============================
-            ' S-P (Fragment_SSE bSseParallax: its views sample at the shifted uv).
+            ' S-P (bSseParallax: the edit views sample at the shifted uv).
             If isSSE Then
                 shader.SetBool("bSseParallax", sseLitType = 3)
             End If
             shader.SetBool("bAlphaTest", hasAlphaTest)
             shader.SetBool("bNormalMap", normalTextureId <> 0)
             shader.SetBool("bModelSpace", materialBase.ModelSpaceNormals)
-            shader.SetBool("bDoubleSided", materialBase.TwoSided)
-
-            ' Fragment_SSE: the HairTint technique's albedo has no vertex-colour rgb (PS 0x06010203 rec 8996 reads COLOR0.yw only).
-            shader.SetBool("bHairTint", isSSE AndAlso materialBase.Hair)
             ' Effect Shader (BGEM) properties
             Dim isBGEM As Boolean = materialBase.IsBGEM
             shader.SetBool("bIsEffectShader", isBGEM)
             ' Skyrim SE's effects are the engine's g5 programs (Ola SSE S2, DrawSseEngineEffect: their SOFT reads the z-prepass's copy at t3);
-            ' Fragment_SSE draws them only in the debug views, which write no effect colour (U5). Fallout 4's effect constants are its
+            ' the edit views draw them without an effect colour (U5). Fallout 4's effect constants are its
             ' transcribed programs' (ola 3: ApplyFo4EffectDraw, Fo4EffectConstants): its effect's technique says SOFT (bit 12,
             ' MaterialData.Fo4EffectTechniqueValue: flag 30), and its fade reads the LIVE depth copied here.
             Dim softOn = fx.HasValue AndAlso (fx.Value.Technique And Fo4EffectTechnique.TechSoft) <> 0UI
@@ -15586,36 +15785,24 @@ Public Class PreviewModel
             ' game's branch below (SSE: SseRenderPassLaw; FO4: Fo4RenderPassLaw.ColourPassAlphaTest).
             Dim testSubido As Boolean = CBool(hasAlphaTest)
             Dim umbralSubido As Single = material.AlphaTestThreshold
-            ' The SSE pass law's inputs, its verdict and the SPECULAR technique bit of this draw, read ONCE: the lighting tail and
-            ' the pass law below and the SAO normals target further down take them.
-            Dim sseIn As SseRenderPassLaw.SseShapeInputs, ssePass As SseRenderPassLaw.SsePass, sseSpecular As Boolean, sseSnow As Boolean
+            ' The SSE pass law's inputs and its verdict of this draw, read ONCE: the pass law below and the SAO normals target further down take them.
+            Dim sseIn As SseRenderPassLaw.SseShapeInputs, ssePass As SseRenderPassLaw.SsePass, sseSnow As Boolean
             If isSSE Then
-                ' The preview is a world render: the world value (the UI render 0x14116AC80 sets 1.0 only while it draws).
-                shader.SetFloat("sseInvFramebufferRange", SseInvFrameBufferRangeWorld)
-                ' The lighting tail: both clamps (cb0[1].x PostLit, cb0[1].z PostSpec) and the SPECULAR permutation (technique
-                ' bit 9, SseRenderPassLaw.SpecularTechnique) that runs it in two stages; Z by the list the shape lands in.
                 sseIn = sseIn0
-                shader.SetFloat("sseLitClampPostLit", SseLightingOutputClampPostLit)
-                shader.SetFloat("sseLitClampPostSpec", SseLightingOutputClampPostSpec)
-                sseSpecular = SseRenderPassLaw.SpecularTechnique(sseIn, SseRenderPassLaw.ImprovedSnowExeDefault)
-                shader.SetBool("bSseSpecularTech", sseSpecular)
-                ' S-N SNOW (technique bit 21): no specular in o0, o3 = (rim, t0.a) into kSNOW_SPECALPHA (draw buffer 4, masked below next
-                ' to the SAO normals' buffer 3).
+                ' S-N SNOW (technique bit 21): kSNOW_SPECALPHA's mask (draw buffer 4, below next to the SAO normals' buffer 3).
                 sseSnow = Not isBGEM AndAlso SseRenderPassLaw.SnowTechnique(sseIn, SseRenderPassLaw.ImprovedSnowExeDefault)
-                shader.SetBool("bSseSnow", sseSnow)
-                shader.SetVector4("uSseSnowRim", SseRenderPassLaw.SnowRimLightParameters)
                 ' The space the lighting PS works in (read by the anisotropic lobe's max(L.z, 0)): SseLitSpace, from the placement
                 ' SkinningHelper uploaded for this shape.
                 shader.SetMatrix3("uSseLitSpace", DrawLitSpace(sseIn.LitSkinned, sseLitType, layer))
-                ' The pass law: tail Z, main-pass alpha test (the pass's own reference, SubgroupRefThreshold), the effect's
+                ' The pass law: main-pass alpha test (the pass's own reference, SubgroupRefThreshold), the effect's
                 ' bit 26 (no test) and prop+0x30, the Hair + DEPTH_WRITE_DECALS rule. The prepass branch is off for a colour draw.
                 ssePass = SseRenderPassLaw.Classify(sseIn)
-                shader.SetFloat("sseLitTailZ", ssePass.TailZ)
                 shader.SetBool("bAlphaTest", ssePass.MainAlphaTest)
                 shader.SetFloat("alphaThreshold", ssePass.MainAlphaThreshold)
                 testSubido = ssePass.MainAlphaTest
                 umbralSubido = ssePass.MainAlphaThreshold
                 shader.SetBool("bSseHairDepthWriteDecal", Not isBGEM AndAlso ssePass.HairDepthWriteDecal)
+                If TypeOf shader Is Shader_Class_EditView AndAlso ssePass.MainAlphaTest AndAlso Not isBGEM Then ApplySseEditViewColourTest(shader, material, sseIn, sseLitType)
             Else
                 ' FO4 colour pass: its alpha test and threshold (MaterialData.Fo4ColourPassAlphaTest, the one call site of
                 ' Fo4RenderPassLaw.ColourPassAlphaTest; an effect tests always, 0 without a test). Overrides the generic upload. The
@@ -15629,10 +15816,9 @@ Public Class PreviewModel
                 If Not isBGEM Then shader.SetBool("bFo4GBufferTestVertexAlpha", material.Fo4Pass().GBufferTestVertexAlpha)
             End If
             ' Post off (PreviewImagingSettings) = the frame is direct and the fragment applies the 2.3.8 display law,
-            ' unless a debug view wants the raw values.
+            ' unless a debug view wants the raw values (its reader here: Fallout 4's effect foot, Fo4EffectSource.AppMain).
             shader.SetBool("bLegacyDisplay", Not Me.ParentModel.FrameIsHdr AndAlso Not Me.ParentModel.FrameGBufferStage AndAlso
                                              ShaderDebugViewLaw.ShaderView = ShaderDebugView.None)
-            shader.SetFloat("uSceneToLinear", Shader_Base_Class.SceneToLinearExponent(isSSE))
 
             '
 
@@ -15746,10 +15932,8 @@ Public Class PreviewModel
 
             ' Texture sampling: the engine's sampler of each slot (SamplerLaw, game-aware).
             BindMaterialSamplers(material, SamplerLaw.Slots(material.SamplerInputs(isSSE)))
-            ' Fallout 4's edit views: the cut of each shape's depth in the frame - the z-prepass's for a prepass shape (ola 7f round 2).
-            If TypeOf shader Is Shader_Class_Fo4EditView Then ApplyFo4EditViewDepthCut(shader, material)
-            ' Skyrim SE's debug and edit views on Fragment_SSE: the same cut (Ola SSE S1 F4).
-            If Shader_Class_SSE.IsSseAppProgram(shader) Then ApplySseEditViewDepthCut(shader, material)
+            ' The edit views: the cut of each shape's depth in the frame - the z-prepass's for a prepass shape (ola 7f round 2, Ola SSE S1 F4).
+            If TypeOf shader Is Shader_Class_EditView Then ApplyEditViewDepthCut(shader, material)
 
             ' FALLOUT 4'S G-BUFFER STAGE: a lighting shape's record state replaces the forward blend / mask above; an effect decal of
             ' the G-buffer lists writes RT 0x1A only (notas G-buffer 6.3: its PS has one output; NT6, the others masked).
@@ -18133,17 +18317,24 @@ Public Class PreviewModel
     ''' is held back for <see cref="RenderDisplayOverlays"/>.</summary>
     Friend Property FrameIsHdr As Boolean
 
-    ''' <summary>Wireframe meshes held back by an HDR frame, in the order RenderAll reached them.</summary>
-    Private ReadOnly _displayOverlays As New List(Of RenderableMesh)
+    ''' <summary>The shapes in wireframe, and their overlay layers, held back by an HDR frame, in the order RenderAll reached them.</summary>
+    Private ReadOnly _displayOverlays As New List(Of OverlayItem)
 
     ''' <summary>Draws, on the display target after the post, what an HDR frame held back: the wireframe
-    ''' meshes (display-space colours by construction - a texture or a flat tint with WireAlpha - that the
+    ''' meshes and their overlay layers (display-space colours by construction - a texture or a flat tint with WireAlpha - that the
     ''' image-space law must not touch). Depth-tested against the scene's depth.</summary>
     Friend Sub RenderDisplayOverlays(projection As Matrix4, camera As OrbitCamera)
-        For Each mesh In _displayOverlays
-            mesh.Render(projection, camera)
+        For Each it In _displayOverlays
+            DrawColourItem(it.Mesh, it.Layer, projection, camera)
         Next
         _displayOverlays.Clear()
+    End Sub
+
+    ''' <summary>The colour draw of a list item (or its translucent decals' base step, <paramref name="decalBase"/>): a shape (<paramref name="layer"/> Nothing) or
+    ''' one of its overlay layers. The one line every list draws with: DrawSequence, DrawForwardStage and RenderDisplayOverlays.</summary>
+    Private Shared Sub DrawColourItem(mesh As RenderableMesh, layer As OverlayMaterialLayer, projection As Matrix4, camera As OrbitCamera,
+                                      Optional decalBase As DecalBaseStep = DecalBaseStep.None)
+        If layer Is Nothing Then mesh.Render(projection, camera, decalBase:=decalBase) Else mesh.RenderOverlayLayer(projection, camera, layer, decalBase:=decalBase)
     End Sub
 
     ''' <summary>This frame's preview gaps: reason -&gt; the shapes the engine draws and the preview cannot yet (Fo4GBufferDraw.Gap, a
@@ -19166,13 +19357,12 @@ Public Class PreviewModel
         Next
         Dim ordered = BlendedDepthBuffer.OrderByDescending(Function(d) d.Depth).ThenBy(Function(d) d.Registration).ToList()
         For Each item In AlphaListDraw(ordered, grupos)
-            If FrameIsHdr AndAlso item.Layer Is Nothing AndAlso item.Mesh.MeshData.Shape IsNot Nothing AndAlso item.Mesh.MeshData.Shape.Wireframe Then
-                _displayOverlays.Add(item.Mesh)
-            ElseIf item.Layer Is Nothing Then
-                item.Mesh.Render(projection, camera)
-            Else
-                item.Mesh.RenderOverlayLayer(projection, camera, item.Layer)
-            End If
+            Dim afterPost = FrameIsHdr AndAlso item.Mesh.MeshData.Shape IsNot Nothing AndAlso item.Mesh.MeshData.Shape.Wireframe
+#If DEBUG Then
+            ' ShadowGate --wire-layer directed mutant: the layer of a wireframe shape inside the frame, before the post (before S7 F-R6)
+            If item.Layer IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("wire-layer-in-frame") Then afterPost = False
+#End If
+            If afterPost Then _displayOverlays.Add(New OverlayItem With {.Mesh = item.Mesh, .Layer = item.Layer}) Else DrawColourItem(item.Mesh, item.Layer, projection, camera)
         Next
     End Sub
 
@@ -19929,12 +20119,8 @@ Public Class PreviewModel
 #If DEBUG Then
             PreviewControl.GateDrawingPoint?.Invoke("colour")
 #End If
-            If it.Layer Is Nothing Then
-                If Not InFrameView(it.Mesh, Nothing, it.Mesh.BoundsMin, it.Mesh.BoundsMax) Then Continue For
-                it.Mesh.Render(projection, camera, decalBase:=decalBase)
-            Else
-                it.Mesh.RenderOverlayLayer(projection, camera, it.Layer, decalBase:=decalBase)
-            End If
+            If it.Layer Is Nothing AndAlso Not InFrameView(it.Mesh, Nothing, it.Mesh.BoundsMin, it.Mesh.BoundsMax) Then Continue For
+            DrawColourItem(it.Mesh, it.Layer, projection, camera, decalBase)
         Next
     End Sub
 
@@ -19990,8 +20176,8 @@ Public Class PreviewModel
     ''' overlay layer's)? Skyrim SE: SseRenderPassLaw InPrepass; Fallout 4: Fo4RenderPassLaw InPrepass and drawable by the preview
     ''' (no Fo4PreviewGap). Its readers: DrawOpaqueStage (which draws it, when the frame runs its prepass: FramePrepassRuns), the
     ''' G-buffer draw of a shape or overlay layer in a frame without it (RenderableMesh.DrawsWithoutEarlyTests, read by Render and
-    ''' RenderOverlayLayer: the record without early tests) and Fallout 4's edit views,
-    ''' whose cut of such a shape is the prepass's (RenderableMesh ApplyFo4EditViewDepthCut; ola 7f round 2).</summary>
+    ''' RenderOverlayLayer: the record without early tests) and the edit views,
+    ''' whose cut of such a shape is the prepass's (RenderableMesh.ApplyEditViewDepthCut; ola 7f round 2, Ola SSE S1 F4).</summary>
     Friend Function DrawnByPrepass(md As RenderableMesh.MaterialData) As Boolean
         If md?.MaterialBase Is Nothing Then Return False
         Return If(FrameIsSse, md.SsePass().InPrepass,
@@ -20031,6 +20217,7 @@ Public Class PreviewModel
                 mesh.Render(projection, camera, ssePrepass:=True)
             Next
             For Each it In AllOverlayItems()
+                If it.Mesh.MeshData.Shape.Wireframe Then Continue For
                 If enPrepass(it.Mesh.OverlayMaterialData(it.Layer)) Then it.Mesh.RenderOverlayLayer(projection, camera, it.Layer, ssePrepass:=True)
             Next
             GL.ColorMask(True, True, True, True)
@@ -20513,7 +20700,7 @@ Public Class PreviewModel
 #End If
 
     ''' <summary>This frame's lighting shapes draw with Skyrim SE's own frame (Ola SSE S1 F3: DrawSseEnginePrepass, RenderShadowMapSse, DrawSseEngineLit; the shadow's visibility is the app's, shadows v3).
-    ''' Every Skyrim SE frame but the debug views', which stay on Fragment_SSE until S7 (D-20) with Fallout 4's structure (Ola SSE S1 F4): no z-prepass
+    ''' Every Skyrim SE frame but the debug views', which the edit views draw (Shader_Class_EditView, S7 F1) with Fallout 4's structure (Ola SSE S1 F4): no z-prepass
     ''' (FramePrepassRuns), the views write their own depth with the prepass's cut, the maps by the engine's emitter, no mask, no decal base.</summary>
     Friend ReadOnly Property FrameSseEngineLit As Boolean
         Get
@@ -20802,7 +20989,7 @@ Public Class PreviewModel
                 If mesh.SkinnedWithoutSkinWeights(md) Then Continue For
                 Dim it As New OverlayItem With {.Mesh = mesh, .Layer = layer, .Attach = posicion}
                 If md.MaterialBase Is Nothing Then Continue For
-                Select Case RouteBucket(md, False)
+                Select Case RouteBucket(md, mesh.MeshData.Shape.Wireframe)
                     Case RenderBucket.Opaque : _ovlOpaque.Add(it)
                     Case RenderBucket.Decal : _ovlDecal.Add(it)
                     Case RenderBucket.DecalBlended : _ovlDecalBlended.Add(it)

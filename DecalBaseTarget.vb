@@ -18,9 +18,9 @@ Imports OpenTK.Graphics.OpenGL4
 ''' DepthDrawStencil: they pass where MarkBit is set and on depth pass set CoveredBit (GL 4.6 17.3.3: the test compares the
 ''' reference and the stored value both ANDed with the value mask; 17.4.2: the write mask limits the bits a stencil op writes). The
 ''' farthest painting fragment's depth stays. Each depth draw also writes its colour output's alpha into the alpha target (colour
-''' mask A only): the value left is the farthest fragment's, the one whose depth stays (Fallout 4's base surface reads it; Skyrim SE's
-''' since Ola SSE S2 F3.8 the base surface of an EFFECT decal, whose engine PS computes the alpha in the depth draw).</item>
-''' <item>The surface draws, every decal again, AFTER all the depth draws (BeginSurfaces; RenderableMesh.DrawDecalBaseSurface)
+''' mask A only): the value left is the farthest fragment's, the one whose depth stays (the base surface reads it: the engine's PS
+''' computes the decal's alpha in the depth draw, in both games).</item>
+''' <item>The surface draws, every decal again, AFTER all the depth draws (BeginSurfaces; RenderableMesh.DrawDecalBaseSurface; Skyrim SE: DrawSseBaseSurface)
 ''' under SurfaceDrawStencil: depth EQUAL against the final base depth (only the farthest decal's fragments pass), stencil
 ''' CoveredBit set and SurfacedBit clear, SurfacedBit set on pass (GL 4.6 17.3.3, INVERT under write mask SurfacedBit): one surface
 ''' fragment per pixel. After all the depth draws because a blended surface cannot be overwritten by a farther one. The surface
@@ -40,7 +40,7 @@ Friend NotInheritable Class DecalBaseTarget
 
     ''' <summary>True: Fallout 4's deferred base, which needs the coverage target (composite 2 takes the coverage from it). Both games
     ''' have the alpha target: the base surface is its own program and reads the farthest decal's alpha (Fallout 4's Fragment_
-    ''' DecalBaseSurface; Skyrim SE's effect decals, SseEffectSource.AppSurfaceFragment, Ola SSE S2 F3.8).</summary>
+    ''' DecalBaseSurface; Skyrim SE's SseBaseSurfaceSource.SurfaceFragment).</summary>
     Private ReadOnly _deferred As Boolean
     Private _w As Integer, _h As Integer
     ''' <summary>Skyrim SE only: the sampled copy of the frame's depth the mark reads (Fallout 4 passes the G-buffer's, Begin).</summary>
@@ -271,7 +271,7 @@ Friend NotInheritable Class DecalBaseTarget
         GL.ColorMask(0, False, False, False, True)
     End Sub
 
-    ''' <summary>The surface draw (Fallout 4's; Skyrim SE's of an effect decal): runs <paramref name="draw"/> with the alpha target bound
+    ''' <summary>The surface draw: runs <paramref name="draw"/> with the alpha target bound
     ''' to TEXTURE_2D of texture unit <paramref name="unit"/> (tBaseAlpha, read by texelFetch: no sampler state), then that unit's previous
     ''' TEXTURE_2D binding and the active unit back - the coverage draw that follows samples, with the decal's own program, the units
     ''' ApplyMaterial bound.</summary>

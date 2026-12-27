@@ -1238,6 +1238,9 @@ End Class
 ''' first frame with an additive draw. Display target: RGBA8, what is presented and what every read (capture, pixel probe) reads.
 ''' One depth/stencil renderbuffer (24/8, like the window's) is shared by both, so what is drawn after the
 ''' post (wireframes) depth-tests against the scene.</para>
+''' <para>THE PICTURE THE WINDOW HAS IS KEPT while a frame is drawn (25-dec-2026): there are two display targets, and a frame is drawn into the one
+''' the window is not showing (BeginFrame). The frame that cannot be finished (a program still being built) is let go (EndFrame) and the
+''' kept picture is what is presented again, whatever Windows did with the window's contents meanwhile. A new size carries it over.</para>
 ''' <para>Allocated lazily by the first frame (a control that never renders allocates nothing), reallocated
 ''' on resize, freed with the control.</para></summary>
 Friend NotInheritable Class SceneTargets
@@ -1249,6 +1252,25 @@ Friend NotInheritable Class SceneTargets
     ''' <summary>Attachment 4: kSNOW_SPECALPHA (RT 0x70, R8G8_UNORM, 0x14153B87B..8A3 / 0x14153BA78..A89).</summary>
     Private _snowSpecAlphaTex As Integer
     Private _displayRb As Integer, _depthRb As Integer
+    ''' <summary>The other display target: during a frame (_enCuadro) the one with the window's picture, else free.</summary>
+    Private _otherFbo As Integer, _otherRb As Integer
+    Private _enCuadro As Boolean
+
+    ''' <summary>A picture was presented from these targets, and is in one of them.</summary>
+    Friend ReadOnly Property HasShown As Boolean
+        Get
+            Return _hasShown
+        End Get
+    End Property
+    Private _hasShown As Boolean
+
+    ''' <summary>The kept picture was drawn at another size (CarryShown).</summary>
+    Friend ReadOnly Property ShownResized As Boolean
+        Get
+            Return _shownResized
+        End Get
+    End Property
+    Private _shownResized As Boolean
 
     Public ReadOnly Property HdrFramebuffer As Integer
         Get
@@ -1311,17 +1333,30 @@ Friend NotInheritable Class SceneTargets
         End Get
     End Property
 
-    Public Function Ensure(w As Integer, h As Integer) As Boolean
+    ''' <summary>The targets at <paramref name="w"/> x <paramref name="h"/> (made when the size changed). <paramref name="backColor"/>: what a new
+    ''' size shows of the kept picture where that picture did not reach.</summary>
+    Public Function Ensure(w As Integer, h As Integer, backColor As Color) As Boolean
         If w <= 0 OrElse h <= 0 Then Return False
         If _displayFbo <> 0 AndAlso w = _w AndAlso h = _h Then Return True
+        ' the window's picture outlives its targets (CarryShown), taken out of them before they are freed
+        Dim enCuadro = _enCuadro, teniaImagen = _hasShown, wAntes = _w, hAntes = _h
+        Dim fboImagen = 0, rbImagen = 0
+        If teniaImagen Then
+            If enCuadro Then
+                fboImagen = _otherFbo : rbImagen = _otherRb
+                _otherFbo = 0 : _otherRb = 0
+            Else
+                fboImagen = _displayFbo : rbImagen = _displayRb
+                _displayFbo = 0 : _displayRb = 0
+            End If
+        End If
         FreeFrame()
 
         _depthRb = GL.GenRenderbuffer()
         GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _depthRb)
         GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Depth24Stencil8, w, h)
-        _displayRb = GL.GenRenderbuffer()
-        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _displayRb)
-        GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Rgba8, w, h)
+        _displayRb = NewDisplayBuffer(w, h)
+        _otherRb = NewDisplayBuffer(w, h)
         GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, 0)
 
         _sceneTex = NewTarget(SizedInternalFormat.R11fG11fB10f, w, h)
@@ -1330,11 +1365,9 @@ Friend NotInheritable Class SceneTargets
         _aoNormalTex = NewTarget(SizedInternalFormat.Rgba8, w, h)
         _snowSpecAlphaTex = NewTarget(SizedInternalFormat.Rg8, w, h)
 
-        _displayFbo = GL.GenFramebuffer()
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _displayFbo)
-        GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, _displayRb)
-        GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, _depthRb)
-        Dim ok = GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer) = FramebufferErrorCode.FramebufferComplete
+        Dim ok = True
+        _displayFbo = NewDisplayFramebuffer(_displayRb, ok)
+        _otherFbo = NewDisplayFramebuffer(_otherRb, ok)
 
         _hdrFbo = GL.GenFramebuffer()
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _hdrFbo)
@@ -1348,13 +1381,70 @@ Friend NotInheritable Class SceneTargets
         ok = ok AndAlso GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer) = FramebufferErrorCode.FramebufferComplete
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0)
 
-        If Not ok Then
+        If ok Then
+            _w = w : _h = h
+            _enCuadro = enCuadro
+            If teniaImagen Then CarryShown(fboImagen, wAntes, hAntes, backColor)
+        Else
             FreeFrame()
-            Return False
         End If
-        _w = w : _h = h
-        Return True
+        If fboImagen <> 0 Then GL.DeleteFramebuffer(fboImagen)
+        If rbImagen <> 0 Then GL.DeleteRenderbuffer(rbImagen)
+        Return ok
     End Function
+
+    Private Shared Function NewDisplayBuffer(w As Integer, h As Integer) As Integer
+        Dim rb = GL.GenRenderbuffer()
+        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, rb)
+        GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Rgba8, w, h)
+        Return rb
+    End Function
+
+    ''' <summary>A display target of <paramref name="colour"/> with the shared depth; <paramref name="ok"/> False when it is not complete.</summary>
+    Private Function NewDisplayFramebuffer(colour As Integer, ByRef ok As Boolean) As Integer
+        Dim fbo = GL.GenFramebuffer()
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, fbo)
+        GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, colour)
+        GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, _depthRb)
+        ok = ok AndAlso GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer) = FramebufferErrorCode.FramebufferComplete
+        Return fbo
+    End Function
+
+    ''' <summary>The window's picture (<paramref name="fbo"/>, of the size before) into the new targets, as the same view draws it at the new size: the
+    ''' preview's field of view is vertical (PreviewControl.PreviewFovYDegrees), so the picture scales with the height and stays centred across
+    ''' the width; what it did not reach has the back colour.</summary>
+    Private Sub CarryShown(fbo As Integer, wAntes As Integer, hAntes As Integer, backColor As Color)
+        Dim destino = If(_enCuadro, _otherFbo, _displayFbo)
+        GL.ColorMask(True, True, True, True)
+        Gl43.ClearFramebuffer(destino, ClearBuffer.Color, 0, New Single() {backColor.R / 255.0F, backColor.G / 255.0F, backColor.B / 255.0F, backColor.A / 255.0F})
+        Dim ancho = CInt(Math.Round(CDbl(wAntes) * _h / hAntes)), x = (_w - ancho) \ 2
+        GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, fbo)
+        GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, destino)
+        GL.BlitFramebuffer(0, 0, wAntes, hAntes, x, 0, x + ancho, _h, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear)
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0)
+        _hasShown = True
+        _shownResized = True
+    End Sub
+
+    ''' <summary>A frame starts: it is drawn into the display target the window's picture is not in.</summary>
+    Public Sub BeginFrame()
+        SwapDisplays()
+        _enCuadro = True
+    End Sub
+
+    ''' <summary>The frame ended: its picture is the display target's (<paramref name="drawn"/>), or it is let go and the display target is the window's
+    ''' picture again.</summary>
+    Public Sub EndFrame(drawn As Boolean)
+        If Not _enCuadro Then Return
+        _enCuadro = False
+        If Not drawn Then SwapDisplays()
+    End Sub
+
+    Private Sub SwapDisplays()
+        Dim f = _displayFbo, r = _displayRb
+        _displayFbo = _otherFbo : _displayRb = _otherRb
+        _otherFbo = f : _otherRb = r
+    End Sub
 
     Private Shared ReadOnly SceneDrawBuffers As DrawBuffersEnum() =
         {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.ColorAttachment1, DrawBuffersEnum.ColorAttachment2, DrawBuffersEnum.ColorAttachment3,
@@ -1512,6 +1602,8 @@ Friend NotInheritable Class SceneTargets
         GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, 0)
         GL.BlitFramebuffer(0, 0, _w, _h, 0, 0, _w, _h, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest)
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0)
+        _hasShown = True
+        _shownResized = False
     End Sub
 
     ''' <summary>What the FO4 LUT loader 0x14183D0F0 (called from 0x14218DCDE) makes of an image space's LUT file.</summary>
@@ -1609,6 +1701,9 @@ Friend NotInheritable Class SceneTargets
         If _addedLightTex <> 0 Then GL.DeleteTexture(_addedLightTex) : _addedLightTex = 0
         If _snowSpecAlphaTex <> 0 Then GL.DeleteTexture(_snowSpecAlphaTex) : _snowSpecAlphaTex = 0
         If _displayRb <> 0 Then GL.DeleteRenderbuffer(_displayRb) : _displayRb = 0
+        If _otherFbo <> 0 Then GL.DeleteFramebuffer(_otherFbo) : _otherFbo = 0
+        If _otherRb <> 0 Then GL.DeleteRenderbuffer(_otherRb) : _otherRb = 0
+        _enCuadro = False : _hasShown = False : _shownResized = False
         If _depthRb <> 0 Then GL.DeleteRenderbuffer(_depthRb) : _depthRb = 0
         _w = 0 : _h = 0
     End Sub

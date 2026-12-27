@@ -768,7 +768,7 @@ void main()
     ''' <summary>DEBUG / GATE (adenda 11 rev-f37; ShadowGate --gate-mutant, CierreEnLoteNpcGate --lib-mutant): <paramref name="text"/> - the visibility pass,
     ''' <see cref="Fragment_ShadowVisibility"/> - under rev-f37's control e2rws-attached-facet (R-T1's mutant), unchanged
     ''' otherwise. The text ShadowVisibility_Shader_Class.Spec compiles, listed as APP-SHADOW-VISIBILITY-FRAGMENT-SPEC in FaceTintCompositor.AllShaderSources (the
-    ''' pattern of Shader_Class_SSE.GateFragmentSseMutants).</summary>
+    ''' pattern of Shader_Class_EditView.GateSseAlphaTestMutants).</summary>
     Friend Function GateFragmentShadowVisibilityMutants(text As String) As String
 #If DEBUG Then
         Dim t = GateVisibilityMutantsOnly(text)

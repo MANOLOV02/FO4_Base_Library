@@ -121,14 +121,22 @@ Friend Module ProgramCatalog
         Yield New Entry("other", "gl43 offset probe", Function() Shader_Base_Class.SpecOf(Gl43.OffsetProbeVertex, Gl43.OffsetProbeFragment), True)
     End Function
 
-    ''' <summary>g6: every (VS, PS) of the law (SseLightingSource.LawTuples, the closed list's tuples: SetupTechnique 0x141547D20) on its VS's routes. Asked: the
-    ''' colour draw (SseEnginePrograms.LightingProgram) asks for the technique's record whatever it is, and the keys are the only thing it composes.</summary>
+    ''' <summary>g6: every (VS, PS) of the law (SseLightingSource.LawTuples, the closed list's tuples: SetupTechnique 0x141547D20) on its VS's routes, and every VS
+    ''' with the translucent decals' base surface (SseEnginePrograms.LightingSurfaceSpec, S7 F3). Asked: the colour draw (SseEnginePrograms.LightingProgram) and the
+    ''' base surface (LightingSurfaceProgram) ask for the technique's records whatever they are, and compose only the keys.</summary>
     Private Iterator Function SseLightingEntries() As IEnumerable(Of Entry)
         For Each tu In SseLightingSource.LawTuples
             Dim k = tu
             For Each cpu In Routes(Function(cr) SseLightingSource.EffectiveCpuLayout(k.Vs, cr))
                 Dim c = cpu
                 Yield New Entry("sse-lighting", $"SSE lighting (VS 0x{k.Vs:X8}{Ruta(c)}, PS 0x{k.Ps:X8})", Function() SseEnginePrograms.LightingSpec(k.Vs, k.Ps, c), True)
+            Next
+        Next
+        For Each kv In SseLightingSource.VertexStages
+            Dim vs = kv.Key
+            For Each cpu In Routes(Function(cr) SseLightingSource.EffectiveCpuLayout(vs, cr))
+                Dim c = cpu
+                Yield New Entry("sse-lighting", $"SSE lighting decal base surface (VS 0x{vs:X8}{Ruta(c)})", Function() SseEnginePrograms.LightingSurfaceSpec(vs, c), True)
             Next
         Next
     End Function

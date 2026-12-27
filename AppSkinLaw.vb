@@ -2,8 +2,8 @@
 ''' line-by-line transcription of the VB law FastSkin.MatrizDeNormales / EsDegenerada / Rotar: cofactors / determinant, identity when degenerate (three guards,
 ''' EpsDetRel), zero-length vector kept. It names its operators (appMul, appAdd, appSub, appSum3, appDiv, appSqrt, appMatVec) and its two constants, and the
 ''' text before it says what they are:
-'''  * GpuOperatorsGlsl - the GPU's own (Glsl = the two): the transcribed engine VS, the shadow normal of the engine feet and Skyrim SE's translucent decals' base (the
-'''    effects' surface foot; Shader_Class_SSE.Vertex_SseDecalBase);
+'''  * GpuOperatorsGlsl - the GPU's own (Glsl = the two): the transcribed engine VS, the shadow normal of the engine feet and the base surface of Skyrim SE's translucent
+'''    effect decals (their surface foot);
 '''  * AppIeeeGlsl - the CPU's, bit by bit: the edit views (pre-S7 T3, C4: their GPU skin and their CPU skin are one arithmetic).
 ''' ASCII, no double quotes (VB Const Strings).</summary>
 Friend Module AppSkinLaw
@@ -230,7 +230,7 @@ mat3 appGameSkinNormalMatrix(ivec4 bIdx, vec4 bWgt)
 
     ''' <summary>THE APP'S NORMAL OF THE DRAWN VERTEX, read by vertex from the app's own buffers - ONE text for the feet that need the shape's smooth vertex
     ''' normal where the engine stage they run on carries none for every technique: the base surface foot of Skyrim SE's effect decals
-    ''' (SseEffectSource.AppSurfaceVertexFoot, Ola SSE S2 F3.8: Vertex_SSE's normal, "lit as today") and the shadow normal of the engine feet that write the
+    ''' (SseEffectSource.AppSurfaceVertexFoot, Ola SSE S2 F3.8) and the shadow normal of the engine feet that write the
     ''' facet gradient (AppShadowGlsl.ShadowNormalVertexGlsl, shadows v3 adenda 11 rev-f37). SSBO 15 = the normals (vboNormal, 3 floats: the raw NIF's on the
     ''' GPU route, the CPU-skinned ones on the CPU route), 16 = the bone indices (vboBoneIndices, 4 bytes), 17 = the bone weights (vboBoneWeights, 4 floats),
     ''' the palette SSBO 0; gl_VertexID = the element buffer's index, the vertex order of the engine stage (RenderableMesh.PackOne packs vertex i of the app's
@@ -271,8 +271,8 @@ vec3 appSurfaceNormal()
     ''' blended bone matrix and <c>mat4 appEditViewBlend(ivec4 bIdx, vec4 bWgt)</c>, EngineSkin.Blend transcribed: the engine's row index of a bone byte is
     ''' 3 * the byte (EngineSkin.RowIndex, measured over the 256 bytes), so the three rows of a slot are the bone's; a bone past the palette is three zero
     ''' rows (EngineSkin.PaletteRow, D3D11.3 7.5); every slot is multiplied, a zero weight too; the order of the sum is the game's (EngineSkin.BlendRow).
-    ''' There is no fallback for four zero weights: the engine has none. One definition per game, included as it is by the game's head
-    ''' (Shader_Class_Fo4EditView, Shader_Class_SSE) and by EditViewSkinProbe.VertexOf. AppIeeeGlsl and NormalLawGlsl go before it.</summary>
+    ''' There is no fallback for four zero weights: the engine has none. One definition per game, included as it is by the edit views'
+    ''' vertex stage (Shader_Class_EditView.VertexSkinOf, EditViewSkinProbe.VertexOf through it). AppIeeeGlsl and NormalLawGlsl go before it.</summary>
     Friend Function EditViewBlendGlsl(game As Config_App.Game_Enum) As String
         Return If(game = Config_App.Game_Enum.Skyrim, EditViewBlendSseGlsl, EditViewBlendFo4Glsl)
     End Function
@@ -320,7 +320,7 @@ mat4 appEditViewBlend(ivec4 bIdx, vec4 bWgt)
     ''' <summary>THE EDIT VIEWS' SKIN BLOCK, one text (pre-S7 T3; P-S7-1): statements of main() that declare skinnedPos, skinnedNormal, skinnedTangent and
     ''' skinnedBitangent and write them and v_msnMatrix, on both routes. GPU: the blend (EditViewBlendGlsl), the position as FastSkin.Punto adds it, the normal by
     ''' the matrix of normals and the tangent and bitangent by the blended 3x3 (FastSkin.UnVerticeCon). CPU: the buffers hold those results.
-    ''' <para>The four vectors are precise: what a head adds to skinnedPos after the block (Skyrim SE's eye term) is a product and a sum, in the order written
+    ''' <para>The four vectors are precise: what a head adds to skinnedPos after the block (its game's eye term) is a product and a sum, in the order written
     ''' (GLSL 4.60 4.9). The eye term is no part of the block: the CPU twin leaves it out (EngineSkin), and a zero added to a position of -0 would make it
     ''' +0.</para>
     ''' <para>Reads the attributes vertexPosition / vertexNormal / vertexTangent / vertexBitangent / boneIndicesF / boneWeightsIn, bGPUSkinning, bModelSpace
@@ -359,8 +359,8 @@ mat4 appEditViewBlend(ivec4 bIdx, vec4 bWgt)
 "
 End Module
 
-''' <summary>THE EDIT VIEWS' SKIN ALONE IN A VERTEX STAGE (pre-S7 T3; P-S7-1, rv-106): the texts the edit views' heads include - AppIeeeGlsl, NormalLawGlsl, the
-''' game's EditViewBlendGlsl and EditViewSkinGlsl - behind a main that hands their results to transform feedback. The gate of the CPU twin
+''' <summary>THE EDIT VIEWS' SKIN ALONE IN A VERTEX STAGE (pre-S7 T3; P-S7-1, rv-106): the texts the edit views' vertex stage joins (Shader_Class_EditView.VertexSkinOf) -
+''' AppIeeeGlsl, NormalLawGlsl, the game's EditViewBlendGlsl and EditViewSkinGlsl - behind a main that hands their results to transform feedback. The gate of the CPU twin
 ''' (ShadowGate --edit-skin-twin) compiles this text, so it runs the law the views run and holds no copy of it.</summary>
 Friend Module EditViewSkinProbe
     ''' <summary>The stage's outputs, in the order transform feedback writes them (interleaved, 33 floats a vertex): the three blended rows (12), position,
@@ -369,7 +369,7 @@ Friend Module EditViewSkinProbe
     Friend Const FloatsPerVertex As Integer = 33
 
     Friend Function VertexOf(game As Config_App.Game_Enum) As String
-        Return Head & AppSkinLaw.AppIeeeGlsl & AppSkinLaw.NormalLawGlsl & AppSkinLaw.EditViewBlendGlsl(game) & MainOpen & AppSkinLaw.EditViewSkinGlsl & MainClose
+        Return Shader_Class_EditView.VertexSkinOf(game, Head, MainOpen, MainClose)
     End Function
 
     Friend Const Head As String = "

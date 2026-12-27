@@ -861,6 +861,18 @@ Friend Module SseRenderPassLaw
         Return litType = 1 OrElse litType = &HB OrElse litType = &H10
     End Function
 
+    ''' <summary>The DO_ALPHA_TEST of the lighting PS of technique type <paramref name="litType"/> multiplies the vertex alpha: the census of every PS of the cache
+    ''' with descriptor bit 20 (2696 records, 2502 classes of SseLightingBlocks), the value each compares with cb11[0].x followed back to t0; no type mixes the two.
+    ''' <list type="bullet">
+    ''' <item>t0.a * cb2[3].z * v11.w: types 0 (900 records, rec 4255), 1 (480, rec 6427), 2 (216, rec 7531), 4 (168, rec 8167), 5 (144, rec 8623), 6 (360, rec 9019; with
+    ''' DEPTH_WRITE_DECALS rec 9031), 11 (216, rec 9639) and 16 (48, rec 10763).</item>
+    ''' <item>cb2[3].z * t0.a alone: types 12 TREE_ANIM (156, rec 10239 l. 120), 13 (4, rec 10579) and 15 (4, rec 10733), the LOD objects.</item>
+    ''' </list>
+    ''' The other types have no PS with bit 20 (SseLightingTechnique.MissingEnginePrograms: not drawn).</summary>
+    Friend Function LitTestReadsVertexAlpha(litType As Integer) As Boolean
+        Return Not (litType = &HC OrElse litType = &HD OrElse litType = &HF)
+    End Function
+
     ''' <summary>SetupGeometry writes the VS camera cb2[6] (the PS's view vector v6 = cb2[6] - pos) only when [rbp+0x1E0] is set
     ''' (0x14154A61F..626): the type-1 / 11 / 16 case (0x141549725) or SPECULAR (0x14154A09C..A0AB) or technique &amp; 0x21C00 (bits
     ''' 10 soft, 11 rim, 12 back light; bit 17 never reaches a lighting descriptor) (0x14154A0C8..A0E5). Otherwise the PS reads what
@@ -1327,7 +1339,7 @@ Friend Module SseRenderPassLaw
     ''' <summary>The state slot 39 reads of a primary property: the flags of the block as loaded, with the bits the material holds
     ''' (FO4UnifiedMaterial_Class: Specular 0, Model_Space_Normals 12, Eye_Environment_Mapping 17, Tree_Anim 61 - what Create_From_Shader reads and
     ''' Save_To_Shader writes, so an edit in Wardrobe Manager is the state the engine would load), and the specular strength and colour step 6 reads
-    ''' (0x1415192DC..2F0: [[prop+0x78]+0x8C] and +0x38..0x40), the material's as the draw reads them (SpecularMult, ColorDelMotor).</summary>
+    ''' (SSE 0x1415192DC..2F0: [[prop+0x78]+0x8C] and +0x38..0x40), the material's as the draw reads them (SpecularMult, ColorDelMotor).</summary>
     Friend Function SsePropertyStateOf(shader As INiShader, m As FO4UnifiedMaterial_Class) As SseLightingPropertyState
         Dim p As New SseLightingPropertyState With {.IsLighting = TypeOf shader Is BSLightingShaderProperty}
         Dim l = TryCast(shader, BSLightingShaderProperty), e = TryCast(shader, BSEffectShaderProperty)

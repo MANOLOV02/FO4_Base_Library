@@ -255,7 +255,11 @@ Partial Public Class LightRigForm
         ActualizarHabilitadoWelding()
 
         chkGpuSkinning.Checked = Config_App.Current.Setting_GPUSkinning
-        chkSingleBone.Checked = Config_App.Current.Setting_SingleBoneSkinning
+        chkSingleBone.Enabled = Config_App.SingleBoneViewAvailable
+        ToolTip1.SetToolTip(chkSingleBone, Config_App.SingleBoneTip())
+        ' A disabled control receives no mouse and shows no tooltip: the mouse over it goes to its enabled parent, which says why.
+        If Not Config_App.SingleBoneViewAvailable Then ToolTip1.SetToolTip(grpSkin, Config_App.SingleBoneTip())
+        chkSingleBone.Checked = Config_App.SingleBoneSkinningEfectivo()
         ' S5 F4.6: habilitada en las tres apps (Config_App.HiddenSegmentsCheckboxEnabled, la sede que comparte con el menu), y el valor por
         ' el resolvedor: lo elegido, o el default de la app.
         chkHiddenSegments.Enabled = Config_App.HiddenSegmentsCheckboxEnabled()
@@ -1053,7 +1057,7 @@ Partial Public Class LightRigForm
 
         Config_App.Current.Setting_RecalculateNormals = chkRecalcNormals.Checked
         Config_App.Current.Setting_GPUSkinning = chkGpuSkinning.Checked
-        Config_App.Current.Setting_SingleBoneSkinning = chkSingleBone.Checked
+        If Config_App.SingleBoneViewAvailable Then Config_App.Current.Setting_SingleBoneSkinning = chkSingleBone.Checked
         ' S5 F4.6 (P-S5-9: se recuerda lo que el usuario ELIGE): solo si cambio, como la de helper shapes - escribirla siempre convertiria
         ' "no eligio" en "eligio" con abrir el dialogo por otra opcion, y el default de la app ya no le llegaria.
         If chkHiddenSegments.Checked <> Config_App.DrawHiddenSegmentsEfectivo(_vistaSegmentos = HiddenSegmentsView.Loose) Then

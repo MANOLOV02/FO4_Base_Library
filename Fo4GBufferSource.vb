@@ -1580,7 +1580,7 @@ void main() {}
     ''' <summary>THE Z-PREPASS'S ALPHA TEST as one GLSL text (ola 7f round 2, p7f-03): the function Fo4GPre_rec3930 of the transcribed PS
     ''' 3930 (the 0x1A entry, with VS 3929), without its declarations and its main - kill = tex(t0, TEXCOORD0.xy).a x sat(TEXCOORD0.z +
     ''' cb2[0].y) - cb2[0].x &lt; 0 (0x141828F45..F8D). Its readers: the prepass's own program (PrepassFragment(3930), the whole block)
-    ''' and Fallout 4's edit views (Shader_Class_Fo4EditView), which declare gbuf_TEXCOORD0, cb2_ps0 and t0 and include
+    ''' and Fallout 4's edit views (Shader_Class_EditView, SpecFo4), which declare gbuf_TEXCOORD0, cb2_ps0 and t0 and include
     ''' D3d11SemanticsSource.Glsl: the views cut with the prepass's very text, not a copy of it.</summary>
     Friend Function PrepassAlphaKill() As String
         Dim t = ProgramText("Fo4GPre_rec3930")

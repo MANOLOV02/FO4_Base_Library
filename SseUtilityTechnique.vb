@@ -267,7 +267,7 @@ Friend Module SseUtilityTechnique
     End Function
 
     ''' <summary>THE Z-PREPASS'S ALPHA TEST OF A LIGHTING SHAPE as GLSL functions (Fallout 4's Fo4GBufferSource.PrepassAlphaKill): each class of
-    ''' PrepassCutRecords, its transcribed function without its declarations and its engine_main. Reader: Fragment_SSE's debug and edit views,
+    ''' PrepassCutRecords, its transcribed function without its declarations and its engine_main. Reader: Skyrim SE's debug and edit views (Shader_Class_EditView),
     ''' which declare sutl_TEXCOORD2 / sutl_TEXCOORD4, AlphaTestRef, cb11_AlphaTestRef and t0 and include D3d11SemanticsSource.Glsl and
     ''' SseUtilitySource.Literals: the views cut with the prepass's very text, not a copy of it.</summary>
     Friend Function PrepassAlphaKill() As String

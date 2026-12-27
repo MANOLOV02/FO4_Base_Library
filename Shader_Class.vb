@@ -266,1211 +266,16 @@ void main()
     End Sub
 End Class
 
-''' <summary>FALLOUT 4'S EDIT VIEWS: the wireframe and the shader debug views (ShaderDebugView), an app program (ola 7f, user decisions
-''' 21-oct-2026: a small vector program without lighting or shadow; the wireframe drawn on top of the frame as before). Every shape the
-''' game draws goes through the game's transcribed programs (G-buffer records, effects, utility, lights, composites, post); this one
-''' draws only what the game has no counterpart for: a shape in wireframe (RenderableMesh.ColourDrawProgram, any frame) and every
-''' shape of a frame with a debug view (PreviewModel.FrameUsesFo4Deferred False). PreviewControl.CurrentShader in Fallout 4.
-''' <para>Its vertex stage is the app's skinning (the Fallout 4 GPU blend in the engine's order and weights, AppSkinLaw after it), so the
-''' geometry it draws is the geometry the edit views always drew. The GLSL is PURE ASCII and has NO double quote (it lives in a VB
-''' Const String); the glsl-ascii gate covers it.</para></summary>
-Public Class Shader_Class_Fo4EditView
-    Inherits Shader_Base_Class
-
-    Friend Const Vertex_Fo4EditView As String = "
-#version 430
-" & Gl43.ClipGlsl & "// FALLOUT 4'S EDIT VIEWS (Shader_Class_Fo4EditView): the wireframe and the shader debug views. Not the engine's: the game's shapes are
-// drawn by its transcribed programs.
-// invariant: gl_Position is fixed by its expression and its inputs, whatever else a program computes (GLSL 4.60 4.8.1) - the
-// expression below is the one the edit views always had, so the geometry they draw did not move when this program was cut down.
-invariant gl_Position;
-uniform mat4 matProjection;
-uniform mat4 matView;
-uniform mat4 matModelView;
-uniform mat3 mv_normalMatrix;
-uniform vec3 color;          // the shape's wire colour (IRenderableShape.Wirecolor)
-
-uniform bool bModelSpace;   // Model Space Normals: needs the object->view matrix in the VS (MSN CPU-skin path)
-uniform bool bShowMask;
-uniform bool bShowVertexColor;
-uniform bool bShowVertexAlpha;
-uniform bool bApplyZap;
-uniform vec4 uFo4PrepassTexcoord;   // cb2[4] of the shape's z-prepass VS (MaterialData.Fo4PrepassTexcoord): the prepass's cut
-uniform bool bFo4PrepassVertexAlpha; // the prepass VAO carries COLOR0 (RenderableMesh.PrepassStreamHasColor)
-
-layout(location = 0) in vec3 vertexPosition;
-layout(location = 1) in vec3 vertexNormal;
-layout(location = 2) in vec3 vertexTangent;
-layout(location = 3) in vec3 vertexBitangent;
-layout(location = 4) in vec3 vertexColors;
-layout(location = 5) in float vertexAlpha;
-layout(location = 6) in vec2 vertexUV;
-layout(location = 7) in float vertexMask;
-layout(location = 9) in vec4 boneIndicesF;   // bone palette indices as float (cast to int in shader)
-layout(location = 10) in vec4 boneWeightsIn; // normalized bone weights
-
-// The bone palette (SSBO 0), bGPUSkinning, uBoneCount, Fallout 4's blend and the skin block: AppSkinLaw's edit view texts, included below.
-// SYNC: CPU/GPU skinning (AppSkinLaw.EditViewSkinGlsl). The two routes give the same bits (ShadowGate --edit-skin-twin); a change of law goes to all:
-//   1. The GPU: AppSkinLaw.EditViewBlendGlsl (the game's blend) and AppSkinLaw.EditViewSkinGlsl (the vertex), one text for the two games' heads
-//   2. EngineSkin.Blend and FastSkin           (the CPU's blend and vertex law, transcribed by 1)
-//   3. SkinningHelper.RecomputeGPUBoneMatrices (bone matrix composition -> SSBO)
-//   4. SkinningHelper.ExtractSkinnedGeometry   (GPU arrays: idx/weights)
-//   5. RenderableMesh.UpdateSkinBuffers_GL     (CPU pre-skin path)
-//   + CkBakeVertex / FaceGenBuildPipeline      (the bake: the FO4 Creation Kit's SkinBlend 0x142B822E0 in float32, P4-b of 2-dec:
-//      slot 3 = 1 - ((0 + w0) + w1) + w2 unsaturated, a slot enters only with weight > 0, ONE palette (the source's) inverted for the
-//      destination record; NOT the engine's law of this list)
-// Fallout 4 (D21, user decision 12-oct-2026): the VIEW uses the engine's law (Fo4EngineSkin: w3 = 1 - sat(...); it blends in its
-// order 1, 0, 2, 3, in Single), always; the bake uses the CK's (above).
-//   - N goes by the inverse-transpose of the blended 3x3 and T/B by the blended 3x3, in BOTH routes (AppSkinLaw.NormalLawGlsl, FastSkin).
-
-// The rig's light directions (ApplyMaterial, PreviewModel.FrameLights): the TBN error view (DebugMode 4) measures the light
-// each TBN would give along them. Nothing is lit here.
-struct RigLightDirection
-{
-	vec3 direction;
-};
-
-uniform RigLightDirection frontal;
-uniform RigLightDirection directional0;
-uniform RigLightDirection directional1;
-uniform RigLightDirection directional2;
-
-out vec3 lightFrontal;
-out vec3 lightDirectional0;
-out vec3 lightDirectional1;
-out vec3 lightDirectional2;
-
-out mat3 mv_tbn;
-out mat3 v_msnMatrix;   // MSN: object->view normal matrix (skinning+view), used by the Fragment MSN branch
-
-out float maskFactor;
-flat out int ZappedVert;
-
-out vec4 vColor;
-out vec2 vUV;
-out vec3 vFo4PrepassTexcoord;   // the z-prepass VS's TEXCOORD0.xyz (rec3929), for the prepass's cut in the fragment stage
-
-" & AppEditViewsSource.MaskFactor & AppSkinLaw.AppIeeeGlsl & AppSkinLaw.NormalLawGlsl & AppSkinLaw.EditViewBlendFo4Glsl & "
-void main(void)
-{
-	// Initialization
-	maskFactor = 1.0;
-    ZappedVert = 0;
-    if (bApplyZap)
-    {
-     if (vertexMask<0)
-      ZappedVert = 1;
-    }
-	if (bShowMask)
-	{
-		maskFactor = appMaskFactor(vertexMask, bApplyZap);
-	}
-	vColor = vec4(1.0, 1.0, 1.0, 1.0);
-	vUV = vertexUV;
-	// The z-prepass VS's TEXCOORD0 (rec3929 L47-48: mad o1.xy, v1.xyxx, cb2[4].zwzz, cb2[4].xyxx / mov o1.z, v2.w): the UV through the
-	// prepass's cb2[4] and its COLOR0.w, per vertex as the prepass computes them. The alpha-test layout always carries COLOR0 (the
-	// engine ORs its bit in, Fo4EngineVertexLayout.PrepassAlphaDesc): the vertex alpha with a colour stream; without one, the
-	// bytes at the desc's colour offset, which cb2[0].y = 10000 cancels - as any value in [0, 1] here. The 1.0 branch is for a
-	// layout without COLOR0 (GL's current generic attribute, (0, 0, 0, 1), GL 4.6 10.2), which the owner no longer builds.
-	vFo4PrepassTexcoord = vec3(vertexUV * uFo4PrepassTexcoord.zw + uFo4PrepassTexcoord.xy, bFo4PrepassVertexAlpha ? vertexAlpha : 1.0);
-
-	if (bShowVertexColor)
-	{
-		vColor.rgb = vertexColors;
-	}
-
-	if (bShowVertexAlpha)
-	{
-		vColor.a = vertexAlpha;
-	}
-
-" & AppSkinLaw.EditViewSkinGlsl & "
-	// Eye-coordinate position of vertex (now using skinned position)
-	vec3 vPos = vec3(matModelView * vec4(skinnedPos, 1.0));
-	gl_Position = gl43ClipToGl(matProjection * vec4(vPos, 1.0));
-
-	// TBN in view space
-	vec3 mv_normal = mv_normalMatrix * skinnedNormal;
-	vec3 mv_tangent = mv_normalMatrix * skinnedTangent;
-	vec3 mv_bitangent = mv_normalMatrix * skinnedBitangent;
-
-    mv_tbn = mat3(mv_tangent.x,   mv_tangent.y,   mv_tangent.z,
-              mv_bitangent.x, mv_bitangent.y, mv_bitangent.z,
-              mv_normal.x,    mv_normal.y,    mv_normal.z);
-
-	lightFrontal = normalize(mat3(matView) * frontal.direction);
-	lightDirectional0 = normalize(mat3(matView) * directional0.direction);
-	lightDirectional1 = normalize(mat3(matView) * directional1.direction);
-	lightDirectional2 = normalize(mat3(matView) * directional2.direction);
-
-	// The wire colour tints the line (rgb); the .w is the literal 1.0, so vColor.a stays the vertex alpha the alpha test reads.
-	vColor *= clamp(vec4(color, 1.0), 0.0, 1.0);
-}
-"
-
-    Friend Shared ReadOnly Fragment_Fo4EditView As String = "
-#version 430
-
-// FALLOUT 4'S EDIT VIEWS (Shader_Class_Fo4EditView). What it draws, and nothing else:
-//  * a WIREFRAME (bWireframe): the line in the shape's wire colour (or its diffuse with the texture on) times the mask view, with
-//    the shape's WireAlpha; drawn on top of the frame (PreviewModel.RenderDisplayOverlays after the post, or in the display target).
-//  * a SHADER DEBUG VIEW (DebugMode 1..5, ShaderDebugView): the shape's vectors as RGB - no lighting, no shadow. Each shape keeps the
-//    fragments the frame keeps: the hide / zap discards and the cut of its depth in the frame (ola 7f round 2, p7f-03, user
-//    decision 21-oct-2026) - a shape the z-prepass draws (bFo4PrepassCut: Fo4RenderPassLaw InPrepass) takes its depth from the
-//    prepass, so it keeps the prepass's fragments: the prepass's own alpha test (the 0x1A entry, bFo4PrepassAlphaTest), its very
-//    text (Fo4GPre_rec3930, Fo4GBufferSource.PrepassAlphaKill, included below), on the prepass VS's TEXCOORD0 and the prepass's
-//    t0 and constants; any other shape, the alpha test of its colour pass (bAlphaTest / alphaThreshold:
-//    Fo4RenderPassLaw.ColourPassAlphaTest; the lighting shape's tested value tex.a [* vColor.a] under the G-buffer's vertex-alpha
-//    gate, an effect's 1.0) - and the output alpha its blend reads (a lighting shape's material alpha, an effect 1.0).
-// The program has no output for a filled shape without a debug view: ColourDrawProgram never draws one with it.
-// ALSO: this GLSL lives inside a VB String. PURE ASCII, and NO double quote. The glsl-ascii gate in Tools/ParityGate enforces both.
-
-uniform sampler2D texDiffuse;
-uniform sampler2D texNormal;
-
-uniform bool bShowTexture;
-uniform bool bWireframe;
-uniform bool bApplyZap;
-uniform bool bHide;
-uniform bool bNormalMap;
-uniform bool bModelSpace;
-uniform bool bAlphaTest;
-uniform bool bIsEffectShader;
-// The G-buffer's alpha test multiplies the vertex alpha only with technique bit 0 (F4SF2 Vertex_Colors) and without
-// bits 10 / 6 (Tree_Anim; Tessellate + Dismemberment, Meatcuff, Face + eye data): Fo4RenderPassLaw.
-uniform bool bFo4GBufferTestVertexAlpha;
-
-uniform float DebugMode;
-uniform vec2 uvOffset;
-uniform vec2 uvScale;
-uniform float alpha;
-uniform float WireAlpha;
-uniform float alphaThreshold;
-
-in vec3 lightFrontal;
-in vec3 lightDirectional0;
-in vec3 lightDirectional1;
-in vec3 lightDirectional2;
-
-in mat3 mv_tbn;
-in mat3 v_msnMatrix;   // MSN: object->view normal matrix from the vertex shader
-
-in float maskFactor;
-flat in int ZappedVert;
-
-in vec4 vColor;
-in vec2 vUV;
-
-layout(location = 0) out vec4 fragColor;
-
-// THE Z-PREPASS'S CUT (ola 7f round 2, p7f-03): ApplyMaterial, Render ApplyFo4EditViewDepthCut - from Fo4RenderPassLaw.Classify
-// (InPrepass, PrepassAlphaTest), the prepass's PS constants (cb2[0] of rec3930: MaterialData.Fo4PrepassPsConstants, the prepass
-// draw's own writer) and its t0 (the material's base texture with SamplerLaw.UtilityDiffuse, at SamplerLaw.AppUnit.EditViewPrepassT0).
-uniform bool bFo4PrepassCut;
-uniform bool bFo4PrepassAlphaTest;
-uniform vec4 cb2_ps0;
-layout(binding = " & CStr(CInt(SamplerLaw.AppUnit.EditViewPrepassT0)) & ") uniform sampler2D t0;
-in vec3 vFo4PrepassTexcoord;
-// The prepass PS's input TEXCOORD0, set from vFo4PrepassTexcoord before Fo4GPre_rec3930 reads it.
-vec4 gbuf_TEXCOORD0;
-" & D3d11SemanticsSource.Glsl & Fo4GBufferSource.PrepassAlphaKill() & "
-// Tangent-space normal of a two-channel normal-map texel: xy = rg * 2 - 1, z = sqrt(1 - min(x^2 + y^2, 1)). The game clamps
-// before the root in every b05 PS that rebuilds z (202 of 202: `dp2 / min r, r, l(1.0) / add -r, 1 / sqrt`, e.g. rec0828):
-// a texel outside the unit disk gives z = 0, not NaN. The TBN error view decodes the map with it (gate fo4-effect-ps-law).
-vec3 fo4TangentNormal(in vec3 texel)
-{
-	vec2 xy = texel.rg * 2.0 - 1.0;
-	return vec3(xy, sqrt(1.0 - min(dot(xy, xy), 1.0)));
-}
-
-void main(void)
-{
-	vec2 uv = vUV * uvScale + uvOffset;
-	// Every texture is read here, before any discard: the implicit derivatives stay defined (uniform branches only).
-	vec4 baseMap = vec4(1.0);
-	if (bShowTexture)
-		baseMap = texture(texDiffuse, uv);
-	vec4 normalTexel = vec4(0.5, 0.5, 1.0, 1.0);
-	if (bShowTexture && bNormalMap)
-		normalTexel = texture(texNormal, uv);
-	// The z-prepass's alpha test of a prepass shape (the 0x1A entry): the prepass PS's own text on its TEXCOORD0 and its t0.
-	bool prepassKill = false;
-	if (!bWireframe && bFo4PrepassCut && bFo4PrepassAlphaTest)
-	{
-		gbuf_TEXCOORD0 = vec4(vFo4PrepassTexcoord, 0.0);
-		Fo4GPre_rec3930(prepassKill);
-	}
-
-	if (bWireframe)
-	{
-		vec3 shaded = bShowTexture ? baseMap.rgb : vColor.rgb;
-		fragColor = vec4(shaded * maskFactor, WireAlpha);
-	}
-
-//====================DEBUG MODE==========================
-if (DebugMode > 0.0) {
-    // THE VIEWS ARE MODEL-SPACE AWARE. On an MSN shape mv_tbn is DEGENERATE: the normal comes from the map through the
-    // object->view matrix (v_msnMatrix), as the game's MSN programs decode it (prepass VS rec2215 -> PS rec2698: the VS
-    // passes the object->view rows, the PS reorders the sampled (R,G,B) = (X,Z,Y) -> .rbg before the transform).
-    vec3 dbgNormal;
-    if (bModelSpace) {
-        // ON MSN THE GEOMETRY NORMAL IS THE MAP'S: the seed v_msnMatrix * (0,0,1) is the object's +Z, a constant direction per
-        // shape; the map stores the object-space normal, so decoding it IS reading the geometry normal.
-        if (bShowTexture && bNormalMap) {
-            dbgNormal = normalize(v_msnMatrix * (normalTexel.rbg * 2.0 - 1.0));
-        } else {
-            dbgNormal = normalize(v_msnMatrix * vec3(0.0, 0.0, 1.0));
-        }
-    } else {
-        dbgNormal = normalize(mv_tbn * vec3(0.0, 0.0, 1.0));
-    }
-
-    // Flat grey = this view does NOT APPLY to this shape: tangent, bitangent and TBN error exist only with a tangent basis,
-    // and a model-space shape has none.
-    vec4 noAplica = vec4(0.5, 0.5, 0.5, 1.0);
-
-    if (abs(DebugMode - 1.0) < 0.5) {
-        // Mode 1: the GEOMETRIC normal in view space (the normal map only where it is the geometry: MSN, above).
-        fragColor = vec4(dbgNormal * 0.5 + 0.5, 1.0);
-    }
-    else if (abs(DebugMode - 2.0) < 0.5) {
-        // Mode 2: tangents. Tangent space only.
-        if (bModelSpace) {
-            fragColor = noAplica;
-        } else {
-            fragColor = vec4(normalize(mv_tbn * vec3(1.0, 0.0, 0.0)) * 0.5 + 0.5, 1.0);
-        }
-    }
-    else if (abs(DebugMode - 3.0) < 0.5) {
-        // Mode 3: bitangents. Tangent space only.
-        if (bModelSpace) {
-            fragColor = noAplica;
-        } else {
-            fragColor = vec4(normalize(mv_tbn * vec3(0.0, 1.0, 0.0)) * 0.5 + 0.5, 1.0);
-        }
-    }
-    else if (abs(DebugMode - 4.0) < 0.5) {
-        // Mode 4: TBN error - the NIF's TBN against a Gram-Schmidt one, in the normal and in the light each gives along the rig's
-        // directions. NOT APPLICABLE in model space: there is no TBN to compare. Like every view it keeps the frame's discards
-        // and alpha test below (it used to return here and skip them).
-        if (bModelSpace) {
-            fragColor = noAplica;
-        } else {
-            vec3 Tm = normalize(mv_tbn * vec3(1.0, 0.0, 0.0));
-            vec3 Bm = normalize(mv_tbn * vec3(0.0, 1.0, 0.0));
-            vec3 Nm = normalize(mv_tbn * vec3(0.0, 0.0, 1.0));
-
-            vec3 Tgs = normalize(Tm - Nm * dot(Nm, Tm));
-            vec3 Bx  = normalize(cross(Nm, Tgs));
-            float h  = sign(dot(Bm, Bx));
-            mat3 tbn_fixed = mat3(Tgs, Bx * h, Nm);
-
-            vec3 n_ts = vec3(0.0, 0.0, 1.0);
-            if (bShowTexture && bNormalMap) {
-                n_ts = fo4TangentNormal(normalTexel.rgb);   // the game's z law (rev-08)
-            }
-            vec3 nA = normalize(mv_tbn   * n_ts);
-            vec3 nB = normalize(tbn_fixed * n_ts);
-
-            float errN = 0.5 * length(nA - nB);
-
-            float IA = max(dot(nA, lightFrontal), 0.0)
-                     + max(dot(nA, lightDirectional0), 0.0)
-                     + max(dot(nA, lightDirectional1), 0.0)
-                     + max(dot(nA, lightDirectional2), 0.0);
-
-            float IB = max(dot(nB, lightFrontal), 0.0)
-                     + max(dot(nB, lightDirectional0), 0.0)
-                     + max(dot(nB, lightDirectional1), 0.0)
-                     + max(dot(nB, lightDirectional2), 0.0);
-
-            float errL = abs(IA - IB);
-
-            float E = clamp(max(errN, errL), 0.0, 1.0);
-
-            float good = 1.0 - smoothstep(0.0, 0.15, E);
-            float bad  = smoothstep(0.0, 0.15, E);
-            float hvis = h * 0.5 + 0.5;
-
-            fragColor = vec4(bad, good, hvis, 1.0);
-        }
-    }
-    else if (abs(DebugMode - 5.0) < 0.5) {
-        // Mode 5: THE RAW NORMAL MAP, as the sampler returns it: not decoded, no rebuilt Z, never through the TBN. Without a
-        // normal map, the neutral plane (0.5, 0.5, 1.0) a tangent-space map holds where the surface does not deviate.
-        fragColor = vec4(normalTexel.rgb, 1.0);
-    }
-}
-//===================END DEBUG MODE=======================
-
-	if (bHide)
-		discard;
-	if (bApplyZap && ZappedVert == 1)
-		discard;
-
-	if (!bWireframe)
-	{
-		// THE CUT OF THE SHAPE'S DEPTH IN THE FRAME. A shape the z-prepass draws: the prepass's fragments (prepassKill; an entry
-		// without the test cuts nothing). Any other shape: its colour pass's test (engine: discard if alpha < ref, the equality
-		// KEPT) - a lighting shape tests its texture alpha [x the vertex alpha under the G-buffer's gate]; an effect tests the value
-		// this view writes (1.0).
-		if (bFo4PrepassCut)
-		{
-			if (prepassKill)
-				discard;
-		}
-		else
-		{
-			float alphaTestValue = bIsEffectShader ? fragColor.a : baseMap.a * (bFo4GBufferTestVertexAlpha ? vColor.a : 1.0);
-			if (bAlphaTest && alphaTestValue < alphaThreshold)
-				discard;
-		}
-		// The output alpha the draw's blend reads (ApplyMaterial: Fo4GBufferBlendMode / Fo4EffectBlend): a lighting shape's
-		// material alpha, an effect's 1.0.
-		if (!bIsEffectShader)
-			fragColor.a *= alpha;
-	}
-}
-"
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Vertex_Fo4EditView, Fragment_Fo4EditView)
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-End Class
-
-Public Class Shader_Class_SSE
-    Inherits Shader_Base_Class
-    ''' <summary>THE APP PROGRAM OF SKYRIM SE'S FRAME (Ola SSE S1 F4): the effects (until S2), the debug and edit views (until S7) and the translucent
-    ''' decals' base; what it draws and why is written inside Fragment_SSE, at its top. The lighting shapes, their maps and their mask are the
-    ''' engine's transcribed programs (DrawSseEnginePrepass, RenderShadowMapSse, DrawSseEngineLit); the mask is the app's visibility pass since shadows v3 F1.
-    ''' <para>El GLSL va en ASCII PURO y SIN COMILLAS DOBLES (vive en un <c>Const String</c> de VB: una
-    ''' comilla cierra el literal). El gate <c>glsl-ascii</c> lo cubre.</para></summary>
-    Friend Const Vertex_SSE As String = "
-#version 430
-" & Gl43.ClipGlsl & "// SSE vertex shader with model-space normal (MSN) support
-// invariant: the z-prepass and the colour pass are draws of this same VS and the colour pass of an opaque shape tests
-// EQUAL against the prepass depth (SseRenderPassLaw): the position must come out bit-identical in both, as the engine's
-// utility depth VS and main VS do (Tools/re-docs/RE_SSE_PASS_GROUPS_DEPTH_2026-10-03.md 5).
-invariant gl_Position;
-uniform mat4 matProjection;
-uniform mat4 matView;
-uniform mat4 matModel;
-uniform mat4 matModelView;
-uniform mat3 mv_normalMatrix;
-uniform vec3 color;
-uniform vec3 subColor;
-uniform bool bModelSpace;
-
-uniform bool bShowTexture;
-uniform bool bShowMask;
-uniform bool bShowWeight;
-uniform bool bShowVertexColor;
-uniform bool bShowVertexAlpha;
-uniform bool bApplyZap;
-
-uniform bool bWireframe;
-
-layout(location = 0) in vec3 vertexPosition;
-layout(location = 1) in vec3 vertexNormal;
-layout(location = 2) in vec3 vertexTangent;
-layout(location = 3) in vec3 vertexBitangent;
-layout(location = 4) in vec3 vertexColors;
-layout(location = 5) in float vertexAlpha;
-layout(location = 6) in vec2 vertexUV;
-layout(location = 7) in float vertexMask;
-layout(location = 8) in float vertexWeight;
-layout(location = 9) in vec4 boneIndicesF;
-layout(location = 10) in vec4 boneWeightsIn;
-layout(location = 11) in vec3 vertexPreSkinNormal;
-
-// The bone palette (SSBO 0), bGPUSkinning, uBoneCount, Skyrim SE's blend and the skin block: AppSkinLaw's edit view texts, included below.
-// The eye of the skin's eye term (D4, s1_re.md 13.1; EngineSkin): the engine VS adds -cb12[40] (the eye) to each bone row's w before
-// weighting (rec 3902 L62 / L82), so the drawn vertex is sum(w M v) + (1 - S) eye, S = the sum of the four weights. The frame's camera
-// in the view (RenderableMesh.DrawMaterial, the refraction normals); the origin of the shadow camera in the shadow emitter (0, 0, 0:
-// ShadowMapMath's view is anchored at the world origin, ShadowMap.vb; H-S3, f1 informe 5b).
-uniform vec3 uSkinEye;
-// SYNC: CPU/GPU skinning (AppSkinLaw.EditViewSkinGlsl). The two routes give the same bits (ShadowGate --edit-skin-twin); a change of law goes to all:
-//   1. The GPU: AppSkinLaw.EditViewBlendGlsl (the game's blend) and AppSkinLaw.EditViewSkinGlsl (the vertex), one text for the two games' heads
-//   2. EngineSkin.Blend and FastSkin           (the CPU's blend and vertex law, transcribed by 1)
-//   3. SkinningHelper.RecomputeGPUBoneMatrices (bone matrix composition -> SSBO)
-//   4. SkinningHelper.ExtractSkinnedGeometry   (GPU arrays: idx / the engine's weights as the VS reads them - Skyrim SE: the NIF's
-//      halves, P3's for a converted v83 shape)
-//   5. RenderableMesh.UpdateSkinBuffers_GL     (CPU pre-skin path: positions q = sum(w M v); the eye term is added here, sseEyeT)
-//   + CkBakeVertex / FaceGenBuildPipeline      (the bake: Fallout 4 only, the FO4 Creation Kit's SkinBlend 0x142B822E0, P4-b; not the
-//      engine's law of this list; Skyrim SE's bake does not skin)
-//   - N goes by the inverse-transpose of the blended 3x3 and T/B by the blended 3x3, in BOTH routes (AppSkinLaw.NormalLawGlsl, FastSkin).
-
-struct DirectionalLight
-{
-	vec3 diffuse;
-	vec3 direction;
-};
-
-uniform DirectionalLight frontal;
-uniform DirectionalLight directional0;
-uniform DirectionalLight directional1;
-uniform DirectionalLight directional2;
-
-out vec3 lightFrontal;
-out vec3 lightDirectional0;
-out vec3 lightDirectional1;
-out vec3 lightDirectional2;
-
-out vec3 viewDirRaw;
-out mat3 mv_tbn;
-out mat3 v_msnMatrix;
-
-out float maskFactor;
-flat out int ZappedVert;
-out vec3 weightColor;
-
-out vec4 vColor;
-out vec2 vUV;
-// THE Z-PREPASS VS'S TEXCOORD2.zw AND TEXCOORD4.x (the views' cut, Fragment_SSE ssePrepassCutKills; the g7 depth VS rec 11025 l. 70-71):
-// TEXCOORD0.xy * TexcoordOffset.zw + TexcoordOffset.xy, and COLOR0.w (the stage's vertex alpha; a stage without colours reads 1).
-// uSsePrepassTexcoordOffset = the prepass draw's TexcoordOffset (RenderableMesh.ApplySseEditViewDepthCut, the same writer).
-uniform vec4 uSsePrepassTexcoordOffset;
-out vec3 vSsePrepassTexcoord;
-// WORLD-space position of the skinned vertex. Only consumer: the shadow lookup in the fragment.
-// matModel is Identity today (nobody ever writes MeshData.Transform), so this is skinnedPos verbatim
-// -- it is written as the full transform anyway so it stays correct if a per-shape transform is ever
-// introduced, which is the same thing the base surface's ambient (SseBaseSurfaceSource) does with the normal.
-out vec3 vWorldPos;
-
-
-" & AppEditViewsSource.ColorRamp & AppEditViewsSource.MaskFactor & "
-
-" & D3d11SemanticsSource.Glsl & "
-" & AppSkinLaw.AppIeeeGlsl & AppSkinLaw.NormalLawGlsl & AppSkinLaw.EditViewBlendSseGlsl & "
-void main(void)
-{
-	// Initialization
-	maskFactor = 1.0;
-    ZappedVert = 0;
-    if (bApplyZap)
-    {
-     if (vertexMask<0)
-      ZappedVert = 1;
-    }
-	if (bShowMask)
-	{
-		maskFactor = appMaskFactor(vertexMask, bApplyZap);
-	}
-	weightColor = vec3(1.0, 1.0, 1.0);
-	vColor = vec4(1.0, 1.0, 1.0, 1.0);
-	vUV = vertexUV;
-	vSsePrepassTexcoord = vec3(vertexUV * uSsePrepassTexcoordOffset.zw + uSsePrepassTexcoordOffset.xy, vertexAlpha);
-
-	if (bShowVertexColor)
-	{
-		vColor.rgb = vertexColors;
-	}
-
-	if (bShowVertexAlpha)
-	{
-		vColor.a = vertexAlpha;
-	}
-
-	// The eye term's factor t = 1 - S (D4): S = ((w0 + w1) + w2) + w3, the engine's chain (rec 3902 L66-78). The weights are the
-	// engine's as the VS reads them on both routes (SkinningHelper.ExtractSkinnedGeometry: GPUBoneWeights); a rigid shape's are
-	// (1, 0, 0, 0): t = 0, as its rigid VS has no eye.
-	float sseEyeT = 1.0 - (((boneWeightsIn.x + boneWeightsIn.y) + boneWeightsIn.z) + boneWeightsIn.w);
-" & AppSkinLaw.EditViewSkinGlsl & "
-	// The eye term is the frame's: neither route's skin has it (q = sum(w M v)).
-	skinnedPos = skinnedPos + sseEyeT * uSkinEye;
-
-	// Eye-coordinate position of vertex (now using skinned position)
-	vec3 vPos = vec3(matModelView * vec4(skinnedPos, 1.0));
-	gl_Position = gl43ClipToGl(matProjection * vec4(vPos, 1.0));
-	vWorldPos = vec3(matModel * vec4(skinnedPos, 1.0));
-
-	// TBN in view space
-	vec3 mv_normal = mv_normalMatrix * skinnedNormal;
-	vec3 mv_tangent = mv_normalMatrix * skinnedTangent;
-	vec3 mv_bitangent = mv_normalMatrix * skinnedBitangent;
-
-    mv_tbn = mat3(mv_tangent.x,   mv_tangent.y,   mv_tangent.z,
-              mv_bitangent.x, mv_bitangent.y, mv_bitangent.z,
-              mv_normal.x,    mv_normal.y,    mv_normal.z);
-
-	viewDirRaw = normalize(-vPos);
-
-	lightFrontal = normalize(mat3(matView) * frontal.direction);
-	lightDirectional0 = normalize(mat3(matView) * directional0.direction);
-	lightDirectional1 = normalize(mat3(matView) * directional1.direction);
-	lightDirectional2 = normalize(mat3(matView) * directional2.direction);
-
-	if (!bShowTexture || bWireframe)
-	{
-		vColor *= clamp(vec4(color, 1.0), 0.0, 1.0);
-	}
-
-	if (!bWireframe)
-	{
-		vColor.rgb *= subColor;
-
-		if (bShowWeight)
-		{
-			weightColor = colorRamp(vertexWeight);
-		}
-	}
-}
-"
-    Friend Shared ReadOnly Fragment_SSE As String = "
-#version 430
-
-// ##################################################################################################
-// WHAT THIS PROGRAM DRAWS IN SKYRIM SE'S FRAME (Ola SSE S1 F4). A LIGHTING shape is the engine's own: its z-prepass, map,
-// mask and colour passes are the transcribed g6 / g7 programs (RenderableMesh.DrawSseEnginePrepass, RenderShadowMapSse,
-// DrawSseEngineLit). This program draws only:
-//   * the EFFECT shapes (BSEffectShader, .bgem): colour and z-prepass, until S2 transcribes their VS;
-//   * the debug and edit views (wireframe, mask, weights, DebugMode), until S7 (D-20). As Fallout 4's views: a shape the
-//     z-prepass draws keeps the prepass's fragments - the engine's own depth PS text (SseUtilityTechnique.PrepassAlphaKill) on
-//     the prepass VS's TEXCOORD2 / TEXCOORD4 - and writes its own depth, the frame has no prepass (PreviewModel.FramePrepassRuns);
-//   * the translucent decals' base (user decision 7-oct-2026): the depth draw, and - compiled with SSE_DECAL_BASE_SURFACE
-//     (Shader_Class_SseDecalBaseSurface) - the base surface, lit by the app as before F4.
-// Skyrim SE draws its shadow maps with the engine's emitter (utility technique of mode 0xE) in every frame: there is no
-// app shadow program and no shadow lookup here.
-//
-// ALSO: this GLSL lives inside a VB Const String. It must be PURE ASCII, and it must NOT contain a
-// double quote -- a quote closes the VB literal, and escaping it as a pair sends a stray quote to
-// the driver. The glsl-ascii gate in Tools/ParityGate enforces both.
-// ##################################################################################################
-// SSE fragment shader with model-space normal (MSN) support
-
-/*
- * BodySlide and Outfit Studio
- * Shaders by jonwd7 and ousnius
- * https://github.com/ousnius/3rd party references/BodySlide-and-Outfit-Studio
- * http://www.niftools.org/
- * Modified By Manolo For WardrobeManager
- */
-
-uniform sampler2D texDiffuse;
-uniform sampler2D texNormal;
-
-uniform bool bLightEnabled;
-uniform bool bShowTexture;
-uniform bool bShowMask;
-uniform bool bShowWeight;
-uniform bool bWireframe;
-uniform bool bApplyZap;
-// SSE facegen: bHasDetailMask gatea TODA la cadena de albedo facegen (softlight con el facetint del
-// slot 6 en texGlowmap + amplify del detail del slot 3 en texDetailMask). El engine no gatea por
-// textura presente: rellena los slots vacios con sus defaults, y Render.vb hace lo mismo.
-
-uniform bool bNormalMap;
-uniform bool bModelSpace;
-uniform bool bAlphaTest;
-uniform bool bHairTint;
-uniform bool bDoubleSided;
-uniform bool bHide;
-
-uniform bool bIsEffectShader;
-// APP OPTION, NOT THE ENGINE: the post-off 2.3.8 display tail (LegacyDisplaySource; ApplyMaterial uploads both).
-uniform bool bLegacyDisplay;
-uniform float uSceneToLinear;
-
-uniform mat4 matModel;
-uniform mat4 matModelViewInverse;
-uniform float DebugMode;
-
-uniform	vec2 uvOffset;
-uniform vec2 uvScale;
-uniform float alpha;
-uniform float WireAlpha;
-
-uniform float alphaThreshold;
-
-uniform vec3 ambientSky;       // hemispheric ambient: color when N points world-up (+Z)
-uniform vec3 ambientGround;    // hemispheric ambient: color when N points world-down (-Z)
-
-struct DirectionalLight
-{
-	vec3 diffuse;
-	vec3 direction;
-};
-
-uniform DirectionalLight frontal;
-uniform DirectionalLight directional0;
-uniform DirectionalLight directional1;
-uniform DirectionalLight directional2;
-
-in vec3 lightFrontal;
-in vec3 lightDirectional0;
-in vec3 lightDirectional1;
-in vec3 lightDirectional2;
-
-in vec3 viewDirRaw;
-in mat3 mv_tbn;
-in mat3 v_msnMatrix;  // MSN: per-vertex local->view (skinning+view combined in vertex shader)
-
-in float maskFactor;
-flat in int ZappedVert;
-in vec3 weightColor;
-
-in vec4 vColor;
-in vec2 vUV;
-
-layout(location = 0) out vec4 fragColor;
-" & SceneComposition.DrawFoot_Sse_Glsl & "// SSE SAO normals target (o2 of the opaque MRT, RE_SAO_BOTH 7.1 / 11-12); written only while draw buffer 3 is bound (SSE + post).
-layout(location = 3) out vec4 aoNormalOut;
-// SSE SNOW o3 -> kSNOW_SPECALPHA (RT 0x70, R8G8_UNORM, 0x14153B87B..8A3): written only while draw buffer 4 is bound (SSE + post,
-// the opaque MRT) and only by a snow draw (Render.vb masks buffer 4 for every other draw: a PS without o3 leaves the RT as it is).
-layout(location = 4) out vec4 snowSpecAlphaOut;
-// THE TRANSLUCENT DECALS' BASE (DecalBaseTarget; user decision 7-oct-2026). uDecalBaseMode (RenderableMesh.DecalBaseMode; Fallout 4's effect foot reads the same modes, Fo4EffectSource) - the base depth
-// draw of a decal whose colour blend's source factor is SRC_ALPHA keeps only its fragments with alpha > 0 (RenderableMesh.
-// DecalBaseMode). SSE_DECAL_BASE_SURFACE (sseDecalBaseSurface; the program Shader_Class_SseDecalBaseSurface): the base SURFACE draw - the
-// same fragment text, inputs and discards as the decal's depth draw (so the same fragments), lit as a plain surface: albedo = the preview's background at the pixel (the SSE scene is raw,
-// Shader_Base_Class.MaterialColor), normal = the geometric normal (geoNormal), no specular, back / soft / rim light, envmap,
-// emissive or hair tint, the lit colour also for an effect, ALPHA THE DECAL'S (user decision 7-oct-2026, 3: the base follows the
-// decal's alpha; RenderableMesh.DrawDecalBaseSurface blends it SRC_ALPHA / ONE_MINUS_SRC_ALPHA, coverage ONE / ONE_MINUS_SRC_ALPHA).
-uniform int uDecalBaseMode;
-#ifdef SSE_DECAL_BASE_SURFACE
-const bool sseDecalBaseSurface = true;
-#else
-const bool sseDecalBaseSurface = false;
-#endif
-" & BackgroundFadeSource.Fade_Helper & "
-vec3 sseAoLitNormal = vec3(0.0, 0.0, 1.0);
-
-// El engine RENORMALIZA el vector de vista POR PIXEL, no confia en el interpolado: todos los PS de
-// BSLightingShader abren con `dp3 r0.x, v6.xyzx, v6.xyzx ; rsq r0.x, r0.x` y recien ahi construyen
-// el half-vector (`mad r5.xyz, v6.xyzx, r0.xxxx, cb2[0].xyzx`). El VS de la app ya emitia
-// normalize(-vPos), pero la INTERPOLACION lo desnormaliza a lo ancho del triangulo, y de ahi salian
-// H, N.V, el rim y la reflexion del cubemap con largo != 1. viewDirRaw = el varying crudo;
-// viewDir = su version unitaria, asignada al entrar a main() antes de cualquier uso.
-vec3 viewDir = vec3(0.0);
-
-vec3 normal = vec3(0.0);
-
-vec2 uv = vec2(0.0);
-vec3 albedo = vec3(0.0);
-
-vec4 baseMap = vec4(0.0);
-vec4 normalMap = vec4(0.0);
-
-
-
-" & LegacyDisplaySource.Tonemap_Glsl & SseLitTailSource.Tail_Glsl & "
-// SSE BSLighting Hair technique with DEPTH_WRITE_DECALS (SseRenderPassLaw): the 4/255 discard and saturate(1.05 a).
-uniform bool bSseHairDepthWriteDecal;
-// l(-0.015686) of that discard (PS idx 9031: mad r0.w, a, v11.w, l(-0.015686)) is the token 0xBC808081 = -4/255 in float32;
-// the printed decimal would be 0xBC807FED. A macro, not a const: glslang rejects uintBitsToFloat in a global const initializer.
-#define SSE_L_M0_015686 uintBitsToFloat(0xBC808081u)
-// invFrameBufferRange (sseInvFramebufferRange) and the lighting output tail: SseLitTailSource.
-// The space the SSE lighting PS works in, as a rotation of an app-WORLD direction (Render.vb SseLitSpace): identity when
-// the technique is SKINNED (world space), otherwise the inverse of the matrix the app places the shape with (its model space).
-uniform mat3 uSseLitSpace;
-// SSE SNOW (technique bit 21, SseRenderPassLaw.SnowTechnique). The snow PS is the same key without bits 21 / 19 with SpecularColor 0
-// (re2/snowblood validate_snow.py law (a)) and writes o3 = (dot(rim + point-light specular, (0.3, 0.59, 0.11)), t0.a) (laws (b), (c)).
-// rim = (w > 1e-5) * x * pow(1 - sat(Ng.V), y) * pow(1 - sat(n.V), z); uSseSnowRim = cb1[13] (SseRenderPassLaw.SnowRimLightParameters).
-uniform bool bSseSnow;
-uniform vec4 uSseSnowRim;
-// SKYRIM SE PARALLAX (technique type 3) and MULTILAYER PARALLAX (type 11), S-P / S-M (Render.vb ApplyMaterial): texHeight = slot 3
-// (PS t3), texInnerLayer = slot 6 (PS t8), uMlpLayer = PS cb1[6] (inner layer thickness, refraction scale, inner scale u, v).
-uniform bool bSseParallax;
-uniform sampler2D texHeight;
-
-// VIEW-space direction -> WORLD (the parallax offset; the base surface's hemisphere).
-vec3 toWorldDir(in vec3 v)
-{
-	return normalize(vec3(matModel * (matModelViewInverse * vec4(v, 0.0))));
-}
-
-#ifdef SSE_DECAL_BASE_SURFACE
-" & SseBaseSurfaceSource.Light_Glsl & "#endif
-
-" & D3d11SemanticsSource.Glsl & SseUtilitySource.Literals & "
-// THE Z-PREPASS'S CUT OF THE DEBUG AND EDIT VIEWS (as Fallout 4's, Shader_Class_Fo4EditView; RenderableMesh.ApplySseEditViewDepthCut):
-// a shape the z-prepass draws (SseRenderPassLaw InPrepass) keeps the prepass's fragments: uSsePrepassPs = the record of its depth
-// PS (SseUtilityTechnique.Slot2BTechnique mode 0xC, PixelShaderKey; 0 = the null PS, no cut), run with its own text
-// (SseUtilityTechnique.PrepassAlphaKill), its constants (AlphaTestRef, cb11_AlphaTestRef: RenderableMesh.SsePrepassPsConstants, the
-// prepass draw's own writer) and its t0 (the base texture, SamplerLaw.UtilityDiffuse, at SamplerLaw.AppUnit.EditViewPrepassT0), on
-// the prepass VS's TEXCOORD2.zw / TEXCOORD4.x (Vertex_SSE vSsePrepassTexcoord: rec 11025 l. 70-71).
-uniform bool bSsePrepassCut;
-uniform int uSsePrepassPs;
-uniform vec4 AlphaTestRef;
-uniform vec4 cb11_AlphaTestRef;
-// An effect's prepass PS (Ola SSE S2, U5: 11464 / 11465 / 11466, technique bit 29) read BaseColor, PropertyColor and the palette t7.
-uniform vec4 BaseColor;
-uniform vec4 PropertyColor;
-layout(binding = " & CStr(CInt(SamplerLaw.AppUnit.EditViewPrepassT0)) & ") uniform sampler2D t0;
-layout(binding = " & CStr(CInt(SamplerLaw.AppUnit.EditViewPrepassT7)) & ") uniform sampler2D t7;
-in vec3 vSsePrepassTexcoord;
-vec4 sutl_TEXCOORD2;
-vec4 sutl_TEXCOORD4;
-" & SseUtilityTechnique.PrepassAlphaKill() & "
-bool ssePrepassCutKills()
-{
-	sutl_TEXCOORD2 = vec4(0.0, 1.0, vSsePrepassTexcoord.xy);
-	sutl_TEXCOORD4 = vec4(vSsePrepassTexcoord.z, 0.0, 0.0, 0.0);
-	vec4 o;
-	bool k = false;
-" & SseUtilityTechnique.PrepassAlphaKillDispatch("uSsePrepassPs") & "
-	return k;
-}
-void main(void)
-{
-	viewDir = normalize(viewDirRaw);   // engine: rsq(dot(v6,v6)) por pixel, ver la nota del varying
-    uv = vUV * uvScale + uvOffset;
-	// The views' cut (uniform control flow: the texture reads of the depth PS keep their derivatives).
-	bool ssePrepassKill = false;
-	if (!bWireframe && bSsePrepassCut && uSsePrepassPs != 0)
-		ssePrepassKill = ssePrepassCutKills();
-	// PARALLAX (technique type 3; the 72 type-3 PS of the cache, rec 8047 l. 66-73): uv' = v1 + normalize(v6).xy * (t3.r * 0.08 - 0.04),
-	// v6 = cb2[6] - pos in the PS space (model: the type-3 VS 03000001 / 03000201 write o6 = cb2[6] - v0 and none is SKINNED),
-	// .xy taken after the 3D normalize; t0 and t1 are sampled at uv', t3 at v1. The z-prepass above keeps v1 (BSUtilityShader).
-	if (bSseParallax && bShowTexture && !bWireframe)
-		uv += normalize(uSseLitSpace * toWorldDir(viewDir)).xy * (texture(texHeight, uv).r * 0.08 - 0.04);
-	vec4 color = vColor;
-	// HairTint technique (6): its PS reads COLOR0.yw only (input signature `COLOR 0 xyzw 12 NONE float y w`, PS 0x06010203
-	// rec 8996): no vertex-colour rgb multiply; COLOR0.y is the tint mask (the hair tint below), .w the alpha.
-	albedo = (bHairTint && !bIsEffectShader) ? vec3(1.0) : vColor.rgb;
-	if (!bWireframe)
-	{
-		if (bShowTexture)
-		{
-			// Diffuse Texture
-			baseMap = texture(texDiffuse, uv);
-			albedo *= baseMap.rgb;
-			color.a *= baseMap.a;
-
-			// Diffuse texture without lighting
-			color.rgb = albedo;
-
-			// El sampleo del normal map va FUERA de `bLightEnabled`: el bloque
-			// del EFFECT shader (bIsEffectShader) es HERMANO de bLightEnabled, no esta anidado bajo el, y
-			// lee `normalMap`. Con el sampleo adentro, un bLightEnabled=False dejaba normalMap en su valor
-			// inicial y el camino BGEM leia basura.
-			if (bNormalMap)
-			{
-				normalMap = texture(texNormal, uv);
-			}
-
-		}
-
-		// LA NORMAL SE CALCULA ACA, FUERA DE `bLightEnabled`, y no adentro como estaba.
-		// Motivo: `if (bIsEffectShader)` NO esta anidado bajo bLightEnabled -- es su HERMANO, los dos
-		// cuelgan de `if (!bWireframe)`; bLightEnabled ABRE y CIERRA antes de que el effect empiece.
-		// Y el effect lee `normal` en DOS sitios que no cuelgan de bLightEnabled: el
-		// `abs(dot(normal, viewDir))` del falloff y el `reflect(-viewDir, normal)` del cubemap. Con la semilla adentro,
-		// `bLightEnabled = False` dejaba `normal` en vec3(0.0): el falloff salia constante en toda la
-		// malla y el cubemap se sampleaba a lo largo del rayo de camara en vez de la reflexion.
-		// No explotaba porque `SetBool(bLightEnabled, True)` es el UNICO call-site del arbol.
-		//
-		// POR QUE ES IDENTICO mientras el uniform sea True: ninguna sentencia que quedo en el medio LEE
-		// `normal`, `normalMap` ni `geoNormal`, y nada de lo que se movio lee `albedo`. Lo que salta por
-		// encima es el bloque FACEGEN (softlight + detail), que escribe `albedo` y no toca la normal.
-		// MEDIDO, no argumentado: ShadowGate frame a frame, con control positivo y de determinismo.
-		// Start off neutral (for MSN shapes, mv_tbn is degenerate so use v_msnMatrix)
-		if (bModelSpace)
-		{
-			normal = normalize(v_msnMatrix * vec3(0.0, 0.0, 1.0));
-		}
-		else
-		{
-			normal = normalize(mv_tbn * vec3(0.0, 0.0, 0.5));
-		}
-
-		// GEOMETRIC normal, captured before the normal map perturbs `normal`. Used ONLY for the
-		// shadow normal-offset -- shading keeps using the perturbed one. The reason: offsetting along a
-		// normal-mapped direction turns part of the push into a lateral
-		// slide along the surface and leaves acne that follows the TEXTURE detail.
-		vec3 geoNormal = normal;
-
-		if (bShowTexture && bNormalMap)
-		{
-			if (bModelSpace)
-			{
-				// Model Space Normal Map (SSE _msn)
-				// Bethesda SSE stores normals as (X, Z, Y) - swizzle .rbg to get (X, Y, Z)
-				// matching NIF object-space where Y=forward, Z=up
-				normal = normalize(normalMap.rbg * 2.0 - 1.0);
-				// Transform from NIF local/object space to view space
-				// v_msnMatrix = mv_normalMatrix * skinNormalMat (per-vertex, from vertex shader)
-				normal = normalize(v_msnMatrix * normal);
-			}
-			else
-			{
-				normal = (normalMap.rgb * 2.0 - 1.0);
-
-
-				// Tangent space map
-				normal = normalize(mv_tbn * normal);
-			}
-		}
-
-		// !! EN MODEL-SPACE NORMALS, `geoNormal` NO SIRVE: la semilla de arriba es el eje +Z del
-		// OBJETO llevado a vista (v_msnMatrix * (0,0,1)), o sea una direccion CONSTANTE por shape,
-		// no la normal del fragmento. Usarla para el normal-offset empujaba toda la malla en la
-		// misma direccion y en la mitad opuesta el offset apuntaba HACIA ADENTRO de la superficie:
-		// acne solido. En MSN la normal del mapa ES la normal de la geometria (el mapa guarda la
-		// normal de objeto, no una perturbacion tangente), asi que es la correcta para el offset.
-		if (bModelSpace)
-			geoNormal = normal;
-
-		// The normal the lighting uses, before the double-sided flip: the engine's lighting PS never flips (RE_SAO_BOTH 12.6.2,
-		// 0/6924 with SV_IsFrontFace) and writes this same n to o2.
-		sseAoLitNormal = normal;
-
-		// Double-sided: flip normal for back faces
-		if (bDoubleSided && !gl_FrontFacing)
-		{
-			normal = -normal;
-			geoNormal = -geoNormal;
-		}
-
-#ifdef SSE_DECAL_BASE_SURFACE
-		// THE TRANSLUCENT DECALS' BASE SURFACE (user decision 7-oct-2026; before F4 the base-surface case of the lighting branch,
-		// moved here with its arithmetic): a plain surface - albedo = the preview's background at the pixel, normal = the geometric normal
-		// (geoNormal) - lit by the rig's four directional lights (their N.L term: no specular, back, soft or rim light), the hemisphere
-		// ambient, no envmap, emissive, multi-layer or hair tint, and the lighting tail (SseLitTailSource) with no specular. Unshadowed:
-		// the frame's mask is the engine's and the base is the app's pass, where the frame has no depth.
-		if (bLightEnabled)
-		{
-			normal = geoNormal;
-			albedo = backgroundAt(gl_FragCoord.xy);
-			vec3 lit = albedo * sseBaseSurfaceLight(normal, lightFrontal, lightDirectional0, lightDirectional1, lightDirectional2, toWorldDir(normal).z);
-			color.rgb = sseLitOutput(lit, vec3(0.0), 1.0, sseLitTailZ);
-			if (bSseSnow)
-			{
-				float snowRim = (uSseSnowRim.w > 0.00001 ? uSseSnowRim.x : 0.0)
-					* pow(1.0 - clamp(dot(geoNormal, viewDir), 0.0, 1.0), uSseSnowRim.y)
-					* pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), uSseSnowRim.z);
-				snowSpecAlphaOut = vec4(dot(vec3(snowRim), vec3(0.3, 0.59, 0.11)), baseMap.a, 0.0, 0.0);
-			}
-		}
-#endif
-
-
-		if (bShowMask)
-		{
-          color.rgb *= maskFactor;
-		}
-
-		if (bShowWeight)
-		{
-			color.rgb *= weightColor;
-		}
-
-		// RAW, LIKE THE ENGINE: SSE's PS (lighting and effect) write their colour with no curve and no encode, into
-		// the R11G11B10 HDR target; the curve is the post (ImageSpace HDR PS record 15846, PostProcess.vb).
-		// POST OFF (bLegacyDisplay): THE 2.3.8 DISPLAY TAIL, NOT THE ENGINE, applied to the value in the space
-		// 2.3.8 gave it. Lit: 2.3.8 shaded it LINEAR (sRGB-SRV diffuse) and encoded 1/2.2; the SSE value is raw
-		// (display) now -> to linear (2.2), Hable / Hable(1), 1/2.2. Effect: 2.3.8 tonemapped its display-space
-		// value with no encode; raw now -> Hable / Hable(1).
-		if (bLegacyDisplay)
-		{
-			color.rgb = legacyLitDisplay(color.rgb, uSceneToLinear);
-		}
-	}
-	else
-	{
-    vec3 shaded = color.rgb ;
-     if (bShowTexture)
-     {
-     shaded=texture(texDiffuse, uv).rgb;
-      }
-     shaded *= maskFactor;
-     color = vec4(shaded, WireAlpha) ;
-	}
-
-	// No clamp: o0 is not saturated. The wireframe branch is drawn on the display target (RGBA8, saturates on write).
-	fragColor = color;
-
-
-
-//====================DEBUG MODE==========================
-if (DebugMode > 0.0) {
-    // MISMA ESTRUCTURA QUE EL BLOQUE DE FALLOUT 4 (Shader_Class_Fo4EditView), y la ley de cada rama copiada del camino
-    // ILUMINADO DE ESTE fragment -- que no es igual al de FO4 y por eso no se puede compartir el
-    // texto: en tangent-space SSE NO reconstruye el canal azul (usa los tres canales del mapa tal
-    // cual) y FO4 si lo reconstruye. Ver los dos `if (bShowTexture && bNormalMap)` de cada fragment.
-    vec3 dbgNormal;
-    if (bModelSpace) {
-        // EN MSN LA NORMAL DE LA GEOMETRIA ES LA DEL MAPA, no la semilla. Lo dice el camino iluminado
-        // de este mismo fragment, que en esta rama hace `geoNormal = normal` con la razon escrita al
-        // lado: la semilla `v_msnMatrix * (0,0,1)` es el eje +Z del OBJETO, o sea una direccion
-        // CONSTANTE por shape -- dibujarla pinta la cabeza entera de un color plano que no dice nada
-        // del fragmento. El mapa guarda la normal de objeto (no una perturbacion tangente), asi que
-        // decodificarlo ES leer la normal de la geometria.
-        // Se muestrea texNormal y NO se reusa `normalMap`: esa variable arranca en vec4(0.0) y solo se
-        // llena dentro de la rama de iluminacion, asi que con bLightEnabled apagado saldria negra.
-        if (bShowTexture && bNormalMap) {
-            dbgNormal = normalize(v_msnMatrix * (texture(texNormal, uv).rbg * 2.0 - 1.0));
-        } else {
-            dbgNormal = normalize(v_msnMatrix * vec3(0.0, 0.0, 1.0));
-        }
-    } else {
-        dbgNormal = normalize(mv_tbn * vec3(0.0, 0.0, 1.0));
-    }
-
-    // Gris plano = `esta vista NO APLICA a esta shape`. Ver el bloque gemelo de FO4.
-    // OJO: la version anterior SI dibujaba algo en model-space, y las tres cosas que dibujaba estaban
-    // mal. Tangente y bitangente salian de `v_msnMatrix * X/Y`, que son los EJES DEL OBJETO llevados a
-    // vista -- no una base tangente, que en MSN no se usa. Y el modo 4 comparaba la normal del mapa
-    // contra el eje +Z del objeto y llamaba `error de TBN` a esa diferencia, que es grande en toda la
-    // malla POR DISENO (para eso existe el mapa). O sea: rojo por todos lados y ninguna conclusion.
-    vec4 noAplica = vec4(0.5, 0.5, 0.5, 1.0);
-
-    if (abs(DebugMode - 1.0) < 0.5) {
-        // Modo 1: la normal GEOMETRICA (la semilla del camino iluminado), en espacio de vista.
-        // ANTES en MSN esta vista decodificaba `normalMap`, con dos problemas: mezclaba `normal de la
-        // geometria` con `normal del mapa` segun la shape -- dos cantidades distintas bajo un mismo
-        // nombre -- y leia una variable que arranca en vec4(0.0) y solo se llena dentro de la rama de
-        // iluminacion, asi que con bLightEnabled apagado la vista salia negra.
-        fragColor = vec4(dbgNormal * 0.5 + 0.5, 1.0);
-    }
-    else if (abs(DebugMode - 2.0) < 0.5) {
-        // Modo 2: tangentes. Solo en tangent-space.
-        if (bModelSpace) {
-            fragColor = noAplica;
-        } else {
-            fragColor = vec4(normalize(mv_tbn * vec3(1.0, 0.0, 0.0)) * 0.5 + 0.5, 1.0);
-        }
-    }
-    else if (abs(DebugMode - 3.0) < 0.5) {
-        // Modo 3: bitangentes. Solo en tangent-space.
-        if (bModelSpace) {
-            fragColor = noAplica;
-        } else {
-            fragColor = vec4(normalize(mv_tbn * vec3(0.0, 1.0, 0.0)) * 0.5 + 0.5, 1.0);
-        }
-    }
-    else if (abs(DebugMode - 4.0) < 0.5) {
-        // Modo 4: error de TBN. NO APLICA en model-space: ahi no hay TBN que comparar. Como todas las vistas conserva los descartes
-        // del cuadro y el corte de su profundidad de abajo (antes volvia aca y se los salteaba; Fallout 4 lo corrigio en la ola 7f,
-        // Skyrim SE en la Ola SSE S1 F4, la misma estructura).
-        if (bModelSpace) {
-            fragColor = noAplica;
-        } else {
-        // Modo 4 TBN: error comparison between mv_tbn and Gram-Schmidt corrected TBN
-        vec3 Tm = normalize(mv_tbn * vec3(1.0, 0.0, 0.0));
-        vec3 Bm = normalize(mv_tbn * vec3(0.0, 1.0, 0.0));
-        vec3 Nm = normalize(mv_tbn * vec3(0.0, 0.0, 1.0));
-
-        vec3 Tgs = normalize(Tm - Nm * dot(Nm, Tm));
-        vec3 Bx  = normalize(cross(Nm, Tgs));
-        float h  = sign(dot(Bm, Bx));
-        mat3 tbn_fixed = mat3(Tgs, Bx * h, Nm);
-
-        vec3 n_ts = vec3(0.0, 0.0, 1.0);
-        vec3 nA;
-        vec3 nB;
-        if (bShowTexture && bNormalMap) {
-            // SIN reconstruir el azul: asi decodifica el camino iluminado de SSE (a diferencia de
-            // FO4, que si lo reconstruye). Antes esta rama hacia el sqrt de FO4 y por lo tanto
-            // media el error sobre una normal que este juego nunca calcula.
-            n_ts = texture(texNormal, uv).rgb * 2.0 - 1.0;
-        }
-        nA = normalize(mv_tbn    * n_ts);
-        nB = normalize(tbn_fixed * n_ts);
-
-        float errN = 0.5 * length(nA - nB);
-
-        float IA = max(dot(nA, lightFrontal), 0.0)
-                 + max(dot(nA, lightDirectional0), 0.0)
-                 + max(dot(nA, lightDirectional1), 0.0)
-                 + max(dot(nA, lightDirectional2), 0.0);
-
-        float IB = max(dot(nB, lightFrontal), 0.0)
-                 + max(dot(nB, lightDirectional0), 0.0)
-                 + max(dot(nB, lightDirectional1), 0.0)
-                 + max(dot(nB, lightDirectional2), 0.0);
-
-        float errL = abs(IA - IB);
-
-        float E = clamp(max(errN, errL), 0.0, 1.0);
-
-        float good = 1.0 - smoothstep(0.0, 0.15, E);
-        float bad  = smoothstep(0.0, 0.15, E);
-        float hvis = h * 0.5 + 0.5;
-
-        fragColor = vec4(bad, good, hvis, 1.0);
-        }
-    }
-    else if (abs(DebugMode - 5.0) < 0.5) {
-        // Modo 5: EL NORMAL MAP CRUDO, tal cual lo devuelve el sampler. Sin decodificar (nada de
-        // *2-1), sin el swizzle .rbg del model-space y sin pasar por la TBN ni por v_msnMatrix: se ve
-        // el contenido del archivo. Sirve igual para las dos familias de SSE, y ademas es la forma de
-        // ver de un vistazo cual es cual: un normal map tangent-space es azulado (Z domina) y uno
-        // model-space es multicolor.
-        // OJO: se muestrea texNormal y NO se reusa `normalMap`: esa variable arranca en vec4(0.0) y solo
-        // se llena adentro de la rama de iluminacion, asi que con bLightEnabled apagado esta vista
-        // habria salido NEGRA sin que nada lo dijera.
-        if (bShowTexture && bNormalMap) {
-            fragColor = vec4(texture(texNormal, uv).rgb, 1.0);
-        } else {
-            fragColor = vec4(0.5, 0.5, 1.0, 1.0);
-        }
-    }
-}
-//===================END DEBUG MODE=======================
-
-if (bHide)
-	    {
-            discard;
-	    }
-
-  	if (bApplyZap) // Codigo Manolo para el ZAP
-    {
-  //  if (!bShowMask)
-   // {
-  	    if (ZappedVert==1)
-	    {
-    	    discard;
-	    }
-        }
-    //}
-
-   	if (!bWireframe)
-	{
-		// BGSM: apply material alpha (NifSkope sk_default.frag does this). An EFFECT (Ola SSE S2, U5 - user decision 10-nov-2026, Fallout 4's
-		// rule of 21-oct, Shader_Class_Fo4EditView): this program draws it only in the debug views, which write no effect colour - the
-		// shape keeps the cut of its depth (its prepass's below, or the test of its colour pass on the value the view writes, 1.0) and
-		// its output alpha is 1.0.
-		if (bIsEffectShader)
-			fragColor.a = 1.0;
-		else
-			fragColor.a *= alpha;
-		// Hair technique with DEPTH_WRITE_DECALS (descriptor bit 15; SseRenderPassLaw): a < 4/255 is discarded, then
-		// the alpha is saturate(1.05 a) for the test below AND for the output (idx 9031 l. 62-69, 96;
-		// Tools/re-docs/RE_SSE_PASS_GROUPS_DEPTH_2026-10-03.md 13).
-		if (bSseHairDepthWriteDecal)
-		{
-			if (fragColor.a + SSE_L_M0_015686 < 0.0)
-				discard;
-			fragColor.a = clamp(1.05 * fragColor.a, 0.0, 1.0);
-		}
-
-		// COMPARADOR: el engine descarta con `<` estricto -- CONSERVA la igualdad (GEQUAL).
-		// SSE, define DO_ALPHA_TEST (delta de +6 instr, identico en las 11 tecnicas que lo llevan):
-		//   mul r0.w, r0.w, cb2[3].z          ; alpha del material
-		//   mad r0.x, r0.w, v11.w, -cb11[0].x ; (texAlpha * matAlpha * vColor.a) - AlphaTestRef
-		//   lt r0.x, r0.x, l(0.000000) ; discard_nz r0.x
-		// -> descarta si alpha < ref. El `<=` de la app tambien descartaba alpha == ref, que con
-		// alpha de 8 bits y refs tipicas (128/255) es una franja real de pixeles. Mismo fix en FO4.
-		// El ORDEN si coincidia: SSE multiplica el alpha del material ANTES del test (cb2[3].z), que
-		// es lo que hace la linea de arriba -- y ahi SSE difiere de FO4, que testea sin el.
-		// The debug and edit views of a prepass shape: the prepass's cut instead (as Fallout 4's views).
-		if (bSsePrepassCut)
-		{
-			if (ssePrepassKill)
-				discard;
-		}
-		else if (bAlphaTest)
-			if (fragColor.a < alphaThreshold) // GL_GEQUAL (engine: discard si alpha < ref)
-				discard;
-
-	}
-
-	// The translucent decals' base: the depth and surface draws keep the fragments the decal paints (uDecalBaseMode); the
-	// surface keeps the decal's alpha (its opacity: the base follows the decal's alpha).
-	if ((uDecalBaseMode == 1 && fragColor.a <= 0.0) || uDecalBaseMode == 3 || (uDecalBaseMode == 4 && fragColor.a >= 1.0)) discard;
-
-	// SAO normals target: an effect's and a lighting shape's are their engine PS's o2 (Ola SSE S1 F3, S2 F3.3); this program writes none.
-	aoNormalOut = vec4(0.0);
-	appCoverage(fragColor);
-}
-"
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Vertex_SSE, GateFragmentSseMutants(Fragment_SSE))
-
-    ''' <summary>THE VERTEX STAGE OF THE TRANSLUCENT DECALS' BASE (pre-S7 T3): Vertex_SSE's own text on the GPU's own arithmetic (AppSkinLaw.GpuOperatorsGlsl in
-    ''' the place of AppIeeeGlsl). It is the only thing Vertex_SSE's text draws in a frame of the game, where nothing compares it with the CPU's skin; the
-    ''' bits of the CPU are the edit views' and only they pay for them. The base's depth draw (Shader_Class_SseDecalBaseDepth) and its surface draw
-    ''' (Shader_Class_SseDecalBaseSurface, EQUAL against that depth) share it: one text, one position.</summary>
-    Friend Shared ReadOnly Vertex_SseDecalBase As String = Vertex_SSE.Replace(AppSkinLaw.AppIeeeGlsl, AppSkinLaw.GpuOperatorsGlsl)
-
-    ''' <summary>DEBUG / GATE (ShadowGate --sse-effect-edit-frames, rev-13): Fragment_SSE under the mutant sse-dbg-eff-computed-alpha - an effect in a
-    ''' debug view cut by its computed alpha (the base texture's alpha times the material's against the threshold: the effect branch S2 retired)
-    ''' instead of the test of its colour pass on the 1.0 the view writes (U5). The text unchanged otherwise (the text Spec compiles,
-    ''' listed as RENDER-SSE-FRAGMENT-SPEC in FaceTintCompositor.AllShaderSources).</summary>
-    Friend Shared Function GateFragmentSseMutants(text As String) As String
-#If DEBUG Then
-        If Fo4GBufferConstants.GateMutantOn("sse-dbg-eff-computed-alpha") Then
-            Dim cut = "		else if (bIsEffectShader && bAlphaTest && texture(texDiffuse, uv).a * alpha < alphaThreshold)" & vbLf & "			discard;" & vbLf
-            Return text.Replace("		else if (bAlphaTest)", cut & "		else if (bAlphaTest)")
-        End If
-#End If
-        Return text
-    End Function
-
-    ''' <summary>THE TRANSLUCENT DECALS' BASE SURFACE OF SKYRIM SE (user decision 7-oct-2026; Ola SSE S1 F4): Fragment_SSE's own text compiled
-    ''' with SSE_DECAL_BASE_SURFACE - the same inputs, discards and alpha as the decal's base depth draw, the plain surface's light of the app
-    ''' (Shader_Class_SseDecalBaseSurface; RenderableMesh.DrawDecalBaseSurface). One text: the define is the only difference.</summary>
-    Friend Shared ReadOnly Fragment_SseDecalBaseSurface As String = FragmentWithDefine(Fragment_SSE, "SSE_DECAL_BASE_SURFACE")
-
-    ''' <summary>Is <paramref name="p"/> Skyrim SE's app program - Fragment_SSE, as itself, as the decals' base depth (Shader_Class_SseDecalBaseDepth) or
-    ''' compiled as the decals' base surface (Shader_Class_SseDecalBaseSurface)? The one test of ApplyMaterial's Skyrim SE branch.</summary>
-    Friend Shared Function IsSseAppProgram(p As Shader_Base_Class) As Boolean
-        Return TypeOf p Is Shader_Class_SSE OrElse TypeOf p Is Shader_Class_SseDecalBaseDepth OrElse TypeOf p Is Shader_Class_SseDecalBaseSurface
-    End Function
-
-    ''' <summary><paramref name="fragment"/> (which starts with its #version line) with <c>#define <paramref name="name"/></c> after it.</summary>
-    Friend Shared Function FragmentWithDefine(fragment As String, name As String) As String
-        Dim v = fragment.IndexOf("#version 430", StringComparison.Ordinal)
-        If v < 0 Then Throw New InvalidOperationException("FragmentWithDefine: no #version line")
-        Dim e = fragment.IndexOf(ChrW(10), v)
-        Return fragment.Substring(0, e + 1) & "#define " & name & ChrW(10) & fragment.Substring(e + 1)
-    End Function
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-
-End Class
-''' <summary>THE TRANSLUCENT DECALS' BASE DEPTH OF SKYRIM SE: Shader_Class_SSE's fragment (uDecalBaseMode) behind the base's vertex stage
-''' (Shader_Class_SSE.Vertex_SseDecalBase), the one of its surface draw.</summary>
-Public Class Shader_Class_SseDecalBaseDepth
-    Inherits Shader_Base_Class
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Shader_Class_SSE.Vertex_SseDecalBase, Shader_Class_SSE.GateFragmentSseMutants(Shader_Class_SSE.Fragment_SSE))
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-End Class
-''' <summary>THE TRANSLUCENT DECALS' BASE SURFACE OF SKYRIM SE: Shader_Class_SSE.Vertex_SseDecalBase + Fragment_SseDecalBaseSurface (Ola SSE S1 F4).</summary>
-Public Class Shader_Class_SseDecalBaseSurface
-    Inherits Shader_Base_Class
-    ''' <summary>F9: the program's spec (ProgramCatalog and the slot read it).</summary>
-    Friend Shared ReadOnly Spec As ProgramSpec = SpecOf(Shader_Class_SSE.Vertex_SseDecalBase, Shader_Class_SSE.Fragment_SseDecalBaseSurface)
-    Sub New()
-        MyBase.New(Spec)
-    End Sub
-    ''' <summary>F9: the program already built from Spec.</summary>
-    Friend Sub New(programId As Integer)
-        MyBase.New(programId, Spec)
-    End Sub
-#If DEBUG Then
-    ''' <summary>GATE ONLY (ShadowGate --decal-base-surface mutants): the base surface with another fragment text (the gate declares it,
-    ''' Gl43.GateHarnessText).</summary>
-    Friend Sub New(gateFragment As String)
-        MyBase.New(Shader_Class_SSE.Vertex_SseDecalBase, gateFragment)
-    End Sub
-#End If
-End Class
-
-''' <summary>SSE invFrameBufferRange and THE OUTPUT TAIL OF THE SSE LIGHTING PS, in one place (Fragment_SSE calls it; the
+''' <summary>SSE invFrameBufferRange and THE OUTPUT TAIL OF THE SSE LIGHTING PS, in one place (SseBaseSurfaceSource.SurfaceFragment calls it; the
 ''' gate ShadowGate --lit-tail runs this same text). Tools/re-docs/RE_SSE_LIGHTING_PREPASS_FOGTAIL_2026-10-03.md 2.
 ''' ASCII only (GLSL).</summary>
 Friend Module SseBaseSurfaceSource
-    ''' <summary>THE PLAIN SURFACE OF SKYRIM SE'S TRANSLUCENT DECALS' BASE (user decision 7-oct-2026; an app law, lit "as today"), ONE text
-    ''' (Ola SSE S2 rev-06) for Fragment_SSE's SSE_DECAL_BASE_SURFACE (a lighting decal) and SseEffectSource.AppSurfaceFragment (an effect
-    ''' decal): the rig's four directional lights' N.L (no specular, back, soft or rim light) plus the app's hemisphere ambient. ASCII (GLSL).</summary>
+    ''' <summary>THE LIGHT OF THE PLAIN SURFACE OF SKYRIM SE'S TRANSLUCENT DECALS' BASE (user decision 7-oct-2026; an app law), the one text
+    ''' SurfaceFragment calls for the two types of decal: the rig's four directional lights' N.L (no specular, back, soft or rim light) plus the
+    ''' app's hemisphere ambient. ASCII (GLSL).</summary>
     Friend Const Light_Glsl As String = "// THE BASE SURFACE'S LIGHT (SseBaseSurfaceSource): the rig's four directional lights' N.L plus the hemisphere ambient - sky from world
 // up (+Z), ground from world down, blended by the up component of the normal in world space (worldUp). n and the light directions in one
-// frame: Fragment_SSE's view space (its VS's lightFrontal / lightDirectional0..2), the effect surface's world frame (the rig's uniforms).
+// frame (SurfaceFragment: the rig's world frame).
 // The including text declares frontal, directional0..2, ambientSky and ambientGround.
 vec3 sseBaseSurfaceLight(in vec3 n, in vec3 lF, in vec3 l0, in vec3 l1, in vec3 l2, in float worldUp)
 {
@@ -1479,6 +284,82 @@ vec3 sseBaseSurfaceLight(in vec3 n, in vec3 lF, in vec3 l0, in vec3 l1, in vec3 
 	d += max(dot(n, l1), 0.0) * directional1.diffuse;
 	d += max(dot(n, l2), 0.0) * directional2.diffuse;
 	return d + mix(ambientGround, ambientSky, clamp(worldUp * 0.5 + 0.5, 0.0, 1.0));
+}
+"
+
+    ''' <summary>S7 F3: what the surface feet write for SurfaceFragment, one text for the two feet (SseLightingSource.AppSurfaceVertexFoot and
+    ''' SseEffectSource.AppSurfaceVertexFoot, both generated). ASCII (GLSL).</summary>
+    Friend Const SurfaceVertexOut_Glsl As String = "// What the base surface's fragment reads (SseBaseSurfaceSource.SurfaceFragment).
+out mat3 appNormalToWorld;   // the normal m the engine's PS starts from -> the rig's world: n = appNormalToWorld * m
+out vec2 appNormalMapUv;     // the uv the PS samples t0 and t1 at
+out vec3 appViewWorld;       // the view vector, world (read by the snow's rim only)
+"
+
+    ''' <summary>THE BASE SURFACE OF A SKYRIM SE TRANSLUCENT DECAL, ONE fragment for its two types (S7 F3), behind the decal's own engine VS with its surface foot, so its position is the one of the decal's
+    ''' depth and colour draws. The plain surface of the user's decision of 7-oct-2026: albedo = the preview's background at the pixel, normal = the GEOMETRIC
+    ''' normal, light = Light_Glsl, the lighting tail without specular, the mask / weight views, post off the 2.3.8 display law of a lit surface, opacity
+    ''' uBaseOpacity: 0 -&gt; 1, 1 -&gt; the alpha the decal's depth draw wrote with the engine's PS (tBaseAlpha: RenderableMesh.DecalBaseOpacity; RGBA32F, the
+    ''' shader's float alpha: the blend of the target clamps it or not, GL 4.6 17.3.6).
+    ''' <para>The normal is the one the engine's PS builds (SseLightingSource): n = rows . m, with m the texel of t1 decoded .xzy * 2 - 1 when the technique has
+    ''' model space normals (PS rec4029 L61-70, rec4028 L55-59: the map's normal IS the geometry's) and m = (0, 0, 1) otherwise (PS rec4027 L59-64: the normal
+    ''' column of the tangent frame, the map left out). No fragment of the engine flips it on a back face; the base does, for a two-sided material, as before S7.</para>
+    ''' <para>A snow technique also writes its o3 (technique bit 21; PS rec4435 L136-142, L169: dot(rim, (0.3, 0.59, 0.11)), t0.a). RenderableMesh.DrawSseBaseSurface
+    ''' draws it; the programs: SseEnginePrograms.LightingSurfaceSpec / EffectSurfaceSpec. ASCII (GLSL).</para></summary>
+    Friend Const SurfaceFragment As String = "#version 430
+// THE BASE SURFACE OF A SKYRIM SE TRANSLUCENT DECAL (SseBaseSurfaceSource.SurfaceFragment).
+" & BackgroundFadeSource.Fade_Helper & LegacyDisplaySource.Tonemap_Glsl & SseLitTailSource.Tail_Glsl & "
+in mat3 appNormalToWorld;
+in vec2 appNormalMapUv;
+in vec3 appViewWorld;
+in float maskFactor;
+in vec3 weightColor;
+struct DirectionalLight
+{
+    vec3 diffuse;
+    vec3 direction;
+};
+uniform DirectionalLight frontal;
+uniform DirectionalLight directional0;
+uniform DirectionalLight directional1;
+uniform DirectionalLight directional2;
+uniform vec3 ambientSky;
+uniform vec3 ambientGround;
+uniform bool bDoubleSided;
+uniform bool bModelSpace;             // the technique has model space normals (technique bit 2); never set for an effect
+uniform bool bSseSnow;                // the technique is the snow's (technique bit 21); never set for an effect
+uniform vec4 SnowRimLightParameters;  // cb1[13] of the snow PS, by the engine's name (RenderableMesh.BindSseLitPass writes it)
+uniform bool bShowMask;
+uniform bool bShowWeight;
+uniform bool bLegacyDisplay;
+uniform float uSceneToLinear;
+uniform int uBaseOpacity;
+layout(binding = 0) uniform sampler2D tBase;       // t0 of the lighting PS: its alpha, the snow's o3.y
+layout(binding = 1) uniform sampler2D tNormal;     // t1 of the lighting PS: read only with model space normals
+layout(binding = 2) uniform sampler2D tBaseAlpha;  // DecalBaseTarget.AlphaTexture
+layout(location = 0) out vec4 fragColor;
+" & SceneComposition.DrawFoot_Sse_Glsl & "layout(location = 4) out vec4 snowSpecAlphaOut;
+" & Light_Glsl & "void main()
+{
+    vec3 m = bModelSpace ? texture(tNormal, appNormalMapUv).xzy * 2.0 - 1.0 : vec3(0.0, 0.0, 1.0);
+    vec3 n = normalize(appNormalToWorld * m);
+    if (bDoubleSided && !gl_FrontFacing) n = -n;
+    vec3 lit = backgroundAt(gl_FragCoord.xy) * sseBaseSurfaceLight(n, normalize(frontal.direction), normalize(directional0.direction),
+                                                                   normalize(directional1.direction), normalize(directional2.direction), n.z);
+    vec3 c = sseLitOutput(lit, vec3(0.0), 1.0, sseLitTailZ);
+    if (bSseSnow)
+    {
+        // The surface has one normal: the engine's two, the geometry's (y) and the map's (z), are it.
+        float nv = clamp(dot(n, normalize(appViewWorld)), 0.0, 1.0);
+        float rim = (SnowRimLightParameters.w > 0.00001 ? SnowRimLightParameters.x : 0.0)
+            * pow(1.0 - nv, SnowRimLightParameters.y) * pow(1.0 - nv, SnowRimLightParameters.z);
+        snowSpecAlphaOut = vec4(dot(vec3(rim), vec3(0.3, 0.59, 0.11)), texture(tBase, appNormalMapUv).a, 0.0, 0.0);
+    }
+    if (bShowMask) c *= maskFactor;
+    if (bShowWeight) c *= weightColor;
+    if (bLegacyDisplay) c = legacyLitDisplay(c, uSceneToLinear);
+    float a = (uBaseOpacity == 0) ? 1.0 : texelFetch(tBaseAlpha, ivec2(gl_FragCoord.xy), 0).a;
+    fragColor = vec4(c, a);
+    appCoverage(fragColor);
 }
 "
 End Module
@@ -1538,7 +419,7 @@ End Module
 ''' <summary>THE DISPLAY CURVE OF 2.3.8 (Hable, A..F = .15/.50/.10/.20/.02/.30) and its lit tail, in ONE place (each
 ''' fragment keeps its own effect tail, since 2.3.8 treated the effect differently per game). It is NOT the
 ''' engine: the game tonemaps in its post (PostProcess.vb). It is the law of the frames that do not go through
-''' that post - the floor of a direct frame and the post-off tail of Fragment_SSE and of Fallout 4's direct resolve
+''' that post - the floor of a direct frame and the post-off tail of the base surface of Skyrim SE's translucent decals and of Fallout 4's direct resolve
 ''' (Fo4DeferredTargets) - and it is
 ''' the curve those frames had in 2.3.8 (user decision, 2-oct-2026). ASCII only, no double quotes.</summary>
 Friend Module LegacyDisplaySource
@@ -1630,12 +511,12 @@ Public Class Ground_Shadow_Shader_Class
 End Class
 
 ''' <summary>Las vistas de depuracion del fragment shader. Cada valor es el numero que el bloque
-''' <c>DEBUG MODE</c> compara adentro del GLSL, en los DOS juegos: <c>Shader_Class_Fo4EditView.Fragment_Fo4EditView</c> (linea del
-''' <c>if (DebugMode &gt; 0.0)</c>) y <c>Fragment_SSE</c>.
+''' <c>DEBUG MODE</c> compara adentro del GLSL, en los DOS juegos: <c>Shader_Class_EditView.FragmentMain</c> (linea del
+''' <c>if (DebugMode &gt; 0.0)</c>).
 ''' <para>⛔ LOS NUMEROS SON EL CONTRATO CON EL GLSL. El uniform <c>DebugMode</c> es un <c>float</c> y el
 ''' shader decide con <c>abs(DebugMode - N) &lt; 0.5</c>: renumerar o reordenar este enum cambia lo que
-''' dibuja cada opcion, sin error de compilacion y sin que nada falle. Agregar una vista nueva son DOS
-''' ramas de GLSL —una en cada fragment— mas el item del combo en <c>LightRigForm</c>.</para></summary>
+''' dibuja cada opcion, sin error de compilacion y sin que nada falle. Agregar una vista nueva es UNA
+''' rama de GLSL en <c>FragmentMain</c> mas el item del combo en <c>LightRigForm</c>.</para></summary>
 Public Enum ShaderDebugView
     ''' <summary>Render normal. Es el UNICO valor con el que el bloque de debug no corre: el GLSL entra
     ''' con <c>if (DebugMode &gt; 0.0)</c>.</summary>
@@ -1807,15 +688,15 @@ Public MustInherit Class Shader_Base_Class
     ''' <para>⛔ <c>Shared</c> A PROPOSITO, Y ESO ARREGLA UN DEFECTO. Antes era un campo de INSTANCIA
     ''' (<c>Public Debugmode As Integer</c>) y el unico que lo escribia —el atajo F1..F5 de Wardrobe
     ''' Manager, y solo bajo <c>#If DEBUG</c>— lo hacia sobre <c>CurrentShader</c>, o sea sobre el programa
-    ''' del JUEGO ACTIVO. Como el programa de FO4 y <c>Shader_Class_SSE</c> son dos instancias
-    ''' distintas, cada una con su propio campo, cambiar de juego dejaba la vista atras sin decir nada.
+    ''' del JUEGO ACTIVO. Como el programa de cada juego es otra instancia,
+    ''' con su propio campo, cambiar de juego dejaba la vista atras sin decir nada.
     ''' Compartida, la eleccion vale para los dos, que es lo que el combo promete.</para>
     ''' <para>NO SE PERSISTE, y es deliberado: no vive en <c>Config_App</c> ni en ningun archivo. Arranca
     ''' en <see cref="ShaderDebugView.None"/> en cada corrida y el boton "Reset rendering to defaults" la
     ''' devuelve a None. Es una ayuda de inspeccion, no un ajuste del usuario.</para>
     ''' <para>ALCANCE, MEDIDO Y NO SUPUESTO. Lo leen <c>ApplyMaterial</c> (el uniform <c>DebugMode</c>),
     ''' <c>PreviewModel.FrameUsesFo4Deferred</c> (un cuadro FO4 con vista de depuracion no es el diferido: lo dibuja
-    ''' <c>Shader_Class_Fo4EditView</c>) y <c>PreviewControl.FramePostOn</c> (sin post), todos bajo <c>RenderScene</c>
+    ''' <c>Shader_Class_EditView</c>) y <c>PreviewControl.FramePostOn</c> (sin post), todos bajo <c>RenderScene</c>
     ''' —su unico camino de entrada—, que no se llama desde ningun camino de bake. EL BAKE NO PASA POR ACA: <c>BakeAllRunner</c> crea un <c>PreviewControl</c> solo
     ''' para tener contexto GL, le PARA el <c>RenderTimer</c> ("no queremos renders del control") y compone
     ''' contra FBOs con los shaders propios de <c>FaceTintCompositor</c>, que no tienen este uniform. Lo
@@ -1944,11 +825,8 @@ Public MustInherit Class Shader_Base_Class
     Public Sub SetVector4Array(name As String, values As Vector4())
         Dim loc As Integer = GetUniformLocationCached(name)
         If loc = -1 OrElse values Is Nothing OrElse values.Length = 0 Then Exit Sub
-        Dim f(values.Length * 4 - 1) As Single
-        For i = 0 To values.Length - 1
-            f(4 * i) = values(i).X : f(4 * i + 1) = values(i).Y : f(4 * i + 2) = values(i).Z : f(4 * i + 3) = values(i).W
-        Next
-        GL.Uniform4(loc, values.Length, f)
+        ' The caller's own array: a Vector4 is its 4 Single in a row (OpenTK, StructLayout Sequential).
+        GL.Uniform4(loc, values.Length, values(0).X)
     End Sub
 
     ''' <summary>A uvec4 array uniform (glUniform4uiv): <paramref name="words"/> = 4 words per element, kept bit for bit (ola 2b:
