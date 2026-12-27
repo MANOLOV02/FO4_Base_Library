@@ -72,10 +72,10 @@ Public Class PluginManager
     ''' BEFORE the app override — i.e. the LAST non-app override in load order (NOT the base master; if ModA then ModB
     ''' both override a Fallout4.esm record, this holds ModB's version). Lets <see cref="RevertAppOverride"/> restore
     ''' exactly what the game would show with the app plugin absent, IN MEMORY, since <see cref="AllRecords"/> keeps
-    ''' only the winning (app override) record. Captured in MergeRecords the FIRST time an app plugin overrides a
-    ''' FormID: app plugins load LAST, so at that instant AllRecords[fid] already holds the winning non-app version;
-    ''' the ContainsKey guard then keeps it (a 2nd app plugin won't clobber it with an app record). A FormID the app
-    ''' CREATED NEW has no entry here → revert removes it entirely.</summary>
+    ''' only the winning (app override) record. Captured in MergeRecords when an app plugin overrides a FormID and nothing
+    ''' was captured yet (a 2nd app plugin won't clobber it with an app record), and replaced by every other plugin that
+    ''' comes later in the order and overrides it too: an app plugin is not always the last of the load order. A FormID the
+    ''' app CREATED NEW has no entry here → revert removes it entirely.</summary>
     Private ReadOnly _recordBeforeAppOverride As New Dictionary(Of UInteger, PluginRecord)
 
     ''' <summary>Records grouped by signature type.</summary>
@@ -87,21 +87,16 @@ Public Class PluginManager
     ''' camino viene a eliminar, y el log solo no lo ve el usuario final (Release no escribe log).</para></summary>
     Public Property LastExcludedForMissingMasters As New List(Of String)
 
-    ''' <summary>Load only ACTIVATED plugins from the Fallout 4 Data path. Order source priority:
-    ''' 1) loadorder.txt (LOOT/Vortex managed; full ordered list with implicits + actives).
-    ''' 2) Plugins.txt with `*activated` markers + hardcoded implicits prepended.
-    ''' Plugins NOT in the active set are ignored (no Data folder scan). Replicates engine load:
-    ''' un .esp suelto en Data sin estar activado NO se carga in-game; tampoco acá.</summary>
+    ''' <summary>Load the plugins the game loads (<see cref="ReadActiveLoadOrder"/>).</summary>
     Public Sub LoadAllPlugins(dataPath As String, Optional progress As IProgress(Of PluginLoadProgress) = Nothing)
         LoadAllPlugins(dataPath, ReadActiveLoadOrder(), progress)
     End Sub
 
     ''' <summary>Load an explicit, caller-supplied set of plugins in the given order. Used when the
     ''' app wants to load inactive plugins too (e.g. NPC_Manager preflight: user tickea inactivos),
-    ''' or to load a subset for inspection. The caller is responsible for ordering — implicit
-    ''' masters (Fallout4.esm + DLCs) must come first if the caller wants engine-correct FormID
-    ''' resolution. <see cref="ReadActiveLoadOrder"/> already produces a correctly-ordered list
-    ''' that the caller can extend with extra inactive entries before passing in.</summary>
+    ''' or to load a subset for inspection. The order is the caller's, with the game's correction of the
+    ''' masters over it (<see cref="OrderByMasters"/>): a list that comes from <see cref="ReadActiveLoadOrder"/> or
+    ''' from <see cref="EngineLoadOrder.Order"/> is loaded as it comes.</summary>
     Public Sub LoadAllPlugins(dataPath As String,
                               pluginsToLoad As IEnumerable(Of String),
                               Optional progress As IProgress(Of PluginLoadProgress) = Nothing,
@@ -206,13 +201,17 @@ Public Class PluginManager
         LastExcludedForMissingMasters = If(excludedForMissingMasters, New List(Of String))
 
         ' ---- Fan-in merge (sequential, load order 0..N-1, under the write lock) ----
-        ' Replaying IndexAndMergePlugin in order preserves: FileID slot assignment order, last-override-wins,
-        ' and the order AllRecords / RecordsByType are populated — so the parallel fan-out above cannot
-        ' change the resolved record set.
+        ' TWO PASSES, as the game: every plugin gets its index and its slot first, and only then are the records read
+        ' (Skyrim 0x1401BEDD0..EE44 and 0x1401BEF80..EFB3; Fallout 4 0x1402E8138..81B9). A plain .esp listed before its master stays there, and
+        ' its references to that master resolve all the same. The order of the second pass keeps last-override-wins and the order
+        ' AllRecords / RecordsByType are populated — so the parallel fan-out above cannot change the resolved record set.
         _rwLock.EnterWriteLock()
         Try
             For Each r In mergeOrder
-                IndexAndMergePlugin(r)
+                IndexPlugin(r)
+            Next
+            For Each r In mergeOrder
+                MergeRecords(r)
             Next
 
             BuildTypeIndex()
@@ -223,24 +222,14 @@ Public Class PluginManager
     End Sub
 
 
-    ''' <summary>Order the parsed plugins so every master precedes the file that declares it.
-    ''' <para>This is what makes resolution correct at all: <see cref="MergeRecords"/> resolves each
-    ''' record AS IT MERGES, against the index built so far. A plugin merged before one of its masters
-    ''' therefore resolves every reference it owns against a master list that is not in the index yet,
-    ''' gets the file-local FormID back unchanged, and files its records under the key of whatever
-    ''' plugin happens to own that slot — silently overwriting a third party's record and hiding its
-    ''' own. The load set alone does not prevent this: the Preflight validates MEMBERSHIP (all masters
-    ''' ticked) but not ORDER, and it lists inactive plugins alphabetically after the active ones, so
-    ''' its own "Check Masters" button can tick a master into a position AFTER its dependent.</para>
-    ''' <para>El algoritmo recorre cada master ANTES de asignarle a un módulo su propio load order y su
-    ''' FileID, y lanza sobre un master que no encuentra o sobre una referencia circular: un conjunto que
-    ''' no se puede ordenar es un conjunto que no se puede resolver, y seguir adelante sobre una
-    ''' suposición es justamente el modo de falla que esto viene a sacar. Los llamadores que
-    ''' deliberadamente cargan un subconjunto parcial (probes, CLI) tienen que listar los masters de los
-    ''' que dependen.</para>
-    ''' <para>STABLE by construction: visiting in the caller's order and appending post-order yields the
-    ''' IDENTITY permutation whenever the input is already correctly ordered, so a valid load order is
-    ''' never reshuffled and cannot change which override wins.</para></summary>
+    ''' <summary>The parsed plugins to load, in order: the caller's order with the game's correction over it (<see
+    ''' cref="EngineLoadOrder.CorrectMasters"/>): a file of the master group gets its masters before it, and a plain .esp listed before
+    ''' its master stays there, as in the game. The two passes of <see cref="LoadAllPlugins"/> resolve its references either way.
+    ''' <para>A plugin without one of its masters in the set, and the ones that need it, are left OUT and named: its references would resolve
+    ''' against a master list that is not in the index. The game abandons its whole load there (EngineLoadOrder.Resolution.Stopped says so to
+    ''' the user); the app carries on with the rest.</para>
+    ''' <para>A circle of masters in the master group throws: the game never ends its correction of it, so there is no order to
+    ''' load.</para></summary>
     Private Shared Function OrderByMasters(readers As PluginReader(),
                                            ByRef excludedForMissingMasters As List(Of String)) As List(Of PluginReader)
         Dim byName As New Dictionary(Of String, PluginReader)(StringComparer.OrdinalIgnoreCase)
@@ -249,31 +238,7 @@ Public Class PluginManager
             If r IsNot Nothing AndAlso Not byName.ContainsKey(r.FileName) Then byName(r.FileName) = r
         Next
 
-        ' ---- Fase 1: marcar los módulos con masters faltantes y PROPAGAR a sus dependientes ----
-        ' La MECÁNICA: marcar los módulos con un master faltante, propagar esa marca con un punto fijo
-        ' sobre sus dependientes, y excluir del recorrido todo lo marcado, de modo que sólo se recorre lo
-        ' que quedó. El throw queda SÓLO para el ciclo.
-        '
-        ' EL PREDICADO NO ES EL MISMO que el de otras herramientas de edición de plugins, y hay que
-        ' decirlo: para ellas "falta el master" significa NO EXISTE EN Data\, mirando la carpeta entera.
-        ' Acá significa "no está entre los plugins que se están cargando". La diferencia aparece con un
-        ' master INSTALADO pero DESTILDADO: esas herramientas no lo marcan como faltante y encima lo
-        ' CARGAN igual, porque su recorrido de dependencias sigue los masters de un módulo sin mirar si
-        ' están activados — ese filtro existe sólo en el bucle raíz de esas herramientas.
-        ' Ese comportamiento NO se replica acá, y no por preferencia: esas herramientas están pensadas
-        ' para MODELADO y el MOTOR hace lo contrario — un plugin cuyo master no está activo no se carga
-        ' in-game.
-        ' Nuestro espacio de slots tiene que espejar el del juego (es lo que hace que cada FormID que
-        ' resolvemos signifique lo mismo que en runtime), así que arrastrar un plugin no seleccionado
-        ' correría el FileID de todo lo que viene después y desalinearía la sesión entera respecto de la
-        ' selección del Preflight y del load order real. Manda el motor, no la herramienta de edición.
-        ' El `raise` sobre un ciclo es una ASERCIÓN sobre ese conjunto ya filtrado, no la política ante un
-        ' master colgado. Abortar la carga entera por un plugin roto se apartaba del MOTOR —que tampoco
-        ' carga el dependiente, pero sí todo lo demás— y encima contradecía lo que esta misma función ya
-        ' hace con los otros dos modos de falla: un archivo ausente se saltea mudo
-        ' (LoadAllPlugins, el File.Exists del fan-out) y un parseo fallido también (readers(i) = Nothing).
-        ' Un patch activo cuyo master quedó desinstalado es un estado corriente de modding; convertirlo en
-        ' "no carga NADA" rompía el bake-all y el CLI, que no pasan por el gate del Preflight.
+        ' The plugins without a master in the set, and the ones that depend on them.
         Dim broken As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         For Each r In readers
             If r Is Nothing Then Continue For
@@ -300,54 +265,36 @@ Public Class PluginManager
         End While
         excludedForMissingMasters = broken.OrderBy(Function(x) x, StringComparer.OrdinalIgnoreCase).ToList()
 
-        Dim ordered As New List(Of PluginReader)
-        Const VISITING As Integer = 1, DONE As Integer = 2
-        Dim state As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
-        Dim path As New List(Of String)
-
-        Dim visit As Action(Of PluginReader) = Nothing
-        visit = Sub(r)
-                    Dim st As Integer
-                    If state.TryGetValue(r.FileName, st) Then
-                        If st = DONE Then Return
-                        Throw New InvalidDataException(
-                            "Circular master reference between plugins: " &
-                            String.Join(" -> ", path) & " -> " & r.FileName &
-                            ". No load order can satisfy this, so none is guessed at.")
-                    End If
-                    state(r.FileName) = VISITING
-                    path.Add(r.FileName)
-                    For Each m In r.Masters
-                        ' Fase 1 garantiza que todo master de un plugin NO roto está en byName.
-                        Dim master As PluginReader = Nothing
-                        If Not byName.TryGetValue(m, master) Then Continue For
-                        visit(master)
-                    Next
-                    path.RemoveAt(path.Count - 1)
-                    state(r.FileName) = DONE
-                    ordered.Add(r)
-                End Sub
-
-        For Each r In readers
-            ' Los marcados en fase 1 no entran: quedan excluidos del recorrido antes de resolver el orden,
-            ' así que nunca se visitan.
-            If r IsNot Nothing AndAlso Not broken.Contains(r.FileName) Then visit(r)
-        Next
-        Return ordered
+        Dim rules = EngineLoadOrder.CurrentRules()
+        Dim dataPath = Config_App.Current.DataPath
+        Dim kept = readers.Where(Function(r) r IsNot Nothing AndAlso Not broken.Contains(r.FileName)).
+            DistinctBy(Function(r) r.FileName, StringComparer.OrdinalIgnoreCase).ToList()
+        Dim inGroup = Function(r As PluginReader) InMasterGroup(r.FileName, r.IsESM, dataPath)
+        Dim cycle = EngineLoadOrder.FindCycle(kept, Function(r) r.FileName, inGroup, Function(r) r.Masters, rules)
+        If cycle IsNot Nothing Then
+            Throw New InvalidDataException("Circular master reference between plugins: " &
+                String.Join(" -> ", cycle.Names) & " -> " & cycle.First &
+                ". No load order can satisfy this, so none is guessed at.")
+        End If
+        Return EngineLoadOrder.CorrectMasters(kept, Function(r) r.FileName, inGroup, Function(r) r.Masters, rules)
     End Function
 
     ''' <summary>Append a loaded <see cref="PluginReader"/> as the next plugin in load order:
     ''' record it in the name→index map, assign its engine-faithful FileID slot, and merge its
-    ''' records. Shared by <see cref="LoadAllPlugins"/> (batched: caller runs BuildTypeIndex once
-    ''' at the end) and <see cref="MergeOverridePlugin"/> (which rebuilds the type index itself).
+    ''' records. The one plugin of <see cref="MergeOverridePlugin"/> (which rebuilds the type index itself); a whole
+    ''' load does the two halves in two passes (<see cref="LoadAllPlugins"/>).
     ''' Slot assignment is done BEFORE MergeRecords so this plugin's own records (self-refs)
-    ''' resolve via its just-assigned slot, and master-refs resolve via earlier plugins' slots.</summary>
+    ''' resolve via its just-assigned slot, and master-refs resolve via the other plugins' slots.</summary>
     Private Sub IndexAndMergePlugin(reader As PluginReader)
+        IndexPlugin(reader)
+        MergeRecords(reader)
+    End Sub
+
+    Private Sub IndexPlugin(reader As PluginReader)
         _pluginIndex(reader.FileName) = Plugins.Count
         reader.FijarIndiceDeMasters()   ' gd-12 §14.4: el índice de la MAST es parte del lector, eager, bajo el lock de escritura
         Plugins.Add(reader)
         AssignFileIdSlot(reader)
-        MergeRecords(reader)
     End Sub
 
     ''' <summary>Assign the engine-faithful FileID slot for a plugin: ESL → next light slot, full
@@ -403,10 +350,13 @@ Public Class PluginManager
     ''' <summary>Drop every record OWNED by the given FileID slot from <see cref="AllRecords"/>, i.e.
     ''' the self records of whichever plugin holds that slot. Overrides that plugin carries of another
     ''' file's records are keyed by the MASTER's global FormID, not by this slot, so they are untouched.
+    ''' <para>A FormID below 0x800 belongs to the game's own master, not to slot 0 (<see cref="GetOriginatingPluginName"/>): it is never
+    ''' purged.</para>
     ''' Caller must already hold the write lock.</summary>
     Private Sub PurgeRecordsOwnedBySlot(isLight As Boolean, slot As Integer)
         Dim stale As New List(Of UInteger)
         For Each k In AllRecords.Keys
+            If k < &H800UI Then Continue For
             ' 0xFE is the light-space marker, never a full slot — test it explicitly in BOTH branches
             ' so a full slot that happened to equal 254 could not sweep the whole light space.
             If isLight Then
@@ -723,11 +673,17 @@ Public Class PluginManager
     '''    N-th plugin with the ESL flag set, in load order — the same algorithm the engine's own
     '''    FileID scheme uses.
     '''
+    ''' 3) A FormID below 0x800: the game leaves it as it is, without a master or an index (Skyrim 0x1401E6D00, Fallout 4 0x1403136E0); it is
+    '''    the game's own master's. That master is not always in slot 0: without the DLC files, a master-group mod that needs a plain .esp takes it
+    '''    in front.
+    '''
     ''' Returns "" when the FormID's slot can't be resolved (load order doesn't have a
     ''' plugin in that position, or fewer ESLs than the slot index demands).</summary>
     Public Function GetOriginatingPluginName(formID As UInteger) As String
         _rwLock.EnterReadLock()
         Try
+            Dim baseIndex As Integer
+            If formID < &H800UI AndAlso _pluginIndex.TryGetValue(EngineLoadOrder.CurrentRules().BaseFile, baseIndex) Then Return Plugins(baseIndex).FileName
             Dim highByte = CInt((formID >> 24) And &HFFUI)
             If highByte = &HFE Then
                 ' Light slot: lightSlot = bits 12..23 → the lightSlot-th ESL plugin (built at load time).
@@ -1140,9 +1096,10 @@ Public Class PluginManager
         ' ⛔ NO hacer merge a nivel de subrecord: heredaría TNAM=SkinHeadRearCBBE de CBBE.esp y
         ' pisaría la decisión del modder de borrarlo en CBBEHeadRearFix.esp.
         ' When an APP-authored (NPC_Manager) plugin is about to override a FormID, remember the record it's
-        ' overriding — the WINNING non-app version (app plugins load last, so AllRecords[fid] currently holds it) —
-        ' so "revert override" can restore exactly that in memory. ContainsKey guard keeps the FIRST such capture,
-        ' so a 2nd app plugin can't replace the real non-app record with an app one. See _recordBeforeAppOverride.
+        ' overriding — the WINNING non-app version, which AllRecords[fid] holds now — so "revert override" can restore
+        ' exactly that in memory. ContainsKey guard: a 2nd app plugin can't replace the real non-app record with an app
+        ' one. A later plugin that is not the app's and overrides the record too becomes the one to restore.
+        ' See _recordBeforeAppOverride.
         Dim readerIsApp = String.Equals(reader.Author, PluginWriter.NPC_MANAGER_AUTHOR_CNAM, StringComparison.Ordinal)
         For Each kvp In reader.Records
             Dim globalFormID = ResolveFormID(kvp.Key, reader)
@@ -1157,6 +1114,8 @@ Public Class PluginManager
                    AndAlso Not RecordIsAppAuthoredNoLock(existing) Then
                     _recordBeforeAppOverride(globalFormID) = existing
                 End If
+            ElseIf _recordBeforeAppOverride.Count > 0 AndAlso _recordBeforeAppOverride.ContainsKey(globalFormID) Then
+                _recordBeforeAppOverride(globalFormID) = kvp.Value
             End If
             AllRecords(globalFormID) = kvp.Value
         Next
@@ -1182,32 +1141,28 @@ Public Class PluginManager
     ''' that was WINNING before the app override — the last non-app override captured in
     ''' <see cref="_recordBeforeAppOverride"/> — or REMOVE it entirely when the app created it new (no prior record).
     ''' So GetRecord / render / pickers immediately reflect "the app override is gone", matching what the next Save
-    ''' writes via RecordsToRemove. Rebuilds the type index. Returns True if <see cref="AllRecords"/> changed. The
+    ''' writes via RecordsToRemove. A record another plugin wins, later in the order than the app's, is left as it is.
+    ''' Rebuilds the type index. Returns True if <see cref="AllRecords"/> changed. The
     ''' caller must clear parse caches + re-render (the app record objects stay valid; only the winner map changes).</summary>
     Public Function RevertAppOverride(fid As UInteger) As Boolean
         If fid = 0UI Then Return False
         _rwLock.EnterWriteLock()
         Try
+            ' Only if the CURRENT winner is an app-authored record. If it is a non-app one (a prior revert restored it, the app
+            ' never overrode it, or a plugin later in the order wins it), this is a no-op.
+            Dim current As PluginRecord = Nothing
+            If Not AllRecords.TryGetValue(fid, current) OrElse Not RecordIsAppAuthoredNoLock(current) Then Return False
             Dim prior As PluginRecord = Nothing
             If _recordBeforeAppOverride.TryGetValue(fid, prior) AndAlso prior IsNot Nothing Then
                 ' The app OVERRODE a non-app record → restore that (the mod's winning version).
                 AllRecords(fid) = prior
                 _recordBeforeAppOverride.Remove(fid)
-                BuildTypeIndex()
-                SubirVersionDeRegistrosNoLock()   ' rev6-52
-                Return True
+            Else
+                AllRecords.Remove(fid)   ' app-CREATED new record → drop it
             End If
-            ' No captured predecessor. Only remove if the CURRENT winner is actually an app-authored record (an
-            ' app-CREATED new record → drop it). If it's already a non-app record (a prior revert restored it, or the
-            ' app never overrode it), this is a no-op — guards a double-revert from deleting the restored mod record.
-            Dim current As PluginRecord = Nothing
-            If AllRecords.TryGetValue(fid, current) AndAlso RecordIsAppAuthoredNoLock(current) Then
-                AllRecords.Remove(fid)
-                BuildTypeIndex()
-                SubirVersionDeRegistrosNoLock()   ' rev6-52
-                Return True
-            End If
-            Return False
+            BuildTypeIndex()
+            SubirVersionDeRegistrosNoLock()   ' rev6-52
+            Return True
         Finally
             _rwLock.ExitWriteLock()
         End Try
@@ -1268,25 +1223,27 @@ Public Class PluginManager
     ''' <para>Default False (comportamiento app).</para></summary>
     Public Shared ExcludeCreationClub As Boolean = False
 
-    ''' <summary>Plugin oficial de Bethesda (vanilla + DLC FO4/SSE + master VR + Creation Club cc*). Lo demás
-    ''' = mod del usuario. Los .esm de VR son oficiales por definición: van en la misma lista de
-    ''' oficiales que los DLC. Sin ellos acá,
-    ''' <see cref="FilterOfficialIfRequested"/> (CLI --vanillaonly) borraría el implícito de VR del load order.</summary>
+    ''' <summary>An official plugin of the configured game: its own master, the files of the executable's table (the VR master with them) and
+    ''' the names of its .ccc, without them when <see cref="ExcludeCreationClub"/> is set. Anything else is the user's mod. The game's own test
+    ''' (0x14159A260) leaves out its own master; the app counts it.
+    ''' <para>Asked once per record by the CLI: the names are read once per game and Data folder.</para></summary>
     Public Shared Function IsOfficialPlugin(name As String) As Boolean
         If String.IsNullOrEmpty(name) Then Return False
-        Dim n = name.ToLowerInvariant()
-        Select Case n
-            Case "fallout4.esm", "dlcrobot.esm", "dlcworkshop01.esm", "dlccoast.esm",
-                 "dlcworkshop02.esm", "dlcworkshop03.esm", "dlcnukaworld.esm", "dlcultrahighresolution.esm",
-                 "fallout4_vr.esm",
-                 "skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm",
-                 "skyrimvr.esm"
-                Return True
-        End Select
-        ' Creation Club (FO4 + SSE). Se puede dejar afuera para que el corpus no dependa de lo comprado.
+        Dim rules = EngineLoadOrder.CurrentRules()
+        If rules.BaseAndOfficials().Contains(name, StringComparer.OrdinalIgnoreCase) Then Return True
         If ExcludeCreationClub Then Return False
-        Return n.StartsWith("cc")
+        Dim exe = If(Config_App.Current?.FO4ExePath, ""), data = If(Config_App.Current?.DataPath, "")
+        Dim key = rules.CccName & "|" & exe & "|" & data
+        Dim names = Volatile.Read(_cccOfInstallation)
+        If names Is Nothing OrElse Not String.Equals(names.Item1, key, StringComparison.OrdinalIgnoreCase) Then
+            names = Tuple.Create(key, New HashSet(Of String)(
+                EngineLoadOrder.ReadCcc(EngineLoadOrder.ReadListFile(EngineLoadOrder.LocateCcc(rules, data, exe))), StringComparer.OrdinalIgnoreCase))
+            Volatile.Write(_cccOfInstallation, names)
+        End If
+        Return names.Item2.Contains(name)
     End Function
+
+    Private Shared _cccOfInstallation As Tuple(Of String, HashSet(Of String))
 
     ''' <summary>La "partial index" de Bethesda para un FormID: el <c>modIndex</c> de un plugin completo, o
     ''' <c>0xFE000 | lightIndex</c> para uno light. Es exactamente <c>ModInfo::GetPartialIndex</c>
@@ -1324,11 +1281,6 @@ Public Class PluginManager
         Return globalFormID And &HFFFFFFUI
     End Function
 
-    Private Shared Function FilterOfficialIfRequested(list As List(Of String)) As List(Of String)
-        If Not OfficialPluginsOnly Then Return list
-        Return list.Where(AddressOf IsOfficialPlugin).ToList()
-    End Function
-
     ''' <summary>True when the configured game executable is the VR build (Fallout4VR.exe / SkyrimVR.exe).
     ''' The VR game mode is picked from the exe name ('Fallout4VR' / 'SkyrimVR') and everything else
     ''' (AppData folder, ini folder) follows from the mode — NOT from which folder happens to exist on
@@ -1347,13 +1299,14 @@ Public Class PluginManager
     ''' <para>La clave es la ruta del exe configurado, así que cambiar de juego o de exe lo recalcula solo.</para>
     Private Shared _vrBuildMemoExe As String = Nothing
     Private Shared _vrBuildMemoValue As Boolean = False
+    Private Shared ReadOnly _vrBuildMemoLock As New Object
     Public Shared Function IsVrBuild() As Boolean
         Dim exe = If(Config_App.Current?.FO4ExePath, "")
-        SyncLock _masterGroupMemo
+        SyncLock _vrBuildMemoLock
             If String.Equals(exe, _vrBuildMemoExe, StringComparison.OrdinalIgnoreCase) Then Return _vrBuildMemoValue
         End SyncLock
         Dim v = GamePathsResolver.IsVrBuild()
-        SyncLock _masterGroupMemo
+        SyncLock _vrBuildMemoLock
             _vrBuildMemoExe = exe
             _vrBuildMemoValue = v
         End SyncLock
@@ -1384,7 +1337,7 @@ Public Class PluginManager
     ''' mostrarle al usuario.
     '''
     ''' <para>Existe porque el modo de falla de todo esto es MUDO: sin Plugins.txt,
-    ''' <see cref="ReadActiveLoadOrder"/> devuelve los masters implícitos y nada más, o sea una lista
+    ''' <see cref="ReadActiveLoadOrder"/> devuelve los oficiales y el Creation Club y nada más, o sea una lista
     ''' perfectamente válida que representa un juego sin un solo mod. Sin esto ningún caller puede
     ''' distinguir eso de "el usuario efectivamente no tiene mods".</para></summary>
     Public Shared Function LoadOrderSourceProblem() As String
@@ -1534,26 +1487,10 @@ Public Class PluginManager
     ''' dll se planta DESPUÉS de la primera consulta y el memo se queda con "vr".</para>
     ''' <para>El costo real es acotado: fuera de VR <see cref="IsVrBuild"/> está memoizado y devuelve False sin
     ''' tocar disco, así que no hay ni un <c>File.Exists</c>. Sólo en un rig VR se paga un stat por consulta.</para></summary>
-    Private Shared Function GroupMemoVariant(dataPath As String) As String
+    Friend Shared Function GroupMemoVariant(dataPath As String) As String
         If Not IsVrBuild() Then Return "flat"
         Return If(VreslInstalled(dataPath), "vr+esl", "vr")
     End Function
-
-    ''' <summary>Memo de <see cref="IsMasterGroup"/> con vida de proceso, clavada a la IDENTIDAD del archivo
-    ''' (ruta + fecha de modificación + tamaño) y no sólo al nombre: la app REESCRIBE plugins, y un ESP al que
-    ''' se le acaba de tildar "Mark as master" cambia de grupo sin cambiar de nombre.
-    ''' <para>Por qué existe: MEDIDO sobre el rig real (50 activos, 49 <c>.esp</c>),
-    ''' <b>4,558 ms por barrido</b> de sólo I/O, y <c>ReadActiveLoadOrder</c> no cachea nada. Peor:
-    ''' <c>CheckSlotCap</c> lo llama y acto seguido vuelve a abrir el header de cada plugin, o sea 2× el
-    ''' barrido por activación. Lineal en la cantidad de <c>.esp</c>: ~23 ms con 250.</para></summary>
-    Private Shared ReadOnly _masterGroupMemo As New Dictionary(Of String, Boolean?)(StringComparer.OrdinalIgnoreCase)
-
-#If DEBUG Then
-    ''' <summary>DEBUG ONLY (LoadOrderActivatorProbe, caso 19; ola 9 ronda 4): cuantas veces <see cref="IsMasterGroup"/> fue al DISCO
-    ''' (un fallo del cache del llamador que arma el FileInfo). La ley del arreglo (a) del planner es una lectura por plugin por
-    ''' Resolve: un solo cache de grupo para todo el Resolve.</summary>
-    Public Shared GateLecturasDeGrupo As Integer
-#End If
 
     ''' <summary>Si un archivo puede usar el RANGO HARDCODED, o sea object ids por debajo de <c>0x800</c>.
     ''' La ley: el archivo necesita al menos un master; SSE (o SSE en VR con VRESL) lo permite desde la
@@ -1607,287 +1544,73 @@ Public Class PluginManager
     ''' <c>WM_ClonePack*.esp</c> son 0x201 (grupo master con extensión .esp) y <c>ShowCollectibles.esl</c> es
     ''' 0x200 (light SIN flag ESM, grupo master por (A)). Mirar un solo disyunto se equivoca en los dos.</para>
     ''' <para>Un archivo que no está en Data devuelve <c>Nothing</c>: no se puede saber su grupo, y el motor
-    ''' tampoco lo carga. NO es lo mismo que False — ver <see cref="StablePartitionMasterGroup"/>, que por eso
-    ''' no lo mueve.</para>
-    ''' <para>Esta es la ÚNICA implementación de la ley; <c>LoadOrderActivator</c> la llama, no la copia
-    ''' (00-reglas-paridad-canonica §15).</para></summary>
+    ''' tampoco lo carga. NO es lo mismo que False.</para>
+    ''' <para>La ley vive en <see cref="InMasterGroup"/>, sola; el encabezado, en EngineLoadOrder.HeaderOf, que lo lee una vez por
+    ''' versión del archivo.</para></summary>
     Public Shared Function IsMasterGroup(dataPath As String, name As String,
                                          cache As Dictionary(Of String, Boolean?)) As Boolean?
         Dim hit As Boolean?
         If cache IsNot Nothing AndAlso cache.TryGetValue(name, hit) Then Return hit
 
         Dim value As Boolean? = Nothing
-        Dim full = Path.Combine(dataPath, name)
-#If DEBUG Then
-        Threading.Interlocked.Increment(GateLecturasDeGrupo)
-#End If
-        Dim fi As New FileInfo(full)
+        Dim fi As New FileInfo(Path.Combine(dataPath, name))
         If fi.Exists Then
-            ' Clave por IDENTIDAD del archivo: si lo reescribimos, la memo caduca sola.
-            ' La variante VR entra en la CLAVE: el valor depende de LightIsSupported (VR + VRESL), no sólo
-            ' del archivo. Sin esto, cambiar el exe de Fallout4.exe a Fallout4VR.exe deja las mismas rutas,
-            ' mtime y tamaño, y la memo seguiría devolviendo la respuesta del juego anterior.
-            Dim variante = GroupMemoVariant(dataPath)
-            Dim key = full & "|" & fi.LastWriteTimeUtc.Ticks.ToString() & "|" & fi.Length.ToString() & "|" & variante
-            Dim memo As Boolean?
-            Dim found As Boolean
-            SyncLock _masterGroupMemo
-                found = _masterGroupMemo.TryGetValue(key, memo)
-            End SyncLock
-            If found Then
-                If cache IsNot Nothing Then cache(name) = memo
-                Return memo
-            End If
-
-            If name.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) Then
-                value = True                                              ' (A) .esm
-            ElseIf name.EndsWith(".esl", StringComparison.OrdinalIgnoreCase) AndAlso
-                   LightIsSupported(dataPath) Then
-                value = True                                              ' (A) .esl, con su precondición
+            If InMasterGroup(name, False, dataPath) Then
+                value = True                                              ' (A), sin leer el encabezado
             Else
-                Try
-                    Dim rdr As New PluginReader()
-                    rdr.LoadHeaderOnly(full)
-                    value = rdr.IsESM                                     ' (B)
-                Catch
-                    value = Nothing
-                End Try
+                Dim h = EngineLoadOrder.HeaderOf(fi, dataPath)
+                If h IsNot Nothing Then value = h.IsEsm                   ' (B)
             End If
-            SyncLock _masterGroupMemo
-                _masterGroupMemo(key) = value
-            End SyncLock
         End If
         If cache IsNot Nothing Then cache(name) = value
         Return value
     End Function
 
-    ''' <summary>Aplica el 3er desempate del comparador de orden de carga: dentro del
-    ''' tramo NO forzado, todo el GRUPO MASTER va antes que todo el resto, y adentro de cada grupo se
-    ''' conserva el orden previo (partición ESTABLE).
-    ''' <code>
-    ''' si a y b están en el mismo grupo (los dos master o los dos no-master): gana el orden literal
-    ''' de Plugins.txt
-    ''' si no: gana el que sea del grupo master
-    ''' </code>
-    ''' <para>Es <c>Public</c> y toma <paramref name="dataPath"/> explícito, las dos cosas a propósito.
-    ''' Explícito, porque leyendo <c>Config_App.Current.DataPath</c> por su cuenta es INGATEABLE: se puede
-    ''' invertir la partición entera y el probe sigue dando 33/33. Pública, porque no la usa sólo el lector:
-    ''' el Preflight de NPC Manager ordena con ELLA la selección del usuario, que es otro Plugins.txt virtual.
-    ''' Una ley, una implementación (00-reglas-paridad-canonica §15).</para>
-    ''' <para>Arranca en <paramref name="forcedCount"/> y no antes: los masters implícitos y el
-    ''' Creation Club se ordenan por su propio índice forzado, que en el comparador
-    ''' está ANTES del grupo. Particionarlos los reordenaría contra el motor.</para>
-    ''' <para>⚠ Un plugin cuyo grupo NO se puede determinar (no está en Data) se queda CLAVADO en su índice:
-    ''' no entra en ningún bucket. Para el motor ese módulo no existe (el propio comparador lo salta si no
-    ''' puede leer el header), pero la app sí lo conserva en la lista, y esta lista es la
-    ''' que <c>FilesDictionary.BuildArchivePriority</c> usa para dar prioridad a los BA2/BSA POR POSICIÓN. Si lo
-    ''' mandáramos al fondo con los no-masters, el <c>.ba2</c> de un plugin desinstalado pasaría a ganarle el
-    ''' conflicto de texturas a todos los mods que estaban después. <c>Nothing</c> no es False ni True: es
-    ''' "no lo toques".</para>
-    ''' <para>Por qué importa aunque hoy no se note: MEDIDO sobre los dos
-    ''' rigs reales del usuario, 0 posiciones y 0 slots de diferencia — pero sólo porque los dos
-    ''' <c>Plugins.txt</c> ya venían particionados. Control negativo del mismo arnés: moviendo UN grupo-master
-    ''' (<c>ShowCollectibles.esl</c>) detrás de los no-masters, la lista se corre 20 posiciones y 9 plugins
-    ''' cambian de slot. Sin esto, en ese rig la app le asigna a 9 mods un FileID que el motor no usa.</para></summary>
-    ''' <param name="cache">Caché de grupo por NOMBRE, opcional. Pasar uno compartido cuando esto se llama en
-    ''' bucle: sin él cada llamada arma el suyo y vuelve a hacer un <c>stat</c> por archivo. Con 1500 plugins y
-    ''' un planner que itera, eso es la diferencia entre una pasada y N pasadas de I/O.</param>
-    Public Shared Sub StablePartitionMasterGroup(ordered As List(Of String), forcedCount As Integer,
-                                                 dataPath As String,
-                                                 Optional cache As Dictionary(Of String, Boolean?) = Nothing)
-        If ordered Is Nothing OrElse ordered.Count - forcedCount < 2 Then Exit Sub
-        ' Sin Data no se puede leer un solo header, así que no hay grupo que decidir. La lista tampoco sirve
-        ' para nada en ese estado (LoadAllPlugins falla igual), así que se devuelve el orden literal.
-        If String.IsNullOrEmpty(dataPath) Then Exit Sub
-        If cache Is Nothing Then cache = New Dictionary(Of String, Boolean?)(StringComparer.OrdinalIgnoreCase)
-        Dim tail = ordered.GetRange(forcedCount, ordered.Count - forcedCount)
-
-        Dim masters As New List(Of String)()
-        Dim rest As New List(Of String)()
-        Dim pinned As New Dictionary(Of Integer, String)()      ' índice EN EL TRAMO -> entrada sin grupo
-        For k = 0 To tail.Count - 1
-            Dim g = IsMasterGroup(dataPath, tail(k), cache)
-            If Not g.HasValue Then
-                pinned(k) = tail(k)                             ' grupo desconocido: NO se mueve
-            ElseIf g.Value Then
-                masters.Add(tail(k))
-            Else
-                rest.Add(tail(k))
-            End If
-        Next
-
-        Dim rebuilt As New List(Of String)(tail.Count)
-        Dim feed = masters.Concat(rest).GetEnumerator()
-        For k = 0 To tail.Count - 1
-            Dim stuck As String = Nothing
-            If pinned.TryGetValue(k, stuck) Then
-                rebuilt.Add(stuck)
-            ElseIf feed.MoveNext() Then
-                rebuilt.Add(feed.Current)
-            End If
-        Next
-
-        ordered.RemoveRange(forcedCount, tail.Count)
-        ordered.AddRange(rebuilt)
-    End Sub
-
-    Public Shared Function ReadActiveLoadOrder() As List(Of String)
-        Dim isFO4 As Boolean = (Config_App.Current.Game = Config_App.Game_Enum.Fallout4)
-        Dim gameDir = ResolveGameAppDataDir()
-        ' "" cuando no se resolvió, y Path.Combine("", "x") devuelve "x" — o sea una ruta RELATIVA que se
-        ' resolvería contra el directorio de trabajo y podría llegar a encontrar un archivo que no es. Con
-        ' rutas vacías no se arma nada: el load order queda en los implícitos y LoadOrderSourceProblem() lo
-        ' explica.
-        Dim pluginsTxt = ResolvePluginsTxtPath()
-
-        ' Implicit masters: el engine carga estos siempre primero, no aparecen en Plugins.txt.
-        ' Spec verificada contra ejecución vanilla y contra LOOT.
-        Dim implicits As List(Of String)
-        If isFO4 Then
-            implicits = New List(Of String) From {
-                "Fallout4.esm",
-                "DLCRobot.esm",
-                "DLCworkshop01.esm",
-                "DLCCoast.esm",
-                "DLCworkshop02.esm",
-                "DLCworkshop03.esm",
-                "DLCNukaWorld.esm",
-                "DLCUltraHighResolution.esm"
-            }
-        Else
-            implicits = New List(Of String) From {
-                "Skyrim.esm",
-                "Update.esm",
-                "Dawnguard.esm",
-                "HearthFires.esm",
-                "Dragonborn.esm"
-            }
-        End If
-
-        ' VR builds ship one extra force-loaded master, AFTER the DLCs: 'SkyrimVR.esm' for Skyrim,
-        ' 'Fallout4_VR.esm' for FO4, appended to the tail of the official/DLC list and force-loaded
-        ' regardless of Plugins.txt, exactly like the other implicit masters.
-        ' Without it, every user mod in a VR session sits one index off the engine's, and VR mods that
-        ' master this .esm can't resolve their FormIDs.
-        If IsVrBuild() Then implicits.Add(If(isFO4, "Fallout4_VR.esm", "SkyrimVR.esm"))
-
-        ' Creation Club content: Fallout4.ccc lives next to Fallout4.exe (the same folder that contains
-        ' Data, one level up from wherever the game data path points).
-        ' Each non-empty non-comment line is a plugin name the engine force-loads after the DLCs.
-        ' Skyrim has its own Skyrim.ccc; same shape. Only attempted if FO4ExePath resolved.
-        '
-        ' A VR build has NO Creation Club list at all: the format declares the .ccc name only in the
-        ' non-VR branch, for both games (wbDefinitionsFO4.pas: the assignment is the `else` of
-        ' `if wbGameMode = gmFO4VR`; wbDefinitionsTES5.pas mirrors it for gmTES5VR). Reading a .ccc
-        ' that a VR session never force-loads would insert plugins the engine does not, and every
-        ' index after them would sit one off the engine's.
-        Dim ccEntries As New List(Of String)
-        Dim exePath = Config_App.Current.FO4ExePath
-        If Not IsVrBuild() AndAlso Not String.IsNullOrEmpty(exePath) AndAlso File.Exists(exePath) Then
-            Dim cccName = If(isFO4, "Fallout4.ccc", "Skyrim.ccc")
-            Dim cccPath = Path.Combine(Path.GetDirectoryName(exePath), cccName)
-            If File.Exists(cccPath) Then
-                For Each line In File.ReadAllLines(cccPath, Encoding.UTF8)
-                    Dim trimmed = line.Trim()
-                    If trimmed.Length = 0 Then Continue For
-                    If trimmed.StartsWith("#") OrElse trimmed.StartsWith(";") Then Continue For
-                    ccEntries.Add(trimmed)
-                Next
-            End If
-        End If
-
-        ' Build active set: implicits + CC + Plugins.txt actives.
-        Dim activeSet As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        For Each m In implicits
-            activeSet.Add(m)
-        Next
-        For Each m In ccEntries
-            activeSet.Add(m)
-        Next
-
-        Dim activeFromPluginsTxt As New List(Of String)
-        If File.Exists(pluginsTxt) Then
-            For Each line In File.ReadAllLines(pluginsTxt, Encoding.UTF8)
-                Dim trimmed = line.Trim()
-                If trimmed.Length = 0 Then Continue For
-                If trimmed.StartsWith("#") OrElse trimmed.StartsWith(";") Then Continue For
-                If Not trimmed.StartsWith("*") Then Continue For   ' inactive entries: skip
-                trimmed = trimmed.Substring(1).Trim()
-                If trimmed.Length > 0 Then
-                    activeFromPluginsTxt.Add(trimmed)
-                    activeSet.Add(trimmed)
-                End If
-            Next
-        End If
-
-        ' Use loadorder.txt as ordering source if available (LOOT/Vortex managed). Implicit masters
-        ' (game .esm + DLCs) and Creation Club entries are FORCE-loaded by the engine in their
-        ' canonical order regardless of what loadorder.txt says — LOOT/Vortex listings for those
-        ' are advisory only and the engine ignores them. We must replicate that to keep FormID high
-        ' bytes aligned with the runtime engine; otherwise a `loadorder.txt` that places any plugin
-        ' before Fallout4.esm would shove the game master to slot 1+, desyncing every FormID
-        ' diagnostic / clipboard helper / FaceGen path lookup that depends on the high byte.
-        Dim loadorderTxt = If(gameDir = "", "", Path.Combine(gameDir, "loadorder.txt"))
-        Dim ordered As New List(Of String)
-        If loadorderTxt <> "" AndAlso File.Exists(loadorderTxt) Then
-            Dim implicitsSet As New HashSet(Of String)(implicits, StringComparer.OrdinalIgnoreCase)
-            Dim ccSet As New HashSet(Of String)(ccEntries, StringComparer.OrdinalIgnoreCase)
-
-            ' 1) Implicits at the front, in the hardcoded engine order.
-            ordered.AddRange(implicits)
-
-            ' 2) Creation Club entries next, skipping any that overlap with implicits.
-            For Each p In ccEntries
-                If implicitsSet.Contains(p) Then Continue For
-                ordered.Add(p)
-            Next
-
-            ' Fin del tramo FORZADO (implícitos + Creation Club). Todo lo que sigue se particiona
-            ' por grupo master al final; ver StablePartitionMasterGroup.
-            Dim forcedCount = ordered.Count
-
-            ' 3) Everything else from loadorder.txt, in its order, skipping implicits + CC (already
-            '    placed above) and inactive plugins (must also be in Plugins.txt with `*`).
-            For Each line In File.ReadAllLines(loadorderTxt, Encoding.UTF8)
-                Dim trimmed = line.Trim()
-                If trimmed.Length = 0 Then Continue For
-                If trimmed.StartsWith("#") OrElse trimmed.StartsWith(";") Then Continue For
-                If trimmed.StartsWith("*") Then trimmed = trimmed.Substring(1).Trim()
-                If trimmed.Length = 0 Then Continue For
-                If Not activeSet.Contains(trimmed) Then Continue For
-                If implicitsSet.Contains(trimmed) Then Continue For
-                If ccSet.Contains(trimmed) Then Continue For
-                If ordered.Any(Function(x) String.Equals(x, trimmed, StringComparison.OrdinalIgnoreCase)) Then Continue For
-                ordered.Add(trimmed)
-            Next
-
-            ' 4) Fallback for actives in Plugins.txt that loadorder.txt didn't list (rare edge:
-            '    just-installed plugin not yet sorted by LOOT). Append at the end.
-            For Each p In activeFromPluginsTxt
-                If Not ordered.Any(Function(x) String.Equals(x, p, StringComparison.OrdinalIgnoreCase)) Then ordered.Add(p)
-            Next
-            StablePartitionMasterGroup(ordered, forcedCount, Config_App.Current.DataPath)
-            Return FilterOfficialIfRequested(ordered)
-        End If
-
-        ' Fallback: implicits + CC + Plugins.txt activos en orden literal.
-        ordered.AddRange(implicits)
-        For Each p In ccEntries
-            If Not ordered.Any(Function(x) String.Equals(x, p, StringComparison.OrdinalIgnoreCase)) Then ordered.Add(p)
-        Next
-        Dim forcedCountFallback = ordered.Count
-        For Each p In activeFromPluginsTxt
-            If Not ordered.Any(Function(x) String.Equals(x, p, StringComparison.OrdinalIgnoreCase)) Then ordered.Add(p)
-        Next
-        StablePartitionMasterGroup(ordered, forcedCountFallback, Config_App.Current.DataPath)
-        Return FilterOfficialIfRequested(ordered)
+    ''' <summary>THE LAW of the master group (see <see cref="IsMasterGroup"/>) over a name and its header's ESM flag: the extension .esm, the
+    ''' extension .esl where light plugins exist, or the flag (Skyrim 0x1401CAF90, Fallout 4 0x1402F5EB0).</summary>
+    Friend Shared Function InMasterGroup(name As String, esmFlag As Boolean, dataPath As String) As Boolean
+        Return esmFlag OrElse name.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) OrElse
+            (name.EndsWith(".esl", StringComparison.OrdinalIgnoreCase) AndAlso LightIsSupported(dataPath))
     End Function
 
-    ''' <summary>Alias de <see cref="ReadActiveLoadOrder"/>, conservado por sus call sites. ⚠ El nombre
-    ''' sugiere "todos los plugins de loadorder.txt"; la semántica real es "el load order ACTIVO".</summary>
-    Public Shared Function ReadLoadOrder() As List(Of String)
+    ''' <summary>THE GAME'S LOAD ORDER of the configured installation, active and inactive, with what it does not load and why (<see
+    ''' cref="EngineLoadOrder.Resolve"/>). Read from the disk at each call: Plugins.txt, the .ccc and the plugins of Data (their headers once per
+    ''' version of the file). Nothing while the Data folder is not known.</summary>
+    Public Shared Function ResolveLoadOrder() As EngineLoadOrder.Resolution
+        Dim dataPath = Config_App.Current.DataPath
+        If String.IsNullOrEmpty(dataPath) Then Return Nothing
+        Dim rules = EngineLoadOrder.CurrentRules()
+        ' "" when the location was not resolved: no path is composed, and LoadOrderSourceProblem() explains it
+        Dim pluginsTxt = EngineLoadOrder.ReadListFile(ResolvePluginsTxtPath())
+#If DEBUG Then
+        ' LoadOrderActivatorProbe [order-source] directed mutant: the order of loadorder.txt, as before S8
+        If Fo4GBufferConstants.GateMutantOn("order-from-loadorder-txt") AndAlso File.Exists(Path.Combine(ResolveGameAppDataDir(), "loadorder.txt")) Then
+            pluginsTxt = EngineLoadOrder.Ansi.GetBytes(String.Join(vbLf, File.ReadAllLines(Path.Combine(ResolveGameAppDataDir(), "loadorder.txt")).Select(Function(l) "*" & l)))
+        End If
+#End If
+        Return EngineLoadOrder.Resolve(EngineLoadOrder.ReadData(rules, dataPath), pluginsTxt,
+                                       EngineLoadOrder.ReadListFile(EngineLoadOrder.LocateCcc(rules, dataPath, Config_App.Current.FO4ExePath)))
+    End Function
+
+    ''' <summary>FOR A TOOL THAT ONLY KNOWS A DATA FOLDER: the session is set on the installation that has it (the game and the executable beside
+    ''' Data, from which the .ccc and the place of Plugins.txt come) and its load order is read, the app's own.</summary>
+    Public Shared Function ReadActiveLoadOrderOf(game As Config_App.Game_Enum, dataPath As String) As List(Of String)
+        Dim exe = GamePathsResolver.CanonicalExeIn(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataPath))), game)
+        If exe = "" Then Throw New FileNotFoundException($"There is no executable of {game} beside '{dataPath}'.")
+        Config_App.Current.Game = game
+        Config_App.Current.FO4ExePath = exe
+        GamePathsResolver.Invalidate()
         Return ReadActiveLoadOrder()
     End Function
+
+    ''' <summary>The plugins the game loads, in its order; only files that are in Data. Its source is Plugins.txt, as in the game:
+    ''' <c>loadorder.txt</c> is not read. Without a Data folder, the game's own master and its official files, by name.</summary>
+    Public Shared Function ReadActiveLoadOrder() As List(Of String)
+        Dim game = ResolveLoadOrder()
+        Dim names = If(game Is Nothing, EngineLoadOrder.CurrentRules().BaseAndOfficials(), game.Active)
+        Return names.Where(Function(n) Not OfficialPluginsOnly OrElse IsOfficialPlugin(n)).ToList()
+    End Function
+
 End Class
 
 

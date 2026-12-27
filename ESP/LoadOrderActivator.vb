@@ -7,22 +7,21 @@ Imports System.Text
 ''' first legal spot. Nothing else in the file is ever touched: no re-sort, no dedupe, no deactivation, no
 ''' rewrite of anybody else's line.
 '''
-''' <para><b>Why the position rules look the way they do.</b> The engine does NOT load in literal Plugins.txt
-''' order: it puts every module in the master group before every module that isn't, and only WITHIN a
-''' group does the Plugins.txt index decide. And for FO4/SSE, master-group membership comes from the
-''' .esm/.esl EXTENSION or from the ESM header flag 0x01 — the LIGHT flag 0x200 alone does NOT put a plugin
-''' in the master group. Three consequences this class is built on:</para>
+''' <para><b>Why the position rules look the way they do.</b> The order is the game's (<see cref="EngineLoadOrder"/>): the master group loads
+''' before every other plugin, and only WITHIN a group does the position in Plugins.txt decide. Three consequences this class is built on:</para>
 ''' <list type="number">
 ''' <item>The app's own default output (<c>Name.esp</c> + Light flag, no ESM flag) is NOT in the master group,
 ''' so appending it at the end of the file is exactly where the engine will load it — and it shifts nobody
 ''' else's index.</item>
-''' <item>An ESM-flagged plugin is hoisted into the master block by the engine no matter where its line sits,
-''' so a new one is inserted at the END OF THE MASTER BLOCK. Otherwise the literal order we write would
-''' disagree with the engine — and with <see cref="PluginManager.ReadActiveLoadOrder"/>, which is literal.</item>
-''' <item>A master that lives in a group that always loads earlier can never be violated, so it is not even
-''' considered. The flip side is the one case a move CANNOT fix: an ESM-flagged plugin whose master is a plain
-''' .esp is hoisted ABOVE its own master wherever it is listed. That is reported as a warning, not "fixed".</item>
+''' <item>An ESM-flagged plugin goes to the master block no matter where its line sits,
+''' so a new one is inserted at the END OF THE MASTER BLOCK, where it reads as it loads.</item>
+''' <item>Only a master of the same group can be on the wrong side. One of the other group is always right: the master group loads
+''' first, and the game itself brings a plain .esp forward when a plugin of the master group needs it.</item>
 ''' </list>
+'''
+''' <para><b>Two files, two formats.</b> Plugins.txt is read and written as the game reads it (EngineLoadOrder.ParseLine: ANSI, nothing trimmed);
+''' a line that is not ours is copied as bytes. <c>loadorder.txt</c> is the managers' own list: UTF-8, trimmed, no marks. The game and this app do
+''' not read it; it is written when it exists because the managers prefer it to Plugins.txt.</para>
 '''
 ''' <para><b>Ownership caveat (not fixable from here).</b> Mod Organizer keeps a per-profile Plugins.txt and
 ''' redirects this path through its VFS: run under MO2 the write lands on the profile file and is correct;
@@ -81,8 +80,8 @@ Public NotInheritable Class LoadOrderActivator
         Public Property Kind As OutcomeKind = OutcomeKind.Skipped
         ''' <summary>One-line, user-facing (English) description of what happened or why nothing did.</summary>
         Public Property Summary As String = ""
-        ''' <summary>Non-fatal caveat worth surfacing even on success ("" when there is none) — e.g. the
-        ''' ESM-mastering-an-ESP case, which no position can fix.</summary>
+        ''' <summary>Non-fatal caveat worth surfacing even on success ("" when there is none) — e.g. a loadorder.txt that could not be
+        ''' updated.</summary>
         Public Property Warning As String = ""
         Public Property PluginsTxtPath As String = ""
         Public Property BackupPath As String = ""
@@ -106,10 +105,12 @@ Public NotInheritable Class LoadOrderActivator
     Private Const MAX_FULL_PLUGINS As Integer = 254
     Private Const MAX_LIGHT_PLUGINS As Integer = 4096
 
-    ''' <summary>One physical line of Plugins.txt / loadorder.txt. <see cref="Raw"/> is kept verbatim so every
-    ''' line we don't own is written back byte-for-byte (comments, blanks, odd spacing, unknown markers).</summary>
+    ''' <summary>One physical line of Plugins.txt / loadorder.txt. <see cref="Raw"/> holds its bytes so every
+    ''' line we don't own is written back byte-for-byte (comments, blanks, odd spacing, names of another code page).</summary>
     Private NotInheritable Class Entry
-        Public Property Raw As String = ""
+        Public Property Raw As Byte() = Array.Empty(Of Byte)()
+        ''' <summary>The end of the line in the file; empty for the last one without it and for a line of ours not written yet.</summary>
+        Public Property Ending As Byte() = Array.Empty(Of Byte)()
         ''' <summary>Plugin filename, or "" when the line is blank / a comment (i.e. not an entry).</summary>
         Public Property Name As String = ""
         Public Property Active As Boolean
@@ -120,13 +121,28 @@ Public NotInheritable Class LoadOrderActivator
         End Property
     End Class
 
-    ''' <summary>Text-file shape captured on read so the rewrite reproduces it exactly: a BOM the file already
-    ''' had is preserved (and one it did NOT have is never introduced — a BOM on Plugins.txt would ride along
-    ''' with the first entry's name), plus the line ending and the trailing-newline habit.</summary>
+    ''' <summary>Text-file shape captured on read so the rewrite reproduces it exactly: a UTF-8 mark the file already
+    ''' had is preserved (and one it did NOT have is never introduced), plus the trailing-newline habit and the line ending of the first line, for a
+    ''' line that has none: every other one keeps its own (<see cref="Entry.Ending"/>).
+    ''' <para>In Plugins.txt the mark is part of the first line, as the game reads it: that line's name matches no file. Ours never goes
+    ''' there.</para></summary>
     Private NotInheritable Class FileShape
+        ''' <summary>The format: loadorder.txt (UTF-8, trimmed, '#' and ';' comments, no active marks) or Plugins.txt (the game's).</summary>
+        Public ReadOnly Mirror As Boolean
         Public Property HadBom As Boolean
         Public Property NewLine As String = vbCrLf
         Public Property TrailingNewLine As Boolean = True
+
+        Public Sub New(mirror As Boolean)
+            Me.Mirror = mirror
+        End Sub
+
+        ''' <summary>The first line that can be ours.</summary>
+        Public ReadOnly Property FirstLine As Integer
+            Get
+                Return If(HadBom AndAlso Not Mirror, 1, 0)
+            End Get
+        End Property
     End Class
 
     ''' <summary>Activate <paramref name="pluginFullPath"/> in the current game's Plugins.txt, and move it if
@@ -196,7 +212,17 @@ Public NotInheritable Class LoadOrderActivator
                 Return res
             End If
 
-            Dim shape As New FileShape()
+            Dim ourLine As Byte()
+            Try
+                ourLine = EngineLoadOrder.Ansi.GetBytes("*" & pluginName)
+            Catch ex As EncoderFallbackException
+                res.Kind = OutcomeKind.Skipped
+                res.Summary = $"The game reads Plugins.txt in the system's ANSI code page, which cannot write the name '{pluginName}', so it would" &
+                              " never load the plugin. The load order was left untouched — rename the plugin to activate it."
+                Return res
+            End Try
+
+            Dim shape As New FileShape(mirror:=False)
             Dim entries = ReadEntries(pluginsTxt, shape)
 
             Dim ourIndex = IndexOfPlugin(entries, pluginName)
@@ -213,26 +239,12 @@ Public NotInheritable Class LoadOrderActivator
                 End If
             End If
 
-            ' Masters that can actually be violated: same sort group (a master in an earlier group is always
-            ' ahead of us) and listed as active (an inactive master is a broken dependency, not an ordering bug).
-            Dim unfixable As New List(Of String)
-            Dim blocking As New List(Of String)
-            For Each m In ourMasters
-                Dim mIsEsmGroup = IsEsmGroup(dataPath, m, groupCache)
-                If Not mIsEsmGroup.HasValue Then Continue For          ' not installed — nothing to order against
-                If ourIsEsmGroup AndAlso Not mIsEsmGroup.Value Then
-                    unfixable.Add(m)
-                    Continue For
-                End If
-                If Not ourIsEsmGroup AndAlso mIsEsmGroup.Value Then Continue For
-                blocking.Add(m)
-            Next
-            If unfixable.Count > 0 Then
-                res.Warning = "This plugin carries the ESM flag but masters a plain .esp (" &
-                              String.Join(", ", unfixable) & "). The engine loads every ESM-flagged plugin " &
-                              "before every non-ESM one, so it will load BEFORE its own master no matter where " &
-                              "it sits in the load order. Uncheck 'Mark as master (ESM flag)' to fix it."
-            End If
+            ' The masters that can be on the wrong side: the ones of our own group.
+            Dim blocking = ourMasters.Where(
+                Function(m)
+                    Dim g = IsEsmGroup(dataPath, m, groupCache)
+                    Return g.HasValue AndAlso g.Value = ourIsEsmGroup          ' no value: not installed, nothing to order against
+                End Function).ToList()
 
             ' Decide the final line list. Ours is pulled out first so 'insert after the last blocking master'
             ' is computed against indices that already reflect its removal.
@@ -244,9 +256,9 @@ Public NotInheritable Class LoadOrderActivator
                 ourEntry = New Entry With {.Name = pluginName}
             End If
             ourEntry.Active = True
-            ourEntry.Raw = "*" & ourEntry.Name
+            ourEntry.Raw = ourLine
 
-            Dim desired = ComputeDesiredIndex(entries, ourIndex, ourIsEsmGroup, blocking, dataPath, groupCache)
+            Dim desired = ComputeDesiredIndex(entries, shape, ourIndex, ourIsEsmGroup, blocking, dataPath, groupCache)
             Dim moved = ourIndex >= 0 AndAlso desired <> ourIndex
             If ourIndex >= 0 AndAlso wasActive AndAlso Not moved Then
                 res.Kind = OutcomeKind.NoOp
@@ -262,7 +274,7 @@ Public NotInheritable Class LoadOrderActivator
 
             ' Read back from disk and re-check the invariant we just wrote. A mismatch means something ate the
             ' write (AV, sync client, VFS); restoring the backup is preferable to leaving a half-applied order.
-            If Not VerificaEnDisco(pluginsTxt, pluginName, blocking, sinMarcadores:=False) Then
+            If Not VerificaEnDisco(pluginsTxt, pluginName, blocking, mirror:=False) Then
                 ' Se restaura desde el respaldo de ESTA corrida (`backup`), que es el unico del que
                 ' sabemos que contenido tiene: son los bytes de antes de esta escritura. Un `.npcm.bak`
                 ' heredado de una caida anterior NO se usa acá y no se toca — es de otra version.
@@ -284,9 +296,8 @@ Public NotInheritable Class LoadOrderActivator
             ConfirmarRespaldo(backup)
             res.BackupPath = ""
 
-            ' loadorder.txt is NOT read by the engine, but LOOT/Vortex and this app's own
-            ' PluginManager.ReadActiveLoadOrder use it as the ordering source — leaving it stale would make the
-            ' app disagree with the game about where this plugin sits. Best effort: never fatal.
+            ' loadorder.txt is read by neither the engine nor this app, but Mod Organizer prefers it to Plugins.txt when it
+            ' loads its list — left stale, the manager would put the plugin back where it was. Best effort: never fatal.
             Dim mirrorWarning = MirrorToLoadOrderTxt(gameDir, pluginName, blocking, ourIsEsmGroup, dataPath, groupCache)
 
             res.Kind = If(moved, OutcomeKind.Moved, OutcomeKind.Activated)
@@ -321,80 +332,50 @@ Public NotInheritable Class LoadOrderActivator
         Return a
     End Function
 
-    ''' <summary>Read the file into per-line entries, capturing its BOM / newline / trailing-newline shape in
-    ''' <paramref name="shape"/>. A missing file yields an empty list and the default shape (CRLF, no BOM).</summary>
+    ''' <summary>Read the file into per-line entries, by its format (<paramref name="shape"/>.Mirror), capturing its mark / newline /
+    ''' trailing-newline shape in <paramref name="shape"/>. A missing file yields an empty list and the default shape (CRLF, no mark).</summary>
     Private Shared Function ReadEntries(filePath As String, shape As FileShape) As List(Of Entry)
-        Dim result As New List(Of Entry)
-        If Not File.Exists(filePath) Then Return result
-
-        Dim bytes = File.ReadAllBytes(filePath)
-        Dim offset As Integer = 0
-        If bytes.Length >= 3 AndAlso bytes(0) = &HEF AndAlso bytes(1) = &HBB AndAlso bytes(2) = &HBF Then
-            shape.HadBom = True
-            offset = 3
-        End If
-        Dim text = New UTF8Encoding(False).GetString(bytes, offset, bytes.Length - offset)
+        Dim bytes = EngineLoadOrder.ReadListFile(filePath)
+        If bytes Is Nothing Then Return New List(Of Entry)
+        shape.HadBom = EngineLoadOrder.HasUtf8Mark(bytes)
+        If shape.HadBom AndAlso shape.Mirror Then bytes = bytes.Skip(EngineLoadOrder.Utf8Mark.Length).ToArray()
         ' A file with no newline in it (single entry, no trailing newline) has no style to preserve — CRLF is
         ' then the right default: it is what the game and the mod managers write on Windows.
-        shape.NewLine = If(text.Contains(vbCrLf), vbCrLf, If(text.Contains(vbLf), vbLf, vbCrLf))
-        shape.TrailingNewLine = text.EndsWith(vbLf)
-
-        Dim lines = text.Split({vbCrLf, vbLf, vbCr}, StringSplitOptions.None).ToList()
-        If shape.TrailingNewLine AndAlso lines.Count > 0 AndAlso lines(lines.Count - 1) = "" Then
-            lines.RemoveAt(lines.Count - 1)
-        End If
-
-        For Each line In lines
-            result.Add(ParsearLinea(line))
-        Next
-        Return result
+        Dim lf = Array.IndexOf(bytes, CByte(10))
+        shape.NewLine = If(lf < 0 OrElse (lf > 0 AndAlso bytes(lf - 1) = 13), vbCrLf, vbLf)
+        shape.TrailingNewLine = bytes.Length > 0 AndAlso bytes(bytes.Length - 1) = 10
+        Return EngineLoadOrder.SplitLines(bytes).Select(
+            Function(l)
+                Dim e = If(shape.Mirror, ParseMirrorLine(l.Raw), ParsePluginsTxtLine(l.Raw))
+                e.Ending = l.Ending
+                Return e
+            End Function).ToList()
     End Function
 
-    ''' <summary>Una linea fisica → <see cref="Entry"/>. ESTA es la ley del formato de linea y vive acá
-    ''' sola: `#` y `;` abren comentario, `*` marca activo, y lo que queda (recortado) es el nombre.
-    ''' <para>Se extrajo de <see cref="ReadEntries"/> para poder PREGUNTARLE al parser —en vez de repetir
-    ''' su regla— si un nombre de plugin sobrevive a la ida y vuelta por una linea. Repetir la regla es
-    ''' justo lo que deja dos verdades cuando una de las dos cambia.</para></summary>
-    Private Shared Function ParsearLinea(line As String) As Entry
-        Dim e As New Entry With {.Raw = line}
-        Dim t = line.Trim()
-        If t.Length > 0 AndAlso Not t.StartsWith("#") AndAlso Not t.StartsWith(";") Then
-            If t.StartsWith("*") Then
-                e.Active = True
-                t = t.Substring(1).Trim()
-            End If
-            If t.Length > 0 Then e.Name = t
-        End If
-        Return e
+    ''' <summary>A line of Plugins.txt, by the game's law.</summary>
+    Private Shared Function ParsePluginsTxtLine(raw As Byte()) As Entry
+        Dim l = EngineLoadOrder.ParseLine(raw)
+        Return New Entry With {.Raw = raw, .Name = l.Name, .Active = l.Active}
     End Function
 
-    ''' <summary>Lee un archivo de orden y lo deja listo para razonar sobre POSICION.
-    ''' <para><paramref name="sinMarcadores"/> describe EL FORMATO DEL ARCHIVO, no una accion:
-    ''' `loadorder.txt` lista todos los plugins sin el `*` de activacion, asi que sin normalizar
-    ''' <c>Active</c> todas sus lineas saldrian inactivas — y <see cref="LastIndexOfAny"/>, que filtra por
-    ''' activas, devolveria -1 y toda comparacion de posicion contra los masters no mediria NADA.</para></summary>
-    Private Shared Function LeerParaOrden(filePath As String, shape As FileShape,
-                                          sinMarcadores As Boolean) As List(Of Entry)
-        Dim entries = ReadEntries(filePath, shape)
-        If sinMarcadores Then
-            For Each e In entries
-                If e.IsPlugin Then e.Active = True
-            Next
-        End If
-        Return entries
+    ''' <summary>A line of loadorder.txt: '#' and ';' open a comment and what is left, trimmed, is the name. The format has no active mark, so an
+    ''' entry is active by being there: the position of our masters is read off the active entries.</summary>
+    Private Shared Function ParseMirrorLine(raw As Byte()) As Entry
+        Dim t = Encoding.UTF8.GetString(raw).Trim()
+        Dim esComentario = t = "" OrElse t.StartsWith("#"c) OrElse t.StartsWith(";"c)
+        Return New Entry With {.Raw = raw, .Name = If(esComentario, "", t), .Active = Not esComentario}
     End Function
 
-    ''' <summary>Relee <paramref name="filePath"/> DEL DISCO y vuelve a comprobar la invariante que la
-    ''' escritura prometia dejar. Una sola implementacion para los dos archivos.
+    ''' <summary>Relee <paramref name="filePath"/> DEL DISCO, con la codificación y el formato de ESE archivo, y vuelve a comprobar la
+    ''' invariante que la escritura prometia dejar. Una sola implementacion para los dos archivos.
     ''' <para>⛔ NO compara bytes a proposito: otro proceso puede tocar lineas ajenas legitimamente. Lo
     ''' que se afirma es lo que la operacion prometio, y son tres cosas: nuestro plugin (1) esta, (2) esta
-    ''' activo y (3) esta en o despues del ultimo master que lo bloquea. En un archivo sin marcadores la
+    ''' activo y (3) esta en o despues del ultimo master que lo bloquea. En loadorder.txt la
     ''' (2) es cierta por construccion —ese formato no puede violarla— y se deja igual: la ley es una, y
     ''' lo que cambia es lo que el formato puede expresar, no lo que se exige.</para></summary>
     Private Shared Function VerificaEnDisco(filePath As String, pluginName As String,
-                                            blocking As List(Of String), sinMarcadores As Boolean) As Boolean
-        Dim verifyShape As New FileShape()
-        Dim written = LeerParaOrden(filePath, verifyShape, sinMarcadores)
+                                            blocking As List(Of String), mirror As Boolean) As Boolean
+        Dim written = ReadEntries(filePath, New FileShape(mirror))
         Dim vIdx = IndexOfPlugin(written, pluginName)
         If vIdx < 0 Then Return False
         If Not written(vIdx).Active Then Return False
@@ -443,26 +424,24 @@ Public NotInheritable Class LoadOrderActivator
         Return True
     End Function
 
-    ''' <summary>Por que una linea que contiene SOLO el nombre del plugin no se relee como ese plugin, o
-    ''' "" si se relee bien. Es la causa raiz del unico modo de falla del espejo que podemos nombrar.
-    ''' <para>⛔ No repite la regla del formato: le PREGUNTA a <see cref="ParsearLinea"/>. Y el caracter
-    ''' culpable sale del dato, no de una lista escrita a mano acá.</para>
+    ''' <summary>Por que una linea de loadorder.txt con el nombre del plugin no se relee como ese plugin, o "" si se relee bien.
+    ''' <para>⛔ No repite la regla del formato: le PREGUNTA a <see cref="ParseMirrorLine"/>.</para>
     ''' <para>Pasa de verdad: `loadorder.txt` no lleva el `*` de activacion, asi que un plugin llamado
     ''' `#Patch.esp` o `;Fix.esp` —prefijos que los autores usan para forzar orden— se escribe como una
-    ''' linea que vuelve a leerse como COMENTARIO. En `Plugins.txt` el mismo nombre sobrevive, porque ahi
-    ''' la linea empieza con `*`. El formato no tiene escape: no hay forma de representarlo.</para>
+    ''' linea que vuelve a leerse como COMENTARIO, y uno con espacios en las puntas vuelve sin ellos. En `Plugins.txt` los mismos
+    ''' nombres sobreviven. El formato no tiene escape: no hay forma de representarlos.</para>
     ''' <para>⛔ Es PURA y se contesta con el NOMBRE solo: no abre el archivo, no mira el disco. Por eso el
     ''' espejo la consulta ANTES de escribir y no despues del verify en rojo — el texto dice "was left
     ''' untouched" porque ahora es literal: no se respalda, no se sobrescribe y no se restaura.</para></summary>
     Private Shared Function MotivoNoRepresentableSinMarcador(pluginName As String) As String
-        If ParsearLinea(pluginName).Name = pluginName Then Return ""
-        Dim primero = pluginName.Substring(0, 1)
-        Return $"loadorder.txt could not be updated: the plugin name '{pluginName}' starts with '{primero}'," &
-               " which that file's format reads as the start of a comment, so the entry would be invisible" &
+        Dim leido = ParseMirrorLine(Encoding.UTF8.GetBytes(pluginName)).Name
+        If leido = pluginName Then Return ""
+        Dim causa = If(leido = "", $"starts with '{pluginName.Trim()(0)}', which that file's format reads as the start of a comment",
+                       "starts or ends with a space, which that file's format drops")
+        Return $"loadorder.txt could not be updated: the plugin name '{pluginName}' {causa}, so the entry would be lost" &
                " to the tools that use it (LOOT, Vortex). loadorder.txt was left untouched. Plugins.txt was" &
                " updated correctly and the game will load the plugin — only" &
-               $" those tools may show the old position. Rename the plugin so it does not start with '{primero}'" &
-               " if you want them to show it correctly."
+               " those tools may show the old position. Rename the plugin if you want them to show it correctly."
     End Function
 
     ''' <summary>Sufijo del respaldo. Los slots son `.npcm.bak`, `.npcm.bak2`, `.npcm.bak3`… y el nombre
@@ -494,6 +473,12 @@ Public NotInheritable Class LoadOrderActivator
         End Try
     End Sub
 
+#If DEBUG Then
+    ''' <summary>DEBUG (LoadOrderActivatorProbe cases 27 and 28): called with the file just written, so the probe can spoil it the way another
+    ''' process would and the re-read has something to catch.</summary>
+    Public Shared GateAfterWrite As Action(Of String)
+#End If
+
     ''' <summary>Backup (.npcm.bak) → escritura EN EL LUGAR sobre el archivo que ya esta. Devuelve False y
     ''' llena <paramref name="res"/> ante un fallo.
     ''' <para>⛔ NO es atomica y NO deja el original intacto ante un fallo: por eso el Catch restaura desde
@@ -508,10 +493,12 @@ Public NotInheritable Class LoadOrderActivator
                                          ByRef backupPath As String, res As Result) As Boolean
         Dim respaldoOk As Boolean = False
         Try
-            Dim sb As New StringBuilder()
+            ' Every line that is not ours goes back with the bytes it had: nothing is decoded and encoded again.
+            Dim payload As New List(Of Byte)
+            If shape.HadBom AndAlso shape.Mirror Then payload.AddRange(EngineLoadOrder.Utf8Mark)
             For i = 0 To entries.Count - 1
-                sb.Append(entries(i).Raw)
-                If i < entries.Count - 1 OrElse shape.TrailingNewLine Then sb.Append(shape.NewLine)
+                payload.AddRange(entries(i).Raw)
+                If i < entries.Count - 1 OrElse shape.TrailingNewLine Then payload.AddRange(If(entries(i).Ending.Length > 0, entries(i).Ending, Encoding.ASCII.GetBytes(shape.NewLine)))
             Next
 
             Dim dir = Path.GetDirectoryName(filePath)
@@ -553,10 +540,6 @@ Public NotInheritable Class LoadOrderActivator
                 End If
             End If
 
-            ' UTF8Encoding(False): the framework's Encoding.UTF8 emits a BOM, which would be prepended to the
-            ' first entry's name and hide it from the engine. A BOM the file already had is reproduced instead.
-            Dim payload = New UTF8Encoding(False).GetBytes(sb.ToString())
-
             ' Se escribe ENCIMA del archivo que ya está. ⛔ NO volver al `.npcm.tmp` + `File.Replace`:
             ' `ReplaceFileW` no está entre las funciones que virtualiza el VFS de Mod Organizer, así que
             ' escribía el Plugins.txt REAL en vez del que MO2 le presenta al perfil.
@@ -570,13 +553,11 @@ Public NotInheritable Class LoadOrderActivator
             ' está ese instante — acá es el verify de relectura (`ConfirmarRespaldo`), no el retorno.
             ' `sincronizar:=True`: esto es dato del usuario. El costo medido (+2,66 ms para un archivo
             ' del tamaño de Plugins.txt) se paga UNA vez por activación.
-            BSA_BA2_Library_DLL.EscrituraEnElLugar.Escribir(
-                filePath,
-                Sub(fs)
-                    If shape.HadBom Then fs.Write(New Byte() {&HEF, &HBB, &HBF}, 0, 3)
-                    fs.Write(payload, 0, payload.Length)
-                End Sub,
-                sincronizar:=True)
+            Dim bytes = payload.ToArray()
+            BSA_BA2_Library_DLL.EscrituraEnElLugar.Escribir(filePath, Sub(fs) fs.Write(bytes, 0, bytes.Length), sincronizar:=True)
+#If DEBUG Then
+            GateAfterWrite?.Invoke(filePath)
+#End If
             Return True
         Catch ex As Exception
             ' La escritura en el lugar puede dejar el archivo a medias (no es atómica): si hay respaldo,
@@ -611,7 +592,7 @@ Public NotInheritable Class LoadOrderActivator
     ''' <item>Not listed: end of the master block for an ESM-group plugin (where the engine will load it
     ''' anyway), end of the list for anything else (index-preserving for every other plugin).</item>
     ''' </list></summary>
-    Private Shared Function ComputeDesiredIndex(entries As List(Of Entry), previousIndex As Integer,
+    Private Shared Function ComputeDesiredIndex(entries As List(Of Entry), shape As FileShape, previousIndex As Integer,
                                                 ourIsEsmGroup As Boolean, blocking As List(Of String),
                                                 dataPath As String,
                                                 cache As Dictionary(Of String, Boolean?)) As Integer
@@ -622,24 +603,13 @@ Public NotInheritable Class LoadOrderActivator
             desired = Math.Min(previousIndex, entries.Count)
         End If
 
-        ' ⛔ NO REPONER acá un "tope del grupo de masters" (bajar nuestra línea hasta el primer no-master).
-        '
-        ' La ley canónica es que el motor PARTICIONA: con dos módulos del MISMO
-        ' grupo desempata por índice literal de Plugins.txt, y con dos de grupos DISTINTOS el master gana
-        ' siempre, esté donde esté la línea. O sea que la posición de un plugin del grupo master RESPECTO DE
-        ' LOS NO-MASTERS no puede cambiar quién gana un override: un tope que sólo mueve esa relación no
-        ' arregla nada por construcción, y MEDIDO rompe dos cosas: (a) en la rama "plugin nuevo" baja
-        ' nuestro ESP por encima de OTRO grupo-master que esté más abajo, y ahí sí le cambia la precedencia
-        ' —un tercero le gana a nuestro propio output—; (b) `MirrorToLoadOrderTxt` fuerza `Active = True` en
-        ' todas las líneas y llama a ESTA MISMA función, así que un tope que filtre por `.Active` es una ley
-        ' con dos verdades, y deja Plugins.txt y loadorder.txt en desacuerdo sobre quién gana.
-        '
-        ' La discrepancia real entre la app y el motor sobre quién gana vive en el LECTOR, y ahí se aplica:
-        ' `PluginManager.StablePartitionMasterGroup`.
+        ' ⛔ NO REPONER acá un "tope del grupo de masters" (bajar nuestra línea hasta el primer no-master): el motor separa los dos grupos, así
+        ' que la posición respecto del OTRO grupo no cambia quién gana un override, y moverla puede cambiar la precedencia contra un tercero.
         '
         ' `minIndex` (los masters que nos bloquean) sí se queda: es la otra ley, "después de tus masters".
         Dim minIndex = LastIndexOfAny(entries, blocking) + 1
         If desired < minIndex Then desired = minIndex
+        If desired < shape.FirstLine Then desired = shape.FirstLine
         If desired > entries.Count Then desired = entries.Count
         Return desired
     End Function
@@ -651,14 +621,14 @@ Public NotInheritable Class LoadOrderActivator
         Return -1
     End Function
 
-    ''' <summary>Highest index among the ACTIVE entries whose name is in <paramref name="names"/>, or -1.
-    ''' Inactive entries don't order anything: the engine never loads them.</summary>
+    ''' <summary>Highest index among the entries whose name is in <paramref name="names"/>, active or not, or -1: they are masters of our plugin, and
+    ''' the game activates the one that is not (EngineLoadOrder, the load).</summary>
     Private Shared Function LastIndexOfAny(entries As List(Of Entry), names As List(Of String)) As Integer
         If names Is Nothing OrElse names.Count = 0 Then Return -1
         Dim set0 As New HashSet(Of String)(names, StringComparer.OrdinalIgnoreCase)
         Dim last As Integer = -1
         For i = 0 To entries.Count - 1
-            If entries(i).IsPlugin AndAlso entries(i).Active AndAlso set0.Contains(entries(i).Name) Then last = i
+            If entries(i).IsPlugin AndAlso set0.Contains(entries(i).Name) Then last = i
         Next
         Return last
     End Function
@@ -700,8 +670,7 @@ Public NotInheritable Class LoadOrderActivator
     End Function
 
     ''' <summary>"" when the plugin fits, else the refusal message. Counts the CURRENT effective load order
-    ''' (<see cref="PluginManager.ReadActiveLoadOrder"/>: implicit masters + Creation Club + Plugins.txt
-    ''' actives) split by slot space, and checks the one we are about to add.</summary>
+    ''' (<see cref="PluginManager.ReadActiveLoadOrder"/>) split by slot space, and checks the one we are about to add.</summary>
     Private Shared Function CheckSlotCap(dataPath As String, pluginName As String, ourIsLight As Boolean,
                                          entries As List(Of Entry)) As String
         Try
@@ -779,14 +748,14 @@ Public NotInheritable Class LoadOrderActivator
             ' sea despues de respaldar, sobrescribir y restaurar. El resultado observable ya era correcto
             ' —el archivo volvia byte a byte y el aviso nombraba la causa—, pero el trabajo se hacia y se
             ' deshacia por una condicion sabida de antemano: `MotivoNoRepresentableSinMarcador` es PURA,
-            ' sale de `ParsearLinea` sobre el NOMBRE, y no mira el archivo.
+            ' sale de `ParseMirrorLine` sobre el NOMBRE, y no mira el archivo.
             ' Lo que se gana no es velocidad: (1) entre la escritura y la restauracion el loadorder.txt EN
             ' DISCO quedaba degradado —la entrada releida como COMENTARIO— y ahi lo puede leer LOOT, Vortex
             ' o MO2; (2) `RestaurarDesdeRespaldo` puede fallar, y el mensaje de mas abajo existe justo para
             ' ese caso; (3) la respuesta ya no depende de poder LEER el archivo, que es lo correcto porque
             ' la causa no esta en el archivo. Con un plugin `#Patch.esp` o `;Fix.esp` —legales en NTFS y
             ' usados a proposito para forzar orden— esa ventana se abria en CADA activacion.
-            ' ⛔ VA ACA, antes de `LeerParaOrden`, y no despues del `idx = desired`: para exactamente los
+            ' ⛔ VA ACA, antes de `ReadEntries`, y no despues del `idx = desired`: para exactamente los
             ' nombres que este predicado caza, `IndexOfPlugin` NUNCA los encuentra —la linea vuelve como
             ' comentario, sin Name— asi que `idx` es -1 siempre y `idx = desired` no puede darse. O sea que
             ' adelantarlo no se saltea ninguna decision; lo unico que cambia es que ya no hace falta que el
@@ -795,12 +764,10 @@ Public NotInheritable Class LoadOrderActivator
             Dim causaPrevia = MotivoNoRepresentableSinMarcador(pluginName)
             If causaPrevia <> "" Then Return causaPrevia
 
-            ' loadorder.txt lists every plugin without activation markers, so an entry there is 'present'
-            ' regardless of the `*` this class sets in Plugins.txt. La normalizacion vive en LeerParaOrden,
-            ' que es la MISMA puerta por la que relee el verify de mas abajo: si el escritor y el verify
+            ' La MISMA puerta por la que relee el verify de mas abajo: si el escritor y el verify
             ' leyeran distinto, el verify estaria midiendo otro archivo que el que se escribio.
-            Dim shape As New FileShape()
-            Dim entries = LeerParaOrden(loPath, shape, sinMarcadores:=True)
+            Dim shape As New FileShape(mirror:=True)
+            Dim entries = ReadEntries(loPath, shape)
 
             Dim idx = IndexOfPlugin(entries, pluginName)
             Dim ourEntry As Entry
@@ -808,10 +775,10 @@ Public NotInheritable Class LoadOrderActivator
                 ourEntry = entries(idx)
                 entries.RemoveAt(idx)
             Else
-                ourEntry = New Entry With {.Name = pluginName, .Raw = pluginName, .Active = True}
+                ourEntry = New Entry With {.Name = pluginName, .Raw = Encoding.UTF8.GetBytes(pluginName), .Active = True}
             End If
 
-            Dim desired = ComputeDesiredIndex(entries, idx, ourIsEsmGroup, blocking, dataPath, cache)
+            Dim desired = ComputeDesiredIndex(entries, shape, idx, ourIsEsmGroup, blocking, dataPath, cache)
             If idx = desired Then Return ""      ' already listed in a legal spot
             entries.Insert(desired, ourEntry)
 
@@ -823,8 +790,8 @@ Public NotInheritable Class LoadOrderActivator
             ' ⛔ MISMO VERIFY QUE Plugins.txt, y por eso mismo punto de confirmación. Antes acá se
             ' confirmaba apenas `WriteEntries` volvía sin tirar, así que cualquier cosa que dejara el
             ' archivo degradado se llevaba el respaldo puesta y en silencio. La única diferencia con
-            ' `Activate` es `sinMarcadores`, que describe el FORMATO — la ley es la misma función.
-            If Not VerificaEnDisco(loPath, pluginName, blocking, sinMarcadores:=True) Then
+            ' `Activate` es `mirror`, que describe el FORMATO — la ley es la misma función.
+            If Not VerificaEnDisco(loPath, pluginName, blocking, mirror:=True) Then
                 Dim volvio = RestaurarDesdeRespaldo(loPath, backup)
                 ' ⛔ ACÁ YA NO SE NOMBRA NINGUNA CAUSA, y no es un olvido. El único modo de falla que este
                 ' método sabía explicar —el nombre que no sobrevive una línea sin marcador— se pregunta

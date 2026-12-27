@@ -24,7 +24,9 @@ Partial Public Class LoadOrderPreflight_Form
     ' byte counts into ProgressBar.Value.
     Private Const DetailBarScale As Integer = 1000
 
-    Private _activeOrder As New List(Of String)()
+    ' The game's load order for this installation (Plugins.txt, the .ccc and the plugins of Data): what the rows start
+    ' from, what the notes about the game come from and what the selection is ordered with. Nothing while there is no Data.
+    Private _game As EngineLoadOrder.Resolution = Nothing
 
     ' Master list of plugins found in Data\, in stable display order (actives first per load
     ' order, then inactives alphabetical). Survives filter changes so OK can rebuild
@@ -41,25 +43,10 @@ Partial Public Class LoadOrderPreflight_Form
     ' or fight the source-of-truth update.
     Private _suspendItemChecked As Boolean = False
 
-    ' Direct master list per plugin filename, read ONCE via a cheap TES4-header-only load on a
-    ' background sweep after the list is built. Every subsequent validation is pure in-memory
-    ' lookup against this — no disk I/O when the user marks plugins (single toggle or bulk button).
-    Private ReadOnly _mastersByName As New Dictionary(Of String, List(Of String))(StringComparer.OrdinalIgnoreCase)
-
-    ' All plugin filenames physically present in Data\ (case-insensitive). Lets validation tell
-    ' "master missing on disk" apart from "master present on disk but not checked".
-    Private ReadOnly _presentFiles As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-
     ' Checked plugins that have at least one direct master not satisfied (missing on disk OR not
-    ' checked). Drives the red row color and the OK gate. Recomputed in-memory on every check change.
+    ' checked), or whose header could not be read. Drives the red row color and the OK gate. Recomputed
+    ' in-memory on every check change.
     Private ReadOnly _brokenPlugins As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-
-    ' True once the background masters sweep has populated _mastersByName. OK stays disabled until
-    ' then so we never enable a selection we haven't validated.
-    Private _mastersReady As Boolean = False
-
-    ' Monotonic token so a stale background sweep (user re-browsed mid-sweep) discards its result.
-    Private _mastersSweepToken As Integer = 0
 
     Private Structure PluginRow
         Public Name As String
@@ -151,12 +138,17 @@ Partial Public Class LoadOrderPreflight_Form
     End Sub
 
     Private Sub ButtonBrowse_Click(sender As Object, e As EventArgs) Handles ButtonBrowse.Click
-        Dim chosen = BrowseForExe(IO.Path.GetDirectoryName(TextBoxExePath.Text), Config_App.Current.Game)
+        Dim chosen = BrowseForExe(Config_App.FolderToBrowseExe(TextBoxExePath.Text), Config_App.Current.Game)
         If String.IsNullOrEmpty(chosen) Then Return
-        Config_App.Current.FO4ExePath = chosen
-        TextBoxExePath.Text = chosen
         ' Sync the game combo to the exe the user just picked (a Skyrim exe flips the selector to SSE).
         AutoDetectGameFromExe(chosen)
+        UseExe(chosen)
+    End Sub
+
+    ''' <summary>The executable the user picked, or the one remembered for the game the user changed to, becomes the one in use.</summary>
+    Private Sub UseExe(exePath As String)
+        Config_App.Current.FO4ExePath = exePath
+        TextBoxExePath.Text = exePath
         ' El exe es de donde sale la variante (plana / VR) y por lo tanto los candidatos de carpeta, así que
         ' las dos filas de abajo se recalculan. Un override que el usuario haya fijado NO se toca: lo fijó
         ' porque el automático no le servía, y borrárselo al re-elegir el exe sería pisarle la config.
@@ -268,18 +260,23 @@ Partial Public Class LoadOrderPreflight_Form
         RefreshPathRows()
     End Sub
 
-    ''' <summary>Set the game combo from an exe filename: contains "fallout4" → FO4, "skyrim"/"sse" →
-    ''' Skyrim. No-op when the name matches neither, so a non-standard exe name leaves the current
-    ''' selection intact. Mirror of Wardrobe_Manager Config_Form's exe→game auto-detect.</summary>
+    ''' <summary>The USER changed the game: the executable remembered for it, if it still exists, becomes the one in use, as if picked with Browse;
+    ''' without one nothing else changes. This event is only the user's: the changes of the form itself (the seed at Load, the detection from
+    ''' the exe) raise SelectedIndexChanged alone, so the two never answer each other.</summary>
+    Private Sub ComboBoxGame_SelectionChangeCommitted(sender As Object, e As EventArgs) Handles ComboBoxGame.SelectionChangeCommitted
+        Dim game = CType(ComboBoxGame.SelectedIndex, Config_App.Game_Enum)
+        If ComboBoxGame.SelectedIndex < 0 OrElse game = Config_App.Current.Game Then Return
+        Config_App.Current.Game = game
+        Dim exe = Config_App.Current.RememberedExe(game)
+        If exe <> "" AndAlso File.Exists(exe) Then UseExe(exe)
+    End Sub
+
+    ''' <summary>Set the game combo from an exe filename (<see cref="Config_App.GameOfExe"/>). No-op when the name is neither
+    ''' game's, so a non-standard exe name leaves the current selection intact.</summary>
     Private Sub AutoDetectGameFromExe(exePath As String)
-        If String.IsNullOrEmpty(exePath) Then Return
         If SingleGame Then Return
-        Dim name = IO.Path.GetFileName(exePath).ToLowerInvariant()
-        If name.Contains("fallout4") Then
-            ComboBoxGame.SelectedIndex = CInt(Config_App.Game_Enum.Fallout4)
-        ElseIf name.Contains("skyrim") OrElse name.Contains("sse") Then
-            ComboBoxGame.SelectedIndex = CInt(Config_App.Game_Enum.Skyrim)
-        End If
+        Dim game = Config_App.GameOfExe(exePath)
+        If game.HasValue Then ComboBoxGame.SelectedIndex = CInt(game.Value)
     End Sub
 
     Private Shared Function BrowseForExe(initialDir As String, game As Config_App.Game_Enum) As String
@@ -299,16 +296,16 @@ Partial Public Class LoadOrderPreflight_Form
     End Function
 
     ''' <summary>Re-scan Data\ for plugins, classify each (active / inactive), pre-check the active
-    ''' ones (which already include Fallout4.esm + DLCs courtesy of <see cref="PluginManager.ReadActiveLoadOrder"/>).
-    ''' Order: active load order first (engine order), then inactives sorted alphabetically.
-    ''' Result is cached in _allRows + _checkedPlugins; ApplyFilter renders the visible subset.</summary>
+    ''' ones. Order: active load order first (engine order), then inactives sorted alphabetically — or the
+    ''' last confirmed selection on top (<see cref="EngineLoadOrder.ApplySaved"/>, the same call the headless bake makes).
+    ''' Result is cached in _allRows + _checkedPlugins; ApplyFilter renders the visible subset.
+    ''' <para>The headers of the plugins are read here, once per version of each file, in parallel; every validation after this is a lookup in
+    ''' <see cref="_game"/>.</para></summary>
     Private Sub RefreshPluginList()
         _allRows.Clear()
         _checkedPlugins.Clear()
-        _mastersByName.Clear()
-        _presentFiles.Clear()
         _brokenPlugins.Clear()
-        _mastersReady = False
+        _game = Nothing
         ListViewPlugins.Items.Clear()
         ButtonOk.Enabled = False
         LabelStatus.Text = ""
@@ -318,170 +315,36 @@ Partial Public Class LoadOrderPreflight_Form
             Return
         End If
 
-        Dim dataPath = Config_App.Current.FO4EDataPath
-        _activeOrder = PluginManager.ReadActiveLoadOrder()
-
-        Dim allPluginFiles =
-            FilesDictionary_class.EnumerateFilesWithSymlinkSupport(dataPath, "*.esp;*.esm;*.esl", False).
-                Select(Function(p) IO.Path.GetFileName(p)).
-                ToList()
-
-        Dim allPluginsSet = New HashSet(Of String)(allPluginFiles, StringComparer.OrdinalIgnoreCase)
-        For Each f In allPluginsSet : _presentFiles.Add(f) : Next
-        Dim rendered = New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-
-        For Each pluginName In _activeOrder
-            If allPluginsSet.Contains(pluginName) AndAlso Not rendered.Contains(pluginName) Then
-                _allRows.Add(New PluginRow With {.Name = pluginName, .IsActive = True})
-                _checkedPlugins.Add(pluginName)
-                rendered.Add(pluginName)
-            End If
-        Next
-
-        Dim inactives = allPluginFiles.
-            Where(Function(p) Not rendered.Contains(p)).
-            OrderBy(Function(p) p, StringComparer.OrdinalIgnoreCase)
-        For Each pluginName In inactives
-            _allRows.Add(New PluginRow With {.Name = pluginName, .IsActive = False})
-        Next
+        _game = PluginManager.ResolveLoadOrder()
 
         ' Last selection the user confirmed with OK for THIS game wins over the actives default (see
-        ' LoadSavedSelection; in NPC Manager NPC_Config.PreflightSelection_FO4/_SSE). Filtered against what's actually in Data\ — a plugin
-        ' saved last run and since uninstalled just drops out. If nothing survives (never saved, opted
-        ' out, or the whole selection belongs to another install) we keep the actives already ticked
-        ' above, so the first run and a moved install both still open on the engine load order.
+        ' LoadSavedSelection; in NPC Manager NPC_Config.PreflightSelection_FO4/_SSE), with its order: it is the user's own
+        ' Plugins.txt, that they may have arranged by hand with ▲/▼. A plugin saved last run and since uninstalled just drops
+        ' out; if nothing survives, the actives stay ticked, so the first run and a moved install both open on the game's order.
         '
         ' The checkbox MIRRORS what we found: ticked = "there was a stored selection and you're looking
         ' at it" (so pressing OK keeps it up to date), unticked = "nothing stored, this is the actives
         ' default". Unticking it and pressing OK is the opt-out — see ButtonOk_Click.
-        Dim savedSelection = LoadSavedSelection(Config_App.Current.Game).
-            Where(Function(n) allPluginsSet.Contains(n)).
-            ToList()
-        If savedSelection.Count > 0 Then
-            _checkedPlugins.Clear()
-            For Each pluginName In savedSelection : _checkedPlugins.Add(pluginName) : Next
+        Dim seleccion = EngineLoadOrder.ApplySaved(_game, LoadSavedSelection(Config_App.Current.Game))
+        Dim activos As New HashSet(Of String)(_game.Active, StringComparer.OrdinalIgnoreCase)
+        _allRows.AddRange(seleccion.Rows.Select(Function(n) New PluginRow With {.Name = n, .IsActive = activos.Contains(n)}))
+        _checkedPlugins.UnionWith(seleccion.Checked)
+        ' The stored order is the one the user left, so from here on the grid is THEIRS: the reset button is the only way back to
+        ' the game's order.
+        _orderIsUserDefined = seleccion.FromSaved
+        CheckBoxPersistSelection.Checked = seleccion.FromSaved
 
-            ' La seleccion guardada NO es un set: es el Plugins.txt virtual del usuario, CON su orden, que
-            ' pudo haber acomodado a mano con ▲/▼. Restaurar solo los tildes y dejar las filas donde las puso
-            ' el barrido (activos por load order + inactivos ALFABETICOS) perdia ese orden en silencio y con el
-            ' la precedencia de overrides y de BA2. Las filas guardadas van primero, en su orden; el resto
-            ' detras, como estaban.
-            ' El orden guardado ES el que el usuario dejó, así que a partir de acá la grilla es SUYA: el botón
-            ' de reset es el único que vuelve al orden del juego.
-            _orderIsUserDefined = True
-            Dim byName = _allRows.ToDictionary(Function(r) r.Name, Function(r) r, StringComparer.OrdinalIgnoreCase)
-            Dim reordered As New List(Of PluginRow)()
-            Dim placed As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-            For Each pluginName In savedSelection
-                Dim row As PluginRow = Nothing
-                If byName.TryGetValue(pluginName, row) AndAlso placed.Add(pluginName) Then reordered.Add(row)
-            Next
-            For Each row In _allRows
-                If Not placed.Contains(row.Name) Then reordered.Add(row)
-            Next
-            _allRows.Clear()
-            _allRows.AddRange(reordered)
-        End If
-        CheckBoxPersistSelection.Checked = (savedSelection.Count > 0)
-
-        ' El plan se resuelve ANTES del primer render: el orden efectivo no depende del barrido de
-        ' masters, así que la columna "Load #" tiene que salir poblada de entrada.
         RebuildPlan()
+        RecomputeValidation()
         ApplyFilter()
-
-        ' Masters are needed before we can validate dependencies and enable OK. Read them off the
-        ' UI thread (one cheap TES4-header read per plugin) so the dialog stays responsive; OK is
-        ' gated by RecomputeValidation until the sweep finishes and on every check change after.
-        BeginMastersSweep(dataPath)
     End Sub
-
-    ''' <summary>Background pass that reads each plugin's direct master list (TES4 header only) and,
-    ''' on completion, runs the first validation. Tokenized so a re-browse mid-sweep discards the
-    ''' stale result. After this, all marking is validated in-memory with no further disk access.</summary>
-    Private Async Sub BeginMastersSweep(dataPath As String)
-        _mastersSweepToken += 1
-        Dim token = _mastersSweepToken
-        Dim names = _allRows.Select(Function(r) r.Name).ToList()
-        If names.Count = 0 Then
-            _mastersReady = True
-            RebuildPlan()
-            RecomputeValidation()
-            ' Sin este ApplyFilter la grilla nunca reflejaba el resultado del barrido: los colores
-            ' de conflicto y la columna "Load #" quedaban como estaban al abrir.
-            ApplyFilter()
-            Return
-        End If
-
-        LabelStatus.Text = $"Reading plugin masters (0/{names.Count})..."
-        Dim prog As New Progress(Of Integer)(
-            Sub(done) LabelStatus.Text = $"Reading plugin masters ({done}/{names.Count})...")
-
-        Try
-            Dim result = Await Task.Run(Function() ReadAllMasters(dataPath, names, prog))
-
-            ' Discard if a newer sweep started (user re-browsed) or the form is gone.
-            If token <> _mastersSweepToken OrElse IsDisposed Then Return
-
-            _mastersByName.Clear()
-            For Each kvp In result : _mastersByName(kvp.Key) = kvp.Value : Next
-            _mastersReady = True
-            RebuildPlan()
-            RecomputeValidation()
-            ' Sin este ApplyFilter la grilla nunca reflejaba el resultado del barrido: los colores
-            ' de conflicto y la columna "Load #" quedaban como estaban al abrir.
-            ApplyFilter()
-        Catch ex As Exception
-            If token <> _mastersSweepToken OrElse IsDisposed Then Return
-            Logger.LogLazy(Function() $"[PREFLIGHT] Masters sweep failed: {ex.Message}")
-            ' Do NOT enable OK here. With no master data there is nothing to validate against, so
-            ' waving the user through loads plugins whose dependencies were never checked — and a
-            ' plugin merged before its master resolves every reference it owns against a master list
-            ' that is not in the index yet, silently filing its records under another plugin's
-            ' FormIDs. A gate that opens when its own input is missing is not a gate. La regla de
-            ' carga es rechazar un módulo cuyos masters no se pueden resolver, no adivinar.
-            _mastersReady = False
-            RecomputeValidation()   ' disables OK and early-returns WITHOUT touching LabelStatus...
-            LabelStatus.Text = "Could not read the plugin masters, so this selection cannot be " &
-                               "validated. Re-select the Data folder to try again. Details: " & ex.Message
-        End Try
-    End Sub
-
-    ''' <summary>Read the direct master list of each named plugin via a TES4-header-only load.
-    ''' Runs on a worker thread. A plugin whose header can't be read maps to <c>Nothing</c> — NOT to
-    ''' an empty list. "Declares no masters" and "we could not find out" are different facts and only
-    ''' the first is safe to wave through; <see cref="RecomputeValidation"/> counts Nothing as broken.</summary>
-    Private Shared Function ReadAllMasters(dataPath As String,
-                                           names As List(Of String),
-                                           progress As IProgress(Of Integer)) As Dictionary(Of String, List(Of String))
-        Dim map As New Dictionary(Of String, List(Of String))(StringComparer.OrdinalIgnoreCase)
-        Dim i As Integer = 0
-        For Each pluginName In names
-            i += 1
-            Dim masters As List(Of String) = Nothing
-            Try
-                Dim reader As New PluginReader()
-                reader.LoadHeaderOnly(IO.Path.Combine(dataPath, pluginName))
-                masters = reader.Masters
-            Catch
-                ' Unreadable header: corrupt, or a TRANSIENT sharing violation (antivirus, MO2's VFS,
-                ' the file still being written). Record Nothing, not an empty list — an empty list
-                ' claims "this plugin depends on nothing", which is exactly the claim we cannot make.
-                masters = Nothing
-            End Try
-            map(pluginName) = masters
-            If (i And &H3F) = 0 Then progress?.Report(i)
-        Next
-        progress?.Report(names.Count)
-        Return map
-    End Function
 
     ''' <summary>Recompute which CHECKED plugins have an unsatisfied direct master — i.e. a master
     ''' missing on disk OR present but not checked — then repaint row colors and gate OK. Pure
-    ''' in-memory set lookups over the cached master lists, so it's cheap to call on every single
-    ''' check toggle and once after each bulk operation. No-op (OK stays disabled) until the masters
-    ''' sweep has populated <see cref="_mastersByName"/>.</summary>
+    ''' in-memory lookups, so it's cheap to call on every single
+    ''' check toggle and once after each bulk operation.</summary>
     Private Sub RecomputeValidation()
-        If Not _mastersReady Then
+        If _game Is Nothing Then
             ButtonOk.Enabled = False
             ButtonCheckMasters.Visible = False
             Return
@@ -489,40 +352,21 @@ Partial Public Class LoadOrderPreflight_Form
 
         _brokenPlugins.Clear()
         For Each pluginName In _checkedPlugins
-            Dim masters As List(Of String) = Nothing
-            ' Absent from the map = not on disk / not in _allRows, so it never reaches SelectedPlugins
-            ' (ButtonOk iterates _allRows) and cannot be loaded — ignoring it is correct.
-            If Not _mastersByName.TryGetValue(pluginName, masters) Then Continue For
             ' Nothing = its header could not be read, so its dependencies are UNKNOWN. Unknown counts
             ' as broken: letting it load means every reference it owns resolves against a master list
             ' we never saw. Un master sin resolver contagia igual a cualquier plugin que dependa de él.
-            If masters Is Nothing Then
-                _brokenPlugins.Add(pluginName)
-                Continue For
-            End If
-            For Each m In masters
-                If (Not _presentFiles.Contains(m)) OrElse (Not _checkedPlugins.Contains(m)) Then
-                    _brokenPlugins.Add(pluginName)
-                    Exit For
-                End If
-            Next
+            Dim masters = _game.Data.Find(pluginName).Masters
+            If masters Is Nothing OrElse masters.Any(Function(m) Not _checkedPlugins.Contains(m)) Then _brokenPlugins.Add(pluginName)
         Next
-
 
         For Each it As ListViewItem In ListViewPlugins.Items
             ApplyRowColor(it)
         Next
 
-        ' OK requires (a) at least one plugin checked (empty selection has nothing to load), (b) no checked
-        ' plugin with unsatisfied masters, and (c) ningun conflicto IRREPARABLE de grupo. Los conflictos de
-        ' orden REPARABLES no bloquean: LoadOrderPlanner los deja en cero salvo header corrupto, y si quedara
-        ' el aviso lo dice. Bloquear por algo que la app puede arreglar sola seria un callejon sin salida.
-        ' Los GroupConflicts AVISAN pero NO bloquean. Un plugin del grupo master que dependa de un .esp es
-        ' algo que ESTA MISMA APP fabrica con un click: guardar un override con "Mark as master" le pone el
-        ' flag ESM, y sus MAST son los .esp de origen de los NPC. Bloquear OK por eso dejaba al usuario sin
-        ' salida en el Preflight siguiente, con la única opción de destildar su propio plugin. El motor no lo
-        ' trata como fatal: carga igual, con la precedencia que el aviso explica.
-        ButtonOk.Enabled = (_checkedPlugins.Count > 0 AndAlso _brokenPlugins.Count = 0)
+        ' OK requires at least one plugin checked (empty selection has nothing to load), no checked
+        ' plugin with unsatisfied masters, and no circle of masters among the checked ones: there is no order to load it in, and
+        ' LoadAllPlugins rejects it. Every other note is a warning.
+        ButtonOk.Enabled = (_checkedPlugins.Count > 0 AndAlso _brokenPlugins.Count = 0 AndAlso _plan.Cycle Is Nothing)
         ' "Check Masters" affordance: shown whenever a checked plugin is broken. Clicking ticks the
         ' fixable masters (present on disk) transitively and reports any that are missing on disk.
         ButtonCheckMasters.Visible = (_brokenPlugins.Count > 0)
@@ -546,10 +390,10 @@ Partial Public Class LoadOrderPreflight_Form
         While queue.Count > 0
             Dim p = queue.Dequeue()
             If Not seen.Add(p) Then Continue While
-            Dim masters As List(Of String) = Nothing
-            If Not _mastersByName.TryGetValue(p, masters) OrElse masters Is Nothing Then Continue While
+            Dim masters = _game.Data.Find(p)?.Masters
+            If masters Is Nothing Then Continue While
             For Each m In masters
-                If _presentFiles.Contains(m) Then
+                If _game.Data.Find(m) IsNot Nothing Then
                     ' Present on disk → fixable. Tick if not already checked; follow its own chain.
                     If Not _checkedPlugins.Contains(m) AndAlso toCheckSet.Add(m) Then toCheck.Add(m)
                     queue.Enqueue(m)
@@ -595,16 +439,13 @@ Partial Public Class LoadOrderPreflight_Form
     End Sub
 
     ''' <summary>Color a row from its current state: red if it's a checked plugin with an
-    ''' unsatisfied master, gray if inactive, default otherwise. Row.IsActive is carried in
+    ''' unsatisfied master, orange if its Note column says something, gray if inactive, default otherwise. Row.IsActive is carried in
     ''' it.Tag by ApplyFilter so this stays a pure lookup.</summary>
     Private Sub ApplyRowColor(it As ListViewItem)
-        If _plan IsNot Nothing AndAlso (_plan.GroupConflicts.Contains(it.Text, StringComparer.OrdinalIgnoreCase) OrElse
-                                        _plan.UnresolvedOrderConflicts.Contains(it.Text, StringComparer.OrdinalIgnoreCase)) Then
-            ' Naranja = carga en un orden que el motor no acepta (antes que un master suyo). Distinto del rojo,
-            ' que es "le falta un master": uno se arregla moviendo, el otro tildando.
-            it.ForeColor = Color.DarkOrange
-        ElseIf _brokenPlugins.Contains(it.Text) Then
+        If _brokenPlugins.Contains(it.Text) Then
             it.ForeColor = Color.Red
+        ElseIf it.SubItems.Count > COL_NOTE AndAlso it.SubItems(COL_NOTE).Text <> "" Then
+            it.ForeColor = Color.DarkOrange
         ElseIf TypeOf it.Tag Is Boolean AndAlso Not CBool(it.Tag) Then
             it.ForeColor = SystemColors.GrayText
         Else
@@ -625,18 +466,19 @@ Partial Public Class LoadOrderPreflight_Form
             ' Columna "#": el indice EFECTIVO del motor, no el de la grilla. Hace visible la particion, que si
             ' no seria sorpresiva (mover un .esp arriba de un .esm no cambia nada, y con el numero a la vista
             ' se entiende por que). "-" = no tildado, o sea que no entra al load order.
-            Dim eff = If(_plan?.EffectiveIndex, New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase))
             For Each row In _allRows
                 If filter.Length > 0 AndAlso row.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0 Then Continue For
-                Dim slot As Integer
                 Dim it As New ListViewItem(row.Name)
                 it.SubItems.Add(If(row.IsActive, "Active", "Inactive"))
-                it.SubItems.Add(If(eff.TryGetValue(row.Name, slot), slot.ToString(), "-"))
+                it.SubItems.Add(LoadNumberOf(row.Name))
+                it.SubItems.Add(NoteOf(row.Name))
+                it.ToolTipText = it.SubItems(COL_NOTE).Text
                 it.Tag = row.IsActive
                 it.Checked = _checkedPlugins.Contains(row.Name)
                 ApplyRowColor(it)
                 ListViewPlugins.Items.Add(it)
             Next
+            FillWithTheNoteColumn()
         Finally
             ListViewPlugins.EndUpdate()
             _suspendItemChecked = False
@@ -648,21 +490,33 @@ Partial Public Class LoadOrderPreflight_Form
 #Region "Orden de carga — la grilla ES un Plugins.txt virtual"
 
     ' NINGUNA ley vive acá. La grilla del Preflight es un Plugins.txt virtual: las filas tildadas SON el load
-    ' order y su posición ES el miPluginsTxtIndex. Resolver eso al orden que va a usar el motor (partición por
-    ' grupo master) y detectar los conflictos de masters es trabajo de `LoadOrderPlanner`, en la librería, donde
-    ' entra todo por parámetro y el probe puede llamarlo. Este region es UI: mover filas, pintar y avisar.
+    ' order y su posición es la de su línea. Resolver eso al orden en que se cargan y decir qué pasa con cada una es trabajo de
+    ' `EngineLoadOrder`, en la librería, donde entra todo por parámetro y el probe puede llamarlo. Este region es UI: mover filas, pintar y
+    ' avisar. Las filas no se mueven solas: el orden del juego se ve en la columna "Load #".
 
-    ''' <summary>Último plan resuelto. Se recalcula en cada cambio de tilde o de orden; de acá salen la columna
-    ''' "Load #", los colores y el aviso, así que la UI nunca deriva nada por su cuenta.</summary>
-    Private _plan As LoadOrderPlanner.Plan = Nothing
+    ''' <summary>The order the ticked rows load in. Recomputed on every change of ticks or of order; the "Load #" and "Note" columns and
+    ''' the status line come from here, so the UI derives nothing on its own.</summary>
+    Private _plan As EngineLoadOrder.SelectionOrder = Nothing
+    Private ReadOnly _loadNumber As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
 
-    ''' <summary>Índice de la columna "Load #" en los SubItems (0 = Plugin, 1 = State, 2 = Load #).
-    ''' Nombrada para que reordenar columnas en el Designer no deje un 2 suelto en el código.</summary>
+    ''' <summary>Índices de las columnas en los SubItems (0 = Plugin, 1 = State).
+    ''' Nombrados para que reordenar columnas en el Designer no deje un número suelto en el código.</summary>
     Private Const COL_ORDER As Integer = 2
+    Private Const COL_NOTE As Integer = 3
 
-    ''' <summary>True cuando el último <see cref="RebuildPlan"/> MOVIÓ filas: la grilla hay que
-    ''' reconstruirla, no sólo repintarla. Ver <see cref="RefreshPlanColumnsInPlace"/>.</summary>
-    Private _planReorderedRows As Boolean = False
+    ''' <summary>The last column takes what the others leave (LVSCW_AUTOSIZE_USEHEADER).</summary>
+    Private Sub FillWithTheNoteColumn() Handles ListViewPlugins.SizeChanged
+        ColumnHeaderNote.Width = -2
+    End Sub
+
+    Private Function LoadNumberOf(name As String) As String
+        Dim n As Integer
+        Return If(_loadNumber.TryGetValue(name, n), n.ToString(), "-")
+    End Function
+
+    Private Function NoteOf(name As String) As String
+        Return If(_plan Is Nothing, "", _plan.NoteOf(name, _checkedPlugins.Contains(name)))
+    End Function
 
     ''' <summary>El orden de la grilla lo definió el USUARIO (movió filas, o se restauró el que había guardado)
     ''' y no sale del load order del juego. Se muestra en la barra de estado: si no se ve en ningún lado, el
@@ -680,35 +534,18 @@ Partial Public Class LoadOrderPreflight_Form
         Return -1
     End Function
 
-    ''' <summary>Resuelve el plan y APLICA el orden reparado a <c>_allRows</c>.
-    ''' <para>NO exige que el barrido de masters haya terminado. El ORDEN EFECTIVO no depende de los masters
-    ''' — sale del orden literal más la partición del motor — y sólo el diagnóstico de conflictos los necesita.
-    ''' Atarlo al barrido dejaba la columna "Load #" en "-" hasta que el usuario tocara algo: el bug que reportó
-    ''' con el diálogo recién abierto.</para>
-    ''' <para>Deja <see cref="_planReorderedRows"/> en True si movió filas, para que el caller sepa que hay que
-    ''' RECONSTRUIR la grilla y no sólo repintarla.</para></summary>
+    ''' <summary>The order of the ticked rows, by the game's law (<see cref="EngineLoadOrder.Order"/>). It never moves a row.</summary>
     Private Sub RebuildPlan()
-        Dim masters = If(_mastersReady, _mastersByName,
-                         New Dictionary(Of String, List(Of String))(StringComparer.OrdinalIgnoreCase))
-        _plan = LoadOrderPlanner.Resolve(_allRows.Select(Function(r) r.Name),
-                                         _checkedPlugins, masters, Config_App.Current.DataPath)
-
-        If _plan.RowsReordered > 0 Then
-            Dim byName = _allRows.ToDictionary(Function(r) r.Name, Function(r) r, StringComparer.OrdinalIgnoreCase)
-            Dim reordered As New List(Of PluginRow)()
-            For Each n In _plan.LiteralOrder
-                Dim row As PluginRow = Nothing
-                If byName.TryGetValue(n, row) Then reordered.Add(row)
-            Next
-            If reordered.Count = _allRows.Count Then
-                _allRows.Clear()
-                _allRows.AddRange(reordered)
-                _planReorderedRows = True
-            End If
-        End If
+        _loadNumber.Clear()
+        _plan = Nothing
+        If _game Is Nothing Then Return
+        _plan = EngineLoadOrder.Order(_game, _allRows.Where(Function(r) _checkedPlugins.Contains(r.Name)).Select(Function(r) r.Name))
+        For i = 0 To _plan.Loaded.Count - 1
+            _loadNumber(_plan.Loaded(i)) = i
+        Next
     End Sub
 
-    ''' <summary>Refresca la columna "Load #" y los colores SIN reconstruir la lista.
+    ''' <summary>Refresca las columnas "Load #" y "Note" y los colores SIN reconstruir la lista.
     ''' <para>Existe por un CRASH REAL que metí: llamar a <see cref="ApplyFilter"/> (que hace
     ''' <c>Items.Clear()</c>) desde adentro del handler <c>ItemChecked</c> desprende el propio
     ''' <c>ListViewItem</c> que el ListView está procesando, y al pedirle su objeto de accesibilidad tira
@@ -718,15 +555,12 @@ Partial Public Class LoadOrderPreflight_Form
     ''' que se puede actualizar en el lugar, se actualiza en el lugar; lo que exige reconstruir se difiere con
     ''' <c>BeginInvoke</c> para que corra cuando el evento ya terminó.</para></summary>
     Private Sub RefreshPlanColumnsInPlace()
-        Dim eff = If(_plan?.EffectiveIndex, New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase))
         ListViewPlugins.BeginUpdate()
         Try
             For Each it As ListViewItem In ListViewPlugins.Items
-                Dim slot As Integer
-                Dim texto = If(eff.TryGetValue(it.Text, slot), slot.ToString(), "-")
-                If it.SubItems.Count > COL_ORDER AndAlso it.SubItems(COL_ORDER).Text <> texto Then
-                    it.SubItems(COL_ORDER).Text = texto
-                End If
+                Dim texto = LoadNumberOf(it.Text), nota = NoteOf(it.Text)
+                If it.SubItems(COL_ORDER).Text <> texto Then it.SubItems(COL_ORDER).Text = texto
+                If it.SubItems(COL_NOTE).Text <> nota Then it.SubItems(COL_NOTE).Text = nota : it.ToolTipText = nota
                 ApplyRowColor(it)
             Next
         Finally
@@ -734,62 +568,39 @@ Partial Public Class LoadOrderPreflight_Form
         End Try
     End Sub
 
-    ''' <summary>Tildar/destildar cambia el load order (la lista tildada ES el load order), así que puede crear
-    ''' un conflicto de masters igual que mover una fila. Repinta en el lugar y sólo difiere la reconstrucción
-    ''' si el planner movió filas. Ver <see cref="RefreshPlanColumnsInPlace"/> para por qué no se reconstruye
-    ''' acá mismo.</summary>
+    ''' <summary>Tildar/destildar cambia el load order (la lista tildada ES el load order): se recalcula y se repinta en el lugar. Ver
+    ''' <see cref="RefreshPlanColumnsInPlace"/> para por qué no se reconstruye acá mismo.</summary>
     ''' <param name="checkSetChanged">True cuando cambió QUÉ está tildado por fuera del propio ListView (los
-    ''' botones "Only actives" / "Mark all" / "Unmark all" / "Check Masters"). En ese caso hay que RECONSTRUIR
+    ''' botones "Only actives" / "Check Masters"). En ese caso hay que RECONSTRUIR
     ''' la grilla para que los checkboxes reflejen <c>_checkedPlugins</c>.
     ''' <para>Sin esto la grilla MENTÍA: los bulk buttons rellenan <c>_checkedPlugins</c> pero
-    ''' <see cref="RefreshPlanColumnsInPlace"/> sólo escribe la columna "Load #" y el color — nunca toca
-    ''' <c>it.Checked</c>. El usuario veía sus tildes viejos y OK cargaba otra cosa. El ApplyFilter diferido
-    ''' tampoco lo salvaba porque corría sólo si el planner había reordenado filas, y con un Plugins.txt ya
-    ''' ordenado eso es False.</para></param>
+    ''' <see cref="RefreshPlanColumnsInPlace"/> nunca toca
+    ''' <c>it.Checked</c>. El usuario veía sus tildes viejos y OK cargaba otra cosa.</para></param>
     Private Sub RevalidateAfterCheckChange(Optional checkSetChanged As Boolean = False)
         RebuildPlan()
-        RecomputeValidation()
         RefreshPlanColumnsInPlace()
-        If checkSetChanged OrElse _planReorderedRows Then
-            ' Diferido SIEMPRE: reconstruir la grilla desde adentro de un evento del ListView desprende el
-            ' item que el control está procesando. Ver RefreshPlanColumnsInPlace.
-            ' La bandera se consume DENTRO del If: si no hay handle no se puede diferir, y apagarla antes
-            ' perdía la reconstrucción pendiente sin que nada la recordara.
-            If Not IsDisposed AndAlso IsHandleCreated Then
-                _planReorderedRows = False
-                BeginInvoke(Sub()
-                                If IsDisposed Then Return
-                                ApplyFilter()
-                            End Sub)
-            End If
+        RecomputeValidation()
+        ' Diferido SIEMPRE: reconstruir la grilla desde adentro de un evento del ListView desprende el
+        ' item que el control está procesando. Ver RefreshPlanColumnsInPlace.
+        If checkSetChanged AndAlso Not IsDisposed AndAlso IsHandleCreated Then
+            BeginInvoke(Sub()
+                            If IsDisposed Then Return
+                            ApplyFilter()
+                        End Sub)
         End If
     End Sub
 
-    ''' <summary>Vuelve el orden de la grilla al que dicta el JUEGO: <c>PluginManager.ReadActiveLoadOrder</c>
-    ''' (Plugins.txt / loadorder.txt + la partición por grupo master del motor) para los activos, y el resto
-    ''' alfabético detrás — exactamente el mismo criterio con el que se arma el diálogo la primera vez.
+    ''' <summary>Vuelve el orden de la grilla al que dicta el JUEGO — exactamente el mismo criterio con el que se arma el diálogo la primera
+    ''' vez (<see cref="EngineLoadOrder.ApplySaved"/> sin nada guardado).
     ''' <para>Toca el ORDEN y nada más: no cambia qué está tildado. Son dos ejes independientes y mezclarlos
-    ''' haría que "ordenar" borre una selección curada a mano.</para>
-    ''' <para>Después corre el planner igual que cualquier otro cambio, así que si el orden del juego dejara a
-    ''' alguien cargando antes de un master suyo, los masters se suben y se avisa.</para></summary>
+    ''' haría que "ordenar" borre una selección curada a mano.</para></summary>
     Private Sub ResetOrderToGameLoadOrder()
-        _activeOrder = PluginManager.ReadActiveLoadOrder()
+        If _game Is Nothing Then Return
         Dim porNombre = _allRows.ToDictionary(Function(r) r.Name, Function(r) r, StringComparer.OrdinalIgnoreCase)
-        Dim puestos As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        Dim nuevo As New List(Of PluginRow)()
-        For Each n In _activeOrder
-            Dim row As PluginRow = Nothing
-            If porNombre.TryGetValue(n, row) AndAlso puestos.Add(n) Then nuevo.Add(row)
-        Next
-        For Each row In _allRows.Where(Function(r) Not puestos.Contains(r.Name)).
-                                 OrderBy(Function(r) r.Name, StringComparer.OrdinalIgnoreCase)
-            nuevo.Add(row)
-        Next
-        If nuevo.Count <> _allRows.Count Then Return          ' invariante rota: no se toca nada
+        Dim nuevo = EngineLoadOrder.ApplySaved(_game, Nothing).Rows.Select(Function(n) porNombre(n)).ToList()
         _allRows.Clear()
         _allRows.AddRange(nuevo)
         _orderIsUserDefined = False
-        _planReorderedRows = False
         RebuildPlan()
         RecomputeValidation()
         ApplyFilter()
@@ -803,7 +614,7 @@ Partial Public Class LoadOrderPreflight_Form
         Dim tip As New ToolTip(components)
         tip.SetToolTip(ButtonMoveUp, "Move up (Alt+Up)")
         tip.SetToolTip(ButtonMoveDown, "Move down (Alt+Down)")
-        tip.SetToolTip(ButtonResetOrder, "Reset order to the game load order (Plugins.txt / loadorder.txt)")
+        tip.SetToolTip(ButtonResetOrder, "Reset order to the game load order (Plugins.txt)")
     End Sub
 
     Private Sub ButtonResetOrder_Click(sender As Object, e As EventArgs) Handles ButtonResetOrder.Click
@@ -815,8 +626,7 @@ Partial Public Class LoadOrderPreflight_Form
     ''' <para>El movimiento es RELATIVO AL VECINO VISIBLE, no al índice crudo: con un filtro puesto, "subir"
     ''' tiene que dejar la fila arriba de la que el usuario VE arriba, saltando las ocultas. Moviendo de a un
     ''' índice crudo el botón parecería no hacer nada cuando la fila de al lado está filtrada.</para>
-    ''' <para>Después de mover se re-resuelve el plan, que puede ARRASTRAR MASTERS para que el resultado siga
-    ''' siendo cargable. La selección se conserva.</para></summary>
+    ''' <para>Después de mover se re-resuelve el orden de carga. La selección se conserva.</para></summary>
     Private Sub MoveSelection(delta As Integer)
         If ListViewPlugins.SelectedItems.Count = 0 Then Return
 
@@ -860,9 +670,6 @@ Partial Public Class LoadOrderPreflight_Form
 
         _orderIsUserDefined = True
         RebuildPlan()
-        ' Ya se reconstruye acá abajo: la bandera se consume para que el próximo cambio de tilde no dispare un
-        ' ApplyFilter diferido de más.
-        _planReorderedRows = False
         RecomputeValidation()
         ApplyFilter()
 
@@ -920,28 +727,21 @@ Partial Public Class LoadOrderPreflight_Form
         Dim filter As String = If(TextBoxFilter.Text, "").Trim()
         Dim brokenSuffix As String = If(_brokenPlugins.Count > 0,
                                         $" — ⚠ {_brokenPlugins.Count} with missing master(s)", "")
-        Dim gc = If(_plan Is Nothing, New List(Of String)(), _plan.GroupConflicts)
-        Dim uc = If(_plan Is Nothing, New List(Of String)(), _plan.UnresolvedOrderConflicts)
-        Dim mm = If(_plan Is Nothing, 0, _plan.RowsReordered)
-        If gc.Count > 0 Then
-            ' Irreparable moviendo: el motor pone todo el grupo master adelante, asi que un .esm/.esl que
-            ' dependa de un .esp carga SIEMPRE antes que el. Se nombra el plugin para que se pueda accionar.
-            brokenSuffix &= $" — ⛔ {gc.Count} loads before a master that is NOT in the master group " &
-                            $"({String.Join(", ", gc.Take(3))}{If(gc.Count > 3, ", ...", "")}) " &
-                            "— reordering cannot fix this; untick it or untick the dependent."
-        End If
         Dim ordenSuffix As String = If(_orderIsUserDefined,
                                        " — order: yours (⟲ resets it to the game load order)",
                                        " — order: game load order")
-        If uc.Count > 0 Then
-            brokenSuffix &= $" — ⚠ {uc.Count} still load before a master (corrupt header?)."
-        ElseIf mm > 0 Then
-            brokenSuffix &= $" — {mm} row(s) reordered so every master loads before what depends on it."
+        ' What stops the game (its own list) and what stops this load (the ticked ones).
+        Dim avisos = If(_game Is Nothing, New List(Of String), _game.StopNotes())
+        If _plan?.Cycle IsNot Nothing Then
+            avisos.Add("The checked plugins can't be loaded: " & If(_plan.Cycle.First = _plan.Cycle.Second, $"{_plan.Cycle.First} lists itself as a master",
+                                                                   $"{_plan.Cycle.First} and {_plan.Cycle.Second} are masters of each other"))
         End If
+        Dim aviso = String.Concat(avisos.Select(Function(t) "⛔ " & t & " — "))
+        LabelStatus.ForeColor = If(aviso <> "", Color.Firebrick, SystemColors.ControlText)
         If filter.Length > 0 Then
-            LabelStatus.Text = $"{ListViewPlugins.Items.Count} shown / {_allRows.Count} total ({activeCount} active) — {_checkedPlugins.Count} checked{ordenSuffix}{brokenSuffix}."
+            LabelStatus.Text = $"{aviso}{ListViewPlugins.Items.Count} shown / {_allRows.Count} total ({activeCount} active) — {_checkedPlugins.Count} checked{ordenSuffix}{brokenSuffix}."
         Else
-            LabelStatus.Text = $"{_allRows.Count} plugins found ({activeCount} active, {_allRows.Count - activeCount} inactive) — {_checkedPlugins.Count} checked{ordenSuffix}{brokenSuffix}."
+            LabelStatus.Text = $"{aviso}{_allRows.Count} plugins found ({activeCount} active, {_allRows.Count - activeCount} inactive) — {_checkedPlugins.Count} checked{ordenSuffix}{brokenSuffix}."
         End If
     End Sub
 
@@ -957,7 +757,6 @@ Partial Public Class LoadOrderPreflight_Form
             _checkedPlugins.Remove(e.Item.Text)
         End If
         ' One in-memory validation pass: repaints affected rows, gates OK, refreshes status counts.
-        ' Tildar cambia el load order, asi que puede romper el orden de masters: se repara y se re-renderiza.
         RevalidateAfterCheckChange()
     End Sub
 
@@ -980,7 +779,7 @@ Partial Public Class LoadOrderPreflight_Form
         For Each row In _allRows
             If row.IsActive Then _checkedPlugins.Add(row.Name)
         Next
-        ' Single validation pass after the bulk selection change (not per-row). Repara el orden y renderiza.
+        ' Single validation pass after the bulk selection change (not per-row).
         RevalidateAfterCheckChange(checkSetChanged:=True)
     End Sub
 
@@ -1038,12 +837,8 @@ Partial Public Class LoadOrderPreflight_Form
         ' parse. NPC_/RACE byte layouts (ACBS offsets, tint, sounds) differ between FO4 and SSE, so
         ' loading a Skyrim Data folder while "Fallout 4" is selected (or vice-versa) mis-reads records.
         ' Warn on an obvious filename mismatch but let the user proceed (non-standard exe names exist).
-        Dim exeLower = IO.Path.GetFileName(Config_App.Current.FO4ExePath).ToLowerInvariant()
-        Dim wantSkyrim = (Config_App.Current.Game = Config_App.Game_Enum.Skyrim)
-        Dim looksSkyrim = exeLower.Contains("skyrim") OrElse exeLower.Contains("sse")
-        Dim looksFo4 = exeLower.Contains("fallout4")
-        If (wantSkyrim AndAlso looksFo4) OrElse (Not wantSkyrim AndAlso looksSkyrim) Then
-            Dim gameName = If(wantSkyrim, "Skyrim SE", "Fallout 4")
+        If Config_App.ExeIsOfTheOtherGame() Then
+            Dim gameName = If(Config_App.Current.Game = Config_App.Game_Enum.Skyrim, "Skyrim SE", "Fallout 4")
             If MessageBox.Show(
                 $"You selected {gameName} but the executable is '{IO.Path.GetFileName(Config_App.Current.FO4ExePath)}'." & vbCrLf & vbCrLf &
                 "This usually means the game selector and the Data folder don't match, which corrupts record parsing. Continue anyway?",
@@ -1060,27 +855,16 @@ Partial Public Class LoadOrderPreflight_Form
         ' Iterate _allRows (master, load-order-preserving) instead of ListViewPlugins.Items —
         ' the latter only contains rows matching the current filter, which would drop checked
         ' plugins hidden by an active filter at OK time.
-        SelectedPlugins.Clear()
-        For Each row In _allRows
-            If _checkedPlugins.Contains(row.Name) Then SelectedPlugins.Add(row.Name)
-        Next
+        Dim literalSelection = _allRows.Where(Function(r) _checkedPlugins.Contains(r.Name)).Select(Function(r) r.Name).ToList()
 
         ' Lo que se PERSISTE es el orden LITERAL de la grilla — el Plugins.txt virtual tal como el usuario lo
-        ' dejo — y no el particionado de abajo. Guardar el particionado haria que al reabrir se viera un orden
-        ' que el usuario nunca tipeo, y ademas la particion se re-aplica sola en cada apertura, asi que
-        ' guardarla es redundante. Es la misma separacion que hace el motor: Plugins.txt guarda el literal,
+        ' dejo — y no el de carga. Guardar el de carga haria que al reabrir se viera un orden
+        ' que el usuario nunca tipeo. Es la misma separacion que hace el motor: Plugins.txt guarda el literal,
         ' el orden efectivo se deriva.
-        Dim literalSelection = New List(Of String)(SelectedPlugins)
-
-        ' Los INACTIVOS que el usuario tilda entran a _allRows appendeados al final y en orden ALFABÉTICO
-        ' (:282-287): nunca pasaron por Plugins.txt, así que no traen posición. Sin esta línea la lista quedaba
-        ' con DOS leyes — la mitad de arriba (los activos, que salen de ReadActiveLoadOrder) ya particionada por
-        ' grupo master, y la de abajo no. Un `.esm` tildado caía último y le ganaba TODO override, y su .ba2 todo
-        ' conflicto de textura (BuildArchivePriority asigna SourceOrder por posición en ESTA lista).
-        ' El motor particiona por grupo master y el Preflight existe para mostrar cómo va a quedar, así
-        ' que la selección entera se ordena con la MISMA función que el lector, no con una copia.
-        ' forcedCount = 0: acá no hay tramo forzado — los masters implícitos y el CC no son filas de esta grilla.
-        PluginManager.StablePartitionMasterGroup(SelectedPlugins, 0, Config_App.Current.DataPath)
+        ' Lo que se CARGA es el orden que muestra la columna "Load #": el del juego con la selección en el lugar de Plugins.txt. De ahí salen
+        ' la precedencia de los overrides y la de los BA2 (BuildArchivePriority la asigna por posición en ESTA lista).
+        SelectedPlugins.Clear()
+        SelectedPlugins.AddRange(EngineLoadOrder.Order(_game, literalSelection).Loaded)
 
         SavePathsConfig()
 
@@ -1232,6 +1016,10 @@ Partial Public Class LoadOrderPreflight_Form
 
             ' Pasos propios de la app (NPC Manager: plugins autogenerados y sidecars .bssliders).
             Await RunPostLoadStepsAsync(pm, LoadedDataPath, SelectedPlugins, Sub(msg) LabelProgress.Text = msg)
+
+            ' The load is done: this executable is the last good one of its game
+            Config_App.RememberExe()
+            SavePathsConfig()
 
             DialogResult = DialogResult.OK
             Close()

@@ -2660,7 +2660,7 @@ Public Class FilesDictionary_class
     ''' inactivos, solo con <paramref name="includeInactive"/>; (2) base + DLC; (3) plugins cargados, en load
     ''' order, que son los que ganan. Con includeInactive=False los de plugins no cargados quedan fuera del
     ''' resultado y el caller ni los indexa.</summary>
-    Private Shared Function BuildArchivePriority(ba2Files As List(Of String),
+    Friend Shared Function BuildArchivePriority(ba2Files As List(Of String),
                                                  includeInactive As Boolean,
                                                  dataPath As String,
                                                  Optional loadedPlugins As IEnumerable(Of String) = Nothing) As Dictionary(Of String, Integer)
@@ -2672,6 +2672,10 @@ Public Class FilesDictionary_class
         Dim loadedOrder As List(Of String) = If(loadedPlugins Is Nothing,
                                                 PluginManager.ReadActiveLoadOrder(),
                                                 loadedPlugins.Where(Function(p) Not String.IsNullOrEmpty(p)).ToList())
+        ' plus the active lines of Plugins.txt whose plugin is gone from Data: the game mounts their archives all the same
+        Dim lines = EngineLoadOrder.ReadLines(EngineLoadOrder.ReadListFile(PluginManager.ResolvePluginsTxtPath()))
+        Dim data = EngineLoadOrder.ReadData(EngineLoadOrder.CurrentRules(), dataPath)
+        Dim mounted = If(PluginManager.OfficialPluginsOnly, loadedOrder, EngineLoadOrder.WithArchives(loadedOrder, lines, data))
 
         Dim archiveNames = ba2Files.
         Select(Function(p) Path.GetFileName(p)).
@@ -2689,28 +2693,19 @@ Public Class FilesDictionary_class
         Dim byPluginBase = BuildPluginBaseToArchives(archiveNames)
 
         ' Group 1: archives of inactive plugins. Only included in the map if the caller asked for
-        ' it (WM mode). Order within this group: loadorder.txt if present (skipping anything that
-        ' is in the active set), alphabetical fallback for anything on disk that loadorder.txt
-        ' didn't list. Inactives are processed FIRST so they get the lowest SourceOrder — every
-        ' active plugin's archive (and loose files) wins on conflict.
+        ' it (WM mode). Order within this group: InactivePlugins. Inactives are processed FIRST so they get the lowest
+        ' SourceOrder — every active plugin's archive (and loose files) wins on conflict.
         If includeInactive Then
-            For Each plugin In EnumerateInactivePlugins(dataPath, loadedOrder)
+            For Each plugin In InactivePlugins(data, lines, loadedOrder)
                 AssignArchivesOfPlugin(plugin, byPluginBase, pending, result, nextOrder)
             Next
         End If
 
-        ' Group 2: implicit base + DLC archives (always loaded by the engine regardless of any
-        ' Plugins.txt / loadorder.txt state; matched by archive name prefix).
-        Dim baseAndDlcOrder As String() = {
-        "Fallout4",
-        "DLCRobot",
-        "DLCworkshop01",
-        "DLCCoast",
-        "DLCworkshop02",
-        "DLCworkshop03",
-        "DLCNukaWorld",
-        "DLCUltraHighResolution"
-    }
+        ' Group 2, Fallout 4: the archives of the game's own master and its official files, matched by archive name prefix (it takes archives no
+        ' plugin has the name of, e.g. "Fallout4 - Shaders.ba2"). Not in Skyrim SE: the prefixes would take a mod's "Dawnguard ... .bsa" too.
+        Dim rules = EngineLoadOrder.CurrentRules()
+        Dim baseAndDlcOrder = If(Config_App.Current.Game = Config_App.Game_Enum.Fallout4,
+                                 rules.BaseAndOfficials().Select(Function(n) Path.GetFileNameWithoutExtension(n)).ToArray(), Array.Empty(Of String)())
 
         For Each prefix In baseAndDlcOrder
             Dim matches = pending.
@@ -2725,12 +2720,9 @@ Public Class FilesDictionary_class
             Next
         Next
 
-        ' Group 3: archives of the LOADED plugins, in load order (loadedOrder above). When the caller passes
-        ' nothing this is PluginManager's canonical active load order (single source of truth: implicit DLCs,
-        ' Creation Club entries from Fallout4.ccc/Skyrim.ccc, and Plugins.txt actives). ⛔ No parsear
-        ' loadorder.txt acá por separado: ese camino no ve el contenido de Creation Club y deja los cc*.ba2
-        ' en prioridad de fallback (mtime), que no es lo que hace el motor.
-        For Each plugin In loadedOrder
+        ' Group 3: archives of the LOADED plugins, in load order (mounted above). When the caller passes
+        ' nothing this is the game's active load order (PluginManager.ReadActiveLoadOrder, single source of truth).
+        For Each plugin In mounted
             AssignArchivesOfPlugin(plugin, byPluginBase, pending, result, nextOrder)
         Next
 
@@ -2757,54 +2749,14 @@ Public Class FilesDictionary_class
         Return result
     End Function
 
-    ''' <summary>Enumerate plugins on disk in <paramref name="dataPath"/> that are NOT loaded this session
+    ''' <summary>The plugins of Data that are NOT loaded this session
     ''' (<paramref name="loadedOrder"/> — the caller's loaded set, i.e. the active load order unless the app
-    ''' passed its own selection). Order: loadorder.txt order for entries it lists (filtered to the not-loaded
-    ''' ones present on disk), then alphabetical for anything on disk that loadorder.txt didn't list.</summary>
-    Private Shared Function EnumerateInactivePlugins(dataPath As String, loadedOrder As List(Of String)) As List(Of String)
-        Dim result As New List(Of String)
-        If String.IsNullOrEmpty(dataPath) OrElse Not Directory.Exists(dataPath) Then Return result
-
-        Dim active = New HashSet(Of String)(loadedOrder, StringComparer.OrdinalIgnoreCase)
-
-        Dim diskPlugins As New List(Of String)
-        For Each ext In {"*.esp", "*.esm", "*.esl"}
-            For Each fp In Directory.EnumerateFiles(dataPath, ext, SearchOption.TopDirectoryOnly)
-                diskPlugins.Add(Path.GetFileName(fp))
-            Next
-        Next
-        Dim diskSet = New HashSet(Of String)(diskPlugins, StringComparer.OrdinalIgnoreCase)
-
-        ' loadorder.txt vive al lado del Plugins.txt vigente, que lo decide GamePathsResolver (variante del
-        ' exe + tabla de nombres verificados, o la ruta que fijó el usuario). Devuelve "" cuando no se pudo
-        ' resolver: ahí no se arma ninguna ruta — Path.Combine("", "loadorder.txt") daría una ruta RELATIVA
-        ' contra el directorio de trabajo. Sin este archivo los plugins inactivos se ordenan alfabéticamente,
-        ' que es el fallback de abajo.
-        Dim loadorderDir = PluginManager.ResolveGameAppDataDir()
-        Dim loadorderTxt = If(loadorderDir = "", "", Path.Combine(loadorderDir, "loadorder.txt"))
-
-        Dim emitted As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        If loadorderTxt <> "" AndAlso File.Exists(loadorderTxt) Then
-            For Each line In File.ReadAllLines(loadorderTxt, Encoding.UTF8)
-                Dim trimmed = line.Trim()
-                If trimmed.Length = 0 Then Continue For
-                If trimmed.StartsWith("#") OrElse trimmed.StartsWith(";") Then Continue For
-                If trimmed.StartsWith("*") Then trimmed = trimmed.Substring(1).Trim()
-                If trimmed.Length = 0 Then Continue For
-                If active.Contains(trimmed) Then Continue For
-                If Not diskSet.Contains(trimmed) Then Continue For
-                If emitted.Add(trimmed) Then result.Add(trimmed)
-            Next
-        End If
-
-        Dim leftovers = diskPlugins.
-            Where(Function(p) Not active.Contains(p) AndAlso Not emitted.Contains(p)).
-            OrderBy(Function(p) p, StringComparer.OrdinalIgnoreCase)
-        For Each p In leftovers
-            If emitted.Add(p) Then result.Add(p)
-        Next
-
-        Return result
+    ''' passed its own selection). Order: Plugins.txt's for the ones it lists, then the order of the game's scan of Data (the masters by date, then
+    ''' the others by date).</summary>
+    Private Shared Function InactivePlugins(data As EngineLoadOrder.DataPlugins, lines As IEnumerable(Of EngineLoadOrder.ListLine), loadedOrder As List(Of String)) As List(Of String)
+        Return lines.Select(Function(l) data.Find(l.Name)?.Name).Where(Function(n) n IsNot Nothing).
+            Concat(data.Files.Select(Function(f) f.Name)).
+            Except(loadedOrder, StringComparer.OrdinalIgnoreCase).ToList()
     End Function
     ''' <summary>Monta un archive en el diccionario. Devuelve <c>Nothing</c> si salió bien, o la excepción
     ''' que lo hizo fallar.
@@ -2949,6 +2901,14 @@ Public Class FilesDictionary_class
             End If
         End Try
         Return falla
+    End Function
+
+    ''' <summary>Is <paramref name="dataPath"/> the Data the dictionary was filled from? Another one (a setup window with the other game chosen, or
+    ''' nothing filled yet) makes what the dictionary has or lacks say nothing about it.</summary>
+    Public Shared Function IsMountedData(dataPath As String) As Boolean
+        If String.IsNullOrEmpty(FO4Path) OrElse String.IsNullOrEmpty(dataPath) Then Return False
+        Return String.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(FO4Path)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataPath)),
+                             StringComparison.OrdinalIgnoreCase)
     End Function
 
     Public Shared Function EnumerateFilesWithSymlinkSupport(root As String, pattern As String, Recursive As Boolean) As IEnumerable(Of String)

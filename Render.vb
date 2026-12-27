@@ -832,6 +832,9 @@ Public Class PreviewControl
         _appAoBlur = ProgramSlot(RowAppAoBlur)
         _shadowVisibilityView = ProgramSlot(RowShadowVisibilityView)
         SharedSseEngine = New SseEnginePrograms(_builder)
+#If DEBUG Then
+        GateSets.Add(SharedSseEngine)
+#End If
         SharedSseSao = New SseSaoPrograms(SharedSseEngine)
         SharedFo4PostApp = New ImageSpaceAppPrograms(_builder)
         CreateFo4Deferred()
@@ -1732,7 +1735,8 @@ Public Class PreviewControl
     Friend Shared GateLive As Integer
     Friend Shared GateProgramBuilds As Integer
     Friend Shared GateCleanThrows As Boolean
-    ''' <summary>Every Fallout 4 program holder CreateProgramSlots made (each one's census - the programs it built - is read by the gate after the close).</summary>
+    ''' <summary>Every holder of a game's programs CreateProgramSlots made, both games' (each one's census - All, the programs it built - is read by the gate
+    ''' before the close, which empties it).</summary>
     Friend Shared ReadOnly GateSets As New List(Of Object)
     Friend Shared GateProgramsCreated As Integer
     Friend Shared GateProgramsDeleted As Integer
