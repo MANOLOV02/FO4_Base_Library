@@ -460,6 +460,18 @@ Public Class Nifcontent_Class_Manolo
         Return ObjetosEnPreorden({root}, escenaCargada:=False).OfType(Of INiShape)().ToList()
     End Function
 
+    ''' <summary>The objects under the stream's first root that is a node, in pre-order and without that node: what HHS.dll walks of a NIF it opens by hand
+    ''' (0x18003A750: the first top object with vt+0x18, its children, 0x18003AA30; RE-Tooling docs\wm\avisos_pieza_suelta\hhs\re.md 2).</summary>
+    Friend Function DescendientesDelPrimerNodo() As IEnumerable(Of NiAVObject)
+        Dim nodo = GameAttachLaw.StreamRoots(Me).OfType(Of NiNode)().FirstOrDefault()
+        If nodo Is Nothing Then Return {}
+        Dim todos = ObjetosEnPreorden({nodo}, escenaCargada:=False)
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("hhs-root-extra") Then Return todos
+#End If
+        Return todos.Skip(1)
+    End Function
+
     ''' <summary>S6 audit r3 au-24: THE LOADED SCENE'S OBJECTS IN skee64's VisitObjects ORDER (NifUtils.cpp:629-648), walked from the objects the
     ''' model loader hangs (GameAttachLaw.LoaderRootObjects, in order: the kept root alone, or the new node's children - the new node itself,
     ''' which the walk visits first, is no object of the file: no extra data, no chain) - a child Skyrim SE's loader took out of its node is the
@@ -477,7 +489,7 @@ Public Class Nifcontent_Class_Manolo
     ''' caller ni_casts it after. An object reads its extra data only if it carries it after the load (ExtraDataAfterLoad). (Nothing, Nothing)
     ''' when the walk ends without one. Readers:
     ''' <list type="bullet">
-    ''' <item>NPC Manager's BODYTRI (MeshPathHelpers.ScanBodyTriAnywhere): MorphCache::ApplyMorphs (BodyMorphInterface.cpp:694-708) - a
+    ''' <item>the BODYTRI of Skyrim SE (BodyTriLaw.De): MorphCache::ApplyMorphs (BodyMorphInterface.cpp:694-708) - a
     ''' NiStringExtraData (ni_cast) whose TRI the cache holds after CacheFile (:701-706, :791); one whose TRI does not load leaves the walk going on;</item>
     ''' <item>HighHeels.HhOffsetOf: SkeletonExtender.cpp:162, FindExtraData(objectRoot, "HH_OFFSET") then ni_cast to NiFloatExtraData - the
     ''' first of any class decides.</item>
@@ -528,7 +540,7 @@ Public Class Nifcontent_Class_Manolo
     ''' <summary>S6 audit r3 au-25 (coordinator 6-dec-2026, under the user's "leer como RaceMenu/LooksMenu"): GetExtraData(name) ON THE
     ''' LOADED MODEL'S ROOT, both games - the one owner of the readers that ask the model's root alone:
     ''' <list type="bullet">
-    ''' <item>NPC Manager's MeshPathHelpers.ReadBodyTriPath - Fallout 4's F4EE BodyMorphProcessor::Process (BodyMorphInterface.cpp:1350-1356:
+    ''' <item>BodyTriLaw.DeLaRaiz - Fallout 4's F4EE BodyMorphProcessor::Process (BodyMorphInterface.cpp:1350-1356:
     ''' *root then GetExtraData("BODYTRI")). F4EE replaces f4se's g_TESProcessor ([0x1430EB390], SetModelProcessor :1345-1347), whose
     ''' Process is vt+8; the model loader 0x1417B39B0 stores the model's root in its output (0x1417B3D16..3D22) and calls that Process with
     ''' root** = the output (0x1417B3D46..3D6A). RE-Tooling docs\s6\impl\re\out\au25_f4ee_raiz.txt.</item>

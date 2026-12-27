@@ -116,10 +116,6 @@ Public Module NifSceneVisibility
         ''' <summary>The frame notice of DrawnInfo (PreviewModel.FrameNoticeKind.DrawnAsTheGame; S5 F7f, D-S5-19: a loose piece's radius-0
         ''' cut drawn, DrawnForEditing). Read only when DrawnInfo is not Nothing.</summary>
         Friend ReadOnly DrawnInfoId As PreviewModel.FrameNoticeId
-        ''' <summary>S5 F7f (D-S5-19 Q1): a loose piece's notice of a shape the biped would leave out when worn (GameAttachLaw.AttachNotice.Info),
-        ''' drawn; Nothing otherwise.</summary>
-        Friend ReadOnly AttachDrawnInfo As String
-        Friend ReadOnly AttachDrawnInfoId As PreviewModel.FrameNoticeId
         ''' <summary>The notice of what the app shows because it has nothing else of the file to show: an editor's marker (EditorMarkerLaw.MarkerState.ShownAlone, MarkerShownNotice), or a loose
         ''' piece its own behavior graph leaves empty (SseOwnGraphLaw.ShownAsFile); Nothing otherwise.</summary>
         Friend ReadOnly MarkerShown As String
@@ -154,8 +150,6 @@ Public Module NifSceneVisibility
             Me.DrawnInfoId = s.DrawnInfoId
             Me.MarkerShown = s.MarkerShown
             Me.MarkerShownId = s.MarkerShownId
-            Me.AttachDrawnInfo = attach.Info
-            Me.AttachDrawnInfoId = attach.InfoId
         End Sub
         Public Sub New(hiddenByAncestor As Boolean, boundCullReason As String, boundCullShown As String)
             Me.HiddenByAncestor = hiddenByAncestor
@@ -486,7 +480,7 @@ Public Module NifSceneVisibility
     ''' NotMounted, GameAttachLaw.AttachNotice). The NIF-only Evaluate overloads do not know the path and leave it out. LoadState is a
     ''' structure: nothing is allocated.</summary>
     Friend Function WithGameAttach(state As LoadState, attach As GameAttachLaw.AttachNotice) As LoadState
-        If Not attach.Applies AndAlso attach.Info Is Nothing Then Return state
+        If Not attach.Applies Then Return state
         Return New LoadState(state, attach)
     End Function
 
@@ -1277,8 +1271,8 @@ Public Module NifSceneVisibility
     ''' <summary>The notice of a shape the binding of its primary property hides (MotorOculta: OcultaPor.LigaduraSinUv / LigaduraSinTangentes; a shape
     ''' the file or its controller hides has its own reasons), in the words of Skyrim SE's log line 0x1401C9850 ([0x141B3EA60]: "has no texcoords and will
     ''' not render (use the effect shader for an object with no texture)"); an editor's marker the marker law hides too says both causes in one line
-    ''' (EditorMarkerLaw.Hides). <paramref name="shown"/>: drawn by the checkbox (FrameNoticeId.BindHiddenShown, else BindHiddenNotDrawn, the caller's). Nothing: none.</summary>
-    Friend Function BindHiddenNotice(shape As IRenderableShape, shown As Boolean) As String
+    ''' (EditorMarkerLaw.Hides). The cause alone: the frame's line, that it is drawn by the checkbox, is <see cref="BindHiddenShownNotice"/>. Nothing: none.</summary>
+    Friend Function BindHiddenNotice(shape As IRenderableShape) As String
         If shape?.NifShape Is Nothing OrElse shape.NifShader Is Nothing Then Return Nothing
         Dim nif = shape.NifContent
         Dim mo = MotorOculta(nif, shape.NifShape, shape.ShapeMaterial?.material)
@@ -1286,8 +1280,13 @@ Public Module NifSceneVisibility
         Dim juego = If(TracedEngine(nif) = True, "Skyrim SE", "Fallout 4")
         Dim causa = If(mo.Por = OcultaPor.LigaduraSinUv, "no texture coordinates (use an effect shader)", "no tangents and no model-space normals")
         Dim quien = If(EditorMarkerLaw.Hides(nif, shape.NifShape), "editor's marker, and the engine also hides it", "the engine hides this shape")
-        Dim estado = If(shown, "drawn because ""Render hidden shapes"" is on", "not drawn")
-        Return $"{juego}: {quien}: {causa}; {estado}"
+        Return $"{juego}: {quien}: {causa}"
+    End Function
+
+    ''' <summary>The frame's line of a shape the binding hides (<see cref="BindHiddenNotice"/>) and the checkbox draws (FrameNoticeId.BindHiddenShown).</summary>
+    Friend Function BindHiddenShownNotice(shape As IRenderableShape) As String
+        Dim causa = BindHiddenNotice(shape)
+        Return If(causa Is Nothing, Nothing, causa & "; drawn because ""Render hidden shapes"" is on")
     End Function
 
     ''' <summary>The file's half of the rule (the half Wardrobe Manager's «Convert to renderable» / «Make helper» edit and «Save scene NIF» follows,

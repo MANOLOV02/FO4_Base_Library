@@ -13,16 +13,14 @@ Imports NiflySharp.Blocks
 ''' <item>Fallout 4, composite (NPC Manager): the worn resolver 0x14035E3B0 (BSTriShapeGeometry.ComputeHiddenTriangles) plus the same
 ''' outside triangles (user decision 14-nov: "como el juego"; with the checkbox on, drawn + notice), plus the parent segment's triangles
 ''' a hidden sub-segment leaves (BSTriShapeGeometry.WornParentUncoveredTriangles, S5 F7f task 3, user decision D-S5-9): not drawn with the
-''' checkbox off, drawn + notice with it on; a loose piece (Wardrobe Manager, Nif Explorer, the selectors) counts them with its host's
-''' masks and draws them, with the notice.</item>
+''' checkbox off, drawn + notice with it on. A loose piece has no worn item over it: neither law is asked of it.</item>
 ''' <item>Skyrim SE, loose piece (s5_re 3.2 "Suelto"): the partitions whose PartFlag low byte is 0 (Nifcontent_Class_Manolo.PartFlagOffTriangles).</item>
 ''' <item>Skyrim SE, composite: the worn / head law already transcribed (ComputeHiddenTrianglesDismember, NpcRenderHost; s5_re 3.3), which
 ''' rewrites every partition, so the file's byte is not read there.</item>
 ''' </list>
-''' A triangle hidden for the file's data (outside every range, PartFlag off) is listed in both forms, as the culling notices are (user
-''' decision 5-oct-2026: never a silent "not drawn"; the class of its cause, Info, 20-oct-2026): not drawn with the checkbox off, drawn for
-''' editing with it on. What the worn resolver hides is listed only with the checkbox on (WornSegmentShown / WornPartitionShown, s5_propuesta
-''' F4.6, rev-29): with it off the game's conduct on every dressed NPC is not a notice.</summary>
+''' A line speaks only of triangles the frame draws: what the checkbox leaves out gives none (user decision of 27-dec-2026, which replaces the
+''' one of 5-oct-2026 for the file's data; HelperShapeGate.BoxSilences is the same law for a whole shape). With it on, what the game hides - by
+''' the file's data or by the worn resolver (WornSegmentShown / WornPartitionShown, s5_propuesta F4.6) - is drawn and listed as Info.</summary>
 Friend Module SegmentVisibilityLaw
 
     ''' <summary>The evaluation of one shape: the data triangles left out of the draw (Nothing = none) and the frame notices.</summary>
@@ -112,27 +110,24 @@ Friend Module SegmentVisibilityLaw
             Next
             r.Hidden = h
         End If
-        If nFuera > 0 Then
+        If nFuera > 0 AndAlso drawHidden Then
             Dim sinRangos = nFuera = fuera.Length
-            Dim texto = If(sinRangos, Fo4NoRangesText, Fo4OutsideText(nFuera, nCero))
-            If drawHidden Then
-                r.Notices.Add((If(sinRangos, PreviewModel.FrameNoticeId.Fo4NoSegmentRangesShown, PreviewModel.FrameNoticeId.Fo4OutsideSegmentsShown),
-                               texto & If(loose, DrawnHereSuffix, DrawnByCheckboxSuffix)))
-            Else
-                r.Notices.Add((If(sinRangos, PreviewModel.FrameNoticeId.Fo4NoSegmentRangesNotDrawn, PreviewModel.FrameNoticeId.Fo4OutsideSegmentsNotDrawn), texto))
-            End If
+            r.Notices.Add((If(sinRangos, PreviewModel.FrameNoticeId.Fo4NoSegmentRangesShown, PreviewModel.FrameNoticeId.Fo4OutsideSegmentsShown),
+                           If(sinRangos, Fo4NoRangesText, Fo4OutsideText(nFuera, nCero)) & If(loose, DrawnHereSuffix, DrawnByCheckboxSuffix)))
         End If
         ' S5 F7f (task 3, user decision D-S5-9 of 22-nov-2026; diseno_t3.md 2): the parent segment's triangles a hidden sub-segment leaves
-        ' undrawn (0x1416C3538..3595 + 0x1416C3E40). The worn piece (NPC Manager) as the game with the checkbox off (hidden + notice),
-        ' drawn + notice with it on; the loose piece counts them with its host's masks only for the notice and draws them.
-        If Not entera Then
+        ' undrawn (0x1416C3538..3595 + 0x1416C3E40) of a worn piece (NPC Manager): as the game with the checkbox off, drawn +
+        ' notice with it on. What hides a sub-segment is the worn items' slots: a loose piece has none (the resolver above, the same condition).
+        If Not loose AndAlso Not entera Then
             Dim padre = BSTriShapeGeometry.WornParentUncoveredTriangles(subIdx, shape.CoveredSlotsMask, shape.OccluderSlotMask, shape.OccluderConDispositivo)
             Dim nPadre = 0
             For ti = 0 To padre.Length - 1
                 If padre(ti) Then nPadre += 1
             Next
             If nPadre > 0 Then
-                If Not loose AndAlso Not drawHidden Then
+                If drawHidden Then
+                    r.Notices.Add((PreviewModel.FrameNoticeId.Fo4ParentSegmentShown, Fo4ParentSegmentText(nPadre) & DrawnByCheckboxSuffix))
+                Else
                     If r.Hidden Is Nothing Then
                         Dim h0(subIdx.TriangleCount - 1) As Boolean
                         r.Hidden = h0
@@ -140,9 +135,6 @@ Friend Module SegmentVisibilityLaw
                     For ti = 0 To Math.Min(padre.Length, r.Hidden.Length) - 1
                         If padre(ti) Then r.Hidden(ti) = True
                     Next
-                    r.Notices.Add((PreviewModel.FrameNoticeId.Fo4ParentSegmentNotDrawn, Fo4ParentSegmentText(nPadre)))
-                Else
-                    r.Notices.Add((PreviewModel.FrameNoticeId.Fo4ParentSegmentShown, Fo4ParentSegmentText(nPadre) & If(loose, DrawnHereSuffix, DrawnByCheckboxSuffix)))
                 End If
             End If
         End If
@@ -161,11 +153,7 @@ Friend Module SegmentVisibilityLaw
             ' "toggle-loose-off-draws-all" (--hidden-segments-toggle): drawn with it off.
             Dim oculta = (Not drawHidden AndAlso Not MutanteOn("toggle-loose-off-draws-all")) OrElse MutanteOn("loose-sse-partflag-hides")
             If oculta Then r.Hidden = pf.Hidden
-            If drawHidden Then
-                r.Notices.Add((PreviewModel.FrameNoticeId.SsePartFlagOffShown, SsePartFlagText(pf.Partitions) & DrawnHereSuffix))
-            Else
-                r.Notices.Add((PreviewModel.FrameNoticeId.SsePartFlagOffNotDrawn, SsePartFlagText(pf.Partitions)))
-            End If
+            If drawHidden Then r.Notices.Add((PreviewModel.FrameNoticeId.SsePartFlagOffShown, SsePartFlagText(pf.Partitions) & DrawnHereSuffix))
             Return
         End If
         ' The worn / head-part law, as the preview ran it before S5 (a mask, or the worn path: hideOutOfBand = OcclusionAsWornItem).

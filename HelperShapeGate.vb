@@ -54,8 +54,7 @@ Public Module HelperShapeGate
         If Fo4GBufferConstants.GateMutantOn("ga-composite-draws-nested") Then skips = vis.BoundCullReason IsNot Nothing
 #End If
         If vis.AttachShownBy(showHelpers) Then skips = False
-        If shape Is Nothing OrElse shape.RenderHide Then Return False
-        Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, showHelpers) AndAlso DrawnBy(skips, drawEngineSkippedForEditing)
+        Return IsShapeShown(shape, vis, showHelpers) AndAlso DrawnBy(skips, drawEngineSkippedForEditing)
     End Function
 
     ''' <summary>The shape is one the scene's export leaves out without its own "include helper shapes": a helper in the file (IsHiddenInFile: its own hidden bit, or no
@@ -66,18 +65,22 @@ Public Module HelperShapeGate
         Return shape IsNot Nothing AndAlso (shape.IsHiddenInFile OrElse EditorMarkerLaw.Hides(shape.NifContent, shape.NifShape) OrElse SseOwnGraphLaw.TurnsOff(shape.NifContent, shape.NifShape))
     End Function
 
-    ''' <summary>La parte de la CASILLA: RenderHide, helper shape y ancestro oculto (C-ANC). Sin C-NAN: el aviso del frame la usa
-    ''' para listar lo que el usuario pidió ver y el juego no dibuja.</summary>
+    ''' <summary>La parte de la CASILLA: RenderHide, helper shape y ancestro oculto (C-ANC). Sin C-NAN ni el enganche.</summary>
     Friend Function IsShapeShown(shape As IRenderableShape, vis As NifSceneVisibility.LoadState) As Boolean
-        If shape Is Nothing OrElse shape.RenderHide Then Return False
-        Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
+        Return IsShapeShown(shape, vis, Config_App.ShowHelperShapesEfectivo())
     End Function
 
-    ''' <summary>The checkbox part for a shape no view draws whatever the checkbox says (a model the game crashes on or whose geometry is
-    ''' undefined: RenderableMesh.GeometryLoadNotDrawn), whose only line is the reason's (RenderableMesh.ReportMaterialFileCrash):
-    ''' <see cref="IsShapeShown"/> without the binding's half of the helper rule. A shape the binding hides (no texture coordinates, no
-    ''' tangents) is always listed (user decision, pre-S7 T2 §3.4 F2-2: ReportUndrawn's BindHiddenNotice), and its line says "drawn because
-    ''' Render hidden shapes is on", which here would be false; so the reason is listed in its place (user decision of 24-dec-2026).</summary>
+    ''' <summary>The same with the checkbox given (<see cref="IsShapeDrawable"/>).</summary>
+    Friend Function IsShapeShown(shape As IRenderableShape, vis As NifSceneVisibility.LoadState, showHelpers As Boolean) As Boolean
+        If shape Is Nothing OrElse shape.RenderHide Then Return False
+        Return ShownBy(shape.IsHelperShape, vis.HiddenByAncestor, showHelpers)
+    End Function
+
+    ''' <summary>The shape's own lines are looked for: <see cref="IsShapeShown"/> without the binding's half of the helper rule. What the file hides
+    ''' (no shader, its hidden bit, its own controller, a hidden node, an editor's marker) has no line, as the file says it; a shape the binding
+    ''' hides (no texture coordinates, no tangents) is the game's doing, and when something else keeps it from every view (its model crashes the
+    ''' game, its bound has no radius...) that is its line (user decision of 24-dec-2026). A shape only the checkbox keeps out has no line
+    ''' (<see cref="BoxSilences"/>, user decision of 27-dec-2026).</summary>
     Friend Function IsUndrawnShapeListed(shape As IRenderableShape, vis As NifSceneVisibility.LoadState) As Boolean
         If shape Is Nothing OrElse shape.RenderHide Then Return False
 #If DEBUG Then
@@ -90,15 +93,23 @@ Public Module HelperShapeGate
     ''' <summary>S5 F2.2: the draw gate of an overlay layer of <paramref name="shape"/> - a geometry of its own whose cull is
     ''' <paramref name="lv"/> (NifSceneVisibility.LayerState: Fallout 4's F4EE clone, Skyrim SE's skee shape) - with the same rules as a
     ''' shape's: the checkbox part (IsLayerShown) and the view's (DrawnBy over the layer's GameSkips).</summary>
-    Friend Function IsLayerDrawable(shape As IRenderableShape, lv As NifSceneVisibility.LayerState, drawEngineSkippedForEditing As Boolean) As Boolean
-        Return IsLayerShown(shape, lv) AndAlso DrawnBy(lv.Vis.GameSkips, drawEngineSkippedForEditing)
+    Friend Function IsLayerDrawable(shape As IRenderableShape, lv As NifSceneVisibility.LayerState, drawEngineSkippedForEditing As Boolean, showHelpers As Boolean) As Boolean
+        Return IsLayerShown(shape, lv, showHelpers) AndAlso DrawnBy(lv.Vis.GameSkips, drawEngineSkippedForEditing)
     End Function
 
     ''' <summary>S5 F2.2: the checkbox part of a layer: its shape's RenderHide (the host's toggles and occlusions, which hide its layers),
     ''' then the layer's own hidden bit (LayerState.HiddenOwn, a helper's part) and its hidden ancestors, through the same ShownBy.</summary>
-    Friend Function IsLayerShown(shape As IRenderableShape, lv As NifSceneVisibility.LayerState) As Boolean
+    Friend Function IsLayerShown(shape As IRenderableShape, lv As NifSceneVisibility.LayerState, showHelpers As Boolean) As Boolean
         If shape Is Nothing OrElse shape.RenderHide Then Return False
-        Return ShownBy(lv.HiddenOwn, lv.Vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
+        Return ShownBy(lv.HiddenOwn, lv.Vis.HiddenByAncestor, showHelpers)
+    End Function
+
+    ''' <summary>THE LAW OF THE CHECKBOXES OVER THE FRAME'S NOTICE (user decision of 27-dec-2026: what «Render hidden shapes» or «Render hidden
+    ''' segments» leaves out of the view gives no line; the user turned it off): a shape or a layer the frame does not paint
+    ''' (<paramref name="paintedNow"/>) and would paint with both checkboxes on (<paramref name="paintedWithBoxes"/>) emits none of its notices.
+    ''' One that no checkbox brings back keeps them. RenderableMesh.BoxSilences asks it for every line of a shape.</summary>
+    Friend Function BoxSilences(paintedNow As Boolean, paintedWithBoxes As Boolean) As Boolean
+        Return Not paintedNow AndAlso paintedWithBoxes
     End Function
 
     ''' <summary>La composición de la casilla, pura (gate scene-visibility): visible si no es helper ni cuelga de un nodo oculto; si

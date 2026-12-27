@@ -1745,41 +1745,36 @@ Public Class SkinningHelper
         Return Transform_Class.GetGlobalTransform(bone, nif)
     End Function
 
-    ''' <summary>pre-S7 paso 14 (EspacioDeShape como el juego; decisions of the user of 16-dic): THE PALETTE THE GAME DRAWS EACH BONE OF EACH
-    ''' SKINNED SHAPE OF <paramref name="nif"/> WITH, the piece put on by the biped on <paramref name="rig"/> (its [biped+8] =
-    ''' SkeletonInstance.NodoDelBiped): every shape of the NIF goes to the S6f seat as one worn piece in the NIF's order
-    ''' (GameAttachLaw.MovedBoneWorlds; the order of the mount matters: a bone whose ancestor was hung first is found under it), each bone's rest
-    ''' world by <see cref="MundoDeReposoDelHueso"/> and its palette by <see cref="PaletaDelMotor"/> (Fallout 4 0x14182E190, Skyrim SE
-    ''' 0x141015800; no per-bone scale array: that is the actor's at run time) in the NIF's game. Index k = the shape's palette index (the
-    ''' vertices' bone indices, the same as Huesos). Without a rig the seat walks nothing and every bone is the file's world. A shape without
+    ''' <summary>pre-S7 paso 14 (EspacioDeShape) and 27-dec-2026 (a project is a loose piece: nothing of it says that an actor wears it): THE PALETTE THE
+    ''' VIEW DRAWS EACH BONE OF EACH SKINNED SHAPE OF THE LOOSE NIF <paramref name="nif"/> WITH, at rest on <paramref name="rig"/>: each bone's rest world by
+    ''' <see cref="MundoDeReposoDelHueso"/> - the skeleton's bone of that name, else the file's - and, when the skeleton resolves none of the shape's,
+    ''' the file's chain with its controllers at rest (<see cref="NifOwnDrawn"/> / <see cref="NifOwnDrawnWorld"/>, as the two loops of the view), and its
+    ''' palette by <see cref="PaletaDelMotor"/> (Fallout 4 0x14182E190, Skyrim SE 0x141015800; no per-bone scale array: that is an actor's at run
+    ''' time) in the NIF's game. Index k = the shape's palette index (the vertices' bone indices, the same as Huesos). A shape without
     ''' a skin instance (EngineSkinLaw.HasSkin, whatever its vertex format says) is not in the result: the game draws it by its world; nor is
     ''' a skin the engine cannot use (EngineSkinLaw.BonesVerdictOf not None: drawn in no view; EspacioDeShape takes it unplaced, rev-skin-02).</summary>
-    Public Shared Function PaletasDelJuego(nif As Nifcontent_Class_Manolo, rig As SkeletonInstance, dataRoot As String) As Dictionary(Of INiShape, (Huesos As IReadOnlyList(Of NiNode), Paletas As Matrix4d()))
+    Public Shared Function PaletasDelJuego(nif As Nifcontent_Class_Manolo, rig As SkeletonInstance) As Dictionary(Of INiShape, (Huesos As IReadOnlyList(Of NiNode), Paletas As Matrix4d()))
         Dim r As New Dictionary(Of INiShape, (Huesos As IReadOnlyList(Of NiNode), Paletas As Matrix4d()))(ReferenceEqualityComparer.Instance)
         If nif Is Nothing Then Return r
         Dim formas = nif.GetShapes().ToList()
-        Dim piezas As New List(Of IRenderableShape)(formas.Count)
-        For i = 0 To formas.Count - 1
-            piezas.Add(New NifRenderableShape(nif, formas(i), i) With {.GameAttach = GameAttachKind.BipedWorn, .ActorAssembly = ActorAssembly.Worn(0)})
-        Next
         Dim skel = If(rig, New SkeletonInstance())
-        Dim moved = GameAttachLaw.MovedBoneWorlds(piezas, Function(x) skel, dataRoot)
         Dim juego = If(NifSceneVisibility.TracedEngine(nif).GetValueOrDefault(False), Config_App.Game_Enum.Skyrim, Config_App.Game_Enum.Fallout4)
-        For Each p In piezas
-            If Not EngineSkinLaw.HasSkin(nif, p.NifShape) Then Continue For          ' the game draws by palettes only with a skin instance ([geo+0x140] / [+0x130])
-            Dim mv As GameAttachLaw.ShapeMovedBones = Nothing
-            moved.TryGetValue(p, mv)
+        For i = 0 To formas.Count - 1
+            If Not EngineSkinLaw.HasSkin(nif, formas(i)) Then Continue For          ' the game draws by palettes only with a skin instance ([geo+0x140] / [+0x130])
+            Dim p As New NifRenderableShape(nif, formas(i), i)
             Dim bones = p.ShapeBones, trs = p.ShapeBoneTransforms
             ' skin sin huesos (17-dec-2026): the bones the engine reads (EngineSkinLaw.CutToEngineBones); a skin it cannot use has no palette
             ' of the game (drawn in no view: EngineSkinLaw.BonesVerdictOf) - not in the result (rev-skin-02: EspacioDeShape takes it unplaced)
             Dim veredicto = EngineSkinLaw.BonesVerdictOf(p)
             If veredicto.Fault <> EngineSkinLaw.SkinBonesFault.None Then Continue For
             EngineSkinLaw.CutToEngineBones(veredicto.EngineBones, bones, trs)
+            Dim propia = NifOwnDrawn(p, bones, skel), origen = GameAttachLaw.NodeChainOrigin(GameAttachLaw.ChainOriginOf(p)), traza = GameAttachLaw.RestTraceOf(p), informe As New NodeRestLayer.ChainReport()
             Dim pal(bones.Count - 1) As Matrix4d
             For k = 0 To bones.Count - 1
                 If bones(k) Is Nothing OrElse k >= trs.Count Then Continue For
-                Dim sb As HierarchiBone_class = Nothing, fueMovido As Boolean, poseIgnorada As Transform_Class = Nothing
-                Dim w = MundoDeReposoDelHueso(skel, mv, bones(k), nif, Nothing, False, New NodeRestLayer.ChainReport(), sb, fueMovido, poseIgnorada)
+                Dim sb As HierarchiBone_class = Nothing, colgado As Boolean, poseIgnorada As Transform_Class = Nothing
+                Dim w = MundoDeReposoDelHueso(skel, Nothing, bones(k), nif, Nothing, False, informe, sb, colgado, poseIgnorada)
+                If sb Is Nothing Then w = If(NifOwnDrawnWorld(bones(k), nif, propia, informe, origen, traza), w)
                 pal(k) = PaletaDelMotor(Nothing, k, w, trs(k), juego)
             Next
             r(p.NifShape) = (bones, pal)
