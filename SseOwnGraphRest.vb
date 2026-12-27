@@ -674,11 +674,19 @@ Friend Module SseOwnGraphLaw
     ''' pointers, the case ignored), which the controller writes only when active (bit 3 of its flags, 0x140F5DB0F..1E) and the object carries bit 1 of its flags
     ''' ([obj+0xF4], 0x140F5DBF1..BFC). A geometry the loader rebuilt is no longer the object the controller points at (SseLoaderLaw). Nothing = not written.</summary>
     Private Function TargetOf(nif As Nifcontent_Class_Manolo, mt As NiMultiTargetTransformController, name As String) As NiAVObject
-        If name Is Nothing OrElse (mt.Flags.Value And 8) = 0 OrElse mt.ExtraTargets Is Nothing Then Return Nothing
+        If (mt.Flags.Value And 8) = 0 Then Return Nothing
+        Dim o = FirstTargetNamed(nif, mt, name)
+        Return If(o IsNot Nothing AndAlso (o.Flags_ui And 2UI) <> 0UI AndAlso SseLoaderLaw.OwnChainAndExtraAfterLoad(o, nif), o, Nothing)
+    End Function
+
+    ''' <summary>The object a sequence's block names in a NiMultiTargetTransformController: the first of its targets by that name, the case ignored (BSFixedString
+    ''' pointers), or Nothing. The same function in both games: Skyrim SE 0x140F5DEC0, Fallout 4 0x14173C010 (slot 53 of the class's table 0x14268C128). Its readers:
+    ''' TargetOf and Nifcontent_Class_Manolo.BloquesQueAnimanA.</summary>
+    Friend Function FirstTargetNamed(nif As Nifcontent_Class_Manolo, mt As NiMultiTargetTransformController, name As String) As NiAVObject
+        If name Is Nothing OrElse mt?.ExtraTargets Is Nothing Then Return Nothing
         For Each ref In mt.ExtraTargets.References
             Dim o = TryCast(nif.GetBlock(ref), NiAVObject)
-            If o Is Nothing OrElse Not String.Equals(If(o.Name?.String, ""), name, StringComparison.OrdinalIgnoreCase) Then Continue For
-            Return If((o.Flags_ui And 2UI) <> 0UI AndAlso SseLoaderLaw.OwnChainAndExtraAfterLoad(o, nif), o, Nothing)
+            If o IsNot Nothing AndAlso String.Equals(If(o.Name?.String, ""), name, StringComparison.OrdinalIgnoreCase) Then Return o
         Next
         Return Nothing
     End Function

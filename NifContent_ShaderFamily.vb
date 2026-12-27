@@ -495,7 +495,13 @@ Partial Public Class Nifcontent_Class_Manolo
     ''' <summary>⛔ LA LEY UNICA de "que ControlledBlock anima a esta shape". Matchea si (a) el bloque referencia por
     ''' Controller a un controller de la cadena de la shape, del shader o del alpha; o (b) NodeName = nombre de la
     ''' shape y PropertyType ∈ {"" (la shape misma), clase del shader actual, "NiAlphaProperty"} — el motor ata la
-    ''' secuencia por nombre+tipo (nif.xml ControlledBlock; censo: 3 casos FO4 GaussRifleMag*_1 sin ref).
+    ''' secuencia por nombre+tipo (nif.xml ControlledBlock).
+    ''' <para>El nombre solo no dice a QUE objeto anima el bloque cuando otro se llama igual (un nodo u otra shape). En (b), entonces:
+    ''' con un NiMultiTargetTransformController, la shape tiene que ser el objeto que ese controller busca por el nombre
+    ''' (<see cref="SseOwnGraphLaw.FirstTargetNamed"/>); sin controller, el primer objeto del archivo con ese nombre en preorden, que es el que da
+    ''' GetObjectByName (FO4 0x1416BEEB0: el nodo mismo, 0x1416C8730, y despues sus hijos). Censo de 80.522 NIF de los dos juegos (26-dic): los
+    ''' unicos bloques que nombran a una shape con un controller de objetivos multiples son los 3 de comstation.nif, que animan al NODO «BSX» y
+    ''' no a las dos shapes «BSX»; ninguno viene sin controller.</para>
     ''' <para>Usos: Clone/Split agregan los equivalentes del clon, Convert niega, Remove quita.</para></summary>
     Public Function BloquesQueAnimanA(shape As INiShape) As List(Of BloqueAnimador)
         Dim res As New List(Of BloqueAnimador)
@@ -537,6 +543,9 @@ Partial Public Class Nifcontent_Class_Manolo
                     ElseIf pt = NameOf(NiAlphaProperty) Then
                         porNombre = True : cadena = CadenaAnimada.DeAlpha
                     End If
+                    If porNombre AndAlso (ctrl Is Nothing OrElse TypeOf ctrl Is NiMultiTargetTransformController) Then
+                        porNombre = Object.ReferenceEquals(ObjetoQueNombra(nombre, TryCast(ctrl, NiMultiTargetTransformController)), shape)
+                    End If
                 End If
                 If enCadena OrElse porNombre Then
                     res.Add(New BloqueAnimador With {.Secuencia = seq, .Indice = i, .Cadena = cadena,
@@ -547,6 +556,16 @@ Partial Public Class Nifcontent_Class_Manolo
         Return res
     End Function
 
+    ''' <summary>El objeto que un bloque de secuencia nombra (regla (b) de <see cref="BloquesQueAnimanA"/>): el primer objetivo de
+    ''' <paramref name="multi"/> con ese nombre, o sin controller (Nothing) el primer objeto del archivo en preorden. El nombre se compara sin
+    ''' mayusculas: el motor compara punteros de una tabla de cadenas que no las distingue (<see cref="MismoNombreDeExtraData"/>).</summary>
+    Private Function ObjetoQueNombra(nombre As String, multi As NiMultiTargetTransformController) As NiAVObject
+        If multi IsNot Nothing Then Return SseOwnGraphLaw.FirstTargetNamed(Me, multi, nombre)
+        Dim raiz = GetRootNode()
+        If raiz Is Nothing Then Return Nothing
+        Return ObjetosEnPreorden({raiz}, escenaCargada:=False).FirstOrDefault(Function(o) String.Equals(o.Name?.String, nombre, StringComparison.OrdinalIgnoreCase))
+    End Function
+
     ''' <summary>Copia en las secuencias del NIF la animacion de <paramref name="orig"/> para su clon
     ''' <paramref name="clon"/> (mismo archivo): por cada ControlledBlock que la ley de <see cref="BloquesQueAnimanA"/>
     ''' matchea, uno nuevo al final de la lista con NodeName del clon, el controller EMPAREJADO del clon e
@@ -554,9 +573,8 @@ Partial Public Class Nifcontent_Class_Manolo
     ''' original, una entrada nombre-del-clon → clon.
     ''' <para>EMPAREJAMIENTO por posicion en las tres cadenas (CloneBlocksRec recorre References en orden). Si una
     ''' cadena difiere en largo o en tipo en cualquier posicion, se aborta ANTES de mutar nada.</para>
-    ''' <para>Un bloque que matchea por nombre pero cuyo Controller apunta FUERA de las tres cadenas (censo: 3 en
-    ''' SalvageBeacons comstation.nif, NiMultiTargetTransformController de 'BSX') no se copia: ese controller no es
-    ''' de la shape y duplicarle el bloque haria que la secuencia lo maneje dos veces. Se devuelve la cuenta.</para></summary>
+    ''' <para>Un bloque que matchea por nombre pero cuyo Controller apunta FUERA de las tres cadenas no se copia: ese controller
+    ''' no es de la shape y duplicarle el bloque haria que la secuencia lo maneje dos veces. Se devuelve la cuenta.</para></summary>
     ''' <returns>(bloques agregados, entradas de palette agregadas, bloques NO copiados por controller ajeno)</returns>
     Public Function CopiarAnimacionAlClon(orig As INiShape, clon As INiShape) As (Bloques As Integer, Palette As Integer, Ajenos As Integer)
         Dim co = CadenasDeShape(orig)
@@ -616,11 +634,14 @@ Partial Public Class Nifcontent_Class_Manolo
 
     ''' <summary>Clona una shape DENTRO de este NIF y le copia la animacion (<see cref="CopiarAnimacionAlClon"/>).
     ''' ⛔ SEDE UNICA de "clonar shape" para Clone y Split de WM. Se llama adentro de <see cref="ConReversion"/>: si falla la
-    ''' copia de los bloques o la de la animacion, el que vuelve atras es ese, y el NIF queda como estaba.</summary>
+    ''' copia de los bloques o la de la animacion, el que vuelve atras es ese, y el NIF queda como estaba.
+    ''' <para>El clon recibe SU material (<see cref="DuplicarMaterial"/>): una copia por shape, como en la carga.</para></summary>
     Public Function ClonarShapeConAnimacion(orig As INiShape, nombreNuevo As String) As (Clon As INiShape, Ajenos As Integer)
         Dim clon = CloneShape_Original(orig, nombreNuevo, Me)
         If clon Is Nothing Then Throw New InvalidOperationException("The NIF shape could not be cloned.")
-        Return (clon, CopiarAnimacionAlClon(orig, clon).Ajenos)
+        Dim ajenos = CopiarAnimacionAlClon(orig, clon).Ajenos
+        DuplicarMaterial(orig, clon)
+        Return (clon, ajenos)
     End Function
 
     ''' <summary>En la clausura (por refs) de <paramref name="raiz"/>, todo puntero que valga

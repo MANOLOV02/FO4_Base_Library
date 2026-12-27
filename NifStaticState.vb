@@ -272,7 +272,7 @@ Public NotInheritable Class NifStaticState
         Friend Siguiente As MaterialState
         Private ReadOnly _dueno As NifStaticState
         Private ReadOnly _shape As INiShape
-        ''' <summary>The instance the laws read: Clave, or for Nothing the loader's (BaseMaterials of the shape's name).</summary>
+        ''' <summary>The instance the laws read: Clave, or for Nothing the loader's (Nifcontent_Class_Manolo.MaterialDe).</summary>
         Private ReadOnly _material As FO4UnifiedMaterial_Class
         Private _motor As (Oculta As Boolean, Por As NifSceneVisibility.OcultaPor, TambienArchivo As Boolean)
         ''' <summary>1 once _motor is written (Volatile: a reader that sees 1 reads the answer).</summary>
@@ -301,7 +301,7 @@ Public NotInheritable Class NifStaticState
     End Class
 
     ''' <summary>THE ONE answer of the material layer (§3.6, rni-02): <paramref name="shape"/> with the material instance <paramref name="m"/> - the one the caller draws (the
-    ''' view's, the bake's, the gate's); Nothing is the loader's instance of the NIF (BaseMaterials of the shape's name: the one a loose piece's ShapeMaterial holds), so
+    ''' view's, the bake's, the gate's); Nothing is the loader's instance of the NIF (Nifcontent_Class_Manolo.MaterialDe: the one a loose piece's ShapeMaterial holds), so
     ''' a caller that passes Nothing and the view of that piece read the same answer. Once per (shape, instance) in the scope (av-03), in the shape's slot of the
     ''' scope's storage; a shape that is not a block of the NIF, for that question alone.</summary>
     Friend Function Material(shape As INiShape, m As FO4UnifiedMaterial_Class) As MaterialState
@@ -339,11 +339,7 @@ Public NotInheritable Class NifStaticState
 #If DEBUG Then
         GateContar("Material (made)")
 #End If
-        Dim mm = m
-        If mm Is Nothing Then
-            Dim rel As Nifcontent_Class_Manolo.RelatedMaterial_Class = Nothing
-            If shape.Name IsNot Nothing AndAlso manolo.BaseMaterials.TryGetValue(shape.Name.String, rel) Then mm = rel?.material
-        End If
+        Dim mm = If(m, manolo.MaterialDe(shape)?.material)
         Dim r As New MaterialState(Me, shape, m, mm)
         Using Fijar()
             Dim juego = NifSceneVisibility.TracedEngine(manolo)

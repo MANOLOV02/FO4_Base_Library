@@ -109,9 +109,7 @@ Friend Module ShapePaintLaw
 
     ''' <summary>The material the NIF's loader gave the shape; Nothing without one.</summary>
     Private Function MaterialOf(nif As Nifcontent_Class_Manolo, shape As INiShape) As FO4UnifiedMaterial_Class
-        Dim rel As Nifcontent_Class_Manolo.RelatedMaterial_Class = Nothing
-        If shape.Name Is Nothing OrElse Not nif.BaseMaterials.TryGetValue(shape.Name.String, rel) Then Return Nothing
-        Return rel?.material
+        Return nif.MaterialDe(shape)?.material
     End Function
 
     ''' <summary>What the controllers of the shape's properties write at rest.</summary>
