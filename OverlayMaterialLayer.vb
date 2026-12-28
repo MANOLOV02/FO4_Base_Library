@@ -13,6 +13,12 @@ Public Class OverlayMaterialLayer
     ''' (Nifcontent_Class_Manolo.RelatedMaterial_Class), so it flows through MaterialData unchanged. Nothing: the layer is not drawn.</summary>
     Public Property Material As Nifcontent_Class_Manolo.RelatedMaterial_Class
 
+    ''' <summary>Skyrim SE: the layer's OWN shader property, the template's as skee64 leaves it (SseOverlayMaterialFactory.Build, its one writer; user decision of 27-dec-2026). In the
+    ''' game the layer is a shape of its own that shares the skin's geometry: of the skin's property it only has what skee copies (the bound Vertex_Colors, Model_Space_Normals, the
+    ''' texture slots 1 to 8). Everything the draw reads of a property is read from this one (MaterialData.DrawnShader); it is this layer's alone. Without it a layer over a Skyrim SE
+    ''' shape is not drawn (RenderableMesh.LayerIsWired). Nothing for a Fallout 4 layer: F4EE's clone keeps a copy of its host's.</summary>
+    Public Property ShaderProperty As NiflySharp.INiShader
+
     ''' <summary>The template's material path when its file did not load (F4EE's LoadMaterialFile failed: OverlayInterface.cpp:178,
     ''' nothing applied), else Nothing. The frame's WARNING "Overlay material not found" names it (PreviewModel.RenderableMesh
     ''' .ReportMissingOverlayMaterials, the one producer).</summary>

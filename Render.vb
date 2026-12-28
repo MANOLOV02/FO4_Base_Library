@@ -3399,7 +3399,7 @@ Public Class PreviewControl
     ''' draws into the frame's framebuffer then, without a gradient, and the frame has no visibility pass (PreviewModel.DrawOpaqueStage).</summary>
     Friend Function BeginSsePrepassGradient() As Boolean
         If _frameFbo = 0 Then Return False
-        Return ShadowVisibility.BeginSsePrepass(_targets.DepthRenderbuffer, Me.Width, Me.Height)
+        Return ShadowVisibility.BeginSsePrepass(_targets.DepthRenderbuffer, _targets.Generation, Me.Width, Me.Height)
     End Function
 
     ''' <summary>The frame's framebuffer bound again after a pass that bound its own (the z-prepass's, the visibility pass), at the frame's viewport.</summary>
@@ -6589,6 +6589,33 @@ Public Class PreviewModel
             ''' exactly as before (the no-overlay path is unchanged).</summary>
             Public Property OverrideRelatedMaterial As Nifcontent_Class_Manolo.RelatedMaterial_Class = Nothing
 
+            ''' <summary>The overlay layer this material is of (<see cref="ForLayer"/>); Nothing for a shape's.</summary>
+            Friend ReadOnly Layer As OverlayMaterialLayer
+
+            ''' <summary>The material of <paramref name="layer"/> over the shape of <paramref name="malla"/>: the one way an overlay layer's is made.</summary>
+            Friend Shared Function ForLayer(malla As MeshData_Class, layer As OverlayMaterialLayer) As MaterialData
+                Return New MaterialData(malla, layer) With {.OverrideRelatedMaterial = layer.Material}
+            End Function
+
+            Private Sub New(malla As MeshData_Class, layer As OverlayMaterialLayer)
+                Me.New(malla)
+                Me.Layer = layer
+            End Sub
+
+            ''' <summary>THE PROPERTY THIS MATERIAL IS DRAWN WITH, the one read of a shader property in this class: a Skyrim SE overlay layer's own
+            ''' (OverlayMaterialLayer.ShaderProperty), else the shape's - a Fallout 4 layer's clone starts from a copy of its host's (OverlayReplacesHostShaderProperty: when
+            ''' F4EE makes it a new one).</summary>
+            Friend ReadOnly Property DrawnShader As NiflySharp.INiShader
+                Get
+#If DEBUG Then
+                    ' ShadowGate --sse-layer-property's directed mutant: the layer drawn with the skin's property, as before 28-dec-2026
+                    If Layer IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("layer-property-of-skin") Then Return ParentMeshData.Shape?.NifShader
+#End If
+                    If Layer IsNot Nothing AndAlso RestGame().GetValueOrDefault() Then Return Layer.ShaderProperty
+                    Return ParentMeshData.Shape?.NifShader
+                End Get
+            End Property
+
             Public ReadOnly Property MaterialBase As FO4UnifiedMaterial_Class
                 Get
                     ' No material (an override without one, or the shape's own missing): an empty one stands in. Same null-safety
@@ -6716,12 +6743,12 @@ Public Class PreviewModel
             ''' The editable fields (alpha state, ZTest / ZWrite, decal, alpha, falloff, refraction, palette alpha, specular and - rev-05,
             ''' 7-oct-2026 - env map, eye env map, glow map, soft / rim / back light and tree anim; chunk C8 - two-sided, model-space
             ''' normals, anisotropic light and, on an effect, effect lighting, soft, weapon blood and palette colour: Create_From_Shader reads them from
-            ''' these same SLSF1 / SLSF2 bits and Save_To_Shader writes them back) come from the material; the flags the material does not carry, from the NIF shader property's
-            ''' SLSF1 / SLSF2.</summary>
+            ''' these same SLSF1 / SLSF2 bits and Save_To_Shader writes them back) come from the material; the flags the material does not carry, from the shader property's
+            ''' SLSF1 / SLSF2 (DrawnShader: the layer's own for an overlay layer).</summary>
             Friend Function SseInputs() As SseRenderPassLaw.SseShapeInputs
                 Dim mb = MaterialBase
                 Dim shp = ParentMeshData.Shape
-                Dim sh = shp?.NifShader
+                Dim sh = DrawnShader
                 Dim f1 As UInteger = If(sh Is Nothing, 0UI, CUInt(sh.ShaderFlags_SSPF1))
                 Dim f2 As UInteger = If(sh Is Nothing, 0UI, CUInt(sh.ShaderFlags_SSPF2))
                 Dim bit = Function(v As UInteger, b As Integer) ((v >> b) And 1UI) <> 0UI
@@ -6778,7 +6805,7 @@ Public Class PreviewModel
             ''' <summary>Skyrim SE: the lighting technique's bit 1 SKINNED = SLSF1 bit 1 of the NIF's shader property, no vertexDesc test
             ''' (descriptor 0x14151A976..988); the one owner, read by SseInputs (LitSkinned) and EngineSkinnedBit.</summary>
             Friend Function SseLitSkinnedBit() As Boolean
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim v = sh IsNot Nothing AndAlso (CUInt(sh.ShaderFlags_SSPF1) And 2UI) <> 0UI
 #If DEBUG Then
                 ' WmMismaEscenaGate --mode capture [wm-skin-noweights] (S5 F2 fh): the mutant draws a skinned shape without skin weights as a
@@ -6826,7 +6853,7 @@ Public Class PreviewModel
             End Function
 
             ''' <summary>This shape is part of an actor's 3D (RenderIntent.EngineActorView): its load 0x1402E9EE0 sets flag 40 on the whole node, 0x1402EA5CD..5DA -&gt; 0x1414E81F0(node, 0x28, 1, 0).</summary>
-            Private Function EngineActorView() As Boolean
+            Friend Function EngineActorView() As Boolean
                 Dim pc = ParentMeshData?.ParentMesh?.ParentModel?.ParentControl
                 Return pc IsNot Nothing AndAlso pc.Intent.EngineActorView AndAlso Not ParentMeshData.ArchivoSuelto
             End Function
@@ -6859,7 +6886,7 @@ Public Class PreviewModel
             ''' and the F4SF1 / F4SF2 bits the material does not carry from the NIF shader property.</summary>
             Friend Function Fo4Inputs() As Fo4RenderPassLaw.Fo4ShapeInputs
                 Dim mb = MaterialBase
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim geo = ParentMeshData.Shape?.NifShape
                 Dim indicesPresentes = ParentMeshData.Meshgeometry.Geometry IsNot Nothing
                 ' The flags GetRenderPasses reads (rev-40: one owner, Fo4Flags; the BGSM applicator and the slot-42 fixer included).
@@ -6907,7 +6934,7 @@ Public Class PreviewModel
             ''' 0x14216AF90 when a material file was applied, else the flags of the block the save writes; then the slot-42 fixer
             ''' 0x1421793F0); an effect's through Fo4EffectFlags (ola 3: the applicator for a .bgem, the effect's slot 42 0x142177570).</summary>
             Friend Function Fo4Flags() As ULong
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim raw As ULong = If(sh Is Nothing, 0UL, CULng(CUInt(sh.ShaderFlags_F4SPF1)) Or (CULng(CUInt(sh.ShaderFlags_F4SPF2)) << 32))
 #If DEBUG Then
                 If GateFo4RawFlags Then Return raw
@@ -6933,7 +6960,7 @@ Public Class PreviewModel
             Friend Function OverlayReplacesHostShaderProperty() As Boolean
                 If OverrideRelatedMaterial Is Nothing Then Return False
                 Dim efecto = OverlayMaterialLayer.IsEffectTemplate(OverrideRelatedMaterial.path)
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Return If(efecto, Not TypeOf sh Is NiflySharp.Blocks.BSEffectShaderProperty, Not TypeOf sh Is NiflySharp.Blocks.BSLightingShaderProperty)
             End Function
 
@@ -7014,7 +7041,7 @@ Public Class PreviewModel
             ''' not determinable - its rest is not determined (Rest = None) and the shape's notice says so (RestNotDeterminableClause, read by
             ''' BuildFo4GBufferPass's gap).</summary>
             Private Function RestNotDeterminable(isSse As Boolean) As Boolean
-                Return Not isSse AndAlso TypeOf ParentMeshData.Shape?.NifShader Is NiflySharp.Blocks.BSLightingShaderProperty AndAlso Fo4EngineStateError() IsNot Nothing
+                Return Not isSse AndAlso TypeOf DrawnShader Is NiflySharp.Blocks.BSLightingShaderProperty AndAlso Fo4EngineStateError() IsNot Nothing
             End Function
 
             ''' <summary>S6 P-I4-1: the clause the state-error gap carries when the shape has controllers whose rest that error leaves undetermined
@@ -7037,7 +7064,7 @@ Public Class PreviewModel
             ''' <summary>S6 F3.2: the Target of this shape's shader controllers (RestTarget.ForShader): Skyrim SE's material class by the factory,
             ''' Fallout 4's the game's material's (Fo4EngineState().Material.Feature, the file's material applied or LoadBinary's by the Shader Type).</summary>
             Private Function RestTargetOfDraw(isSse As Boolean) As RestTarget
-                Dim sh = TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty)
+                Dim sh = TryCast(DrawnShader, NiflySharp.Blocks.BSShaderProperty)
                 Dim feature = -1
                 If Not isSse AndAlso TypeOf sh Is NiflySharp.Blocks.BSLightingShaderProperty Then
                     Dim st = Fo4EngineState()
@@ -7050,7 +7077,7 @@ Public Class PreviewModel
             ''' (RestTarget.ForShader, the one reading of SseLightingConstants.FactoryClass by the block's Shader Type); Nothing = not a lighting
             ''' property, or a Shader Type the factory builds no class for. The block is the one SseInputs reads its flags from.</summary>
             Friend Function SseFactoryClass() As SseLightingConstants.SseMaterialClass?
-                Dim tg = RestTarget.ForShader(TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty), True, -1)
+                Dim tg = RestTarget.ForShader(TryCast(DrawnShader, NiflySharp.Blocks.BSShaderProperty), True, -1)
                 If tg.Kind <> RestTargetKind.LightingProperty OrElse tg.MaterialClass < 0 Then Return Nothing
                 Return CType(tg.MaterialClass, SseLightingConstants.SseMaterialClass)
             End Function
@@ -7076,7 +7103,7 @@ Public Class PreviewModel
             ''' no traced game reads the frame's game's field, as before S6). Every draw-side reader of a RestVariable float goes through here.</summary>
             Friend Function RestValue(v As RestVariable, Optional own As Single? = Nothing) As Single
                 Dim mat = If(own.HasValue, own.Value, MaterialRest.MaterialValue(MaterialBase, v, If(RestGame(), FrameSse()),
-                                                                                  TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty)))
+                                                                                  TryCast(DrawnShader, NiflySharp.Blocks.BSShaderProperty)))
                 ' pre-S7 T2 F2-1: Skyrim SE's slot 40 (c) sets the material's glossiness to 1.0 on load (0x141519707..71B), before any controller
                 If v = RestVariable.Glossiness AndAlso Not own.HasValue AndAlso If(RestGame(), FrameSse()) AndAlso SseBoundPrimary().Finish.GlossinessOne Then mat = 1.0F
                 Return If(RestWrites(v), Rest().Value(v, mat), mat)
@@ -7240,7 +7267,7 @@ Public Class PreviewModel
             ''' the material in memory (Fo4GBufferTechnique.EngineState). Nothing for an effect or without a lighting block.</summary>
             Friend Function Fo4EngineState() As (Flags As ULong, Material As Fo4EngineLightingMaterial)?
                 Dim mb = MaterialBase
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim lsh = TryCast(sh, NiflySharp.Blocks.BSLightingShaderProperty)
                 If mb Is Nothing OrElse mb.IsBGEM() OrElse lsh Is Nothing Then Return Nothing
                 Dim frame = If(ParentMeshData.ParentMesh?.ParentModel Is Nothing, -2, ParentMeshData.ParentMesh.ParentModel.FrameSerial)
@@ -7998,7 +8025,7 @@ Public Class PreviewModel
                 Dim mb = MaterialBase
                 If mb Is Nothing OrElse Not mb.IsBGEM() Then Return Nothing
                 Dim overlay = OverrideRelatedMaterial IsNot Nothing
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 If Not overlay AndAlso Not TypeOf sh Is NiflySharp.Blocks.BSEffectShaderProperty Then Return Nothing
                 Dim frame = If(ParentMeshData.ParentMesh?.ParentModel Is Nothing, -2, ParentMeshData.ParentMesh.ParentModel.FrameSerial)
                 If frame >= 0 AndAlso frame = _fo4EffFrame Then Return _fo4Eff
@@ -8121,7 +8148,7 @@ Public Class PreviewModel
             ''' that the engine applied overrides it with bTileU * 2 + bTileV -, the FaceGen technique, the env map min LOD.</summary>
             Friend Function SamplerInputs(isSse As Boolean) As SamplerLaw.SamplerInputs
                 Dim mb = MaterialBase
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim esEfecto = mb.IsBGEM()
                 Dim clamp = 3
                 Dim lsp = TryCast(sh, NiflySharp.Blocks.BSLightingShaderProperty)
@@ -8170,7 +8197,7 @@ Public Class PreviewModel
             ''' NIF's SLSF1 / F4SF1 bits 1, 2, 12, 13, 16 and SLSF2 / F4SF2 bits 5, 28, 31.</summary>
             Friend Function Refraction(isSse As Boolean) As RefractionLaw.RefractionPass
                 Dim mb = MaterialBase
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 ' FO4: the flags GetRenderPasses reads (v4 B-rev-01: Fo4Flags, the one owner - applicator / inline material and the
                 ' slot-42 fixer, RE_REFRACTION_BOTH 4.1 builds the technique on them); SSE: the NIF's.
                 Dim ff As ULong = If(isSse, 0UL, Fo4Flags())
@@ -11330,7 +11357,7 @@ Public Class PreviewModel
         ''' input layout has no TEXCOORD2, 0x141011AB8..B0E).</summary>
         Private Function SseEyeHasCentres() As Boolean
             If Config_App.Current.Game <> Config_App.Game_Enum.Skyrim OrElse MeshData.Material Is Nothing OrElse MeshData.Material.SseLitTechniqueType() <> &H10 Then Return False
-            Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+            Dim lsh = TryCast(MeshData.Material.DrawnShader, NiflySharp.Blocks.BSLightingShaderProperty)
             Dim geo = MeshData.Meshgeometry
             If lsh Is Nothing OrElse Not lsh.IsTypeEyeEnvironmentMap OrElse geo.Geometry Is Nothing OrElse Not geo.Geometry.HasEyeData Then Return False
             Return geo.Eyedata IsNot Nothing AndAlso geo.Eyedata.Length = geo.Vertices.Length
@@ -12158,7 +12185,7 @@ Public Class PreviewModel
         Private Function Paints(layer As OverlayMaterialLayer, showHelpers As Boolean, segmentsOn As Boolean) As Boolean
             If Not If(segmentsOn, _anyTriangleUnzapped, _anyTriangleDrawn) Then Return False
             If layer Is Nothing Then Return SeDibujaCon(showHelpers)
-            If layer.Material Is Nothing OrElse MaterialCrashesTheGame(layer.Material) OrElse IsPrecombinedWithoutGeometry() OrElse Not LayerDrawableWith(showHelpers) Then Return False
+            If Not LayerIsWired(layer) OrElse MaterialCrashesTheGame(layer.Material) OrElse IsPrecombinedWithoutGeometry() OrElse Not LayerDrawableWith(showHelpers) Then Return False
             Dim md = OverlayMaterialData(layer)
             Return Not SkinnedWithoutSkinWeights(md) AndAlso md.MaterialBase IsNot Nothing AndAlso MuestraSuMaterial(md)
         End Function
@@ -14309,7 +14336,7 @@ Public Class PreviewModel
             If ty = &H10 Then
                 ' S6 F3.3 / F3.3c: the Eye class's centres (its load 0x1415257F0 reads them as NiPoint3 at +0xB4 and +0xC0), lighting vars 4..7 at rest
                 ' over +0xB8..+0xC4 (ShaderControllerMatrix); +0xB4 and +0xC8 no controller writes. Another class: the cross law.
-                Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+                Dim lsh = TryCast(material.DrawnShader, NiflySharp.Blocks.BSLightingShaderProperty)
                 If lsh IsNot Nothing AndAlso SseLitBinds(c.Cross, SseLightingConstants.SseTechniqueReader.EyeCenters) Then
                     Dim rest = SseLitRest(material, lsh)
                     Dim ec = SseLightingConstants.EyeCenters(ty, New Vector3(lsh.LeftEyeReflectionCenter.X, rest(RestVariable.LeftEyeCentreY), rest(RestVariable.LeftEyeCentreZ)),
@@ -14340,7 +14367,7 @@ Public Class PreviewModel
             Dim mb = material.MaterialBase
             Dim lights = pm.FrameLights
             Dim ty = c.LitType
-            Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+            Dim lsh = TryCast(material.DrawnShader, NiflySharp.Blocks.BSLightingShaderProperty)
             ' S6 F3.3: the value at rest (SseLitRest), and a colour's (MaterialData.RestColourAt).
             Dim rest = SseLitRest(material, lsh)
             Dim colourAtRest As Func(Of RestVariable, Vector3, Vector3) = Function(v As RestVariable, field As Vector3) material.RestColourAt(v, field)
@@ -15233,7 +15260,7 @@ Public Class PreviewModel
 
         ' Per-layer transient MaterialData cache for the overlay render path. Built once per layer
         ' (keyed on the layer instance) so RenderOverlayLayer does not allocate a MaterialData every
-        ' frame. Each entry has OverrideRelatedMaterial = layer.Material so MaterialBase + all the
+        ' frame. Each entry (MaterialData.ForLayer) has OverrideRelatedMaterial = layer.Material so MaterialBase + all the
         ' *_ID/Has* props flow from the overlay material; ParentMeshData stays this mesh's MeshData so
         ' Shape-derived state (TintColor/ShowTexture/...) still resolves to the BASE shape, matching
         ' how ApplyMaterial reads MeshData.Shape directly (~2905-2925).
@@ -15279,6 +15306,16 @@ Public Class PreviewModel
             Return Nothing
         End Function
 
+        ''' <summary><paramref name="layer"/> has what its draw reads: its material and, over a Skyrim SE shape, its own property (OverlayMaterialLayer.ShaderProperty). One built
+        ''' without it is a wiring error, not a layer to draw with the skin's: it is not drawn, and the log says so.</summary>
+        Friend Function LayerIsWired(layer As OverlayMaterialLayer) As Boolean
+            If layer?.Material Is Nothing Then Return False
+            Dim nif = MeshData?.Shape?.NifContent
+            If layer.ShaderProperty IsNot Nothing OrElse nif Is Nothing OrElse Not NifSceneVisibility.TracedEngine(nif).GetValueOrDefault() Then Return True
+            Logger.LogLazy(Function() $"[OVERLAY-SSE] '{MeshData.ShapeName}': an overlay layer without its shader property: not drawn")
+            Return False
+        End Function
+
         ''' <summary>The transient MaterialData of an overlay layer (shared with RenderOverlayLayer).</summary>
         Friend Function OverlayMaterialData(layer As OverlayMaterialLayer) As MaterialData
             Return GetOverlayMaterialData(layer)
@@ -15288,7 +15325,7 @@ Public Class PreviewModel
             If _overlayMaterialCache Is Nothing Then _overlayMaterialCache = New Dictionary(Of OverlayMaterialLayer, MaterialData)
             Dim md As MaterialData = Nothing
             If Not _overlayMaterialCache.TryGetValue(layer, md) Then
-                md = New MaterialData(MeshData) With {.OverrideRelatedMaterial = layer.Material}
+                md = MaterialData.ForLayer(MeshData, layer)
                 _overlayMaterialCache(layer) = md
             End If
             Return md
@@ -15304,7 +15341,7 @@ Public Class PreviewModel
             Dim paths As New List(Of String)
             For Each layer In layers
                 If layer Is Nothing OrElse layer.Material Is Nothing Then Continue For
-                Dim md As New MaterialData(meshData) With {.OverrideRelatedMaterial = layer.Material}
+                Dim md = MaterialData.ForLayer(meshData, layer)
                 paths.AddRange(md.Textures_Path_List)
             Next
             Return paths
@@ -15318,7 +15355,7 @@ Public Class PreviewModel
             Dim paths As New List(Of String)
             For Each layer In layers
                 If layer Is Nothing OrElse layer.Material Is Nothing Then Continue For
-                Dim md As New MaterialData(meshData) With {.OverrideRelatedMaterial = layer.Material}
+                Dim md = MaterialData.ForLayer(meshData, layer)
                 paths.AddRange(md.ColorTextures_Path_List)
             Next
             Return paths
@@ -15329,7 +15366,7 @@ Public Class PreviewModel
         ''' is a geometry of its own, F4EE's clone of the host, routed and drawn like any other: re24).</summary>
         Public Sub RenderOverlayLayer(projection As Matrix4, ByRef camera As OrbitCamera, layer As OverlayMaterialLayer, Optional ssePrepass As Boolean = False,
                                       Optional decalBase As DecalBaseStep = DecalBaseStep.None)
-            If layer Is Nothing OrElse layer.Material Is Nothing Then Exit Sub
+            If Not LayerIsWired(layer) Then Exit Sub
             DrawMaterial(projection, camera, GetOverlayMaterialData(layer), layer, ssePrepass, decalBase)
         End Sub
 
@@ -21065,7 +21102,7 @@ Public Class PreviewModel
             If EngineSkinLaw.HasSkin(mesh.MeshData.Shape.NifContent, mesh.MeshData.Shape.NifShape) Then FrameSkinnedLayer = True   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
             For posicion = 0 To layers.Count - 1
                 Dim layer = layers(posicion)
-                If layer Is Nothing OrElse layer.Material Is Nothing Then Continue For
+                If Not mesh.LayerIsWired(layer) Then Continue For
                 ' S5 F2 tramo l34 (C9): each layer by its own frustum box (RenderableMesh.FrustumBoxOf: its base's, or its own vertices
                 ' through its world when it has a palette of its own). S5 F7 (L34-2 note): only in Fallout 4, whose clone keeps its base's
                 ' flags and model sphere (CreateClone COPY_EXACT 0x1416C80BD..C4, 0x1416C80CB..814C) and goes through the sphere test. Skyrim

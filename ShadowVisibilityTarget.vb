@@ -23,7 +23,13 @@ Friend NotInheritable Class ShadowVisibilityTarget
     ''' z-prepass's framebuffer: the frame's depth renderbuffer
     ''' (the depth CopySceneDepth copies) and the gradient at AppShadowGlsl.FacetGradientBuffer (BeginSsePrepass). Fallout 4's gradient is its G-buffer's
     ''' (Fo4DeferredTargets.FacetGradientTexture).</summary>
-    Private _facet, _fboPrepass, _prepassDepth, _facetW, _facetH As Integer
+    Private _facet, _fboPrepass, _facetW, _facetH As Integer
+    ''' <summary>The generation (SceneTargets.Generation) of the depth attached to _fboPrepass; 0 = none.</summary>
+    Private _prepassGeneration As Long
+#If DEBUG Then
+    ''' <summary>GATE ONLY: the attached renderbuffer's name (mutant prepass-depth-by-name).</summary>
+    Private _gatePrepassDepth As Integer
+#End If
     Private ReadOnly _channel(PreviewShadowSettings.MaxShadowLights - 1) As Integer
     ''' <summary>The control's sampler seat (the visibility pass's reads, 11e).</summary>
     Private ReadOnly _samplers As TextureSamplers
@@ -119,9 +125,10 @@ Friend NotInheritable Class ShadowVisibilityTarget
     ''' the visibility pass reads with it): <paramref name="depthRenderbuffer"/> - the frame's depth/stencil, the one the frame's framebuffers share (SceneTargets)
     ''' - as its depth and the gradient at AppShadowGlsl.FacetGradientBuffer, the only draw buffer (location FacetGradientBuffer -&gt; that attachment; the
     ''' engine PS's own output 0 has none: the prepass writes no colour, 0x1415390EC), the gradient cleared to 0. Created, or recreated with the screen's size and
-    ''' re-attached when the renderbuffer changes. False (nothing bound) when the framebuffer is incomplete; the caller binds its frame framebuffer again after
+    ''' re-attached when <paramref name="generation"/> (SceneTargets.Generation: which targets that renderbuffer is of) changes. Its name does not tell: GL gives the
+    ''' name of a deleted object again (GL 4.3 5.1.2), and a framebuffer keeps a deleted attachment alive. False (nothing bound) when the framebuffer is incomplete; the caller binds its frame framebuffer again after
     ''' the prepass.</summary>
-    Friend Function BeginSsePrepass(depthRenderbuffer As Integer, w As Integer, h As Integer) As Boolean
+    Friend Function BeginSsePrepass(depthRenderbuffer As Integer, generation As Long, w As Integer, h As Integer) As Boolean
         If w <= 0 OrElse h <= 0 OrElse depthRenderbuffer = 0 Then Return False
         If _facet = 0 OrElse w <> _facetW OrElse h <> _facetH Then
             FreePrepass()
@@ -133,9 +140,15 @@ Friend NotInheritable Class ShadowVisibilityTarget
                 Function(i) If(i = AppShadowGlsl.FacetGradientBuffer, CType(DrawBuffersEnum.ColorAttachment0 + i, DrawBuffersEnum), DrawBuffersEnum.None)).ToArray())
             _facetW = w : _facetH = h
         End If
-        If depthRenderbuffer <> _prepassDepth Then
+        Dim reatar = generation <> _prepassGeneration
+#If DEBUG Then
+        ' GATE (ShadowGate --paint-reentry, subject mutant): the attachment decided by the renderbuffer's name.
+        If Fo4GBufferConstants.GateMutantOn("prepass-depth-by-name") Then reatar = depthRenderbuffer <> _gatePrepassDepth
+        _gatePrepassDepth = depthRenderbuffer
+#End If
+        If reatar Then
             Gl43.FramebufferRenderbuffer(_fboPrepass, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, depthRenderbuffer)
-            _prepassDepth = depthRenderbuffer
+            _prepassGeneration = generation
         End If
         If Gl43.CheckFramebufferStatus(_fboPrepass, FramebufferTarget.Framebuffer) <> FramebufferStatus.FramebufferComplete Then Return False
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fboPrepass)
@@ -236,7 +249,10 @@ Friend NotInheritable Class ShadowVisibilityTarget
     Private Sub FreePrepass()
         If _fboPrepass <> 0 Then GL.DeleteFramebuffer(_fboPrepass) : _fboPrepass = 0
         If _facet <> 0 Then GL.DeleteTexture(_facet) : _facet = 0
-        _prepassDepth = 0 : _facetW = 0 : _facetH = 0
+        _prepassGeneration = 0 : _facetW = 0 : _facetH = 0
+#If DEBUG Then
+        _gatePrepassDepth = 0
+#End If
     End Sub
 
     ''' <summary>Every GL object deleted (the context current).</summary>
