@@ -240,7 +240,8 @@ Public Module SseOverlayMaterialFactory
             texset.Textures(i).Content = skinSlots(i)
         Next
         ' slot 8, the last of skee's loop (BSTextureSet::kNumTextures = 9) and none of the material's eight: a TXST gives no path for it, so skee writes an empty one
-        ' (0x14153B4C0 with the null of 0x14032D880); the head's or the skin's own set gives its own (0x14153B3C0)
+        ' (0x14153B4C0 with the null of 0x14032D880); without a headTexture, the one of the skin's NIF (skee reads the live set, 0x14153B3C0: where a garment's
+        ' TXST replaced the whole set, that one has none either). No material reads the slot
         If texset.Textures.Count > 8 Then
             Dim suya = TryCast(skinShape.NifShader, BSLightingShaderProperty)?.TextureSetRef
             Dim origen = If(headTextureSlots IsNot Nothing OrElse suya Is Nothing OrElse suya.Index < 0, Nothing, TryCast(skinShape.NifContent.Blocks(suya.Index), BSShaderTextureSet))
