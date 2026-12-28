@@ -39,7 +39,8 @@ Imports NiflySharp.Blocks
 ''' </list>
 ''' <para>FACE: the normal pool [Ovl] stays in the shared fold (render == bake; FaceGen closed) and never reaches Build; a magic
 ''' [SOvl] face layer is built here, its slots 1..8 from the NPC's head texture, the TXST of its FTST (actorBase-&gt;headData-&gt;headTexture, OverlayInterface.cpp:558-560, 596) - every
-''' one of them, an absent path empty (:226-232) -, and only without one from the texture set of the head itself (:217-224), as the body layers. The race's default face texture is
+''' one of them, an absent path empty (:226-232), and slot 8 empty: a TXST has 0..7 and gives no path for it (0x14032D880, index above 7) -, and only without one from the texture
+''' set of the head itself (:217-224), as the body layers. The race's default face texture is
 ''' not a headTexture: it does not enter.</para></summary>
 Public Module SseOverlayMaterialFactory
 
@@ -235,9 +236,16 @@ Public Module SseOverlayMaterialFactory
                         TryCast(nif.Blocks(shad.TextureSetRef.Index), BSShaderTextureSet))
         If texset Is Nothing OrElse skinSlots Is Nothing Then Return Nothing
         FO4UnifiedMaterial_Class.EnsureTextureSetSlots(texset)
-        For i = 1 To Math.Min(8, Math.Min(skinSlots.Length, texset.Textures.Count) - 1)
+        For i = 1 To Math.Min(8, Math.Min(skinSlots.Length, texset.Textures.Count)) - 1
             texset.Textures(i).Content = skinSlots(i)
         Next
+        ' slot 8, the last of skee's loop (BSTextureSet::kNumTextures = 9) and none of the material's eight: a TXST gives no path for it, so skee writes an empty one
+        ' (0x14153B4C0 with the null of 0x14032D880); the head's or the skin's own set gives its own (0x14153B3C0)
+        If texset.Textures.Count > 8 Then
+            Dim suya = TryCast(skinShape.NifShader, BSLightingShaderProperty)?.TextureSetRef
+            Dim origen = If(headTextureSlots IsNot Nothing OrElse suya Is Nothing OrElse suya.Index < 0, Nothing, TryCast(skinShape.NifContent.Blocks(suya.Index), BSShaderTextureSet))
+            texset.Textures(8).Content = If(origen IsNot Nothing AndAlso origen.Textures?.Count > 8, If(origen.Textures(8)?.Content, ""), "")
+        End If
 
         ' Forced at install per skee64.ini (OverlayInterface.cpp:206-208 Decal, 242-247 alpha on every layer).
         If options.ForceDecal Then FO4UnifiedMaterial_Class.SetDecalFlag(shad, True)
