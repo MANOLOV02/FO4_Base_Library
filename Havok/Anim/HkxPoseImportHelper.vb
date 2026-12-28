@@ -141,6 +141,10 @@ Public NotInheritable Class HkxPoseImportSession
     ''' <summary>The rig's first bone without a parent when the clip is paired (GeneradorSincronizado.Pareado): it stays at the centre, in every
     ''' frame (<see cref="FuenteDelHueso"/>); -1 otherwise.</summary>
     Private ReadOnly _raizAlCentro As Integer = -1
+    ''' <summary>The hkVis slots of the rig, Nothing without any; the binding's list of slots and its blendHint, as the clip plays (a paired one by name: neither).</summary>
+    Private ReadOnly _ranuras As RanurasHkVis
+    Private ReadOnly _ranuraDeCadaPista As List(Of Integer)
+    Private ReadOnly _blendHint As Integer
 
     Private Sub New(animation As HkxAnimacionDescomprimida_Class,
                     hkxSkeleton As Havok.Canon.Objects.HkObj_HkaSkeleton,
@@ -168,6 +172,9 @@ Public NotInheritable Class HkxPoseImportSession
         ' poses quedan VERDES; lo que se rompe es el render (RudderAndFlaps.hkx: el timon vuela ~423 u).
         Dim bhCtor = generador.BlendHint(If(_animation IsNot Nothing AndAlso _animation.Binding IsNot Nothing, _animation.Binding.BlendHint, 0))
         _esAditivo = generador.EsAditivo(bhCtor)
+        _blendHint = bhCtor
+        _ranuras = RanurasHkVis.DelRig(hkxSkeleton)
+        _ranuraDeCadaPista = If(generador.LigaPorNombre, Nothing, _animation?.Binding?.FloatTrackToFloatSlotIndices)
         _esAditivoActual = (bhCtor = 2)
         If generador.Pareado AndAlso hkxSkeleton IsNot Nothing Then _raizAlCentro = hkxSkeleton.ParentIndices.IndexOf(-1)
         _aditivoDelEspejo = EsqueletoEspejado.ByteAditivo(bhCtor)
@@ -449,8 +456,16 @@ Public NotInheritable Class HkxPoseImportSession
         Dim result = ArmarPose(poseName, collectDiagnostics, $"frame={usedFrame}/{_animation.NumFrames - 1}",
                                Function(track) _animation.GetTransform(usedFrame, track),
                                Function(track) _animation.GetMask(usedFrame, track), Nothing)
+        If result?.Pose IsNot Nothing Then result.Pose.HiddenNodes = NodosOcultos(usedFrame * _animation.FrameDuration)
         If collectDiagnostics = False Then _previewPoseCache(usedFrame) = result
         Return result
+    End Function
+
+    ''' <summary>The nodes the clip hides at <paramref name="t"/> (its hkVis slots); Nothing for none.</summary>
+    Friend Function NodosOcultos(t As Single) As HashSet(Of String)
+        If _ranuras Is Nothing Then Return Nothing
+        Dim ocultos = _ranuras.Ocultos(_ranuras.Valores(_animation.Muestreador, _ranuraDeCadaPista, _blendHint, Config_App.Current.Game = Config_App.Game_Enum.Skyrim, t), _esAditivo)
+        Return If(ocultos.Count = 0, Nothing, ocultos)
     End Function
 
     ''' <summary>
@@ -467,7 +482,7 @@ Public NotInheritable Class HkxPoseImportSession
         If m Is Nothing Then Throw New InvalidOperationException("BuildPoseAtTime: el clip no es hkaSplineCompressedAnimation (no hay muestreador del .exe).")
         Dim s = m.PoseAtTime(t)
         Dim tr = s.Transforms
-        Return ArmarPose(poseName, collectDiagnostics, $"t={t:R} bloque={s.Bloque}",
+        Dim result = ArmarPose(poseName, collectDiagnostics, $"t={t:R} bloque={s.Bloque}",
                          Function(track)
                              If s.Bloque < 0 OrElse track < 0 OrElse track >= m.TransformTracks Then Return Nothing
                              Dim q(11) As Single
@@ -475,6 +490,8 @@ Public NotInheritable Class HkxPoseImportSession
                              Return q
                          End Function,
                          Function(track) m.MascaraDeContenido(s.Bloque, track), Nothing)
+        If result?.Pose IsNot Nothing Then result.Pose.HiddenNodes = NodosOcultos(t)
+        Return result
     End Function
 
     ''' <summary>pre-S7 paso 5 (the check «mismo cuerpo con y sin piezas», CierreEnLoteNpcGate --mode bones): per rig bone the local the

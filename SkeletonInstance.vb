@@ -454,6 +454,19 @@ Public Class SkeletonInstance
         End SyncLock
     End Sub
 
+    ''' <summary>The pose applied hides <paramref name="node"/> or a node above it (Poses_class.HiddenNodes): the game hides everything that hangs from it.</summary>
+    Friend Function HiddenByPose(node As String) As Boolean
+        Dim ocultos = Pose?.HiddenNodes
+        If ocultos Is Nothing OrElse node Is Nothing Then Return False
+        Dim b As HierarchiBone_class = Nothing
+        If Not SkeletonDictionary.TryGetValue(node, b) Then Return False
+        While b IsNot Nothing
+            If ocultos.Contains(b.BoneName) Then Return True
+            b = b.Parent
+        End While
+        Return False
+    End Function
+
     ''' <summary>Aplica los bone-morphs de apariencia del NPC (race height + body weight +
     ''' face FMRI/FMRS + ARMA sculpt mergeados) a la capa <c>MorphDeltaTransform</c>. Limpia
     ''' SOLO esa capa (<see cref="ResetMorph"/>): la pose/animación (<c>DeltaTransform</c>) y el

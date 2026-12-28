@@ -74,7 +74,7 @@ Public Structure PreviewLight
     ''' dibujan las sombras" (calidad, suavidad, oscuridad, bias, receptor de suelo) es global a todas y
     ''' vive del otro lado. Mezclarlas obligaria a versionar dos esquemas por el mismo cambio.</para>
     ''' <para>Cuantas castean lo decide CADA preset (ver <see cref="Presets"/>): la mayoria solo la key,
-    ''' Studio y Portrait tambien el contraluz. Cada luz casteante extra cuesta una capa de M x M en el formato del selector (shadows v3 §4.3, §4.5:
+    ''' Studio, Full moon y Portrait tambien el contraluz. Cada luz casteante extra cuesta una capa de M x M en el formato del selector (shadows v3 §4.3, §4.5:
     ''' AppShadowLaw.ShadowReservedBytes; D16 a 2048 = 8 MiB, D32F 16 MiB), otra igual si esta el receptor de suelo, y su canal del pase de
     ''' visibilidad.</para></summary>
     Public Property CastsShadow As Boolean
@@ -359,10 +359,10 @@ Public Structure PreviewLightRig
         ' sueltos en bordes con alpha-test (340 px de 648.000 medidos). El golden `rig-presets` los congela
         ' con tolerancia 0,00005 grados — no por precision, sino porque un golden flojo no congela nada.
         ' CUANTAS LUCES CASTEAN POR SET, y no es gratis: cada luz casteante extra es un shadow map completo
-        ' (+16 MB a 2048) y un lookup de PCF por fragmento. Studio y Portrait castean con la key y el contraluz (sin su
-        ' sombra, un contraluz fuerte atraviesa la cabeza y le enciende el costado de la nariz); Sunny day / Full moon /
-        ' Sunset solo con la key: es una sola luz del cielo y deja una sola sombra en el piso. Agregar una casilla mas a un
-        ' preset le sube la VRAM a todo el que lo aplique.
+        ' (+16 MB a 2048) y un lookup de PCF por fragmento. Studio, Full moon y Portrait castean con la key y el
+        ' contraluz (sin su sombra, un contraluz fuerte atraviesa la cabeza y le enciende el costado de la nariz; decision del
+        ' usuario 28-dic-2026 para Full moon, que por eso deja dos sombras en el piso); Sunny day / Sunset solo con la key.
+        ' Agregar una casilla mas a un preset le sube la VRAM a todo el que lo aplique.
         ' VALORES 27-dic-2026: elegidos sobre mujeres de piel clara de los dos juegos (Piper, Cait, Lydia, Ysolda) y aprobados
         ' por el usuario; las fuentes, las medidas y las hojas, en C:\RE-Tooling\docs\rig_presets\propuesta.md.
         Return New LightRigPreset() {
@@ -402,7 +402,7 @@ Public Structure PreviewLightRig
                     .KeyLight = New PreviewLight(0.5F, azimuthDeg:=310.0F, elevationDeg:=40.0F, color:=New RigColor(0.6F, 0.82F, 1.0F), castsShadow:=True),
                     .FillLeft = New PreviewLight(0.0F, azimuthDeg:=270.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
                     .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
-                    .BackLight = New PreviewLight(1.15F, azimuthDeg:=135.0F, elevationDeg:=30.0F, color:=New RigColor(0.6F, 0.8F, 1.0F), castsShadow:=False),
+                    .BackLight = New PreviewLight(1.15F, azimuthDeg:=135.0F, elevationDeg:=30.0F, color:=New RigColor(0.6F, 0.8F, 1.0F), castsShadow:=True),
                     .AmbientIntensity = 0.26F,
                     .AmbientGroundLevel = 0.5F,
                     .AmbientSkyColor = New RigColor(0.42F, 0.68F, 1.0F),

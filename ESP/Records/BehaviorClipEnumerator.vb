@@ -977,32 +977,41 @@ Public NotInheritable Class BehaviorClipEnumerator
         Return r
     End Function
 
-    ''' <summary>The behavior a Skyrim SE project file gives (project -&gt; character -&gt; behaviorFilename: LeerPersonaje) and the file of each of its clips
-    ''' (<see cref="ArchivosDelPersonajeSse"/>; "" = the character does not have it) - for the graph of a piece (SseOwnGraphLaw). Behavior Nothing = one of them is
-    ''' not there.</summary>
-    Friend Shared Function GrafoDelProyecto(proyecto As String, loader As Func(Of String, Byte())) As (Behavior As HkxObjectGraph_Class, ArchivoDelClip As Func(Of String, String))
+    ''' <summary>The behavior a project file gives (project -&gt; character -&gt; behaviorFilename: LeerPersonaje), the file of each of its clips
+    ''' (<see cref="ArchivosDelPersonajeSse"/>, or <paramref name="esFallout4"/>, <see cref="ArchivoDeLaRaiz"/>; "" = the character does not have it) and its rig - for
+    ''' the graph of a piece (SseOwnGraphLaw). Behavior Nothing = one of them is not there.</summary>
+    Friend Shared Function GrafoDelProyecto(proyecto As String, loader As Func(Of String, Byte()), Optional esFallout4 As Boolean = False) As (Behavior As HkxObjectGraph_Class, ArchivoDelClip As Func(Of String, String), Rig As String)
         If String.IsNullOrWhiteSpace(proyecto) Then Return Nothing
         Dim carpeta = DirName(NormHkx(proyecto))
         Dim personaje = LeerPersonaje(proyecto, loader, carpeta)
         Dim raiz = RaizDelPersonaje(personaje, carpeta)
         If raiz = "" Then Return Nothing
-        Dim archivos = If(ArchivosDelPersonajeSse(personaje, proyecto), New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase))
-        Return (GrafoDe(raiz, loader, New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)),
-                Function(nombre As String) As String
-                    Dim f As String = Nothing
-                    Return If(archivos.TryGetValue(ClaveDelClipSse(nombre), f), f, "")
-                End Function)
+        Dim deUnClip As Func(Of String, String)
+        If esFallout4 Then
+            Dim ligadas As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            deUnClip = Function(nombre As String) ArchivoDeLaRaiz(nombre, personaje, carpeta, ligadas, Function(ruta As String) LoadFirstHkxCandidate(loader, ruta) IsNot Nothing)
+        Else
+            Dim archivos = If(ArchivosDelPersonajeSse(personaje, proyecto), New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase))
+            deUnClip = Function(nombre As String) As String
+                           Dim f As String = Nothing
+                           Return If(archivos.TryGetValue(ClaveDelClipSse(nombre), f), f, "")
+                       End Function
+        End If
+        Return (GrafoDe(raiz, loader, New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)), deUnClip, ResolveActorRelative(carpeta, personaje.RigName))
     End Function
 
-    ''' <summary>The length of the animation of a file, of any of Havok's animation classes (hkaAnimation.duration, the header's scalar); Nothing = no file, or
-    ''' no animation in it.</summary>
-    Friend Shared Function DuracionDeLaAnimacion(archivo As String, loader As Func(Of String, Byte())) As Single?
+    ''' <summary>The animation of a file, of any of Havok's animation classes, with its graph and its length (hkaAnimation.duration, the header's scalar); nothing of
+    ''' it = no file, or no animation in it.</summary>
+    Friend Shared Function AnimacionDelArchivo(archivo As String, loader As Func(Of String, Byte())) As (Grafo As HkxObjectGraph_Class, Objeto As HkxVirtualObjectGraph_Class, Duracion As Single?)
         If String.IsNullOrEmpty(archivo) Then Return Nothing
         Dim bytes = LoadFirstHkxCandidate(loader, archivo)
         If bytes Is Nothing Then Return Nothing
         Dim g = HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(bytes))
-        Dim a = g.AnimacionesDeclaradas(ClasesDeAnimacion).Select(Function(x) Havok.Canon.Objects.HkObj_HkaAnimation.Leer(g, x)).FirstOrDefault(Function(x) x IsNot Nothing)
-        Return a?.Duration
+        For Each o In g.AnimacionesDeclaradas(ClasesDeAnimacion)
+            Dim a = Havok.Canon.Objects.HkObj_HkaAnimation.Leer(g, o)
+            If a IsNot Nothing Then Return (g, o, a.Duration)
+        Next
+        Return Nothing
     End Function
 
     ''' <summary>Las clases concretas de hkaAnimation de la tabla de reflexion (un archivo sin hkaAnimationContainer se barre por clase).</summary>

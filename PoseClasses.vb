@@ -45,6 +45,10 @@ Public Class Poses_class
     <JsonIgnore>
     Public Property Filename As String
 
+    ''' <summary>The nodes the animation hides in this frame (HkxPoseImportSession; RanurasHkVis); Nothing: none, and every pose that is not a clip's frame.</summary>
+    <JsonIgnore>
+    Friend Property HiddenNodes As HashSet(Of String)
+
     Public Function Clone() As Poses_class
         Dim Clon As New Poses_class With {
             .Name = "Unknown",

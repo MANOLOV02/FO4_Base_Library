@@ -12072,7 +12072,7 @@ Public Class PreviewModel
         Private Function LayerDrawableWith(showHelpers As Boolean) As Boolean
             Dim shp = MeshData?.Shape
             If shp Is Nothing OrElse shp.RenderHide Then Return False
-            If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) Then Return False
+            If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) OrElse (Not showHelpers AndAlso HiddenByAnimation()) Then Return False
             Return HelperShapeGate.IsLayerDrawable(shp, LayerVisibility(), DrawEngineSkippedForEditing(), showHelpers)
         End Function
 
@@ -12124,7 +12124,18 @@ Public Class PreviewModel
             If shp Is Nothing OrElse shp.RenderHide Then Return False
             If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) Then Return False
             If SkinnedWithoutSkinWeights(MeshData.Material) Then Return False
+            If Not showHelpers AndAlso HiddenByAnimation() Then Return False
             Return HelperShapeGate.IsShapeDrawable(shp, SceneVisibility(), DrawEngineSkippedForEditing(), showHelpers)
+        End Function
+
+        ''' <summary>S8 (user decision of 7-dec-2026: the shield is hidden when the animation hides it): the animation being shown hides the actor's node this whole model
+        ''' hangs from, or one above it (SkeletonInstance.HiddenByPose: the hkVis slots of the clip, RanurasHkVis). A state of the frame, not of the piece's rest
+        ''' (NifSceneVisibility.Evaluate); the checkbox "Render hidden shapes" draws it, with its notice.</summary>
+        Friend Function HiddenByAnimation() As Boolean
+            Dim m = TryCast(MeshData?.Shape, IRuntimeSkinOverride)?.WholeMountResult
+            If Not m.HasValue OrElse m.Value.Destination <> GameAttachLaw.WholeMountDestination.Node Then Return False
+            Dim esqueleto = ParentModel?.ParentControl?.Intent?.SkeletonResolver?.ResolveFor(MeshData.Shape)
+            Return esqueleto IsNot Nothing AndAlso esqueleto.HiddenByPose(m.Value.Target)
         End Function
 
         ''' <summary>Whether the view shows this mesh: the draw gate of every pass (<see cref="IsDrawable"/>) and a pass that paints its material
@@ -12187,6 +12198,8 @@ Public Class PreviewModel
 #If DEBUG Then
             ' ShadowGate --hidden-segments-toggle, --attach-law and ParityGate primary-bind directed mutant: a line of what the checkbox leaves out (before 27-dec-2026)
             If Fo4GBufferConstants.GateMutantOn("box-notices-listed") Then calla = False
+            ' ShadowGate --notice-classes (k9): the checkbox's silence without the visibility at rest (S8 V4)
+            If Fo4GBufferConstants.GateMutantOn("box-notices-vis-rest") AndAlso SceneVisibility().VisCullAlone Then calla = False
 #End If
             If Not calla Then ParentModel.ReportUndrawn(NoticeName(layer), reason, id)
         End Sub
@@ -12669,6 +12682,9 @@ Public Class PreviewModel
             Else
                 ' What a checkbox leaves out has no line (ReportUndrawn(layer, reason, id)): the causes below are the ones no checkbox lifts.
                 If Not HelperShapeGate.IsUndrawnShapeListed(shp, vis) Then Exit Sub
+                ' S8: what the animation hides, drawn by the checkbox; and a node Fallout 4 gives no visibility to, whatever the file says of it
+                If HiddenByAnimation() AndAlso PaintedNow(Nothing) Then ReportUndrawn(Nothing, NifSceneVisibility.NoticeHiddenByAnimation(ParentModel.FrameIsSse), FrameNoticeId.HiddenByAnimationShown)
+                If vis.UnwrittenSlot IsNot Nothing Then ReportUndrawn(Nothing, vis.UnwrittenSlot, FrameNoticeId.Fo4UnwrittenVisSlot)
                 ' pre-S7 T2 (§3.4 F2-2, §3.7 point 5): a shape the binding of its primary property hides, drawn by the checkbox - with the editor's marker as
                 ' its second cause when the marker law hides it too
                 Dim bind = NifSceneVisibility.BindHiddenShownNotice(shp)
@@ -12701,7 +12717,7 @@ Public Class PreviewModel
                 ' for editing (DrawnForEditing, C2 L5).
                 If vis.BoundCullReason IsNot Nothing Then
                     If Not NifSceneVisibility.HelperSinLaLigadura(shp) Then
-                        If DrawEngineSkippedForEditing() AndAlso Not sinPesos Then
+                        If (DrawEngineSkippedForEditing() OrElse vis.ShownByCheckbox(Config_App.ShowHelperShapesEfectivo())) AndAlso Not sinPesos Then
                             ReportUndrawn(Nothing, vis.BoundCullShown, vis.BoundCullShownId)
                         Else
                             ReportUndrawn(Nothing, vis.BoundCullReason, vis.BoundCullReasonId)
@@ -12850,7 +12866,7 @@ Public Class PreviewModel
             Dim lv = LayerVisibility()
             If Not LayersAreInTheView() Then Return False
             Dim vis = lv.Vis
-            If Not vis.GameSkips Then
+            If Not vis.GameSkips OrElse (vis.VisCullAlone AndAlso Config_App.ShowHelperShapesEfectivo()) Then
                 ' S5 F7d (D-S5-16): the layer's Info notice of a drawn radius 0 (Fo4LayerStateOf in the actor's list), one line per cause.
                 If vis.DrawnInfo IsNot Nothing AndAlso Not String.Equals(vis.DrawnInfo, baseVis.DrawnInfo, StringComparison.Ordinal) Then
                     ReportUndrawn(layer, vis.DrawnInfo, vis.DrawnInfoId)
@@ -18842,6 +18858,11 @@ Public Class PreviewModel
         ''' Skyrim SE slot 39 (0x14151921D..274), Fallout 4 slot 42 (0x142179459..4A8) - drawn because the checkbox "Render hidden shapes" is on (NifSceneVisibility.BindHiddenShownNotice). Last of the
         ''' enum so the members before it keep their values.</summary>
         BindHiddenShown
+        ''' <summary>S8 (user decision of 7-dec-2026): a piece whose animation hides the node it hangs from, drawn because the checkbox "Render hidden shapes" is on
+        ''' (NifSceneVisibility.NoticeHiddenByAnimation).</summary>
+        HiddenByAnimationShown
+        ''' <summary>S8 (user decision of 7-dec-2026): a node whose hkVis slot Fallout 4 leaves without a value (NifSceneVisibility.NoticeFo4UnwrittenSlot). Last of the enum.</summary>
+        Fo4UnwrittenVisSlot
     End Enum
 
     ''' <summary>THE classification of the frame's notices (ola 7e, the one owner): the kind (map and line label) and the class of
@@ -18907,7 +18928,7 @@ Public Class PreviewModel
                  FrameNoticeId.Fo4NoSegmentRangesShown, FrameNoticeId.SsePartFlagOffShown, FrameNoticeId.WornSegmentShown, FrameNoticeId.WornPartitionShown,
                  FrameNoticeId.Fo4NotInActorListShown, FrameNoticeId.Fo4HiddenStageShown, FrameNoticeId.Fo4ActorBound0Shown,
                  FrameNoticeId.Fo4NotInRootListShown, FrameNoticeId.Fo4NestedFadeEmptyShown, FrameNoticeId.Fo4ParentSegmentShown,
-                 FrameNoticeId.OnlyMarkersShown, FrameNoticeId.OwnGraphLeavesEmpty, FrameNoticeId.BindHiddenShown
+                 FrameNoticeId.OnlyMarkersShown, FrameNoticeId.OwnGraphLeavesEmpty, FrameNoticeId.BindHiddenShown, FrameNoticeId.HiddenByAnimationShown
                 Return (FrameNoticeKind.DrawnForEditing, I)                         ' the class of its cause; a face input file: the editor's design;
                                                                                     ' S5 F4: the file's data (segments, PartFlag) and the worn law
                                                                                     ' shown by the checkbox (s5_propuesta F4.6: DrawnForEditing / Info)
@@ -18927,7 +18948,7 @@ Public Class PreviewModel
                  FrameNoticeId.SseEyeWithoutEyeData, FrameNoticeId.TexturePathOverflowsBuffer, FrameNoticeId.PaletteOfPreviousDraw,
                  FrameNoticeId.Fo4LodLandscapeOutsideMaterial, FrameNoticeId.ControllerWritesOutsideMaterial,
                  FrameNoticeId.SseTechniqueReadsOutsideMaterial,
-                 FrameNoticeId.BipedRootMissing
+                 FrameNoticeId.BipedRootMissing, FrameNoticeId.Fo4UnwrittenVisSlot
                 Return (FrameNoticeKind.UndefinedInGame, W)                         ' what the game leaves undefined (a stack overrun: user decision 27-oct-2026;
                                                                                     ' S5 F6.2: textures read from outside the material, D-S5-5;
                                                                                     ' S6 F3.2: a controller writing outside the material, P-S6-1;

@@ -120,6 +120,12 @@ Public Module NifSceneVisibility
         ''' piece its own behavior graph leaves empty (SseOwnGraphLaw.ShownAsFile); Nothing otherwise.</summary>
         Friend ReadOnly MarkerShown As String
         Friend ReadOnly MarkerShownId As PreviewModel.FrameNoticeId
+        ''' <summary>A visibility at rest (a NiVisController's or the own graph's hkVis slot) is all that cuts it: the checkbox "Render hidden shapes" shows it (S8, user
+        ''' decision of 7-dec-2026).</summary>
+        Friend ReadOnly VisCullAlone As Boolean
+        ''' <summary>The notice of a shape under a node whose hkVis slot Fallout 4 gives no value to (SseOwnGraphLaw.Fo4UnwrittenSlot): shown or hidden as the file says;
+        ''' Nothing otherwise.</summary>
+        Friend ReadOnly UnwrittenSlot As String
         ''' <summary>The game does not draw it: its culling (BoundCullReason) or the biped's attach (OutsideAttachReason). The one test the
         ''' draw gate, the occluder gate and the cull registration read.</summary>
         Public ReadOnly Property GameSkips As Boolean
@@ -127,11 +133,11 @@ Public Module NifSceneVisibility
                 Return BoundCullReason IsNot Nothing OrElse OutsideAttachReason IsNot Nothing
             End Get
         End Property
-        ''' <summary>S5 F2 P1 (user decision 19-nov-2026, P1 point 1): a composite view draws this shape the game skips because the
-        ''' checkbox "Render hidden shapes" (<paramref name="showHelpers"/>) shows an Outside shape - not when its culling cuts it too
-        ''' (BoundCullReason: drawn only by a piece view, C2 L5). The draw gate and the frame's notice read it.</summary>
-        Friend Function AttachShownBy(showHelpers As Boolean) As Boolean
-            Return showHelpers AndAlso OutsideAttachByCheckbox AndAlso OutsideAttachReason IsNot Nothing AndAlso BoundCullReason Is Nothing
+        ''' <summary>A composite view draws this shape the game skips because the checkbox "Render hidden shapes" (<paramref name="showHelpers"/>) shows every cause that
+        ''' cuts it: an Outside shape (S5 F2 P1, user decision 19-nov-2026, P1 point 1) and a visibility at rest (<see cref="VisCullAlone"/>) - not when another law of its
+        ''' culling cuts it too (drawn only by a piece view, C2 L5). The draw gate and the frame's notice read it.</summary>
+        Friend Function ShownByCheckbox(showHelpers As Boolean) As Boolean
+            Return showHelpers AndAlso GameSkips AndAlso (BoundCullReason Is Nothing OrElse VisCullAlone) AndAlso (OutsideAttachReason Is Nothing OrElse OutsideAttachByCheckbox)
         End Function
         ''' <summary>Ola 7b: <paramref name="s"/> with the attach notice <paramref name="attach"/> (S5 F2 P1: GameAttachLaw.AttachNotice).</summary>
         Friend Sub New(s As LoadState, attach As GameAttachLaw.AttachNotice)
@@ -150,6 +156,14 @@ Public Module NifSceneVisibility
             Me.DrawnInfoId = s.DrawnInfoId
             Me.MarkerShown = s.MarkerShown
             Me.MarkerShownId = s.MarkerShownId
+            Me.VisCullAlone = s.VisCullAlone
+            Me.UnwrittenSlot = s.UnwrittenSlot
+        End Sub
+        ''' <summary><paramref name="s"/> with what the visibility at rest adds (VisCullAlone, UnwrittenSlot).</summary>
+        Friend Sub New(s As LoadState, visCullAlone As Boolean, unwrittenSlot As String)
+            Me.New(s, New GameAttachLaw.AttachNotice(s.OutsideAttachReason, s.OutsideAttachShown, s.OutsideAttachReasonId, s.OutsideAttachShownId, s.OutsideAttachByCheckbox))
+            Me.VisCullAlone = visCullAlone
+            Me.UnwrittenSlot = unwrittenSlot
         End Sub
         Public Sub New(hiddenByAncestor As Boolean, boundCullReason As String, boundCullShown As String)
             Me.HiddenByAncestor = hiddenByAncestor
@@ -314,6 +328,14 @@ Public Module NifSceneVisibility
     Friend Function NoticeVisController(isSse As Boolean) As (Drawn As String, Undrawn As String)
         Return ($"{GameName(isSse)}: hidden by a visibility controller at rest",
                 $"Hidden by a visibility controller at rest: {GameName(isSse)} does not draw it")
+    End Function
+    ''' <summary>S8 (user decision of 7-dec-2026): a node whose hkVis slot the engine leaves without a value (SseOwnGraphLaw.Fo4UnwrittenSlot).</summary>
+    Friend Function NoticeFo4UnwrittenSlot(node As String) As String
+        Return $"Fallout 4 does not define whether this piece is shown (its behavior graph never writes hkVis:{node}): shown as the file says"
+    End Function
+    ''' <summary>S8 (user decision of 7-dec-2026): a piece whose animation hides the node it hangs from, drawn by the checkbox (RenderableMesh.HiddenByAnimation).</summary>
+    Friend Function NoticeHiddenByAnimation(isSse As Boolean) As String
+        Return $"{GameName(isSse)}: hidden by its animation"
     End Function
     ''' <summary>Item 2b r19b-02: a geometry class Fallout 4's culling never registers (Fo4GeometryClass.NotRegistered).</summary>
     Friend Function NoticeFo4NotRegistered(className As String) As (Drawn As String, Undrawn As String)
@@ -521,7 +543,8 @@ Public Module NifSceneVisibility
     ''' <summary><see cref="Evaluate"/>'s body, inside the scope of the shape's walks (NifStaticState.Ambito).</summary>
     Private Function EvaluateEnElAmbito(nif As Nifcontent_Class_Manolo, shape As INiShape, bounds As Dictionary(Of NiAVObject, NodeBound),
                                         origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad, fo4Cull As Fo4CullPath, sseDynamicLoad As Boolean?,
-                                        cullingEngineIsSse As Boolean?, radiusCutsDrawn As Boolean) As LoadState
+                                        cullingEngineIsSse As Boolean?, radiusCutsDrawn As Boolean, Optional withoutRestVisibility As Boolean = False) As LoadState
+        Dim radiosPedidos = radiusCutsDrawn
         Dim chain = If(origin <> GameAttachLaw.NifChainOrigin.Remounted, ParentChain(nif, shape), New List(Of NiNode))
         Dim nodeOrigin = GameAttachLaw.NodeChainOrigin(origin)
 #If DEBUG Then
@@ -541,11 +564,11 @@ Public Module NifSceneVisibility
         Dim anc = AncestorLaws(nif, chain, engine, nodeOrigin, rootLoad)
         ' the editor's markers (the shape itself or a node above it, EditorMarkerLaw): hidden bits the loader sets, so they count as the file's
         Dim marcador = EditorMarkerLaw.StateOf(nif, shape, chain, engine), hidden = anc.Hidden OrElse marcador = EditorMarkerLaw.MarkerState.Hidden
-        Dim ancestorVis = anc.Vis
+        Dim ancestorVis = If(withoutRestVisibility, Nothing, anc.Vis)
         ' pre-S7 T2 §3.7 (N17): the shape's own NiVisController through the one rule's seat (MotorOculta: it wins over the file's bit and the
         ' binding's); the file's bit and the binding are IsHelperShape's, read by the draw gate (HelperShapeGate)
         ' (Por = Controlador: the rule's controller half alone, ControladorDeLaRegla - it reads no material, so no binding is made for it)
-        Dim porControlador = If(engine.HasValue, ControladorDeLaRegla(nif, shape, SseOwnGraphLaw.GraphReading.AsTheLaw), CType(Nothing, Boolean?))
+        Dim porControlador = If(engine.HasValue AndAlso Not withoutRestVisibility, ControladorDeLaRegla(nif, shape, SseOwnGraphLaw.GraphReading.AsTheLaw), CType(Nothing, Boolean?))
         Dim own = If(porControlador.HasValue AndAlso Not porControlador.Value, CType(False, Boolean?), CType(Nothing, Boolean?))
         Dim cull As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId)
         Dim causa = NodeCullCause.None
@@ -625,9 +648,16 @@ Public Module NifSceneVisibility
                                    PreviewModel.FrameNoticeId.Fo4UntracedClassNotDrawn)
             End Select
         End If
-        Return New LoadState(hidden, cull.Undrawn, cull.Drawn, causa, cull.UndrawnId, cull.DrawnId, info.Text, info.Id,
+        Dim estado As New LoadState(hidden, cull.Undrawn, cull.Drawn, causa, cull.UndrawnId, cull.DrawnId, info.Text, info.Id,
                              If(marcador = EditorMarkerLaw.MarkerState.ShownAlone, EditorMarkerLaw.MarkerShownNotice(nif, shape, chain, engine.Value),
                                 If(engine.GetValueOrDefault(False) AndAlso SseOwnGraphLaw.ShownAsFile(nif), SseOwnGraphLaw.ShownAsFileNotice, Nothing)))
+        If withoutRestVisibility Then Return estado
+        ' S8: whether the visibility at rest is all that cuts it (the other laws, asked without it), and a slot the engine gives no value to
+        Dim sola = cull.Undrawn IsNot Nothing AndAlso cull.UndrawnId = PreviewModel.FrameNoticeId.VisControllerNotDrawn AndAlso
+                   EvaluateEnElAmbito(nif, shape, bounds, origin, rootLoad, fo4Cull, sseDynamicLoad, cullingEngineIsSse, radiosPedidos, withoutRestVisibility:=True).BoundCullReason Is Nothing
+        Dim sinValor = If(engine.GetValueOrDefault(True), Nothing, SseOwnGraphLaw.Fo4UnwrittenSlot(nif, chain.Cast(Of NiAVObject)().Prepend(TryCast(shape, NiAVObject))))
+        If Not sola AndAlso sinValor Is Nothing Then Return estado
+        Return New LoadState(estado, sola, If(sinValor Is Nothing, Nothing, NoticeFo4UnwrittenSlot(sinValor.Name?.String)))
     End Function
 
     ' ================================================================= S5 F7d (D-S5-16): Fallout 4's culling of the actor's 3D
@@ -1022,7 +1052,8 @@ Public Module NifSceneVisibility
         End If
         Dim vis = VisibleAtRest(nif, avo, False)
         If vis.HasValue AndAlso Not vis.Value Then
-            Return New LayerState(CullOnly(WithIds(NoticeVisController(False), PreviewModel.FrameNoticeId.VisControllerShown, PreviewModel.FrameNoticeId.VisControllerNotDrawn)), own)
+            Return New LayerState(New LoadState(CullOnly(WithIds(NoticeVisController(False), PreviewModel.FrameNoticeId.VisControllerShown, PreviewModel.FrameNoticeId.VisControllerNotDrawn)),
+                                                baseVis.VisCullAlone, Nothing), own)
         End If
         Dim tri = DirectCast(ns, BSTriShape)                                 ' the four candidate classes are BSTriShape's (Fo4GeometryClassOf)
         ' The layer's world scale: the scale of its world from the one law of where a plugin's layer is (GameAttachLaw.PluginLayerPlacementOf, L3:
@@ -1350,7 +1381,14 @@ Public Module NifSceneVisibility
     ''' Update 0x141744FD0, vt 0x14268E038 slot 42: SetAppCulled(!value), bit 0 of [obj+0x108]; SSE 0x140F8A340, vt 0x141A5C0E0 slot 39:
     ''' bit 0 of [obj+0xF4] = !value, 0x140F8A407..426): True = shown (value &lt;&gt; 0), False = hidden (value 0); Nothing when no
     ''' controller of the chain writes (ControllerRestLaw.BoolAtRest). Several: the last of the chain wins (UpdateControllers 0x1416CF440,
-    ''' DEDUCED as in ControllerRestLaw). The chain is the object's own, the one its update walks (as MaterialAtRest reads the
+    ''' DEDUCED as in ControllerRestLaw).
+    ''' <para>WITH AN hkVis SLOT of the model's own graph (S8, SseOwnGraphLaw.SlotOf) the first that gives a value wins, Skyrim SE: (1) a controller its manager drives
+    ''' (bit 5) whose NiBlendBoolInterpolator a running sequence gives a value; (2) the slot; (3) any other controller; (4) the file. Every frame the slot is written in the
+    ''' task «TES animation» (0x1406E4F20 -&gt; 0x1402CD200 -&gt; 0x140BDE460) and the sequence after it, in «Cell animations» (0x1406E54D0 -&gt; 0x1402B9E10 -&gt;
+    ''' 0x140F8A340); without a running sequence the interpolator writes nothing (0x140F72C6F). A controller of its own with cycle CLAMP writes once and the slot covers it;
+    ''' one that repeats would write every frame and win: the corpus has none (ParityGate graph-rest [gr-sse] fails when one appears). Fallout 4: the order of its tasks is
+    ''' not traced; a controller's value stays as it was and the slot decides where there is none.</para>
+    ''' The chain is the object's own, the one its update walks (as MaterialAtRest reads the
     ''' property's); the controller's Target field is not read. A geometry Skyrim SE's loader built has no chain after the load
     ''' (NifContent.LoadedOwnChain, SseLoaderLaw.OwnChainAndExtraAfterLoad, V10 c): Nothing.</summary>
     Friend Function VisibleAtRest(nif As Nifcontent_Class_Manolo, obj As NiAVObject, isSse As Boolean, Optional lectura As SseOwnGraphLaw.GraphReading = SseOwnGraphLaw.GraphReading.AsTheLaw) As Boolean?
@@ -1361,14 +1399,24 @@ Public Module NifSceneVisibility
     ''' <summary>NifStaticState's builder of VisibleAtRest: the law above, from the file, in <paramref name="lectura"/> (Always or Never: the seat resolves AsTheLaw).</summary>
     Friend Function VisibleAtRestOfFile(nif As Nifcontent_Class_Manolo, obj As NiAVObject, isSse As Boolean, lectura As SseOwnGraphLaw.GraphReading) As Boolean?
         If obj Is Nothing Then Return Nothing
-        Dim r As Boolean? = Nothing
+        Dim r As Boolean? = Nothing, manejado As Boolean? = Nothing
         For Each c In nif.LoadedOwnChain(obj)
             Dim vc = TryCast(c, NiVisController)
             If vc Is Nothing Then Continue For
-            Dim v = ControllerRestLaw.BoolAtRest(vc, nif.GetBlock(vc.Interpolator), nif, isSse, lectura)
-            If v.HasValue Then r = (v.Value <> 0)
+            Dim interp = nif.GetBlock(vc.Interpolator)
+            Dim v = ControllerRestLaw.BoolAtRest(vc, interp, nif, isSse, lectura)
+            If Not v.HasValue Then Continue For
+            r = (v.Value <> 0)
+            If (CInt(vc.Flags.Value) And &H20) <> 0 AndAlso TypeOf interp Is NiBlendBoolInterpolator Then manejado = r
         Next
-        Return r
+        Dim ranura = SseOwnGraphLaw.SlotOf(nif, obj, isSse, lectura)
+        If Not ranura.HasValue Then Return r
+#If DEBUG Then
+        ' ParityGate graph-rest's directed mutants: the rest a controller gives, as before S8; the slot over a running sequence
+        If Fo4GBufferConstants.GateMutantOn("graph-rest-uses-controller") Then Return r
+        If Fo4GBufferConstants.GateMutantOn("graph-rest-slot-over-sequence") Then manejado = Nothing
+#End If
+        Return If(isSse, If(manejado, ranura), If(r, ranura))
     End Function
 
     ''' <summary>The parents of <paramref name="obj"/>, from its direct parent to the root, by the engine's link (pre-S7 paso 9, rv-36 table A:
