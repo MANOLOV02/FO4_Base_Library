@@ -100,8 +100,7 @@ Public NotInheritable Class HkxPoseImportSession
     Private ReadOnly _liveSkeleton As SkeletonInstance
     Private ReadOnly _tracks As List(Of ResolvedTrack)
     Private ReadOnly _baseDiagnostics As HkxPoseImportDiagnostics
-    Private ReadOnly _additiveHint As Boolean
-    ''' <summary>El clip es un overlay aditivo (blendHint 1 o 2, o el hint del caller). Se resuelve UNA vez en
+    ''' <summary>El clip es un overlay aditivo (GeneradorSincronizado.EsAditivo, el dueño único). Se resuelve UNA vez en
     ''' el constructor y lo leen BuildPose, BuildUnboundBoneWmData y BuildUnboundBoneSamData: una ley, un lugar.</summary>
     Private ReadOnly _esAditivo As Boolean
     ''' <summary>blendHint = 2 (ADDITIVE actual). Decide el ORDEN de composicion: S o add, en vez de add o S.</summary>
@@ -139,13 +138,16 @@ Public NotInheritable Class HkxPoseImportSession
     Private ReadOnly _ligadoDenso As Boolean
     ''' <summary>The track the binder writes on each rig bone (-1: none), every bone of the rig (ResolveTracks).</summary>
     Private ReadOnly _pistasPorHueso As Integer()
+    ''' <summary>The rig's first bone without a parent when the clip is paired (GeneradorSincronizado.Pareado): it stays at the centre, in every
+    ''' frame (<see cref="FuenteDelHueso"/>); -1 otherwise.</summary>
+    Private ReadOnly _raizAlCentro As Integer = -1
 
     Private Sub New(animation As HkxAnimacionDescomprimida_Class,
                     hkxSkeleton As Havok.Canon.Objects.HkObj_HkaSkeleton,
                     liveSkeleton As SkeletonInstance,
                     tracks As List(Of ResolvedTrack),
                     diagnostics As HkxPoseImportDiagnostics,
-                    additiveHint As Boolean,
+                    generador As GeneradorSincronizado,
                     espejo As EsqueletoEspejado,
                     pistasPorHueso As Integer(),
                     esqueletoDelGrafo As EsqueletoEspejado,
@@ -156,23 +158,27 @@ Public NotInheritable Class HkxPoseImportSession
         _liveSkeleton = liveSkeleton
         _tracks = tracks
         _baseDiagnostics = diagnostics
-        _additiveHint = additiveHint
         _espejo = espejo
         _pistasPorHueso = pistasPorHueso
         _esqueletoDelGrafo = esqueletoDelGrafo
         _espejosDelGrafo = If(esqueletoDelGrafo Is Nothing OrElse espejosDelGrafo Is Nothing, Array.Empty(Of Boolean)(), espejosDelGrafo.Aditivos.ToArray())
         _poseDensa = espejosDelGrafo IsNot Nothing AndAlso espejosDelGrafo.PoseDensa
         _ligadoDenso = ligadoDenso
-        ' ⛔ ACA, DESPUES de `_animation = animation`. Si este bloque sube arriba de esa linea, `_animation` es
-        ' Nothing, el guard devuelve bh = 0 y `_esAditivo` queda valiendo `additiveHint`, que en Wardrobe Manager
-        ' es SIEMPRE False (HkxPoseImport_Form.vb llama Create sin ese argumento). Resultado: TODO clip bh=1/2 se
-        ' procesaria como NORMAL. Compila, y los 4 gates de poses quedan VERDES; lo que se rompe es el render
-        ' (RudderAndFlaps.hkx: el timon vuela ~423 u). Mismo perfil que el bug de ComposeTransforms.
-        Dim bhCtor = If(_animation IsNot Nothing AndAlso _animation.Binding IsNot Nothing, _animation.Binding.BlendHint, 0)
-        _esAditivo = (bhCtor = 1 OrElse bhCtor = 2) OrElse additiveHint
+        ' ⛔ ACA, DESPUES de `_animation = animation`: antes, el guard da bh = 0 y todo clip aditivo se procesaria como NORMAL. Compila, y los gates de
+        ' poses quedan VERDES; lo que se rompe es el render (RudderAndFlaps.hkx: el timon vuela ~423 u).
+        Dim bhCtor = generador.BlendHint(If(_animation IsNot Nothing AndAlso _animation.Binding IsNot Nothing, _animation.Binding.BlendHint, 0))
+        _esAditivo = generador.EsAditivo(bhCtor)
         _esAditivoActual = (bhCtor = 2)
+        If generador.Pareado AndAlso hkxSkeleton IsNot Nothing Then _raizAlCentro = hkxSkeleton.ParentIndices.IndexOf(-1)
         _aditivoDelEspejo = EsqueletoEspejado.ByteAditivo(bhCtor)
     End Sub
+
+    ''' <summary>The track the binder writes on each rig bone, -1 for none (ParityGate paired-bind).</summary>
+    Friend ReadOnly Property PistasPorHueso As Integer()
+        Get
+            Return _pistasPorHueso
+        End Get
+    End Property
 
     ''' <summary>True when the session plays the clip mirrored (its generator's FLAG_MIRROR with the character's mirrored skeleton).</summary>
     Public ReadOnly Property Espejado As Boolean
@@ -238,15 +244,12 @@ Public NotInheritable Class HkxPoseImportSession
     ''' sibling skeleton.hkx): then the clip's own track names bind it, as in the S6 base (user rule of 8-dec: nothing that works today breaks).</param>
     ''' <param name="generador">The synchronized generator the clip plays under, or <see cref="GeneradorSincronizado.SinGenerador"/>:
     ''' mandatory, no default (S8 6.1).</param>
-    ''' <param name="additiveHint">Aditividad declarada FUERA del archivo (el behavior graph envuelve
-    ''' el clip en un DynamicAnimationTaggingGenerator 'Additive*'). OR con el blendHint del binding.</param>
     Public Shared Function Create(rigDelPersonaje As Byte(),
                                   animationHkxBytes As Byte(),
                                   liveSkeleton As SkeletonInstance,
                                   animationDisplayPath As String,
                                   skeletonDisplayPath As String,
-                                  generador As GeneradorSincronizado,
-                                  Optional additiveHint As Boolean = False) As HkxPoseImportSession
+                                  generador As GeneradorSincronizado) As HkxPoseImportSession
         If animationHkxBytes Is Nothing OrElse animationHkxBytes.Length = 0 Then Throw New ArgumentException("Animation HKX is empty.", NameOf(animationHkxBytes))
         If liveSkeleton Is Nothing OrElse liveSkeleton.HasSkeleton = False Then Throw New InvalidOperationException("A live NIF skeleton must be loaded before importing HKX poses.")
         If generador Is Nothing Then Throw New ArgumentNullException(NameOf(generador), "The synchronized generator is mandatory: the clip's own, or GeneradorSincronizado.SinGenerador.")
@@ -302,6 +305,10 @@ Public NotInheritable Class HkxPoseImportSession
         ' (0x1419D2647 -> 0x141489E40): one build serves both mirrors.
         Dim espejo As EsqueletoEspejado = Nothing
         Dim esqueletoDelGrafo As EsqueletoEspejado = Nothing
+        ' The binding the binder reads: the file's, or a synchronized generator's local one, which without a match is an empty array (S8 3.3)
+        Dim porNombre = If(generador.LigaPorNombre AndAlso hkxSkeleton IsNot Nothing, PistaDeCadaHuesoPorNombre(animation, hkxSkeleton, generador.Prefijo), Nothing)
+        Dim t2bDelLigado As IReadOnlyList(Of Integer) = If(generador.LigaPorNombre, Nothing, animation.Binding?.TransformTrackToBoneIndices)
+        Dim porIndice = hkxSkeleton IsNot Nothing AndAlso porNombre Is Nothing
         Dim infoDelEspejo = If(generador.Espejo, generador.EspejosDelGrafo?.Personaje)
         If infoDelEspejo IsNot Nothing AndAlso hkxSkeleton IsNot Nothing Then
             Dim armado = EsqueletoEspejado.Armar(hkxSkeleton, infoDelEspejo)
@@ -309,12 +316,12 @@ Public NotInheritable Class HkxPoseImportSession
             If generador.Espejo IsNot Nothing Then espejo = armado.Esqueleto
             If generador.EspejosDelGrafo IsNot Nothing Then esqueletoDelGrafo = armado.Esqueleto
         End If
-        If espejo IsNot Nothing AndAlso generador.Prefijo Is Nothing Then
-            Dim me5 = MotivoDelEspejo(animation.Animacion.NumberOfTransformTracks, animation.Binding?.TransformTrackToBoneIndices, hkxSkeleton.Bones.Count)
+        If espejo IsNot Nothing AndAlso porIndice Then
+            Dim me5 = MotivoDelEspejo(animation.Animacion.NumberOfTransformTracks, t2bDelLigado, hkxSkeleton.Bones.Count)
             If me5.Motivo <> MotivoNoReproducible.Ninguno Then Throw New ClipNoReproducibleException(MensajeDelEspejo(me5.Motivo, me5.Pista, hkxSkeleton, animationDisplayPath), me5.Motivo, me5.Pista, Nothing)
         End If
-        If hkxSkeleton IsNot Nothing AndAlso generador.Prefijo Is Nothing AndAlso Config_App.Current.Game <> Config_App.Game_Enum.Fallout4 Then
-            Dim t2bClip = animation.Binding?.TransformTrackToBoneIndices
+        If porIndice AndAlso Config_App.Current.Game <> Config_App.Game_Enum.Fallout4 Then
+            Dim t2bClip = t2bDelLigado
             Dim nPistasClip = animation.Animacion.NumberOfTransformTracks
             Dim r = MotivoQueSkyrimNoReproduce(nPistasClip, t2bClip, hkxSkeleton.Bones.Count, espejo)
             Select Case r.Motivo
@@ -333,8 +340,8 @@ Public NotInheritable Class HkxPoseImportSession
         ' Fallout 4 (user decisions of 17-dec: the same rule as Skyrim SE): a track past the array, a negative index other than -1 and a repeated
         ' index whose bone ends in NaN are not played, with the notice (MotivoQueFallout4NoReproduce)
         Dim ligadoDenso = False
-        If hkxSkeleton IsNot Nothing AndAlso generador.Prefijo Is Nothing AndAlso Config_App.Current.Game = Config_App.Game_Enum.Fallout4 Then
-            Dim t2bClip = animation.Binding?.TransformTrackToBoneIndices
+        If porIndice AndAlso Config_App.Current.Game = Config_App.Game_Enum.Fallout4 Then
+            Dim t2bClip = t2bDelLigado
             Dim nPistasFo4 = animation.Animacion.NumberOfTransformTracks
             Dim r = MotivoQueFallout4NoReproduce(nPistasFo4, t2bClip, hkxSkeleton.Bones.Count, espejo)
             Select Case r.Motivo
@@ -354,7 +361,7 @@ Public NotInheritable Class HkxPoseImportSession
             ligadoDenso = LigadoPorIndice(nPistasFo4, t2bClip, hkxSkeleton.Bones.Count, espejo).Copias = hkxSkeleton.Bones.Count
         End If
         Dim pistasPorHueso As Integer() = Nothing
-        Dim tracks = ResolveTracks(animation, hkxSkeleton, skeletonSource, generador, espejo, pistasPorHueso)
+        Dim tracks = ResolveTracks(animation, hkxSkeleton, skeletonSource, porNombre, t2bDelLigado, espejo, pistasPorHueso)
         BindLiveSkeletonTracks(tracks, hkxSkeleton, liveSkeleton)
         Dim diagnostics As New HkxPoseImportDiagnostics With {
             .AnimationDisplayPath = If(animationDisplayPath, ""),
@@ -368,9 +375,24 @@ Public NotInheritable Class HkxPoseImportSession
         }
 
         Dim nGrafo = If(esqueletoDelGrafo Is Nothing, 0, generador.EspejosDelGrafo.Aditivos.Count)
-        Logger.LogLazy(Function() $"[HKX-POSE] Track mapping strategy={skeletonSource} entries={tracks.Count} additiveHint={additiveHint} mirrored={espejo IsNot Nothing} graphMirrors={nGrafo} denseBinder={ligadoDenso}")
-        Return New HkxPoseImportSession(animation, hkxSkeleton, liveSkeleton, tracks, diagnostics, additiveHint, espejo, pistasPorHueso,
+        Logger.LogLazy(Function() $"[HKX-POSE] Track mapping strategy={skeletonSource} entries={tracks.Count} additive={generador.EsAditivo(If(animation.Binding?.BlendHint, 0))} paired={generador.Pareado} byName={porNombre IsNot Nothing} mirrored={espejo IsNot Nothing} graphMirrors={nGrafo} denseBinder={ligadoDenso}")
+        Return New HkxPoseImportSession(animation, hkxSkeleton, liveSkeleton, tracks, diagnostics, generador, espejo, pistasPorHueso,
                                         esqueletoDelGrafo, generador.EspejosDelGrafo, ligadoDenso)
+    End Function
+
+    ''' <summary>The generators an animation of two actors can play under for this rig, for a tool that opens a file and has no graph (Wardrobe Manager; user, P-S8-8
+    ''' (a)): two when either of the two actors can be this one, and the user says which. In Skyrim SE, one for each prefix that binds some bone, or the first
+    ''' actor's, by index, when none does; in Fallout 4 each actor has its file, so one.</summary>
+    Public Shared Function GeneradoresDelArchivoPareado(rigDelPersonaje As Byte(), animationHkxBytes As Byte()) As List(Of GeneradorSincronizado)
+        If Config_App.Current.Game = Config_App.Game_Enum.Fallout4 Then Return New List(Of GeneradorSincronizado) From {New GeneradorSincronizado(Nothing, pareado:=True)}
+        Dim r As New List(Of GeneradorSincronizado)
+        Dim animation = HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(animationHkxBytes)).Animaciones().FirstOrDefault()
+        Dim rig = If(rigDelPersonaje Is Nothing OrElse rigDelPersonaje.Length = 0, Nothing, HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(rigDelPersonaje)).EsqueletoDeAnimacion())
+        If animation IsNot Nothing AndAlso IsValidSkeleton(rig) Then
+            r.AddRange({"", GeneradorSincronizado.PrefijoDelSegundo}.Where(Function(p) PistaDeCadaHuesoPorNombre(animation, rig, p) IsNot Nothing).Select(Function(p) New GeneradorSincronizado(p)))
+        End If
+        If r.Count = 0 Then r.Add(New GeneradorSincronizado(""))
+        Return r
     End Function
 
     ''' <summary>The notice of a FLAG_MIRROR clip the app does not play (<see cref="MotivoNoReproducible"/> 4 to 8; the rule of the user's
@@ -507,9 +529,7 @@ Public NotInheritable Class HkxPoseImportSession
         '    lleva la escala de la Morph). La T y la R de la Morph en un hueso escrito se pierden como en el juego (0x140BDFA20 las reescribe
         '    en cada pasada; skee las escribe una vez, NiTransformInterface.cpp:493 / :711). Sin capa Morph, B = S y su inversa capturada.
         '
-        ' ES aditivo (Fallout 4) ⟺ (a) blendHint ∈ {1,2} del binding del archivo, O (b) el behavior graph lo declara
-        ' vía `_additiveHint` (clip envuelto en DynamicAnimationTaggingGenerator 'Additive*', ej.
-        ' AdditiveDynamicIdle con blendHint=0). Enum `hkaAnimationBinding::BlendHint`, leído de la
+        ' ES aditivo ⟺ blendHint ∈ {1,2} del binding con que se reproduce (GeneradorSincronizado.EsAditivo). Enum `hkaAnimationBinding::BlendHint`, leído de la
         ' reflexión del binario (.rdata 0x14263e428, build 2026-08-18): NORMAL=0 · ADDITIVE_DEPRECATED=1 ·
         ' ADDITIVE=2. `hkbClipGenerator` (0x1414afedd) lo lee en [binding+0x50] y marca aditivo con
         ' `(bh−1) ≤ 1` unsigned ⇒ SOLO 1 y 2 (bh=0 y bh≥3 no).
@@ -585,11 +605,7 @@ Public NotInheritable Class HkxPoseImportSession
             '   • no-additive   : el clip YA es el absoluto (componente Identity ← 0 / identidad / 1; lo que el nodo ligado
             '                     conserva ← su LocalDelNif, NodoConservado).
             '   • additive bh=2 : S ∘ add   (el aditivo compone en el frame local del hueso).
-            '   • additive RESTO: add ∘ S   (el aditivo entra como PADRE). Cubre bh=1 Y el caso
-            '                     `_additiveHint` sin blendHint propio (bh=0, ej. AdditiveDynamicIdle;
-            '                     también bh≥3). ⚠️ Para ese caso NO hay ley medida ni respaldo del motor:
-            '                     con bh=0 el clip generator ni siquiera lo marca aditivo. Queda en add∘S
-            '                     = el comportamiento previo, sin cambio, a propósito.
+            '   • additive bh=1 : add ∘ S   (el aditivo entra como PADRE).
             '
             ' ⭐ LEY: bh=2 ⇒ S∘add · TODO LO DEMÁS ⇒ add∘S. Contraejemplo de cada lado:
             '   add∘S (bh=1): Meshes\Actors\Vertibird\Animations\ForwardGlideInjured.hkx, LeftPropeller
@@ -909,9 +925,12 @@ Public NotInheritable Class HkxPoseImportSession
     ''' re_espejo.md 6.2; a dense binder's unwritten bone never gets here, its clip is refused: MotivoQueFallout4NoReproduce). In an additive a
     ''' weight-0 bone gives nothing, as without the mirrors.</item>
     ''' <item>Without them: the track the binder writes on the bone (<see cref="PistaComoLaLigaElJuego"/>) or none.</item>
+    ''' <item>The root of a paired clip (<see cref="_raizAlCentro"/>; user, 6 and 7-dec, both games): the identity, the last step of the pose, after the
+    ''' graph's mirrors - what Skyrim SE does at the mark of a generator with bApplyMotionFromRoot (0x140BBCD70).</item>
     ''' </list></summary>
     Private Function FuenteDelHueso(resolved As ResolvedTrack, salida As SalidaDelGenerador, transformDe As Func(Of Integer, Single()),
                                     mascaraDe As Func(Of Integer, Integer)) As (Qs As Single(), Mascara As Integer, SinPista As Boolean, DePista As Boolean)
+        If _raizAlCentro >= 0 AndAlso resolved.BoneIndex = _raizAlCentro Then Return (_identidadDelRelleno, TodasLasComponentes, False, True)
         If salida IsNot Nothing AndAlso resolved.BoneIndex >= 0 Then
             Dim b = resolved.BoneIndex
             If EsPesoCero(salida.Pesos(b)) AndAlso (_esAditivo OrElse EsPesoCero(salida.Pesos(salida.Pose.Length))) Then Return (Nothing, 0, True, False)
@@ -1105,18 +1124,16 @@ Public NotInheritable Class HkxPoseImportSession
     ''' todos (FO4 0x141496DC0 con word [grafo+0x3C0] de 0x14131CFF0; SSE 0x140AD8720 rellena hasta [esqueleto+0x30], 0x140BCC2C0;
     ''' re\paso5\re_paso5.md 1, 2). Cada hueso recibe su pista o queda «sin pista» (la referencia del rig, en ArmarPose).
     ''' El ligado pista -> hueso:
-    '''  - <see cref="GeneradorSincronizado.SinGenerador"/> (todo Fallout 4, todo clip normal de Skyrim): el del archivo, pista i ->
+    '''  - todo Fallout 4, todo clip normal de Skyrim y un generador sincronizado con sAnimationBindingIndex distinto de -1: el del archivo, pista i ->
     '''    transformTrackToBoneIndices[i] del rig del personaje, copiado pista por pista, asi que si dos pistas dan el mismo hueso queda la
     '''    ultima (FO4 0x1415595D0, 0x1415597DE..80D; SSE 0x140B1D750). Sin arreglo de ligado, pista i -> hueso i (SSE 0x140B1D7D0..7D8).
-    '''  - un generador sincronizado de Skyrim (BSSynchronizedClipGenerator, su SyncAnimPrefix): por cada hueso del rig, la PRIMERA pista
-    '''    cuyo nombre es prefijo + nombre del hueso, comparado byte a byte (0x140BB0A14 -> 0x140BBC840 -> 0x140BBD390, 0x140AA58F0); una
-    '''    pista sin hueso no mueve nada (0x140BBC931, 0x140BBC9EA). Sin nombres de pista (mapa vacio), pista i -> hueso i
-    '''    (0x140BBC90C..914, 0x140B1D790..7D8; S8 2.2 hallazgo 1).
+    '''  - un generador sincronizado de Skyrim con sAnimationBindingIndex = -1 (<paramref name="porNombre"/>, <see cref="PistaDeCadaHuesoPorNombre"/>). Sin
+    '''    ninguna pista con un nombre buscado el mapa queda vacio y el ligado es pista i -> hueso i (0x140BBC90C..914, 0x140B1D790..7D8).
     ''' Sin rig (Wardrobe Manager sin skeleton.hkx hermano): una entrada por pista con su nombre de anotacion, como la base S6.</summary>
     Private Shared Function ResolveTracks(animation As HkxAnimacionDescomprimida_Class,
                                           rig As Havok.Canon.Objects.HkObj_HkaSkeleton,
                                           skeletonSource As String,
-                                          generador As GeneradorSincronizado,
+                                          porNombre As Integer(), t2b As IReadOnlyList(Of Integer),
                                           espejo As EsqueletoEspejado,
                                           ByRef pistasPorHueso As Integer()) As List(Of ResolvedTrack)
         Dim result As New List(Of ResolvedTrack)
@@ -1137,20 +1154,7 @@ Public NotInheritable Class HkxPoseImportSession
         End If
 
         Dim nHuesos = rig.Bones.Count
-        Dim pistaDe(nHuesos - 1) As Integer
-        For b = 0 To nHuesos - 1 : pistaDe(b) = -1 : Next
-        Dim nombres = animation.TrackNames
-        Dim hayNombres = nombres IsNot Nothing AndAlso nombres.Any(Function(x) Not String.IsNullOrEmpty(x))
-        If generador.Prefijo IsNot Nothing AndAlso hayNombres Then
-            For b = 0 To nHuesos - 1
-                Dim buscado = generador.Prefijo & rig.Bones(b).Name
-                For trackIndex = 0 To Math.Min(nPistas, nombres.Count) - 1
-                    If String.Equals(nombres(trackIndex), buscado, StringComparison.Ordinal) Then pistaDe(b) = trackIndex : Exit For
-                Next
-            Next
-        Else
-            pistaDe = PistaDeCadaHueso(nPistas, If(generador.Prefijo IsNot Nothing, Nothing, animation.Binding?.TransformTrackToBoneIndices), nHuesos)
-        End If
+        Dim pistaDe = If(porNombre, PistaDeCadaHueso(nPistas, t2b, nHuesos))
         If espejo IsNot Nothing Then pistaDe = PistaDeCadaHuesoEspejado(pistaDe, espejo)
         pistasPorHueso = pistaDe
 
@@ -1160,6 +1164,30 @@ Public NotInheritable Class HkxPoseImportSession
             result.Add(New ResolvedTrack With {.TrackIndex = pistaDe(b), .BoneIndex = b, .BoneName = nombre.Trim()})
         Next
         Return result
+    End Function
+
+    ''' <summary>The local binding of a Skyrim SE synchronized generator (S8 3.3; 0x140BB0A14 -> 0x140BBC840 -> 0x140BBD390, 0x140AA58F0): for each bone
+    ''' of the rig, the FIRST track named <paramref name="prefijo"/> + the bone's name, compared byte by byte, -1 for none; a track without a bone moves
+    ''' nothing (0x140BBC931, 0x140BBC9EA). Nothing = no bone found a track, so the map is empty and the binding is by index
+    ''' (<see cref="PistaDeCadaHueso"/> without an array).</summary>
+    Public Shared Function PistaDeCadaHuesoPorNombre(animation As HkxAnimacionDescomprimida_Class, rig As Havok.Canon.Objects.HkObj_HkaSkeleton, prefijo As String) As Integer()
+        Dim primera As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+        For trackIndex = 0 To Math.Min(animation.Animacion.NumberOfTransformTracks, animation.TrackNames.Count) - 1
+            Dim nombre = animation.TrackNames(trackIndex)
+            If nombre IsNot Nothing Then primera.TryAdd(nombre, trackIndex)
+        Next
+        Dim pistaDe(rig.Bones.Count - 1) As Integer
+        Dim alguna = False
+        For b = 0 To pistaDe.Length - 1
+            Dim t As Integer
+            pistaDe(b) = If(primera.TryGetValue(prefijo & rig.Bones(b).Name, t), t, -1)
+            alguna = alguna OrElse pistaDe(b) >= 0
+        Next
+#If DEBUG Then
+        ' ParityGate paired-bind's mutant: a synchronized generator binds by index (dies in [pb-sse])
+        If Fo4GBufferConstants.GateMutantOn("paired-bind-by-index") Then Return Nothing
+#End If
+        Return If(alguna, pistaDe, Nothing)
     End Function
 
     ''' <summary>pre-S7 paso 5 (5.1, unidad 4) / paso 13 (ParityGate pose-writer-law [pw-sse-ligado]): the game's binding of a clip's tracks to

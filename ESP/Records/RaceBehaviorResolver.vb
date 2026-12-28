@@ -14,7 +14,8 @@ Imports FO4_Base_Library.Canon.CanonInterpretacion
 '  - Elección de subgrafos (0x140E16F40 -> 0x140234C30 -> 0x140236CA0), sólo tercera persona (0x140D33170 con perspectiva 0):
 '    CubetasDeSubgrafos.Alcanzables, con las keywords del actor de 0x140C592C0 (raza, Female por el sexo de animación, NPC).
 '  - IDLE (escritor 0x1406498D0; caminos A 0x14064BFF0 y B 0x140CFB0D0; condiciones 0x140768E20): IdlesDeLaRaza.
-' Skyrim SE no declara subgrafos en RACE y sus IDLE no traen archivo (adenda §1.6): la lista es el grafo del proyecto.
+' Skyrim SE no declara subgrafos en RACE y sus IDLE no traen archivo (adenda §1.6): la lista es el grafo del proyecto; los IDLE deciden qué pareados
+' reproduce la raza, y con qué papel (LeyDePareadosSse).
 ' =============================================================================
 
 Public NotInheritable Class RaceBehaviorResolver
@@ -46,8 +47,8 @@ Public NotInheritable Class RaceBehaviorResolver
     Private Shared _raceIdentityKw As HashSet(Of UInteger)             ' keywords None-typed declaradas en ALGUNA KWDA de RACE
     Private Shared _femaleKw As UInteger                               ' FemaleKeyword_DO (FO4); 0 si el orden de carga no lo declara
     Private Shared _cubetas As CubetasDeSubgrafos                       ' FO4; Nothing en Skyrim SE
-    ' ⛔ Guarda las VISTAS, no una copia de sus campos: cada vista sostiene el árbol del record del que salió.
-    Private Shared _idles As Dictionary(Of UInteger, IdleDelMotor)     ' TODOS los IDLE de FO4 con GNAM o hijos, leídos UNA vez
+    Private Shared _idles As Dictionary(Of UInteger, IdleDelMotor)     ' TODOS los IDLE, leídos UNA vez
+    Private Shared _pareados As LeyDePareadosSse                       ' Skyrim SE; Nothing en Fallout 4
     Private Shared _rbCache As Concurrent.ConcurrentDictionary(Of UInteger, ResolvedRaceBehavior)      ' datos de la raza, sin sexo
     Private Shared _leyCache As Concurrent.ConcurrentDictionary(Of String, LeyDeLaRaza)               ' por (raza, sexos, keywords)
     Private Shared _kwMapsPm As PluginManager                          ' pm con el que se construyeron (rebuild si cambia)
@@ -97,14 +98,10 @@ Public NotInheritable Class RaceBehaviorResolver
             Dim fem As UInteger = 0UI
             Dim cub As CubetasDeSubgrafos = Nothing
             Dim idles As New Dictionary(Of UInteger, IdleDelMotor)
+            For Each rec In pm.GetRecordsOfType("IDLE") : idles(rec.Header.FormID) = New IdleDelMotor(rec, pm) : Next
             If Config_App.Current.Game = Config_App.Game_Enum.Fallout4 Then
                 fem = AjustesDelJuego.ObjetoPorDefecto(pm, "FemaleKeyword_DO", "KYWD")   ' registered as a KYWD at 0x14008BA6B..A7C
                 cub = CubetasDeSubgrafos.Armar(pm, kt)
-                For Each rec In pm.GetRecordsOfType("IDLE")
-                    Dim idle As Canon.IdleFO4 = Nothing
-                    Try : idle = TryCast(Canon.CanonRecords.Idle(rec, pm), Canon.IdleFO4) : Catch : Continue For : End Try
-                    If idle IsNot Nothing Then idles(rec.Header.FormID) = New IdleDelMotor(idle, pm)
-                Next
             End If
             Threading.Volatile.Write(_kwType, kt)
             Threading.Volatile.Write(_kwEdid, ke)
@@ -113,6 +110,7 @@ Public NotInheritable Class RaceBehaviorResolver
             _femaleKw = fem
             Threading.Volatile.Write(_cubetas, cub)
             Threading.Volatile.Write(_idles, idles)
+            Threading.Volatile.Write(_pareados, If(Config_App.Current.Game = Config_App.Game_Enum.Skyrim, New LeyDePareadosSse(pm, idles), Nothing))
             Threading.Volatile.Write(_rbCache, New Concurrent.ConcurrentDictionary(Of UInteger, ResolvedRaceBehavior)())
             Threading.Volatile.Write(_leyCache, New Concurrent.ConcurrentDictionary(Of String, LeyDeLaRaza)(StringComparer.Ordinal))
             ' ÚLTIMO Y CON BARRERA: es lo que hace visibles a los de arriba.
@@ -174,7 +172,7 @@ Public NotInheritable Class RaceBehaviorResolver
         ' Las keywords de la NPC en el orden de su KWDA: el de la colección del actor, que lee la ficha del GNAM (0x140BB1B90).
         Dim kwNpc = If(palabrasDelNpc, Enumerable.Empty(Of UInteger)()).Where(Function(k) k <> 0UI).Distinct().ToList()
         Dim ley = LeyDe(datos, animacionMujer, mujer, kwNpc)
-        Return datos.ConSexos(animacionMujer, mujer, kwNpc, ley)
+        Return datos.ConSexos(animacionMujer, mujer, kwNpc, ley, Threading.Volatile.Read(_pareados))
     End Function
 
     ''' <summary>El bit 19 de ACBS\Configuration\Flags de <paramref name="npc"/>, con el nombre de cada esquema: Fallout 4 «Swap Gender
@@ -194,10 +192,15 @@ Public NotInheritable Class RaceBehaviorResolver
         Return NpcDeRasgos(npc, pm, New HashSet(Of UInteger)())
     End Function
 
+    ''' <summary>La NPC toma los rasgos de una plantilla (Use Traits + TPLT).</summary>
+    Friend Shared Function TomaLosRasgos(npc As Canon.INpc) As Boolean
+        Return (npc.ConfigurationTemplateFlags And TemplateFlagUseTraits) <> 0US AndAlso npc.Plantilla() <> 0UI
+    End Function
+
     Private Shared Function NpcDeRasgos(npc As Canon.INpc, pm As PluginManager, visited As HashSet(Of UInteger)) As Canon.INpc
         If IsNothing(npc) Then Return Nothing
         Dim plantilla = npc.Plantilla()
-        If (npc.ConfigurationTemplateFlags And TemplateFlagUseTraits) <> 0US AndAlso plantilla <> 0UI AndAlso visited.Add(plantilla) Then
+        If TomaLosRasgos(npc) AndAlso visited.Add(plantilla) Then
             Dim tmplRec = pm.GetRecord(plantilla)
             If tmplRec IsNot Nothing AndAlso tmplRec.Header.Signature = "NPC_" Then
                 Dim tmpl = Canon.CanonRecords.Npc(tmplRec, pm)
@@ -274,18 +277,8 @@ Public NotInheritable Class RaceBehaviorResolver
         If idles Is Nothing Then Return r
         For Each it In idles.Values
             If String.IsNullOrWhiteSpace(it.Gnam) Then Continue For
-            Dim cadena As New List(Of IdleDelMotor)
-            Dim accion = False
-            Dim cur = it
-            Dim vistos As New HashSet(Of UInteger)
-            While cur IsNot Nothing AndAlso vistos.Add(cur.FormID)
-                cadena.Add(cur)
-                If cur.PadreEsAccion Then accion = True : Exit While
-                Dim sig As IdleDelMotor = Nothing
-                If cur.Padre = 0UI OrElse Not idles.TryGetValue(cur.Padre, sig) Then Exit While
-                cur = sig
-            End While
-            If accion Then
+            Dim cadena = it.CadenaHastaLaRaiz(idles)
+            If cadena(cadena.Count - 1).PadreEsAccion Then
                 If cadena.Any(Function(x) EvaluarCondiciones(x, raza, crudoMujer, kwr, ident) = Tri.No) Then Continue For
                 r.Add(New RaceIdleAnimation With {.GnamPattern = it.Gnam, .Category = it.Enam, .Dnam = cadena(cadena.Count - 1).Dnam, .Camino = CaminoIdle.A})
             Else
@@ -308,10 +301,17 @@ Public NotInheritable Class RaceBehaviorResolver
     ''' que no trae (no); GetIsSex (70) por el sexo crudo (0x14059DE20 → 0x1406448B0). Sólo sobre el sujeto (Run On = 0) y sin global.</summary>
     Friend Shared Function EvaluarCondiciones(idle As IdleDelMotor, raza As UInteger, crudoMujer As Boolean, kwr As HashSet(Of UInteger),
                                               ident As HashSet(Of UInteger)) As Tri
+        Return EvaluarCondiciones(idle.Condiciones, Function(c) ValorDeLaFuncion(c, raza, crudoMujer, kwr, ident))
+    End Function
+
+    ''' <summary>THE ONE EVALUATOR in three values of a list of conditions: <paramref name="valor"/> gives the value of the function of each one, Nothing when
+    ''' the actors do not fix it («can pass», as a comparison with a global, bit 2 of the type). Skyrim SE's lists go by the same grouping
+    ''' (LeyDePareadosSse, SseMountLaw).</summary>
+    Friend Shared Function EvaluarCondiciones(condiciones As IEnumerable(Of CondicionDelIdle), valor As Func(Of CondicionDelIdle, Single?)) As Tri
         Dim total = Tri.Si
         Dim grupo As New List(Of Tri)
-        For Each c In idle.Condiciones
-            Dim v As Single? = ValorDeLaFuncion(c, raza, crudoMujer, kwr, ident)
+        For Each c In condiciones
+            Dim v As Single? = valor(c)
             Dim t As Tri
             If Not v.HasValue OrElse (c.Tipo And &H4) <> 0 Then
                 t = Tri.PuedePasar
@@ -354,17 +354,20 @@ Public NotInheritable Class RaceBehaviorResolver
     Private Shared Function ValorDeLaFuncion(c As CondicionDelIdle, raza As UInteger, crudoMujer As Boolean, kwr As HashSet(Of UInteger),
                                              ident As HashSet(Of UInteger)) As Single?
         If c.RunOn <> 0UI Then Return Nothing
+        If c.Funcion <> FuncionHasKeyword Then Return ValorPorLaRaza(c, raza, crudoMujer)
+        If c.Keyword = 0UI Then Return Nothing
+        If kwr.Contains(c.Keyword) Then Return 1.0F
+        If (ident IsNot Nothing AndAlso ident.Contains(c.Keyword)) OrElse (c.Keyword = _femaleKw AndAlso _femaleKw <> 0UI) Then Return 0.0F
+        Return Nothing
+    End Function
+
+    ''' <summary>What the race and the sex of an actor fix, in both games: GetIsRace, GetIsSex, and GetIsID with an NPC of another race. Nothing for the rest,
+    ''' and for GetIsSex without a sex.</summary>
+    Friend Shared Function ValorPorLaRaza(c As CondicionDelIdle, raza As UInteger, Optional mujer As Boolean? = Nothing) As Single?
         Select Case c.Funcion
             Case FuncionGetIsRace : Return If(c.Raza = raza, 1.0F, 0.0F)
-            Case FuncionGetIsSex : Return If(c.Sexo = If(crudoMujer, 1UI, 0UI), 1.0F, 0.0F)
-            Case FuncionGetIsID
-                If c.RazaDelObjeto <> 0UI AndAlso c.RazaDelObjeto <> raza Then Return 0.0F
-                Return Nothing
-            Case FuncionHasKeyword
-                If c.Keyword = 0UI Then Return Nothing
-                If kwr.Contains(c.Keyword) Then Return 1.0F
-                If (ident IsNot Nothing AndAlso ident.Contains(c.Keyword)) OrElse (c.Keyword = _femaleKw AndAlso _femaleKw <> 0UI) Then Return 0.0F
-                Return Nothing
+            Case FuncionGetIsSex : If mujer.HasValue Then Return If(c.Sexo = If(mujer.Value, 1UI, 0UI), 1.0F, 0.0F)
+            Case FuncionGetIsID : If c.RazaDelObjeto <> 0UI AndAlso c.RazaDelObjeto <> raza Then Return 0.0F
         End Select
         Return Nothing
     End Function
@@ -392,46 +395,68 @@ Public NotInheritable Class RaceBehaviorResolver
     End Function
 End Class
 
-''' <summary>Un IDLE de Fallout 4 como lo guarda su escritor (0x1406498D0): CTDA → +0x20, DNAM → +0x48, ENAM → +0x50, GNAM → +0x58, ANAM →
-''' +0x38 (padre). Si el padre es una acción (AACT), el IDLE es raíz.</summary>
+''' <summary>Un IDLE como lo guarda su escritor (FO4 0x1406498D0): CTDA → +0x20, DNAM → +0x48, ENAM → +0x50, GNAM → +0x58 (sólo Fallout 4), ANAM →
+''' +0x38 (padre). Si el padre es una acción (AACT), el IDLE es raíz. Los subrecords son los mismos en Skyrim SE.</summary>
 Friend NotInheritable Class IdleDelMotor
     Public ReadOnly FormID As UInteger
+    Public ReadOnly EditorID As String
     Public ReadOnly Padre As UInteger
     Public ReadOnly PadreEsAccion As Boolean
-    Public ReadOnly Dnam As String
-    Public ReadOnly Enam As String
-    Public ReadOnly Gnam As String
+    Public ReadOnly Dnam As String = ""
+    Public ReadOnly Enam As String = ""
+    Public ReadOnly Gnam As String = ""
     Public ReadOnly Condiciones As New List(Of CondicionDelIdle)
+    ''' <summary>Alguna condición es de las que fija la raza o el sexo (RaceBehaviorResolver.ValorPorLaRaza); sin ninguna, no pueden dar «no».</summary>
+    Public ReadOnly MiranLaRaza As Boolean
 
-    Public Sub New(idle As Canon.IdleFO4, pm As PluginManager)
-        FormID = idle.FormID
-        Padre = idle.AnimationsParent
+    Public Sub New(rec As PluginRecord, pm As PluginManager)
+        FormID = rec.Header.FormID
+        EditorID = If(rec.EditorID, "")
+        Dim razaDe As Func(Of UInteger, UInteger) = Function(npc) RazaDelNpc(npc, pm)
+        For Each sr In rec.Subrecords
+            Select Case sr.Signature
+                Case "DNAM" : Dnam = sr.AsString
+                Case "ENAM" : Enam = sr.AsString
+                Case "GNAM" : Gnam = sr.AsString
+                Case "ANAM" : Padre = pm.ResolveReferencedFormID(rec.SourcePluginName, sr.AsUInt32)
+                Case "CTDA"
+                    Dim c = CondicionDelIdle.Leer(sr.Data, rec, pm, razaDe)
+                    If c IsNot Nothing Then Condiciones.Add(c)
+            End Select
+        Next
+        MiranLaRaza = Condiciones.Any(Function(c) c.Funcion = 69US OrElse c.Funcion = 70US OrElse c.Funcion = 72US)
         Dim pr = If(Padre <> 0UI, pm.GetRecord(Padre), Nothing)
         PadreEsAccion = pr IsNot Nothing AndAlso pr.Header.Signature = "AACT"
-        Dnam = If(idle.BehaviorGraph, "")
-        Enam = If(idle.AnimationEvent, "")
-        Gnam = If(idle.AnimationFile, "")
-        For Each ci In idle.Conditions
-            Dim c = TryCast(ci, Canon.IdleFO4_Conditions)
-            If c Is Nothing Then Continue For
-            Dim razaDelObjeto As UInteger = 0UI
-            If c.ConditionFunction = 72US AndAlso c.Parameter1BaseObject <> 0UI Then
-                Dim nr = pm.GetRecord(c.Parameter1BaseObject)
-                If nr IsNot Nothing AndAlso nr.Header.Signature = "NPC_" Then
-                    Dim npc = RaceBehaviorResolver.NpcDeRasgos(Canon.CanonRecords.Npc(nr, pm), pm)
-                    If npc IsNot Nothing Then razaDelObjeto = npc.Race
-                End If
-            End If
-            Condiciones.Add(New CondicionDelIdle With {
-                .Tipo = c.ConditionType, .Valor = c.ConditionComparisonValueFloat, .Funcion = c.ConditionFunction, .RunOn = c.ConditionRunOn,
-                .Raza = If(c.ConditionFunction = 69US, c.Parameter1Race, 0UI),
-                .Sexo = If(c.ConditionFunction = 70US, c.Parameter1Sex, 0UI),
-                .Keyword = If(c.ConditionFunction = 560US, c.Parameter1Keyword, 0UI),
-                .RazaDelObjeto = razaDelObjeto})
-        Next
     End Sub
+
+    ''' <summary>La raza de la NPC que nombra un GetIsID: la de su NPC de rasgos; 0 si no se sabe (en Skyrim SE, también si la plantilla es una lista).</summary>
+    Private Shared Function RazaDelNpc(npc As UInteger, pm As PluginManager) As UInteger
+        Dim nr = pm.GetRecord(npc)
+        If nr Is Nothing OrElse nr.Header.Signature <> "NPC_" Then Return 0UI
+        Dim fuente = RaceBehaviorResolver.NpcDeRasgos(Canon.CanonRecords.Npc(nr, pm), pm)
+        If fuente Is Nothing Then Return 0UI
+        If Config_App.Current.Game = Config_App.Game_Enum.Skyrim AndAlso RaceBehaviorResolver.TomaLosRasgos(fuente) Then Return 0UI
+        Return fuente.Race
+    End Function
+
+    ''' <summary>Este IDLE y sus padres (ANAM) en <paramref name="idles"/>, hasta el que cuelga de una acción o el primero sin padre.</summary>
+    Public Function CadenaHastaLaRaiz(idles As Dictionary(Of UInteger, IdleDelMotor)) As List(Of IdleDelMotor)
+        Dim cadena As New List(Of IdleDelMotor)
+        Dim vistos As New HashSet(Of UInteger)
+        Dim cur = Me
+        While cur IsNot Nothing AndAlso vistos.Add(cur.FormID)
+            cadena.Add(cur)
+            If cur.PadreEsAccion Then Exit While
+            Dim sig As IdleDelMotor = Nothing
+            If cur.Padre = 0UI OrElse Not idles.TryGetValue(cur.Padre, sig) Then Exit While
+            cur = sig
+        End While
+        Return cadena
+    End Function
 End Class
 
+''' <summary>Una condición (CTDA): el tipo (operador en los 3 bits altos; 1 «O con la siguiente», 4 global, 16 sujeto y blanco cambiados), el valor, la
+''' función, su primer parámetro según ella y a quién mira. Los primeros 28 bytes son iguales en los dos juegos.</summary>
 Friend NotInheritable Class CondicionDelIdle
     Public Tipo As Byte
     Public Valor As Single
@@ -441,6 +466,22 @@ Friend NotInheritable Class CondicionDelIdle
     Public Sexo As UInteger
     Public Keyword As UInteger
     Public RazaDelObjeto As UInteger
+    ''' <summary>La solapa del punto de entrada de un perk (PRKC): 0 el dueño, 1 el objetivo.</summary>
+    Public Solapa As Byte
+
+    ''' <summary>Lee un CTDA de <paramref name="rec"/>; Nothing si está cortado. <paramref name="razaDe"/> da la raza de una NPC (GetIsID), 0 si no se sabe.</summary>
+    Public Shared Function Leer(data As Byte(), rec As PluginRecord, pm As PluginManager, razaDe As Func(Of UInteger, UInteger)) As CondicionDelIdle
+        If data Is Nothing OrElse data.Length < 24 Then Return Nothing
+        Dim c As New CondicionDelIdle With {.Tipo = data(0), .Valor = BitConverter.ToSingle(data, 4), .Funcion = BitConverter.ToUInt16(data, 8), .RunOn = BitConverter.ToUInt32(data, 20)}
+        Dim p1 = BitConverter.ToUInt32(data, 12)
+        Select Case c.Funcion
+            Case 69US : c.Raza = pm.ResolveReferencedFormID(rec.SourcePluginName, p1)
+            Case 70US : c.Sexo = p1
+            Case 72US : If p1 <> 0UI Then c.RazaDelObjeto = razaDe(pm.ResolveReferencedFormID(rec.SourcePluginName, p1))
+            Case 560US : c.Keyword = pm.ResolveReferencedFormID(rec.SourcePluginName, p1)
+        End Select
+        Return c
+    End Function
 End Class
 
 ''' <summary>Lo que la ley de la lista da para un actor (FO4): subgrafos alcanzables, IDLE por condiciones y las keywords del actor.</summary>
@@ -467,6 +508,8 @@ Public Class ResolvedRaceBehavior
     ''' <summary>DATA Flags 2 bit 9 «Ungendered» de la raza (Fallout 4; [raza+0x1D8], 0x140C5D96D..978).</summary>
     Friend Ungendered As Boolean
     Friend PalabrasDeLaRaza As New List(Of UInteger)
+    ''' <summary>Skyrim SE: la ley de los pareados del orden de carga (papel y oferta); Nothing en Fallout 4.</summary>
+    Friend Pareados As LeyDePareadosSse
     Public MaleProject As String = ""
     Public FemaleProject As String = ""
     Public MaleSkeleton As String = ""
@@ -524,8 +567,9 @@ Public Class ResolvedRaceBehavior
     End Function
 
     ''' <summary>Los datos de la raza con los dos sexos y la ley de la lista puestos.</summary>
-    Friend Function ConSexos(animacionMujer As Boolean, crudoMujer As Boolean, kwNpc As List(Of UInteger), ley As LeyDeLaRaza) As ResolvedRaceBehavior
+    Friend Function ConSexos(animacionMujer As Boolean, crudoMujer As Boolean, kwNpc As List(Of UInteger), ley As LeyDeLaRaza, pareados As LeyDePareadosSse) As ResolvedRaceBehavior
         Dim r = DirectCast(MemberwiseClone(), ResolvedRaceBehavior)
+        r.Pareados = pareados
         r._SexoDeAnimacion = animacionMujer
         r._SexoCrudo = crudoMujer
         r._PalabrasDelNpc = kwNpc

@@ -3,7 +3,7 @@ Imports System.Text
 Imports OpenTK.Mathematics
 
 ' ============================================================================
-' TRI File Parser - Pure binary format ("PIRT" header)
+' TRI File Parser - Pure binary format ("PIRT" header; and the unpacked one the plugins of body morphs also take)
 ' Parses BodySlide/Outfit Studio TRI morph files into typed data.
 ' No OSD, slider, LooksMenu, or Wardrobe Manager dependencies.
 ' ============================================================================
@@ -166,40 +166,113 @@ End Class
 ''' </summary>
 Public Module TriFileParser
 
-    ''' <summary>Parse a TRI file from a byte array. Throws FormatException on invalid data.</summary>
+    ''' <summary>The .tri files by their first four bytes, as the plugins name them (skee64 BodyMorphInterface.cpp:812, 0x180029675; F4EE :147): a little-endian
+    ''' 'TRIP' (50 49 52 54, «PIRT»), packed, what BodySlide writes; and 'TRI\0' (00 49 52 54), unpacked.</summary>
+    Private Enum Cabecera
+        Otra
+        Trip
+        Tri0
+    End Enum
+
+    Private Const CABECERA_TRIP As UInteger = &H54524950UI
+    Private Const CABECERA_TRI0 As UInteger = &H54524900UI
+
+    ''' <summary>THE ONE CHECK of the header.</summary>
+    Private Function LeerCabecera(valor As UInteger) As Cabecera
+        Select Case valor
+            Case CABECERA_TRIP : Return Cabecera.Trip
+            Case CABECERA_TRI0 : Return Cabecera.Tri0
+            Case Else : Return Cabecera.Otra
+        End Select
+    End Function
+
+    ''' <summary>The first four bytes of a .tri are the ones BodySlide writes ('TRIP').</summary>
+    Public Function IsBodySlideHeader(firstFour As Byte()) As Boolean
+        Return LeerCabecera(BitConverter.ToUInt32(firstFour, 0)) = Cabecera.Trip
+    End Function
+
+    ''' <summary>Parse a packed TRI file ('TRIP') from a byte array; Nothing for any other header. Throws on invalid data.</summary>
     Public Function ParseTriFromBytes(data As Byte()) As TriFile
+        Return Parsear(data, Function(br, ms, cual) If(cual = Cabecera.Trip, LeerTrip(br, ms), Nothing))
+    End Function
+
+    ''' <summary>Parse the TRI file of a BODYTRI as the plugin of the game reads it (skee64 for Skyrim SE, F4EE for Fallout 4): 'TRIP', or 'TRI\0', which each one
+    ''' reads its way. Nothing for any other header, and for a 'TRI\0' with a morph of over 65.535 vertices, which neither loads (skee64 :893-897, F4EE :228-232).
+    ''' Throws on invalid data.</summary>
+    Public Function ParseBodyTriFromBytes(data As Byte(), isSse As Boolean) As TriFile
+        Return Parsear(data, Function(br, ms, cual) If(cual = Cabecera.Trip, LeerTrip(br, ms), If(cual = Cabecera.Tri0, LeerTri0(br, ms, isSse), Nothing)))
+    End Function
+
+    Private Function Parsear(data As Byte(), leer As Func(Of BinaryReader, MemoryStream, Cabecera, TriFile)) As TriFile
         If data Is Nothing OrElse data.Length < 4 Then
             Throw New FormatException("Insufficient data: not enough bytes for TRI header.")
         End If
 
-        Dim tri As New TriFile()
-
         Using ms As New MemoryStream(data, writable:=False)
             Using br As New BinaryReader(ms, Encoding.ASCII, leaveOpen:=False)
-                If ValidateHeader(br) Then
-                    ' Position morph section
-                    ReadSection(br, ms, tri, TriMorphType.Position)
-
-                    ' UV morph section
-                    ReadSection(br, ms, tri, TriMorphType.UV)
-                Else
-                    tri = Nothing
-                End If
+                Return leer(br, ms, LeerCabecera(br.ReadUInt32()))
             End Using
         End Using
+    End Function
+
+    Private Function LeerTrip(br As BinaryReader, ms As MemoryStream) As TriFile
+        Dim tri As New TriFile()
+        ReadSection(br, ms, tri, TriMorphType.Position)
+        ReadSection(br, ms, tri, TriMorphType.UV)
         Return tri
     End Function
 
-    Private Function ValidateHeader(br As BinaryReader) As Boolean
-        Dim hdr = br.ReadBytes(4)
-        If hdr Is Nothing OrElse hdr.Length <> 4 Then
-            Throw New FormatException("Cannot read TRI header.")
-        End If
-        If Not (hdr(0) = &H50 AndAlso hdr(1) = &H49 AndAlso hdr(2) = &H52 AndAlso hdr(3) = &H54) Then
-            Return False
-        End If
-        Return True
+    ''' <summary>The unpacked .tri. Positions, both plugins (skee64 :815-951, F4EE :150-282): the count of shapes, and the size of each block and the counts in 32
+    ''' bits; each vertex an index of 32 bits and three floats.
+    ''' <list type="bullet">
+    ''' <item>Fallout 4: the floats as they come, and no UV section.</item>
+    ''' <item>Skyrim SE: each delta times a multiplier this format has not, which stays 0 (skee64 :880, :920; 0x1800298A2, 0x180029AE0..9AEA): every position delta
+    ''' is 0. The UV section (:953-1042) has the multiplier in the file, and goes over the shapes of the position section, not over its own count.</item>
+    ''' </list></summary>
+    Private Function LeerTri0(br As BinaryReader, ms As MemoryStream, isSse As Boolean) As TriFile
+        Dim tri As New TriFile(), formas = br.ReadUInt32(), escala = 1.0F
+        If isSse Then escala = 0.0F
+#If DEBUG Then
+        ' ParityGate tri-header's mutant: Skyrim takes the floats as they come (dies in [tri-sse])
+        If Fo4GBufferConstants.GateMutantOn("tri-unpacked-raw-in-sse") Then escala = 1.0F
+#End If
+        For i = 1UI To formas
+            Dim forma = ReadTriName(br, br.ReadByte())
+            br.ReadUInt32()                       ' the size of the block, which neither plugin uses
+            For m = 1UI To br.ReadUInt32()
+                Dim entry As New TriMorphEntry With {.Name = ReadTriName(br, br.ReadByte()), .MorphType = TriMorphType.Position}
+                br.ReadUInt32()
+                Dim vertices = br.ReadUInt32(), maximo As UInteger = 0UI
+                If vertices > UShort.MaxValue Then Return Nothing
+                For k = 1UI To vertices
+                    Dim vid = br.ReadUInt32()
+                    Dim delta As New Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle())
+                    maximo = Math.Max(maximo, vid)
+                    ' a vertex over 65.535 is of no shape: MaxVertexIndex keeps it
+                    If vid <= UShort.MaxValue Then Acumular(entry, CUShort(vid), delta * escala)
+                Next
+                entry.MaxVertexIndex = If(vertices = 0UI, -1, CInt(Math.Min(maximo, CUInt(Integer.MaxValue))))
+                tri.AddMorph(forma, entry)
+            Next
+        Next
+        If Not isSse OrElse ms.Position > ms.Length - 2 Then Return tri
+        br.ReadUInt16()                           ' the section's own count of shapes, which skee64 reads and does not use
+        For i = 1UI To formas
+            Dim forma = ReadTriName(br, br.ReadByte())
+            br.ReadUInt32()
+            For m = 1UI To br.ReadUInt32()
+                LeerMorphEmpaquetado(br, tri, forma, TriMorphType.UV)
+            Next
+        Next
+        Return tri
     End Function
+
+    ''' <summary>Adds a delta to a vertex. One that is exactly 0 is left out: adding it changes nothing.</summary>
+    Private Sub Acumular(entry As TriMorphEntry, vid As UShort, delta As Vector3)
+        If delta.X = 0.0F AndAlso delta.Y = 0.0F AndAlso delta.Z = 0.0F Then Return
+        Dim prev As Vector3
+        entry.Offsets(vid) = If(entry.Offsets.TryGetValue(vid, prev), prev + delta, delta)
+    End Sub
 
     Private Sub ReadSection(br As BinaryReader, ms As MemoryStream, tri As TriFile, sectionType As TriMorphType)
         If ms.Position > ms.Length - 2 Then Return
@@ -212,74 +285,44 @@ Public Module TriFileParser
             Dim morphCount = br.ReadUInt16()
 
             For m = 0 To morphCount - 1
-                Dim morphLen = CInt(br.ReadByte())
-                Dim morphName = ReadTriName(br, morphLen)
-                Dim mult = br.ReadSingle()
-                Dim vertexCount = br.ReadUInt16()
-
-                Dim entry As New TriMorphEntry With {
-                    .Name = morphName,
-                    .MorphType = sectionType
-                }
-
-                ' Maximo de indice SOBRE EL ARCHIVO, capturado ANTES del skip de deltas cero de abajo.
-                ' Es el m_maxIndex de skee64; ver TriMorphEntry.MaxVertexIndex para por que no se puede
-                ' derivar de Offsets.
-                Dim maxVid As Integer = -1
-
-                For k = 0 To vertexCount - 1
-                    Dim vid = br.ReadUInt16()
-                    If CInt(vid) > maxVid Then maxVid = CInt(vid)
-
-                    ' Sin epsilon y ACUMULANDO, a proposito. La autoridad del LECTOR es el MOTOR, no el
-                    ' editor de BodySlide:
-                    '   • f4ee y skee64 cargan TODO delta sin filtrar por magnitud
-                    '     (BodyMorphInterface.cpp:265-274 y :927-942) y lo aplican con
-                    '     `vertices[idx] += delta * factor` (TriShapePacked/FullVertexData::ApplyMorph),
-                    '     recorriendo el VECTOR: un id repetido se suma DOS veces.
-                    '   • `!offset.IsZero(true)` de TriFile::Read (TriFile.cpp:81/:134) y el first-wins de
-                    '     su `emplace` son el modelo in-memory del EDITOR, que es otra cosa.
-                    ' El skip de cero exacto se conserva porque sumar 0 es inerte: no cambia el resultado.
-                    ' (El epsilon SI es canonico del lado del ESCRITOR — ver IsOffsetNegligible en
-                    ' TriFiles.vb, que replica el `!v.IsZero(true)` de BodySlideApp::WriteMorphTRI:1457.)
-                    If sectionType = TriMorphType.Position Then
-                        Dim sx = br.ReadInt16()
-                        Dim sy = br.ReadInt16()
-                        Dim sz = br.ReadInt16()
-                        Dim x = CSng(sx) * mult
-                        Dim y = CSng(sy) * mult
-                        Dim z = CSng(sz) * mult
-                        If Not (x = 0.0F AndAlso y = 0.0F AndAlso z = 0.0F) Then
-                            Dim prev As Vector3
-                            If entry.Offsets.TryGetValue(vid, prev) Then
-                                entry.Offsets(vid) = New Vector3(prev.X + x, prev.Y + y, prev.Z + z)
-                            Else
-                                entry.Offsets(vid) = New Vector3(x, y, z)
-                            End If
-                        End If
-                    Else
-                        Dim sx = br.ReadInt16()
-                        Dim sy = br.ReadInt16()
-                        Dim x = CSng(sx) * mult
-                        Dim y = CSng(sy) * mult
-                        If Not (x = 0.0F AndAlso y = 0.0F) Then
-                            Dim prev As Vector3
-                            If entry.Offsets.TryGetValue(vid, prev) Then
-                                entry.Offsets(vid) = New Vector3(prev.X + x, prev.Y + y, 0.0F)
-                            Else
-                                entry.Offsets(vid) = New Vector3(x, y, 0.0F)
-                            End If
-                        End If
-                    End If
-                Next
-
-                entry.MaxVertexIndex = maxVid
-
-                If entry.Offsets.Count > 0 Then
-                    tri.AddMorph(shapeName, entry)
-                End If
+                LeerMorphEmpaquetado(br, tri, shapeName, sectionType)
             Next
         Next
+    End Sub
+
+    ''' <summary>A morph with its multiplier and its deltas in 16 bits: 'TRIP', and the UV section of a 'TRI\0'. It is kept with its name even if all its deltas are 0
+    ''' (skee64 :944, F4EE :279).</summary>
+    Private Sub LeerMorphEmpaquetado(br As BinaryReader, tri As TriFile, shapeName As String, sectionType As TriMorphType)
+        Dim entry As New TriMorphEntry With {.Name = ReadTriName(br, br.ReadByte()), .MorphType = sectionType}
+        Dim mult = br.ReadSingle()
+        Dim vertexCount = br.ReadUInt16()
+
+        ' Maximo de indice SOBRE EL ARCHIVO, capturado ANTES del skip de deltas cero de Acumular.
+        ' Es el m_maxIndex de skee64; ver TriMorphEntry.MaxVertexIndex para por que no se puede
+        ' derivar de Offsets.
+        Dim maxVid As Integer = -1
+
+        For k = 0 To vertexCount - 1
+            Dim vid = br.ReadUInt16()
+            If CInt(vid) > maxVid Then maxVid = CInt(vid)
+
+            ' Sin epsilon y ACUMULANDO, a proposito. La autoridad del LECTOR es el MOTOR, no el
+            ' editor de BodySlide:
+            '   • f4ee y skee64 cargan TODO delta sin filtrar por magnitud
+            '     (BodyMorphInterface.cpp:265-274 y :927-942) y lo aplican con
+            '     `vertices[idx] += delta * factor` (TriShapePacked/FullVertexData::ApplyMorph),
+            '     recorriendo el VECTOR: un id repetido se suma DOS veces.
+            '   • `!offset.IsZero(true)` de TriFile::Read (TriFile.cpp:81/:134) y el first-wins de
+            '     su `emplace` son el modelo in-memory del EDITOR, que es otra cosa.
+            ' El skip de cero exacto (Acumular) se conserva porque sumar 0 es inerte: no cambia el resultado.
+            ' (El epsilon SI es canonico del lado del ESCRITOR — ver IsOffsetNegligible en
+            ' TriFiles.vb, que replica el `!v.IsZero(true)` de BodySlideApp::WriteMorphTRI:1457.)
+            Dim x = CSng(br.ReadInt16()) * mult, y = CSng(br.ReadInt16()) * mult
+            Acumular(entry, vid, New Vector3(x, y, If(sectionType = TriMorphType.Position, CSng(br.ReadInt16()) * mult, 0.0F)))
+        Next
+
+        entry.MaxVertexIndex = maxVid
+        tri.AddMorph(shapeName, entry)
     End Sub
 
     ''' <summary>

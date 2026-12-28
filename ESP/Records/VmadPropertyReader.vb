@@ -43,6 +43,8 @@ Friend NotInheritable Class VmadPropertyReader
         Friend Kind As PropKind = PropKind.Unsupported
         ''' <summary>Resolved GLOBAL FormID for <see cref="PropKind.Obj"/>. 0 = None (property left unbound).</summary>
         Friend FormID As UInteger
+        ''' <summary>The quest alias a <see cref="PropKind.Obj"/> names, of the quest <see cref="FormID"/>; -1 = none.</summary>
+        Friend [Alias] As Short = -1
         Friend StringValue As String = ""
         Friend IntValue As Integer
         Friend FloatValue As Single
@@ -116,12 +118,13 @@ Friend NotInheritable Class VmadPropertyReader
                 Return New PropValue With {.Kind = PropKind.Unsupported}
             Case 1 ' Object union — 8 bytes. v1: FormID first. v2 (objFormat <> 1): FormID LAST.
                 Dim localFid As UInteger = If(objFormat = 1, BitConverter.ToUInt32(d, p), BitConverter.ToUInt32(d, p + 4))
+                Dim aliasDelQuest = BitConverter.ToInt16(d, If(objFormat = 1, p + 4, p + 2))
                 p += 8
                 Dim glob As UInteger = 0
                 If localFid <> 0UI AndAlso pluginManager IsNot Nothing Then
                     glob = pluginManager.ResolveReferencedFormID(rec.SourcePluginName, localFid)
                 End If
-                Return New PropValue With {.Kind = PropKind.Obj, .FormID = glob}
+                Return New PropValue With {.Kind = PropKind.Obj, .FormID = glob, .[Alias] = aliasDelQuest}
             Case 2
                 Return New PropValue With {.Kind = PropKind.Str, .StringValue = ReadWString(d, p)}
             Case 3

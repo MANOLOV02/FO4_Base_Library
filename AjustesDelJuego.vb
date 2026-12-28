@@ -71,6 +71,24 @@ Public Module AjustesDelJuego
         Return cache.GetOrAdd(nombre & "|" & firmaEsperada, Function(k As String) LeerObjetoPorDefecto(pm, nombre, firmaEsperada))
     End Function
 
+    ''' <summary>A Skyrim SE default object: the form its label (<paramref name="etiqueta"/>, four letters) names in the DNAM of the DOBJ, as a global FormID; 0 if
+    ''' none. Every version of the DOBJ is read in load order, each entry over the earlier one: a later plugin's DOBJ carries only the entries it changes
+    ''' (re\out\censo\hrsk_keyword.txt).</summary>
+    Public Function ObjetoPorEtiqueta(pm As PluginManager, etiqueta As String) As UInteger
+        Dim fid As UInteger = 0UI
+        If pm Is Nothing Then Return fid
+        For Each r In pm.GetRecordsOfType("DOBJ").ToList()
+            For Each v In pm.VersionesEnOrdenDeCarga(r.Header.FormID, Nothing)
+                For Each sr In v.Record.GetSubrecords("DNAM")
+                    For i = 0 To sr.Data.Length - 8 Step 8
+                        If Text.Encoding.Latin1.GetString(sr.Data, i, 4) = etiqueta Then fid = pm.ResolveReferencedFormID(v.Record.SourcePluginName, BitConverter.ToUInt32(sr.Data, i + 4))
+                    Next
+                Next
+            Next
+        Next
+        Return fid
+    End Function
+
     Private Function LeerObjetoPorDefecto(pm As PluginManager, nombre As String, firmaEsperada As String) As UInteger
         Dim orden As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
         For i = 0 To pm.Plugins.Count - 1
