@@ -2972,6 +2972,68 @@ Public Class SkinningHelper
         geo.Maxv = maxV
     End Sub
 
+    ''' <summary>The box of <paramref name="shape"/>'s referenced vertices at every turn the NiBillboardNodes of its NIF can take (NodeRestLayer.TodoGiro):
+    ''' <paramref name="mn"/> / <paramref name="mx"/> written and True; untouched and False when none turns it. A shape without a skin turns whole. In a skin
+    ''' each bone is asked for: only one the NIF itself places turns (drawn by its chain: NifOwnDrawn; not the skeleton's nor the S6f seat's), and a vertex is
+    ''' the sum of w_i M_i v over its four weights as they are (the view's blend: no normalisation, any sign, a bone past the palette adds nothing), so its
+    ''' box is that sum of the boxes its bones' points take. The points of what turns are taken without the turn, so the box is the same bits after any
+    ''' camera.</summary>
+    Friend Shared Function CajaDeTodoGiro(shape As IRenderableShape, ByRef geo As SkinnedGeometry, ByRef mn As Vector3d, ByRef mx As Vector3d) As Boolean
+        If shape Is Nothing OrElse geo.SinColocar OrElse geo.Vertices Is Nothing OrElse geo.Vertices.Length = 0 Then Return False
+        Dim nif = shape.NifContent
+        If nif Is Nothing Then Return False
+        Dim a As New Vector3d(Double.MaxValue), b As New Vector3d(Double.MinValue)
+        Using NifStaticState.Ambito(nif)
+            EnsureReferencedVertex(geo)
+            If Not shape.IsSkinned Then
+                Dim giro = NodeRestLayer.TodoGiroDe(TryCast(shape.Geometry?.BackingShape, NiAVObject), nif, geo.ChainOrigin)
+                If giro Is Nothing Then Return False
+                Dim m = NodeRestLayer.DrawnGlobalSinGiro(TryCast(shape.Geometry.BackingShape, NiAVObject), nif, geo.ChainOrigin).ToMatrix4d()
+                For v = 0 To geo.Vertices.Length - 1
+                    If Not geo.ReferencedVertex(v) Then Continue For
+                    Dim lo, hi As Vector3d
+                    giro.Barrer(Vector3d.TransformPosition(geo.Vertices(v), m), lo, hi)
+                    a = Vector3d.ComponentMin(a, lo) : b = Vector3d.ComponentMax(b, hi)
+                Next
+            Else
+                If Not geo.NifOwnDrawn OrElse geo.GPUBoneWeights Is Nothing OrElse geo.GPUBoneWeights.Length < geo.Vertices.Length * 4 Then Return False
+                Dim huesos = shape.ShapeBones, binds = shape.ShapeBoneTransforms, origen = GameAttachLaw.NodeChainOrigin(geo.ChainOrigin)
+                EngineSkinLaw.CutToEngineBones(If(geo.HuesosDelMotor, -1), huesos, binds)   ' the bones the engine reads (fixed at the extraction)
+                Dim giros(geo.GPUBoneMatrices.Length - 1) As NodeRestLayer.TodoGiro
+                Dim mats = geo.GPUBoneMatrices.Select(Function(x) AMatrix4d(x)).ToArray()
+                Dim alguno = False
+                For k = 0 To giros.Length - 1
+                    Dim h = If(geo.UnSoloHueso, 0, k)                       ' one bone draws every entry with bone 0's matrix (BuildPosePalette)
+                    If h >= huesos.Count Then Continue For
+                    If AsientoDe(geo.MovedBones, huesos(h), Nothing, Nothing, Nothing) Then Continue For
+                    giros(k) = NodeRestLayer.TodoGiroDe(huesos(h), nif, origen)
+                    If giros(k) Is Nothing Then Continue For
+                    alguno = True
+                    mats(k) = EntradaDePose(shape, h, NodeRestLayer.DrawnGlobalSinGiro(huesos(h), nif, origen), binds(h))
+                Next
+                If Not alguno Then Return False
+                For v = 0 To geo.Vertices.Length - 1
+                    If Not geo.ReferencedVertex(v) Then Continue For
+                    Dim lo = Vector3d.Zero, hi = Vector3d.Zero
+                    For j = 0 To 3
+                        Dim w As Double = geo.GPUBoneWeights(v * 4 + j)
+                        Dim k = CInt(geo.GPUBoneIndices(v * 4 + j))
+                        If w = 0.0 OrElse k >= giros.Length Then Continue For
+                        Dim p = Vector3d.TransformPosition(geo.Vertices(v), mats(k))
+                        Dim pl = p, ph = p
+                        If giros(k) IsNot Nothing Then giros(k).Barrer(p, pl, ph)
+                        lo += If(w > 0.0, pl, ph) * w
+                        hi += If(w > 0.0, ph, pl) * w
+                    Next
+                    a = Vector3d.ComponentMin(a, lo) : b = Vector3d.ComponentMax(b, hi)
+                Next
+            End If
+        End Using
+        If a.X > b.X Then Return False                                      ' no referenced vertex
+        mn = a : mx = b
+        Return True
+    End Function
+
     ''' <summary>The positions the engine draws (D4, s1_re.md 13.1): p_j = q_j + t_j * <paramref name="eye"/>, q the world cache
     ''' (GetWorldVertices), t = SkinnedGeometry.EyeT; the world cache itself when the skin has no eye term (EyeT Nothing). Picking and the
     ''' CPU readers of what is drawn, with the camera they look through (rev-26).</summary>

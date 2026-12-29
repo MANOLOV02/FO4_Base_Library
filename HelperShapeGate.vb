@@ -9,10 +9,11 @@
 ''' muestra todo: la misma asimetría que acá hay entre NPC Manager (visor) y Wardrobe Manager (editor).</para>
 '''
 ''' <para><b>Esto decide qué se DIBUJA, nunca qué se CONSERVA.</b> Ningún camino de escritura
-''' (guardar, construir, clonar, copiar, mergear, shapedata) puede perder una helper. La única
-''' excepción es el exporter de NPC Manager, que tiene su PROPIA casilla y NO consulta este gate.</para>
+''' (guardar, construir, clonar, copiar, mergear, shapedata) puede perder una helper. Export Model de NPC Manager
+''' no conserva: escribe lo que muestra la vista, y además tiene su propia opción para dejar afuera las helper
+''' (<see cref="IsHelperOrMarker"/>).</para>
 '''
-''' <para>El "Mask Occluded" de WM NO pasa por la casilla: usa <see cref="IsOccluderCandidate"/>. Un proxy
+''' <para>La herramienta de capas de WM (Layering_Form) NO pasa por la casilla: usa <see cref="IsOccluderCandidate"/>. Un proxy
 ''' de colisión no es un occluder legítimo lo estés mirando o no, y su máscara alimenta el zap, que al
 ''' construir puede llegar a borrar la shape. Una preferencia de VISIBILIDAD no puede decidir qué
 ''' geometría sobrevive. Por la misma razón el oclusor excluye lo que el MOTOR no dibuja nunca (ancestro
@@ -124,7 +125,7 @@ Public Module HelperShapeGate
         Return Not boundCulled OrElse drawEngineSkippedForEditing
     End Function
 
-    ''' <summary>¿Puede esta shape OCLUIR a otra? El único predicado del "Mask Occluded" de WM. Independiente de la casilla y de la
+    ''' <summary>¿Puede esta shape OCLUIR a otra? El único predicado de la herramienta de capas de WM (LayeringSession). Independiente de la casilla y de la
     ''' vista: excluye RenderHide, las helper shapes y lo que el MOTOR no dibuja nunca (NifSceneVisibility: C-ANC, C-NAN). Se evalúa
     ''' fresco: lo llama un botón, no un frame.</summary>
     Public Function IsOccluderCandidate(shape As IRenderableShape) As Boolean

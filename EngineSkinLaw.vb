@@ -29,6 +29,32 @@ Public Module EngineSkinLaw
         Return nif IsNot Nothing AndAlso ns IsNot Nothing AndAlso ns.HasSkinInstance AndAlso nif.GetBlock(ns.SkinInstanceRef) IsNot Nothing
     End Function
 
+    ''' <summary>HOW MANY BONES A SHAPE'S PALETTE MAY HAVE in the game of <paramref name="nif"/>, all of them counted, used or not. Neither engine
+    ''' checks it: past this it writes, or takes, memory that is not the palette's (C:\RE-Tooling\docs\wm\tope_huesos\re.md).
+    ''' <list type="bullet">
+    ''' <item>Skyrim SE, 80: the palette's buffer is 0xF00 bytes, 240 rows (0x141012865), and 3 * NumBones rows are copied into it with no clamp
+    ''' (0x141578D08..45).</item>
+    ''' <item>Fallout 4, 179: the buffers come from a table with one per row count, 1 to 540 (built by 0x141825570: 16 to 8640 bytes,
+    ''' 0x1418255DA..E6; released by the same count, 0x21C at 0x141825BB1). The palette writer 0x1422303D0 takes the one of 3n rows for cb10
+    ''' (0x1422304B3..E4) and the one of 3n + 1 for the previous palette, cb9 (0x142230576..7A): 3n + 1 &lt;= 540.</item>
+    ''' <item>Another game: what one byte of bone index can name (nif.xml, "Bone Indices").</item>
+    ''' </list></summary>
+    Public Function MaxPaletteBones(nif As NifFile) As Integer
+        If nif Is Nothing Then Return Byte.MaxValue + 1
+        Dim skyrim = NifSceneVisibility.TracedEngine(nif)      ' the one owner of a NIF's game: bsver 83 is Skyrim SE's too
+        If Not skyrim.HasValue Then Return Byte.MaxValue + 1
+#If DEBUG Then
+        ' ParityGate sse-palette-writes [limit]'s directed mutant: the game by the file's own version, bsver 83 as another game's.
+        If Fo4GBufferConstants.GateMutantOn("palette-limit-own-version") AndAlso nif.Header.Version.IsSK() Then Return Byte.MaxValue + 1
+#End If
+        Return If(skyrim.Value, 80, 179)
+    End Function
+
+    ''' <summary>A shape of <paramref name="nif"/> may have that many bones (<see cref="MaxPaletteBones"/>).</summary>
+    Public Function PaletteFits(nif As NifFile, bones As Integer) As Boolean
+        Return bones <= MaxPaletteBones(nif)
+    End Function
+
     ''' <summary>The bones of <paramref name="skin"/> the app takes, in order: each link that names a NiNode of the file (a -1, an index past
     ''' the file or a block that is not a node is left out; BonesVerdictOf says what the engine does with such a skin). The one reading of
     ''' every host's IRenderableShape.ShapeBones (NifRenderableShape, Wardrobe Manager's Shape_class).</summary>

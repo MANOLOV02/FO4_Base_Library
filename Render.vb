@@ -3830,6 +3830,9 @@ Public Class PreviewControl
                 GateRenderFailureCardsDrawn += 1
 #End If
             ElseIf Model.Can_Render Then
+                ' pre-S7 paso 9 (F1-2, unidad 5): this frame's camera for the NiBillboardNodes' turn, before any world or box of the frame is read (the near
+                ' below reads the boxes)
+                Model.ActualizarCamaraDelCuadro(camera)
                 ' D4: every mesh's culling box with this frame's camera (the near probe below reads it too).
                 Dim ojo = camera.GetEyePosition()
                 Model.ApplyFrameEye(New Vector3d(ojo.X, ojo.Y, ojo.Z))
@@ -4212,12 +4215,19 @@ Public Class PreviewControl
     ''' caller has it (the gate prints its pixels' hash, the identity of the PNG saved from it). Nothing in the app.</summary>
     Friend Shared GateCaptureLog As Action(Of Bitmap) = Nothing
 
-    ''' <summary>THE CAPTURE THAT WAITS (F9 r8 rev-21: the only one; Tools and the gates - the apps use RequestCapture): a complete frame
-    ''' is drawn (DrawCompleteFrame: it waits for the programs being built, ProgramBuilder.AwaitAll) and read.</summary>
-    Public Function CaptureBitmap() As Bitmap
-        If Me.IsInDesignMode OrElse Me.Width <= 0 OrElse Me.Height <= 0 Then Return Nothing
+    ''' <summary>A complete frame drawn now (DrawCompleteFrame), for a caller that reads the scene it leaves - the triangles drawn
+    ''' (RenderableMesh.DrawnTriangles), the coverages - and not its pixels. False: the control has no size to draw in.</summary>
+    Public Function DrawFrameNow() As Boolean
+        If Me.IsInDesignMode OrElse Me.Width <= 0 OrElse Me.Height <= 0 Then Return False
         DrawCompleteFrame()
         ThrowIfRenderFailed()
+        Return True
+    End Function
+
+    ''' <summary>THE CAPTURE THAT WAITS (F9 r8 rev-21: the only one; Tools and the gates - the apps use RequestCapture): a complete frame
+    ''' is drawn (DrawFrameNow: it waits for the programs being built, ProgramBuilder.AwaitAll) and read.</summary>
+    Public Function CaptureBitmap() As Bitmap
+        If Not DrawFrameNow() Then Return Nothing
 #If DEBUG Then
         GateDrawingPoint?.Invoke("read")
         If GateCaptureLog IsNot Nothing Then
@@ -4230,8 +4240,8 @@ Public Class PreviewControl
     End Function
 
     ''' <summary>F9: draws the pending frame and, while it comes out pending on programs being built, waits for them (ProgramBuilder.AwaitAll)
-    ''' and draws again - until a complete frame or a program error (the card). The waiting captures only
-    ''' (CaptureBitmap, CaptureSceneLinear).</summary>
+    ''' and draws again - until a complete frame or a program error (the card). DrawFrameNow (CaptureBitmap's frame) and
+    ''' CaptureSceneLinear only.</summary>
     Private Sub DrawCompleteFrame()
         DrawPendingFrame()
         While _lastFramePending AndAlso Not _isTearingDown
@@ -4848,18 +4858,32 @@ Public Class PreviewControl
             ' A Fallout 4 shape the preview cannot draw yet (preview Gap) leaves every pass (rev-55 a): it is not drawn, so it is
             ' not framed either (PreviewModel.DrawsShape, also the editor's near).
             If Not Model.DrawsShape(mesh) Then Continue For
-            min = Vector3.ComponentMin(min, mesh.MeshData.Meshgeometry.Minv)
-            max = Vector3.ComponentMax(max, mesh.MeshData.Meshgeometry.Maxv)
+            SumarAlEncuadre(mesh, min, max)
             anyVisible = True
         Next
         End Using
         ' Fallback: if every shape is hidden, frame all meshes so the camera math doesn't degenerate.
         If Not anyVisible Then
             For Each mesh In Model.meshes
-                min = Vector3.ComponentMin(min, mesh.MeshData.Meshgeometry.Minv)
-                max = Vector3.ComponentMax(max, mesh.MeshData.Meshgeometry.Maxv)
+                SumarAlEncuadre(mesh, min, max)
             Next
         End If
+    End Sub
+
+    ''' <summary>The box the camera frames <paramref name="mesh"/> with, added to <paramref name="min"/> / <paramref name="max"/>: its vertices' box
+    ''' (Minv / Maxv); of a mesh a NiBillboardNode turns, the box of every turn the node can take (SkinningHelper.CajaDeTodoGiro) - its vertices' box is
+    ''' the one of the last camera's turn, or of no turn before the first frame, so the framing would follow what was seen before. Every other reader of
+    ''' Minv / Maxv (the culling, the alpha list, the shadow) asks where the mesh is in this frame and keeps them.</summary>
+    Private Shared Sub SumarAlEncuadre(mesh As PreviewModel.RenderableMesh, ByRef min As Vector3, ByRef max As Vector3)
+        Dim mn = mesh.MeshData.Meshgeometry.Minv, mx = mesh.MeshData.Meshgeometry.Maxv
+        Dim conGiro = mesh.NifConBillboard
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits [billboard-framing] directed mutant: the framing with the box of the turn the mesh holds.
+        If Fo4GBufferConstants.GateMutantOn("billboard-framing-one-turn") Then conGiro = False
+#End If
+        If conGiro Then SkinningHelper.CajaDeTodoGiro(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, mn, mx)
+        min = Vector3.ComponentMin(min, CType(mn, Vector3))
+        max = Vector3.ComponentMax(max, CType(mx, Vector3))
     End Sub
     Public Sub CenterCamera()
         If Me.IsInDesignMode Then Return
@@ -6100,20 +6124,29 @@ Public Class PreviewModel
     ''' (PreviewControl's pose path: RecomputeGPUBoneMatrices, the CPU skin's dirty vertices, the bounds, UpdateSkinBuffers_GL,
     ''' UpdateBoneMatricesSSBO), with the world cache and the per-vertex matrices updated. On the render thread (RebuildRenderBuckets).</summary>
     ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; P5 / P5-b): this frame's camera as the engine's NiCamera world (EngineCameraLaw.CameraWorld),
-    ''' the one a NiBillboardNode of a drawn NIF turns to (NodeRestLayer, through Nifcontent_Class_Manolo.CamaraDeDibujo). Nothing before
-    ''' the first frame.</summary>
+    ''' the one a NiBillboardNode of a drawn NIF turns to (NodeRestLayer, through Nifcontent_Class_Manolo.CamaraDeDibujo). It is the camera the
+    ''' loaded meshes were last turned to: Nothing from the load of a scene (<see cref="EntregarCamara"/>) to its first frame.</summary>
     Private _camaraDelCuadro As Havok.Physics.NiTransformDelMotor?
 #If DEBUG Then
-    ''' <summary>rev9-03's measurement (DEBUG ONLY): the shapes built whose NIF instance another PreviewModel already drew.</summary>
+    ''' <summary>rev9-03's measurement (DEBUG ONLY): the NIF instances loaded that another PreviewModel already drew.</summary>
     Friend Shared GateNifsEnDosPreviews As Integer
+    ''' <summary>DEBUG ONLY (the mutant billboard-camera-kept): the camera the last load forgot.</summary>
+    Private _gateCamaraAnterior As Havok.Physics.NiTransformDelMotor?
 #End If
 
     ''' <summary>pre-S7 paso 9 (unidad 5): the camera of <paramref name="camera"/>'s view for this frame; when it changed in bits, the bone
     ''' matrices of every mesh of a NIF with a NiBillboardNode are recomputed (RecomputeMovedBones_GL: the drawn worlds read the camera, as the
-    ''' engine turns the node every frame - FO4 in UpdateWorldData with a camera, SSE in OnVisible).</summary>
-    Private Sub ActualizarCamaraDelCuadro(camera As OrbitCamera)
+    ''' engine turns the node every frame - FO4 in UpdateWorldData with a camera, SSE in OnVisible).
+    ''' <para>The comparison holds only while the meshes are the ones that camera turned: the engine has none (SSE OnVisible 0x140F041D0 and FO4
+    ''' UpdateWorldData 0x1416DBAE0 turn the node every time they visit it), so a load starts without a camera (<see cref="EntregarCamara"/>) and its
+    ''' first frame turns every mesh.</para></summary>
+    Friend Sub ActualizarCamaraDelCuadro(camera As OrbitCamera)
         Dim c = EngineCameraLaw.CameraWorld(camera.GetViewMatrix(), camera.GetEyePosition())
         Dim igual = _camaraDelCuadro.HasValue AndAlso MismosBitsCamara(_camaraDelCuadro.Value, c)
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits [billboard-reload] directed mutant: the frame's camera compared with the one of the scene before the load.
+        If Fo4GBufferConstants.GateMutantOn("billboard-camera-kept") AndAlso Not _camaraDelCuadro.HasValue AndAlso _gateCamaraAnterior.HasValue Then igual = MismosBitsCamara(_gateCamaraAnterior.Value, c)
+#End If
         _camaraDelCuadro = c
         If igual Then Return
         Dim resolver = ParentControl.Intent.SkeletonResolver
@@ -6124,6 +6157,34 @@ Public Class PreviewModel
             Next
         End Using
     End Sub
+
+    ''' <summary>The start of a load, on its one thread, before any shape is built: the frame's camera forgotten - it turned the meshes that left - and
+    ''' each NIF of <paramref name="shapes"/> given this preview to read it from (P5-b: only the drawing path reads it). Every shape is then built with the
+    ''' file's rotation, whatever thread builds it and whatever its NIF drew before, and the first frame turns them all. Inside the parallel build, the
+    ''' first shape of a NIF handed its brothers the camera of the scene before.</summary>
+    Private Sub EntregarCamara(shapes As IEnumerable(Of IRenderableShape))
+#If DEBUG Then
+        _gateCamaraAnterior = _camaraDelCuadro
+#End If
+        _camaraDelCuadro = Nothing
+        Dim camara As Func(Of Havok.Physics.NiTransformDelMotor?) = AddressOf CamaraDelCuadro
+        For Each nif In shapes.Select(Function(s) s?.NifContent).Where(Function(n) n IsNot Nothing).Distinct()
+#If DEBUG Then
+            ' rev9-03 (revisor implementacion_paso9_r1.md «Ronda 9»): the measurement - a NIF instance another preview already draws (its
+            ' camera would be the other host's); CierreEnLoteNpcGate --mode two-batches reads this line
+            Dim previa = nif.CamaraDeDibujo
+            If previa IsNot Nothing AndAlso previa.Target IsNot Me Then
+                Console.WriteLine($"[rev9-03] NIF instance drawn by two previews: shape '{shapes.First(Function(s) s?.NifContent Is nif).ShapeName}'")
+                Threading.Interlocked.Increment(GateNifsEnDosPreviews)
+            End If
+#End If
+            nif.CamaraDeDibujo = camara
+        Next
+    End Sub
+
+    Private Function CamaraDelCuadro() As Havok.Physics.NiTransformDelMotor?
+        Return _camaraDelCuadro
+    End Function
 
     ''' <summary>The two cameras in bits (the three rows, the eye, the scale).</summary>
     Private Shared Function MismosBitsCamara(a As Havok.Physics.NiTransformDelMotor, b As Havok.Physics.NiTransformDelMotor) As Boolean
@@ -6543,6 +6604,7 @@ Public Class PreviewModel
         ' (what "Render hidden segments" would bring back). Read by Paints.
         Private _anyTriangleDrawn As Boolean = True
         Private _anyTriangleUnzapped As Boolean = True
+        Private _drawnTriangles As Boolean() = Nothing
 
         ''' <summary>
         ''' El set de triángulos que la oclusión por segmento/partición dejó FUERA del draw, indexado
@@ -6566,6 +6628,20 @@ Public Class PreviewModel
         Public ReadOnly Property OcclusionEvaluated As Boolean
             Get
                 Return _occlEvaluated
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' THE triangles <see cref="EnsureZapIndexBuffer"/> uploaded in the last frame, by DATA triangle index (same order as
+        ''' <c>Meshgeometry.Indices</c> / 3): False = left out by the zap (ApplyZaps and a corner with VertexMask = -1) or by
+        ''' the segments / partitions law (<see cref="HiddenTriangles"/>). <c>Nothing</c> = every triangle is drawn.
+        ''' <para>Recorded by the same pass that builds the element buffer, so a consumer (Wardrobe Manager's LayerMesh:
+        ''' a zapped or hidden triangle occludes nothing) READS what was drawn instead of re-making the decision, the same
+        ''' contract as <see cref="HiddenTriangles"/>. Meaningful only when <see cref="OcclusionEvaluated"/> is True.</para>
+        ''' </summary>
+        Public ReadOnly Property DrawnTriangles As Boolean()
+            Get
+                Return _drawnTriangles
             End Get
         End Property
 
@@ -7547,7 +7623,7 @@ Public Class PreviewModel
             ''' <summary>A SHAPE'S COVERAGE IN THE GAME'S WORLD RENDER (EngineColourCoverage): the passes that can hide what is behind it and,
             ''' for each, its cut; where it lands in the draw order; whether its colour draw writes depth or blends, and with which
             ''' destination factor; the diffuse UV and address mode. Composing it by depth and draw order is the caller's
-            ''' (Wardrobe Manager's OcclusionRaytracer).</summary>
+            ''' (Wardrobe Manager's LayerMaterial).</summary>
             Public Structure EngineCoverage
                 ''' <summary>The game draws the shape's colour pass (Fo4Pass / SsePass Drawn, and no pass for an alpha at rest of 0).</summary>
                 Public Drawn As Boolean
@@ -11269,6 +11345,7 @@ Public Class PreviewModel
                 End If
                 _anyTriangleDrawn = True
                 _anyTriangleUnzapped = True
+                _drawnTriangles = Nothing
                 _lastApplyZaps = applyZaps
                 _lastCoveredSlotsMask = coveredMask
                 _lastDrawHidden = drawHidden
@@ -11283,6 +11360,8 @@ Public Class PreviewModel
             Dim vmask = geom.VertexMask
             Dim filtered As New List(Of UInteger)(full.Length)
             Dim anyUnzapped = False
+            ' DrawnTriangles: by DATA triangle index, True for each triangle this pass uploads (the same decision, recorded, not re-made).
+            Dim dibujados(full.Length \ 3 - 1) As Boolean
             ' In the game's draw order (S-83A, DrawOrderTriangles); the masks are read by the DATA triangle index.
             Dim drawOrder = DrawOrderTriangles()
             For drawPos = 0 To drawOrder.Length - 1
@@ -11298,9 +11377,11 @@ Public Class PreviewModel
                 If Not (applyZaps AndAlso vertZapped) Then anyUnzapped = True
                 If Not triHidden AndAlso Not vertZapped Then
                     filtered.Add(a) : filtered.Add(b) : filtered.Add(c)
+                    dibujados(ti) = True
                 End If
             Next
             SubirTriangulosDibujados(filtered.ToArray(), BufferUsageHint.DynamicDraw)
+            _drawnTriangles = dibujados
             _zapFilteredActive = True
             _anyTriangleDrawn = filtered.Count > 0
             _anyTriangleUnzapped = anyUnzapped
@@ -11525,7 +11606,7 @@ Public Class PreviewModel
 #If DEBUG Then
             Threading.Interlocked.Increment(GateBoundsCalls(0))
 #End If
-            ' The exact box AABB(Q) of the referenced vertices (Minv / Maxv, camera independent: the framing and the BLENDED key, rev-26);
+            ' The exact box AABB(Q) of the referenced vertices (Minv / Maxv, without the eye term: the BLENDED key, rev-26, and the framing);
             ' the culling adds the eye term of each frame's camera (SetCullBase / ApplyFrameEye).
             SetCullBase(MeshData.Meshgeometry.Minv, MeshData.Meshgeometry.Maxv, scaled:=False)
         End Sub
@@ -12099,7 +12180,8 @@ Public Class PreviewModel
         Private Function LayerDrawableWith(showHelpers As Boolean) As Boolean
             Dim shp = MeshData?.Shape
             If shp Is Nothing OrElse shp.RenderHide Then Return False
-            If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) OrElse (Not showHelpers AndAlso HiddenByAnimation()) Then Return False
+            If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) Then Return False
+            If Not showHelpers AndAlso HiddenByAnimation() Then Return False
             Return HelperShapeGate.IsLayerDrawable(shp, LayerVisibility(), DrawEngineSkippedForEditing(), showHelpers)
         End Function
 
@@ -15558,6 +15640,14 @@ Public Class PreviewModel
             Return f
         End Function
 
+        ''' <summary>The faces of the shape its colour pass draws (<see cref="ResolveDrawFaceMode"/>, the one rule of the cull): a face that is
+        ''' culled hides nothing from that side. Wardrobe Manager's LayerMaterial reads it.</summary>
+        Public Sub DrawnFaces(ByRef front As Boolean, ByRef back As Boolean)
+            Dim f = If(MeshData?.Material?.MaterialBase Is Nothing, EffectiveFaceMode.DrawCCW, ResolveDrawFaceMode(MeshData.Material))
+            front = f <> EffectiveFaceMode.DrawCW
+            back = f <> EffectiveFaceMode.DrawCCW
+        End Sub
+
         Private Shared Function ResolveEffectiveFaceMode(shape As IRenderableShape, materialBase As FO4UnifiedMaterial_Class) As EffectiveFaceMode
             Dim fallback As EffectiveFaceMode = ResolveDefaultFaceMode(materialBase)
 
@@ -16544,6 +16634,7 @@ Public Class PreviewModel
         Dim lista = LoadedShapes
         Dim porIndice(lista.Count - 1) As RenderableMesh
         Dim fallas(lista.Count - 1) As String
+        EntregarCamara(lista)
         Parallel.For(0, lista.Count, OpcionesDeCarga(), Sub(i) porIndice(i) = LoadShapeSafe(lista(i), resolver, fallas(i)))
         ' `LoadShapeSafe` devuelve Nothing para una shape que no se pudo cargar: esos huecos se saltean, y
         ' las que si cargaron conservan su posicion relativa. Ola 7e (p7e-06): la que fallo por una excepcion va al aviso del
@@ -16645,17 +16736,6 @@ Public Class PreviewModel
             mesh.Material = New RenderableMesh.MaterialData(mesh)
 
             Dim Renderable = New RenderableMesh(mesh, Me)
-            ' pre-S7 paso 9 (unidad 5): the drawn NIF reads this preview's camera (its NiBillboardNodes turn to it; P5-b: only the drawing path)
-#If DEBUG Then
-            ' rev9-03 (revisor implementacion_paso9_r1.md «Ronda 9»): the measurement - a NIF instance another preview already draws (its
-            ' camera would be the other host's); CierreEnLoteNpcGate --mode two-batches reads this line
-            Dim previa = shape.NifContent?.CamaraDeDibujo
-            If previa IsNot Nothing AndAlso previa.Target IsNot Me Then
-                Console.WriteLine($"[rev9-03] NIF instance drawn by two previews: shape '{shape.ShapeName}'")
-                Threading.Interlocked.Increment(GateNifsEnDosPreviews)
-            End If
-#End If
-            If shape.NifContent IsNot Nothing Then shape.NifContent.CamaraDeDibujo = Function() _camaraDelCuadro
             ' S5 F2.2: the actor's skeleton skee hangs this shape's layers from, from the load on (the pose pass refreshes it).
             Renderable.SetFrameSkeleton(skel)
 
@@ -19258,9 +19338,6 @@ Public Class PreviewModel
             ParentControl.Processing_Status(unavailable)
             Exit Sub
         End If
-
-        ' pre-S7 paso 9 (F1-2, unidad 5): this frame's camera for the NiBillboardNodes' turn, before any world of the frame is read
-        ActualizarCamaraDelCuadro(camera)
 
         ' SOMBRAS: el shadow map se dibuja ANTES de cualquier pase iluminado y DESPUES de resolver el rig,
         ' porque la direccion de la key sale de _frameLights.KeyDir — la MISMA que va a los uniforms del

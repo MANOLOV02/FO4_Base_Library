@@ -547,16 +547,16 @@ Public NotInheritable Class HkxPoseImportSession
         '    en cada pasada; skee las escribe una vez, NiTransformInterface.cpp:493 / :711). Sin capa Morph, B = S y su inversa capturada.
         '
         ' ES aditivo ⟺ blendHint ∈ {1,2} del binding con que se reproduce (GeneradorSincronizado.EsAditivo). Enum `hkaAnimationBinding::BlendHint`, leído de la
-        ' reflexión del binario (.rdata 0x14263e428, build 2026-08-18): NORMAL=0 · ADDITIVE_DEPRECATED=1 ·
-        ' ADDITIVE=2. `hkbClipGenerator` (0x1414afedd) lo lee en [binding+0x50] y marca aditivo con
+        ' reflexión de Fallout4.exe (.rdata 0x14263E428): NORMAL=0 · ADDITIVE_DEPRECATED=1 ·
+        ' ADDITIVE=2. `hkbClipGenerator` (Fallout4.exe 0x1414AFEDD) lo lee en [binding+0x50] y marca aditivo con
         ' `(bh−1) ≤ 1` unsigned ⇒ SOLO 1 y 2 (bh=0 y bh≥3 no).
         '
         ' ⛔ CORRECCIÓN de la nota vieja, que decía «el motor COLAPSA 1 y 2 ⇒ procesamiento idéntico».
         ' Es FALSO. Colapsa sólo en el CLIP GENERATOR, que guarda un booleano «es aditivo». El BLEND los
-        ' SEPARA: `hkbBlenderGeneratorUtils` (fn 0x1414c773d) lleva las dos clases en bits distintos del
-        ' pose-header y ABORTA si se mezclan — cadena literal del binario: "Trying to mix deprecated and
+        ' SEPARA: `hkbBlenderGeneratorUtils` (Fallout4.exe 0x1414C773D..B29) lleva las dos clases en bits distintos del
+        ' pose-header y ABORTA si se mezclan (Fallout4.exe 0x1414C7A3B y 0x1414C7AE3) — cadena literal del binario: "Trying to mix deprecated and
         ' current additive animations in blend, this is not supported. Older assets must be re-exported."
-        ' (hkbblendergeneratorutils.cpp; gemela en hkblayergeneratorutils.cpp, 0x141a5904d).
+        ' (hkbblendergeneratorutils.cpp; gemela en hkblayergeneratorutils.cpp, Fallout4.exe 0x141A5904D).
         ' ⛔ UNA ley, UN lugar: los dos se resuelven en el constructor y aca solo se leen. Antes se
         ' recalculaban aca, y BuildUnboundBoneWmData / BuildUnboundBoneSamData NO los calculaban en
         ' absoluto: por eso las dos emitian con semantica de clip NORMAL sobre clips aditivos.

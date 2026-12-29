@@ -4,17 +4,18 @@ Imports System.Threading.Tasks
 
 ''' <summary>THE GAME'S PLUGIN ORDER, read from SkyrimSE.exe and Fallout4.exe (re_orden_sse.md, re_orden.md). The only place that knows it: the
 ''' load of the records, the FormID slots, the archive priority, the first window and the headless bake read the list from here.
-''' <para>The law, both games (addresses: Skyrim / Fallout 4):
+''' <para>The law, both games:
 ''' <list type="number">
-''' <item>The files: every .esm / .esp / .esl of Data with one of the attributes 0xA0 / 0x2A0 and a size above 0 (0x1401BE23B, 0x1401BE2ED /
-''' 0x1402E75DD). Fallout 4 asks neither of its official files (0x1402E71C6..726F).</item>
+''' <item>The files: every .esm / .esp / .esl of Data with one of the attributes 0xA0 / 0x2A0 and a size above 0 (Skyrim 0x1401BE23B, 0x1401BE2ED;
+''' Fallout 4 0x1402E75DD). Fallout 4 asks neither of its official files (0x1402E71C6..726F).</item>
 ''' <item>Plugins.txt: every line but the ones that start with '#'; a leading '*' makes it active. No trimming, ';' is no comment, ANSI
-''' (0x1401C09C0 / 0x14024D760). A line counts when its file and all its direct masters are in Data (0x1401BFC27 / 0x1402E91A3).</item>
-''' <item>The order (0x1401BFA80 / 0x1402E9020): the official files of the table, the .ccc, the masters of Plugins.txt, the masters nobody named,
-''' the others of Plugins.txt, the rest. The official and .ccc files present are always active.</item>
-''' <item>The correction (0x1401BE500 / 0x1402E78A0): a file of the master group gets its masters before it, plain .esp files too. A plain .esp
-''' listed before its master stays there.</item>
-''' <item>The load (0x1401BEC90 / 0x1402E8020): a master of Data that is not active is made active; a file whose header version is above the
+''' (Skyrim 0x1401C09C0, Fallout 4 0x14024D760). A line counts when its file and all its direct masters are in Data (Skyrim 0x1401BFC27,
+''' Fallout 4 0x1402E91A3).</item>
+''' <item>The order (Skyrim 0x1401BFA80, Fallout 4 0x1402E9020): the official files of the table, the .ccc, the masters of Plugins.txt, the masters
+''' nobody named, the others of Plugins.txt, the rest. The official and .ccc files present are always active.</item>
+''' <item>The correction (Skyrim 0x1401BE500, Fallout 4 0x1402E78A0): a file of the master group gets its masters before it, plain .esp files too.
+''' A plain .esp listed before its master stays there.</item>
+''' <item>The load (Skyrim 0x1401BEC90, Fallout 4 0x1402E8020): a master of Data that is not active is made active; a file whose header version is above the
 ''' limit is made inactive; a master that is missing or above the limit stops the load of every plugin.</item>
 ''' </list></para>
 ''' <para>No session state: the game, the Data folder and the bytes of both lists come in as arguments. VR: there is no executable to read, so

@@ -1011,6 +1011,13 @@ Public Class SkeletonInstance
         End SyncLock
     End Sub
 
+    ''' <summary>The rest world a shape of <paramref name="nif"/> that nothing mounts binds <paramref name="bone"/> with: the view's one decision
+    ''' (<see cref="SkinningHelper.MundoDeReposoDelHueso"/>), the bone of this skeleton of that name, else the file's node.</summary>
+    Public Function MundoDeReposo(bone As NiflySharp.Blocks.NiNode, nif As Nifcontent_Class_Manolo) As Transform_Class
+        Dim delEsqueleto As HierarchiBone_class = Nothing, asentado As Boolean, posado As Transform_Class = Nothing
+        Return SkinningHelper.MundoDeReposoDelHueso(Me, Nothing, bone, nif, Nothing, False, Nothing, delEsqueleto, asentado, posado)
+    End Function
+
     Public Function IsInjectedBone(boneName As String) As Boolean
         If String.IsNullOrWhiteSpace(boneName) Then Return False
         Return InjectedBones.Contains(boneName)

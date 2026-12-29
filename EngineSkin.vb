@@ -66,8 +66,8 @@ Public Module EngineSkin
     ''' referenced vertex name a bone past the palette. The copy has no clamp to the buffer: 3 * [[skin + 0x10] + 0x58] rows (0x141578D08..0F)
     ''' = 3 * NiSkinData NumBones (NiSkinData's loader, 0x140F0D764..774), and memcpy_s (0x14010C240 at 0x141578D45) is given rows * 16 as
     ''' both its count and its destination size (0x141578D30..3D): past 80 bones it would write past the 0xF00 mapped bytes, which the engine
-    ''' leaves undefined. Measured over the Skyrim SE Data (ParityGate sse-palette-writes, the engine's field): the largest NiSkinData
-    ''' NumBones is 78.</summary>
+    ''' leaves undefined (EngineSkinLaw.MaxPaletteBones is that limit). Measured over the Skyrim SE Data (ParityGate sse-palette-writes, the
+    ''' engine's field): the largest NiSkinData NumBones is 78, and 80 in the user's BodySlide projects.</summary>
     Friend Const PaletteTailVerification As String = "D:\WinTmp\rc\olasse\s1\f2\C\verif_cb10_tail.md"
     ''' <summary>The seat of those rows, of the Kind of the names the engine does not have (SseLightingConstants.SeatKindEngineNoWriter,
     ''' the Kind of cb2[14]), with its verification.</summary>
