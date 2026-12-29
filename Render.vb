@@ -1733,6 +1733,11 @@ Public Class PreviewControl
     ''' <summary>Ola 7g round 2 tester (WmMismaEscenaGate --ola7g, R2-7 / R2-9 / r2b): the Debug counters. Live controls (constructed and not yet
     ''' disposed), the Fallout 4 program holders made (CreateProgramSlots, in OnLoad; their programs are built by their first use), how many times THIS control's Dispose(True) ran, and a switch that makes Clean throw.</summary>
     Friend Shared GateLive As Integer
+    ''' <summary>DEBUG ONLY (WmMismaEscenaGate [billboard-framing-ends]): how many times the last framing of what turns to the camera asked what is drawn
+    ''' (EncuadreDeLosQueGiran), and the most it can: two for the focus and two searches of the distance, each of at most 150 halvings - between 15, whose Single step is
+    ''' 2^-20, and the largest Single, under 2^128, there are 148 of them, and the rounding of the middle - with a question between each two.</summary>
+    Friend Shared GatePreguntasDelEncuadre As Integer
+    Friend Const TopeDePreguntasDelEncuadre As Integer = 2 + 2 * 2 * 150
     Friend Shared GateProgramBuilds As Integer
     Friend Shared GateCleanThrows As Boolean
     ''' <summary>Every holder of a game's programs CreateProgramSlots made, both games' (each one's census - All, the programs it built - is read by the gate
@@ -4813,10 +4818,16 @@ Public Class PreviewControl
         If Me.IsInDesignMode Then Return
 
         Dim oldcamera = camera
+        If Config_App.Current.Settings_Camara.FreezeCamera And oldcamera.Optimaldistance <> 0 And Not Force Then
+            UpdateProjection(True)                                  ' the camera stays: nothing to frame
+            Return
+        End If
         camera = New OrbitCamera()
-        CenterCamera()
+        ' the angles this view is left with: the framing of what turns to the camera is the one of the view it is drawn in (CenterCamera)
+        Dim conservaAngulos = Not Config_App.Current.Settings_Camara.ResetAngles And Not Force
+        CenterCamera(If(conservaAngulos, oldcamera.angleX, 0F), If(conservaAngulos, oldcamera.angleY, 0F))
 
-        If Not Config_App.Current.Settings_Camara.ResetAngles And Not Force Then
+        If conservaAngulos Then
             camera.angleX = oldcamera.angleX
             camera.angleY = oldcamera.angleY
             camera.UpdateDirectionFromAngles()
@@ -4826,10 +4837,6 @@ Public Class PreviewControl
                 camera.distance *= (oldcamera.distance / oldcamera.Optimaldistance)
                 camera.distance = Math.Clamp(camera.distance, camera.MinDistance, camera.MaxDistance)
             End If
-        End If
-
-        If Config_App.Current.Settings_Camara.FreezeCamera And oldcamera.Optimaldistance <> 0 And Not Force Then
-            camera = oldcamera
         End If
 
     End Sub
@@ -4844,7 +4851,14 @@ Public Class PreviewControl
 #End If
         min = New Vector3(Single.MaxValue)
         max = New Vector3(Single.MinValue)
-        Dim anyVisible As Boolean = False
+        For Each mesh In MallasDelEncuadre()
+            SumarAlEncuadre(mesh, min, max)
+        Next
+    End Sub
+
+    ''' <summary>The meshes the camera frames: those drawn; all of them when none is.</summary>
+    Private Function MallasDelEncuadre() As List(Of PreviewModel.RenderableMesh)
+        Dim mallas As New List(Of PreviewModel.RenderableMesh)
         ' propuesta_rendimiento_nif (the scope per operation): the framing asks every mesh whether it is drawn - one operation, one scope
         Using PreviewModel.ScopeOf(Model)
         For Each mesh In Model.meshes
@@ -4857,23 +4871,18 @@ Public Class PreviewControl
             ' o sea que la escena entera se aleja por una malla que ni siquiera se dibuja.
             ' A Fallout 4 shape the preview cannot draw yet (preview Gap) leaves every pass (rev-55 a): it is not drawn, so it is
             ' not framed either (PreviewModel.DrawsShape, also the editor's near).
-            If Not Model.DrawsShape(mesh) Then Continue For
-            SumarAlEncuadre(mesh, min, max)
-            anyVisible = True
+            If Model.DrawsShape(mesh) Then mallas.Add(mesh)
         Next
         End Using
         ' Fallback: if every shape is hidden, frame all meshes so the camera math doesn't degenerate.
-        If Not anyVisible Then
-            For Each mesh In Model.meshes
-                SumarAlEncuadre(mesh, min, max)
-            Next
-        End If
-    End Sub
+        Return If(mallas.Count > 0, mallas, Model.meshes.ToList())
+    End Function
 
-    ''' <summary>The box the camera frames <paramref name="mesh"/> with, added to <paramref name="min"/> / <paramref name="max"/>: its vertices' box
-    ''' (Minv / Maxv); of a mesh a NiBillboardNode turns, a box that holds any turn the node can take (SkinningHelper.CajaDeTodoGiro) - its vertices' box is
-    ''' the one of the last camera's turn, or of no turn before the first frame, so the framing would follow what was seen before. Every other reader of
-    ''' Minv / Maxv (the culling, the alpha list, the shadow) asks where the mesh is in this frame and keeps them.</summary>
+    ''' <summary>The box of <paramref name="mesh"/> in the scene's (<see cref="GetSceneBounds"/>), added to <paramref name="min"/> / <paramref name="max"/>: its
+    ''' vertices' box (Minv / Maxv); of a mesh a NiBillboardNode turns, a box that holds any turn the node can take (SkinningHelper.CajaDeTodoGiro) - its
+    ''' vertices' box is the one of the last camera's turn, or of no turn before the first frame, so the framing would follow what was seen before; the framing
+    ''' then comes closer, to the turn of its own view (<see cref="EncuadreDeLosQueGiran"/>). Every other reader of Minv / Maxv (the culling, the alpha list,
+    ''' the shadow) asks where the mesh is in this frame and keeps them.</summary>
     Private Shared Sub SumarAlEncuadre(mesh As PreviewModel.RenderableMesh, ByRef min As Vector3, ByRef max As Vector3)
         Dim mn = mesh.MeshData.Meshgeometry.Minv, mx = mesh.MeshData.Meshgeometry.Maxv
         Dim conGiro = mesh.NifConBillboard
@@ -4885,9 +4894,14 @@ Public Class PreviewControl
         min = Vector3.ComponentMin(min, CType(mn, Vector3))
         max = Vector3.ComponentMax(max, CType(mx, Vector3))
     End Sub
-    Public Sub CenterCamera()
+
+    ''' <summary>The scene framed (<see cref="FrameBox"/> on its box); with parts that turn to the camera, for the turn they have in the view this leaves, of angles
+    ''' <paramref name="anguloX"/> and <paramref name="anguloY"/> (<see cref="EncuadreDeLosQueGiran"/>).</summary>
+    Private Sub CenterCamera(anguloX As Single, anguloY As Single)
         If Me.IsInDesignMode Then Return
 
+        ' propuesta_rendimiento_nif (the scope per operation): the framing is one operation - it asks each NIF many times for its drawn worlds (EncuadreDeLosQueGiran)
+        Using PreviewModel.ScopeOf(Model)
         ' 1) AABB
         Dim minB As Vector3, maxB As Vector3
         GetSceneBounds(minB, maxB)
@@ -4895,8 +4909,132 @@ Public Class PreviewControl
         ' DataSize 0 -, or a vertex box that is not finite): GetSceneBounds leaves its seeds (+MaxValue / MinValue) or a NaN and the framing
         ' below would make the view NaN (S5 F2 report, Continuacion f F10). The camera stays as constructed (RenderableMesh.NoVertexBox).
         If PreviewModel.RenderableMesh.NoVertexBox(minB, maxB) Then Return
-        FrameBox(minB, maxB)
+        Dim e = EncuadreDeLosQueGiran(minB, maxB, anguloX, anguloY)
+        If e.HasValue Then PonerEncuadre(e.Value.Foco, e.Value.Distancia) Else FrameBox(minB, maxB)
+        End Using
     End Sub
+
+    ''' <summary>THE FRAMING OF A SCENE WITH PARTS THAT TURN TO THE CAMERA (user decision of 29-dec-2026: closer; the piece whole in the first view and in «Reset view»,
+    ''' and turned by hand it may leave it): room only for the turn it is drawn with in that view, of the angles given. Nothing when no NiBillboardNode turns what
+    ''' is framed. <paramref name="minB"/> / <paramref name="maxB"/>: the scene's box, which holds any turn (<see cref="GetSceneBounds"/>).
+    ''' <para>A node can turn by where the camera is and not only by where it looks (EngineCompositor.BillboardWorld: modes 1, 3, 4 and 5, and every node under
+    ''' another), so the turn depends on the framing and the framing on the turn. Every question is answered by the drawing's own law (SkinningHelper.CajaHaciaLaCamara:
+    ''' the scene turned to a camera, as it would be drawn from it) and by the law of every framing (<see cref="DistanciaDeEncuadre"/>, with what is drawn: the
+    ''' distance it asks for).</para>
+    ''' <para>THE FOCUS, two questions: what is drawn from the camera that frames the box of any turn is framed, and the focus is the centre of what is drawn from
+    ''' that second framing. Asking again until it repeats is no way to a centre: moving the camera sideways can roll what it draws, and the centre goes round without
+    ''' ever closing (dlceclipsesky.nif of Skyrim SE: a circle of 7.26 units).</para>
+    ''' <para>THE DISTANCE, for that focus: the box of any turn gives one that holds it and the game's near one that does not (the law asks for it and more); between the
+    ''' two, one question goes where the last answer pointed and the next one to the middle, until no Single is left between the one that fits and the one that does
+    ''' not. It always ends: every second question halves the interval, and two neighbouring Singles, or an end that is not a number, have no Single between them. The
+    ''' distance returned was asked and fits and the Single below it was asked and does not; but when nothing under the box of any turn fits, it is that box's, which holds
+    ''' what is drawn but for the rounding of the two. When it does not come closer than that box from its own centre, that centre is asked too and the closer of the two
+    ''' is taken.</para></summary>
+    Private Function EncuadreDeLosQueGiran(minB As Vector3, maxB As Vector3, anguloX As Single, anguloY As Single) As (Foco As Vector3, Distancia As Single)?
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits directed mutants: [billboard-framing] the box of the turn the mesh holds, [billboard-framing-near] room for any turn.
+        If Fo4GBufferConstants.GateMutantOn("billboard-framing-one-turn") OrElse Fo4GBufferConstants.GateMutantOn("billboard-framing-any-turn") Then Return Nothing
+        If Fo4GBufferConstants.GateSceneBounds.HasValue Then Return Nothing            ' the bounds of another frame (GetSceneBounds)
+        ' [billboard-framing-kept] directed mutant: the view framed as from the front, whatever angles it keeps.
+        If Fo4GBufferConstants.GateMutantOn("billboard-framing-front-only") Then anguloX = 0F : anguloY = 0F
+        GatePreguntasDelEncuadre = 0
+#End If
+        If Not Model.meshes.Any(Function(m) m?.MeshData?.Shape IsNot Nothing AndAlso m.NifConBillboard) Then Return Nothing
+        Dim vista As New OrbitCamera() With {.angleX = anguloX, .angleY = anguloY}
+        vista.UpdateDirectionFromAngles()
+        Dim derecha As New Vector3d(vista.right), adelante As New Vector3d(vista.Forward), arriba As New Vector3d(vista.upPlane)
+        Dim enLaVista = Function(p As Vector3d) New Vector3d(Vector3d.Dot(p, derecha), Vector3d.Dot(p, adelante), Vector3d.Dot(p, arriba))
+        ' the box, along the axes of the view, of the eight corners of a box of the world
+        Dim cajaEnLaVista = Function(a As Vector3d, b As Vector3d) As (Mn As Vector3d, Mx As Vector3d)
+                                Dim lo As New Vector3d(Double.MaxValue), hi As New Vector3d(Double.MinValue)
+                                For i = 0 To 7
+                                    Dim p = enLaVista(New Vector3d(If((i And 1) = 0, a.X, b.X), If((i And 2) = 0, a.Y, b.Y), If((i And 4) = 0, a.Z, b.Z)))
+                                    lo = Vector3d.ComponentMin(lo, p) : hi = Vector3d.ComponentMax(hi, p)
+                                Next
+                                Return (lo, hi)
+                            End Function
+        Dim desdeLaVista = Function() As Func(Of Havok.Physics.NiTransformDelMotor?)
+#If DEBUG Then
+                               GatePreguntasDelEncuadre += 1
+#End If
+                               Dim c As Havok.Physics.NiTransformDelMotor? = EngineCameraLaw.CameraWorld(vista.GetViewMatrix(), vista.GetEyePosition())
+                               Return Function() c
+                           End Function
+        Dim centroDe = Function(caja As (Mn As Vector3d, Mx As Vector3d)) As Vector3
+                           Dim medio = (caja.Mn + caja.Mx) * 0.5
+                           Return CType(derecha * medio.X + adelante * medio.Y + arriba * medio.Z, Vector3)
+                       End Function
+        ' the distance a box asks for from the view's focus: the farther side of the width and of the height, what comes towards the eye (OrbitCamera.Forward goes from
+        ' the focus to it), and its farthest corner
+        Dim pide = Function(caja As (Mn As Vector3d, Mx As Vector3d)) As Single
+                       Dim foco = enLaVista(New Vector3d(vista.FocusPosition)), lo = foco - caja.Mn, hi = caja.Mx - foco, lejos = Vector3d.ComponentMax(lo, hi)
+                       Return DistanciaDeEncuadre(CType(New Vector3d(lejos.X, hi.Y, lejos.Z) * 2.0, Vector3), CSng(lejos.Length))
+                   End Function
+
+        ' the camera that frames the box of any turn, and what is drawn from it: what turns, and the box of what does not
+        Dim deTodoGiro = cajaEnLaVista(New Vector3d(minB), New Vector3d(maxB)), centroT = (minB + maxB) * 0.5F
+        vista.FocusPosition = centroT
+        Dim distanciaT = pide(deTodoGiro)
+        vista.distance = distanciaT
+        Dim giran As New List(Of PreviewModel.RenderableMesh), camaraT = desdeLaVista()
+        Dim quietas = (Mn:=New Vector3d(Double.MaxValue), Mx:=New Vector3d(Double.MinValue)), primera = quietas, mn, mx As Vector3d
+        Dim sumar = Function(a As (Mn As Vector3d, Mx As Vector3d), lo As Vector3d, hi As Vector3d) (Mn:=Vector3d.ComponentMin(a.Mn, lo), Mx:=Vector3d.ComponentMax(a.Mx, hi))
+        For Each m In MallasDelEncuadre()
+            Dim g = m.MeshData.Meshgeometry
+            If m.NifConBillboard AndAlso SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camaraT, derecha, adelante, arriba, mn, mx) Then
+                giran.Add(m)
+                primera = sumar(primera, mn, mx)
+            ElseIf Not PreviewModel.RenderableMesh.NoVertexBox(CType(g.Minv, Vector3), CType(g.Maxv, Vector3)) Then
+                Dim c = cajaEnLaVista(g.Minv, g.Maxv)
+                quietas = sumar(quietas, c.Mn, c.Mx)
+            End If
+        Next
+        If giran.Count = 0 Then Return Nothing
+        primera = sumar(primera, quietas.Mn, quietas.Mx)
+        ' what is drawn from the view, along its axes
+        Dim dibujada = Function() As (Mn As Vector3d, Mx As Vector3d)
+                           Dim r = quietas, camara = desdeLaVista(), lo, hi As Vector3d
+                           For Each m In giran
+                               If SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camara, derecha, adelante, arriba, lo, hi) Then r = sumar(r, lo, hi)
+                           Next
+                           Return r
+                       End Function
+        ' the distance for a focus; caja: what is drawn from near it, whose answer is where the first question goes
+        Dim distancia = Function(foco As Vector3, caja As (Mn As Vector3d, Mx As Vector3d)) As Single
+                            vista.FocusPosition = foco
+                            Dim noEntra = EngineCameraLaw.NearDistance, entra = pide(deTodoGiro), senalada = pide(caja), alMedio = False
+                            Do
+                                Dim d = If(Not alMedio AndAlso senalada > noEntra AndAlso senalada < entra, senalada, noEntra + (entra - noEntra) * 0.5F)
+                                If Not (d > noEntra AndAlso d < entra) Then Return entra
+                                vista.distance = d
+                                Dim pedida = pide(dibujada())
+                                If pedida <= d Then entra = d Else noEntra = d
+                                senalada = If(pedida < entra, pedida, MathF.BitDecrement(entra))
+                                alMedio = Not alMedio
+                            Loop
+                        End Function
+
+        vista.FocusPosition = centroDe(primera)
+        vista.distance = pide(primera)
+        Dim segunda = dibujada()
+        Dim centrado = centroDe(segunda)
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits [billboard-framing-ends] directed mutant: the framing asked again until one repeats itself, stopped at twice the bound the rule asks for.
+        If Fo4GBufferConstants.GateMutantOn("billboard-framing-until-repeats") Then
+            Dim vistos As New HashSet(Of (Vector3, Single))
+            While vistos.Add((vista.FocusPosition, vista.distance)) AndAlso GatePreguntasDelEncuadre <= 2 * TopeDePreguntasDelEncuadre
+                segunda = dibujada()
+                vista.FocusPosition = centroDe(segunda)
+                vista.distance = pide(segunda)
+            End While
+            centrado = vista.FocusPosition
+        End If
+#End If
+        Dim suya = distancia(centrado, segunda)
+        If suya < distanciaT Then Return (centrado, suya)
+        Dim laOtra = distancia(centroT, primera)
+        Return If(laOtra < suya, (centroT, laOtra), (centrado, suya))
+    End Function
 
     ''' <summary>THE APP'S FRAMING OF A BOX (the body of <see cref="CenterCamera"/>, which frames the scene's box with it): the orbit's focus on the box's
     ''' centre, the distance that fits its height and width in the view plus the margin, the zoom limits around it and the angles reset. CierreEnLoteNpcGate's
@@ -4905,10 +5043,13 @@ Public Class PreviewControl
         ' 2) Centro y tamaño
         Dim center As Vector3 = (minB + maxB) * 0.5F
         Dim size As Vector3 = maxB - minB
+        PonerEncuadre(center, DistanciaDeEncuadre(size, size.Length * 0.5F))
+    End Sub
 
-        ' 3) Focus y orbit mode
-        camera.FocusPosition = center
-
+    ''' <summary>The distance the framing gives a box of <paramref name="size"/> seen from the front (X its width, Z its height, Y its depth towards the eye) whose
+    ''' points reach <paramref name="alcance"/> from the focus: it fits the view with the margin, and no point of what does not turn to the camera is nearer than
+    ''' the game's near plane at any angle.</summary>
+    Friend Function DistanciaDeEncuadre(size As Vector3, alcance As Single) As Single
         ' 4) Parámetros de cámara
         Dim fovY As Single = MathHelper.DegreesToRadians(PreviewFovYDegrees)
         Dim aspect As Single = Me.Width / CSng(Me.Height)
@@ -4931,8 +5072,13 @@ Public Class PreviewControl
         ' The auto framing never zooms in past the game's near plane (EngineCameraLaw.NearDistance): with the bounding sphere's
         ' radius every point stays at least that far from the eye for any kept orbit angle, so a small object does not raise the
         ' frame's closer-than-near notice by itself. Manual zoom is not limited.
-        idealDistance = Math.Max(idealDistance, size.Length * 0.5F + EngineCameraLaw.NearDistance)
-        Dim oldMin = camera.MinDistance, oldMax = camera.MaxDistance
+        Return Math.Max(idealDistance, alcance + EngineCameraLaw.NearDistance)
+    End Function
+
+    ''' <summary>The orbit's focus on <paramref name="foco"/>, the distance and the zoom limits around it, and the angles reset.</summary>
+    Private Sub PonerEncuadre(foco As Vector3, idealDistance As Single)
+        ' 3) Focus y orbit mode
+        camera.FocusPosition = foco
         camera.MaxDistance = idealDistance * 10
         camera.MinDistance = idealDistance / 10
         Dim clampedDist = Math.Clamp(idealDistance, camera.MinDistance, camera.MaxDistance)

@@ -90,9 +90,14 @@ Friend Module NodeRestLayer
         Return MundoDeNivel(o, local, parentWorld, sse)
     End Function
 
-    ''' <summary>pre-S7 paso 9 (unidad 5): the drawn NIF's camera (Nifcontent_Class_Manolo.CamaraDeDibujo), Nothing outside a preview.</summary>
+    ''' <summary>The camera of the question this thread is answering (<see cref="DrawnGlobalDesde"/>), in place of the drawn NIF's for every world read to answer it;
+    ''' Nothing: no question.</summary>
+    <ThreadStatic> Private _camaraPreguntada As Func(Of Havok.Physics.NiTransformDelMotor?)
+
+    ''' <summary>pre-S7 paso 9 (unidad 5): the drawn NIF's camera (Nifcontent_Class_Manolo.CamaraDeDibujo), Nothing outside a preview; the asked one inside
+    ''' <see cref="DrawnGlobalDesde"/>.</summary>
     Private Function CamaraDe(nif As Nifcontent_Class_Manolo) As Havok.Physics.NiTransformDelMotor?
-        Dim f = nif.CamaraDeDibujo
+        Dim f = If(_camaraPreguntada, nif.CamaraDeDibujo)
         Return If(f Is Nothing, CType(Nothing, Havok.Physics.NiTransformDelMotor?), f())
     End Function
 
@@ -773,10 +778,9 @@ Friend Module NodeRestLayer
     ''' <para>The contract (propuesta_raiz.md 5.1): Nothing only when the drawn world IS the file's by construction - File, or a mounted
     ''' root whose NIF local is already the identity in bits (and, with S6e, direct children already at translation 0), with no controller
     ''' writing on the chain; Remounted always composes. Its readers: NoteExcluded / GateNoteChain read only Driven; NifOwnWorld falls back
-    ''' to the file only on Nothing; TransformRestSweep passes File.</para>
-    ''' <para><paramref name="conCamara"/> False: without the turn of its NiBillboardNodes, as before a preview's first frame (DrawnGlobalSinGiro).</para></summary>
+    ''' to the file only on Nothing; TransformRestSweep passes File.</para></summary>
     Friend Function DrawnGlobalOrNothing(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
-                                         Optional report As ChainReport = Nothing, Optional conCamara As Boolean = True) As Transform_Class
+                                         Optional report As ChainReport = Nothing) As Transform_Class
         If o Is Nothing OrElse nif Is Nothing Then Return Nothing
         Using NifStaticState.Ambito(nif)
             Dim sse = NifSceneVisibility.TracedEngine(nif)
@@ -802,7 +806,7 @@ Friend Module NodeRestLayer
             siempreMundo = Fo4GBufferConstants.GateMutantOn("wr-contract-always-world")
 #End If
             ' pre-S7 paso 9 (unidad 5): a NiBillboardNode of the chain under the preview's camera turns: the drawn world is not the file's
-            Dim camara = If(conCamara, CamaraDe(nif), CType(Nothing, Havok.Physics.NiTransformDelMotor?))
+            Dim camara = CamaraDe(nif)
             Dim giro = camara.HasValue AndAlso sse.HasValue AndAlso ChainHasBillboard(o, nif)
             If origin = GameAttachLaw.NifChainOrigin.File AndAlso Not ChainHasController(o, nif) AndAlso Not giro AndAlso Not siempreMundo Then Return Nothing
             ' pre-S7 paso 9 (F1-2): the chain up by the engine's parents (NifLinkLaw), then folded TOP-DOWN, each level by its class's
@@ -943,24 +947,33 @@ Friend Module NodeRestLayer
         End Sub
     End Class
 
-    ''' <summary>The turns that move <paramref name="o"/> when its drawn world is composed from <paramref name="origin"/> (DrawnGlobalOrNothing); Nothing: none
-    ''' does - no NiBillboardNode above it that turns, a NIF of no traced game (its nodes do not turn, NivelDibujado), or a shape hung from the mount without
-    ''' its NIF's nodes (Remounted).</summary>
-    Friend Function TodoGiroDe(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As TodoGiro
-        If o Is Nothing OrElse nif Is Nothing OrElse origin = GameAttachLaw.NifChainOrigin.Remounted OrElse Not NifSceneVisibility.TracedEngine(nif).HasValue Then Return Nothing
+    ''' <summary>The NiBillboardNodes that turn <paramref name="o"/> when its drawn world is composed from <paramref name="origin"/> (DrawnGlobalOrNothing), from
+    ''' the nearest up, with their mode &amp; 7; empty: none does - no NiBillboardNode above it that turns, a NIF of no traced game (its nodes do not turn,
+    ''' NivelDibujado), or a shape hung from the mount without its NIF's nodes (Remounted).</summary>
+    Friend Function NodosQueGiran(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As List(Of (Modo As UShort, Nodo As NiBillboardNode))
+        Dim nodos As New List(Of (Modo As UShort, Nodo As NiBillboardNode))
+        If o Is Nothing OrElse nif Is Nothing OrElse origin = GameAttachLaw.NifChainOrigin.Remounted OrElse Not NifSceneVisibility.TracedEngine(nif).HasValue Then Return nodos
         Using NifStaticState.Ambito(nif)
-            Dim nodos As New List(Of (Modo As UShort, Mundo As Transform_Class))
             Dim vistos As New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
             Dim cur As NiAVObject = o
             While cur IsNot Nothing AndAlso vistos.Add(cur)
                 Dim bb = TryCast(cur, NiBillboardNode)
                 If bb IsNot Nothing Then
                     Dim modo = CUShort(bb.BillboardMode) And 7US
-                    If modo < 6US Then nodos.Add((modo, DrawnGlobalSinGiro(bb, nif, origin)))
+                    If modo < 6US Then nodos.Add((modo, bb))
                 End If
                 cur = Padre(nif, cur)
             End While
-            Return If(nodos.Count = 0, Nothing, New TodoGiro(nodos))
+            Return nodos
+        End Using
+    End Function
+
+    ''' <summary>The turns that move <paramref name="o"/> (<see cref="NodosQueGiran"/>); Nothing: none does.</summary>
+    Friend Function TodoGiroDe(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As TodoGiro
+        Dim nodos = NodosQueGiran(o, nif, origin)
+        If nodos.Count = 0 Then Return Nothing
+        Using NifStaticState.Ambito(nif)
+            Return New TodoGiro(nodos.Select(Function(n) (n.Modo, DrawnGlobalSinGiro(n.Nodo, nif, origin))).ToList())
         End Using
     End Function
 
@@ -971,11 +984,27 @@ Friend Module NodeRestLayer
         Return If(DrawnGlobalOrNothing(o, nif, origin, report), FileGlobal(o, nif))
     End Function
 
+    ''' <summary><see cref="DrawnGlobal"/> as drawn from <paramref name="camara"/> and not from the drawn NIF's: the NiBillboardNodes of its chain, and of every world its
+    ''' controllers read (a NiLookAtInterpolator's), turned to that camera - of a view not drawn yet (PreviewControl's framing) - or to none when it answers Nothing
+    ''' (<see cref="SinCamara"/>).</summary>
+    Friend Function DrawnGlobalDesde(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                     camara As Func(Of Havok.Physics.NiTransformDelMotor?)) As Transform_Class
+        Dim deAfuera = _camaraPreguntada
+        _camaraPreguntada = camara
+        Try
+            Return DrawnGlobal(o, nif, origin)
+        Finally
+            _camaraPreguntada = deAfuera
+        End Try
+    End Function
+
+    ''' <summary>No camera (<see cref="DrawnGlobalDesde"/>): no NiBillboardNode turns.</summary>
+    Friend ReadOnly SinCamara As Func(Of Havok.Physics.NiTransformDelMotor?) = Function() Nothing
+
     ''' <summary><see cref="DrawnGlobal"/> without the turn of its NiBillboardNodes: the world of a preview before its first frame, the same bits whatever
     ''' camera drew last.</summary>
     Friend Function DrawnGlobalSinGiro(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As Transform_Class
-        If o Is Nothing OrElse nif Is Nothing Then Return New Transform_Class()
-        Return If(DrawnGlobalOrNothing(o, nif, origin, Nothing, conCamara:=False), FileGlobal(o, nif))
+        Return DrawnGlobalDesde(o, nif, origin, SinCamara)
     End Function
 
     ''' <summary>The file's world transform of <paramref name="o"/> (Transform_Class.GetGlobalTransform, by the block's kind), with the local the
