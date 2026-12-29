@@ -173,8 +173,8 @@ Public Module EngineSkinLaw
     ''' </list></item>
     ''' <item>Fallout 4, a BoneData with MORE entries than bones, and Skyrim SE, MORE bone links than the NiSkinData's bones: no fault - the
     ''' engine reads n bones (EngineBones; CutToEngineBones). User decision of 17-dec-2026: "como el juego", no "out of sync".</item>
-    ''' <item>Any other pair (no game traced, or a skin class the NIF's game is not traced with here - "a NIF of another game", sent to S9 by
-    ''' the user, memory project-fo4-nif-otro-juego-sin-guarda): a skin with no bone, a bone link that names no node or a bone data count that
+    ''' <item>Any other pair (no game traced, or a skin class the NIF's game is not traced with here - a piece of the other game is drawn in no
+    ''' view, NifSceneVisibility.NifOfOtherGame; this verdict is the file's own, whatever game is active): a skin with no bone, a bone link that names no node or a bone data count that
     ''' is not the bones' is not traced - UNDEFINED, the reason says so (coordinator's decision of 17-dec-2026).</item>
     ''' </list>
     ''' "Put on an actor" = GameAttachLaw.IsActorPiece (the host assembled it into an actor). A skin the engine uses, a geometry without skin
@@ -222,8 +222,8 @@ Public Module EngineSkinLaw
             ' never used - nor their nodes (SinResolver looks at the first n)
             Return SinResolver(nif, enlaces, n, worn, "Skyrim SE")
         End If
-        ' no game traced, or a skin class the NIF's game is not traced with here: the theme "a NIF of another game", which the user sent to S9
-        ' (memory project-fo4-nif-otro-juego-sin-guarda; coordinator's decision of 17-dec-2026): "not traced", not drawn, with the notice
+        ' no game traced, or a skin class the NIF's game is not traced with here (coordinator's decision of 17-dec-2026): "not traced", not drawn, with the
+        ' notice. S9 does not change it: whether the piece is the other game's is NifSceneVisibility.NifOfOtherGame's question
         If enlaces.Count = 0 Then
             Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"A {skin.GetType().Name} with no bone, not traced for this NIF's game: the preview cannot place it")
         End If

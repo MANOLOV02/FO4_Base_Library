@@ -894,7 +894,7 @@ Friend Module NodeRestLayer
     End Sub
 #End If
 
-    ''' <summary>THE PLACES A POINT CAN TAKE while the NiBillboardNodes above it turn to a camera (EngineCompositor.BillboardWorld: every turn is about
+    ''' <summary>A BOUND OF THE PLACES A POINT CAN TAKE while the NiBillboardNodes above it turn to a camera (EngineCompositor.BillboardWorld: every turn is about
     ''' the node's pivot and keeps the distances), as a box (<see cref="Barrer"/>). By the mode of the node, &amp; 7: 1 leaves its Y where it is and 5 takes
     ''' the world's rotation instead of its own, so its Z is the world's - the point goes around that axis -; 0 and 2 to 4 leave no axis - the sphere on the
     ''' pivot -; 6 and 7 do not turn. Under more than one node, the sphere on the outermost pivot whose radius is the point's distance to the nearest pivot

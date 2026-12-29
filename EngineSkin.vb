@@ -29,9 +29,27 @@ Public Module EngineSkin
     ''' SSE rec 3902 reads v4.xyzw) and four BLENDINDICES.</summary>
     Public Const Slots As Integer = 4
 
-    ''' <summary>The game whose row the app's skin takes: the active game (Config_App.Current.Game), the one the gate reads.</summary>
+    ''' <summary>The game whose row the app's skin takes when no file says it: the active game (Config_App.Current.Game), the one the gate reads.</summary>
     Public Function LawGame() As Config_App.Game_Enum
         Return Config_App.Current.Game
+    End Function
+
+    ''' <summary>The game whose row the skin of a file takes, by the version its header declares (NifSceneVisibility.TracedEngine), whatever game is active: a scene loaded with
+    ''' the other game on is, back in its own, the one loaded in it (ShadowGate --other-game [og-back]). Nothing for a file of no traced game. A shape asks once, when it is
+    ''' extracted (SkinnedGeometry.SkinGame).</summary>
+    Friend Function FileLawGame(archivo As NiflySharp.NiVersion) As Config_App.Game_Enum?
+#If DEBUG Then
+        ' ShadowGate --other-game [og-back] directed mutant: the skin by the game that was active when the scene was loaded.
+        If Fo4GBufferConstants.GateMutantOn("skin-law-active-game") Then Return Nothing
+#End If
+        Dim sse = NifSceneVisibility.TracedEngine(archivo)
+        If Not sse.HasValue Then Return Nothing
+        Return If(sse.Value, Config_App.Game_Enum.Skyrim, Config_App.Game_Enum.Fallout4)
+    End Function
+
+    ''' <summary><paramref name="delArchivo"/> (<see cref="FileLawGame"/>), or the active game when the file has none.</summary>
+    Friend Function LawGame(delArchivo As Config_App.Game_Enum?) As Config_App.Game_Enum
+        Return If(delArchivo, LawGame())
     End Function
 
     ''' <summary>cb10 of a draw: 3 rows per bone, row r of bone k = column r of OpenTK's (bones(k) * transform) (the engine's 3x4 bone
@@ -131,7 +149,7 @@ Public Module EngineSkin
         Return CSng(b) / 255.0F
     End Function
 
-    ''' <summary>THE GATE, one for the view and the bake: a 4-slot skin of Fallout 4 or Skyrim SE (the active game). The law is 4-slot
+    ''' <summary>THE GATE, one for the view and the bake: a 4-slot skin of Fallout 4 or Skyrim SE takes the engine's law, the row of its file's game (FileLawGame). The law is 4-slot
     ''' (FO4 rec2304 L47-61, SSE rec 3902 L62-108): a skin with another slot count has none to replicate (the converters of both games
     ''' build 4: SSE P3 0x14101AB30 copies 16 bytes of weights per vertex, s1_re.md 12.5).</summary>
     Public Function UsesEngineLaw(weightsPerVertex As Integer) As Boolean
@@ -159,12 +177,12 @@ Public Module EngineSkin
     End Sub
 
     ''' <summary>The bake's entry to the law (SkinningHelper.BlendBoneMatrices): the four weights of the vertex at
-    ''' <paramref name="baseSlot"/> of the flat half array, EngineWeights of the active game; False (<paramref name="w"/> untouched) when
+    ''' <paramref name="baseSlot"/> of the flat half array, EngineWeights of <paramref name="game"/>; False (<paramref name="w"/> untouched) when
     ''' the law does not apply (UsesEngineLaw) or the slots are out of the array.</summary>
-    Friend Function TryEngineWeights(flatWgt As System.Half(), baseSlot As Integer, wpv As Integer, w() As Single) As Boolean
+    Friend Function TryEngineWeights(flatWgt As System.Half(), baseSlot As Integer, wpv As Integer, w() As Single, game As Config_App.Game_Enum) As Boolean
         If flatWgt Is Nothing OrElse w Is Nothing OrElse w.Length < Slots OrElse Not UsesEngineLaw(wpv) Then Return False
         If baseSlot < 0 OrElse baseSlot + Slots > flatWgt.Length Then Return False
-        EngineWeights(LawGame(), CSng(flatWgt(baseSlot)), CSng(flatWgt(baseSlot + 1)), CSng(flatWgt(baseSlot + 2)), CSng(flatWgt(baseSlot + 3)), w)
+        EngineWeights(game, CSng(flatWgt(baseSlot)), CSng(flatWgt(baseSlot + 1)), CSng(flatWgt(baseSlot + 2)), CSng(flatWgt(baseSlot + 3)), w)
         Return True
     End Function
 

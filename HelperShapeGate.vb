@@ -91,6 +91,15 @@ Public Module HelperShapeGate
         Return ShownBy(NifSceneVisibility.HelperSinLaLigadura(shape), vis.HiddenByAncestor, Config_App.ShowHelperShapesEfectivo())
     End Function
 
+    ''' <summary>S9: the line of a piece of the other game (NifSceneVisibility.NifOfOtherGame) with the active game - its one line in the frame's notice, the reason Export
+    ''' Model names it with and the one Wardrobe Manager's window of layers shows -; Nothing for a piece of this game.</summary>
+    Public Function OtherGameReason(shape As IRenderableShape) As String
+        If shape Is Nothing Then Return Nothing
+        Dim sse = Config_App.Current.Game = Config_App.Game_Enum.Skyrim
+        If Not NifSceneVisibility.NifOfOtherGame(shape.NifContent, shape.NifShape, sse) Then Return Nothing
+        Return $"NIF of another game's format or version: the app is set to {If(sse, "Skyrim SE", "Fallout 4")}"
+    End Function
+
     ''' <summary>S5 F2.2: the draw gate of an overlay layer of <paramref name="shape"/> - a geometry of its own whose cull is
     ''' <paramref name="lv"/> (NifSceneVisibility.LayerState: Fallout 4's F4EE clone, Skyrim SE's skee shape) - with the same rules as a
     ''' shape's: the checkbox part (IsLayerShown) and the view's (DrawnBy over the layer's GameSkips).</summary>
@@ -126,10 +135,10 @@ Public Module HelperShapeGate
     End Function
 
     ''' <summary>¿Puede esta shape OCLUIR a otra? El único predicado de la herramienta de capas de WM (LayeringSession). Independiente de la casilla y de la
-    ''' vista: excluye RenderHide, las helper shapes y lo que el MOTOR no dibuja nunca (NifSceneVisibility: C-ANC, C-NAN). Se evalúa
+    ''' vista: excluye RenderHide, las helper shapes, lo que el MOTOR no dibuja nunca (NifSceneVisibility: C-ANC, C-NAN) y la pieza del otro juego (S9). Se evalúa
     ''' fresco: lo llama un botón, no un frame.</summary>
     Public Function IsOccluderCandidate(shape As IRenderableShape) As Boolean
-        If shape Is Nothing OrElse shape.RenderHide Then Return False
+        If shape Is Nothing OrElse shape.RenderHide OrElse OtherGameReason(shape) IsNot Nothing Then Return False
         Return OccluderBy(shape.IsHelperShape, NifSceneVisibility.Evaluate(shape))
     End Function
 

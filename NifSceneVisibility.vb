@@ -1569,7 +1569,11 @@ Public Module NifSceneVisibility
     ''' NodeRestLayer, SkinningHelper.MountedSkin, RenderableMesh's layer readers, MaterialData's rest law) - and NPC Manager's worn piece, whose
     ''' load byte (IRenderableShape.EngineDynamicLoad) it decides (S6 audit r1 au-06: Public for that host).</summary>
     Public Function TracedEngine(nif As NifFile) As Boolean?
-        Dim ver = nif.Header?.Version
+        Return TracedEngine(nif.Header?.Version)
+    End Function
+
+    ''' <summary><see cref="TracedEngine"/> of a file by the version its header declares.</summary>
+    Friend Function TracedEngine(ver As NiVersion) As Boolean?
         If ver Is Nothing Then Return Nothing
         If ver.IsSSE() Then Return True
         If ver.IsFO4() Then Return False
@@ -1582,6 +1586,34 @@ Public Module NifSceneVisibility
             Return True
         End If
         Return Nothing
+    End Function
+
+    ''' <summary>S9 (user decisions of 26-dec-2026): THE QUESTION "is this piece's file the other game's?" for a frame of the game <paramref name="frameIsSse"/> -
+    ''' the piece is drawn in no view and its one line says so (HelperShapeGate.OtherGameReason).
+    ''' <list type="bullet">
+    ''' <item>A Skyrim SE frame: its own are the streams its loader takes (72..100, SseLoaderLaw.InLoaderWindow 0x140EE5E3C / 0x140EE5E54) - of a BSTriShape, only stream
+    ''' 100: NiflySharp reads the vertices of no other in that window.</item>
+    ''' <item>A Fallout 4 frame: its own are the ones TracedEngine says are Fallout 4's. A stream-100 BSTriShape passes that game's load but its vertices are copied raw
+    ''' (0x141818910) and POSITION read as four halves (0x14182323F..25F) where the file has three floats; a NiTriShape never registers (OnVisible
+    ''' 0x1416C9110 = ret). No game traced: not Fallout 4's.</item>
+    ''' </list>
+    ''' <paramref name="shape"/> Nothing: the file alone.</summary>
+    Friend Function NifOfOtherGame(nif As NifFile, shape As INiShape, frameIsSse As Boolean) As Boolean
+        If nif Is Nothing Then Return False
+#If DEBUG Then
+        ' ShadowGate --other-game [og-image] and ParityGate other-game-law [ogl-table] directed mutant: no file is the other game's.
+        If Fo4GBufferConstants.GateMutantOn("other-game-drawn") Then Return False
+#End If
+        If frameIsSse Then Return Not (SseLoaderLaw.InLoaderWindow(nif) AndAlso (nif.Header.Version.IsSSE() OrElse Not TypeOf shape Is BSTriShape))
+        Dim juego = TracedEngine(nif)
+        Return Not (juego.HasValue AndAlso Not juego.Value)
+    End Function
+
+    ''' <summary>S9: a piece of <paramref name="nif"/> is not of the actor's group (PreviewModel.FadeGroups: the centre and the sphere the actor fades by): the other
+    ''' game's file that the frame's game does not load - Skyrim SE outside 72..100, Fallout 4 outside 72..130 -, a model that is not in the scene. Fallout 4 loads the
+    ''' streams 83 and 100: they count, as in the game.</summary>
+    Friend Function OutOfTheActorsGroup(nif As NifFile, frameIsSse As Boolean) As Boolean
+        Return NifOfOtherGame(nif, Nothing, frameIsSse) AndAlso Not If(frameIsSse, SseLoaderLaw.InLoaderWindow(nif), SseLoaderLaw.InFallout4LoaderWindow(nif))
     End Function
 
     ''' <summary>C-NAN. <paramref name="chain"/> = padres de la forma, del padre directo a la raíz.</summary>

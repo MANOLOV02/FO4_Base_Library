@@ -442,7 +442,7 @@ float editViewOutputAlpha(in float a)
 // vertex alpha out (SseRenderPassLaw.LitTestReadsVertexAlpha): mad r0.x, cb2[3].z, r0.w, -cb11[0].x (rec 10239 l. 120).
 in vec3 vTestTexcoord;
 uniform bool bSseTestEngineStage;   // the shape has the engine's buffer (RenderableMesh.HasEngineStage); without it the test takes no texture and no
-                                    // vertex alpha, 1.0 x the material's (user decision P-S7-4)
+                                    // vertex alpha, 1.0 x the material's (user decision P-S7-4; a piece of this game: RenderableMesh.EngineStageGap)
 uniform bool bSseTestReadsVertexAlpha;
 // t0.a at the colour pass's uv, with the views' textures before any discard; the flat view's t0 is white (SseLitTextures).
 float editViewTestTexel(in float baseAlpha)

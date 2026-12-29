@@ -185,6 +185,9 @@ Public Structure SkinnedGeometry
     ''' <summary>A referenced vertex has a draw weight &lt; 0 (GPUBoneWeights): the per-bone box does not hold it (rev-25: the exact box
     ''' per frame instead, BoneBoxesUsable False).</summary>
     Public HasNegativeWeight As Boolean
+    ''' <summary>The game of this shape's skin by its file, asked once at the extraction (EngineSkin.FileLawGame): the palette, the weights, the matrix per vertex and the bake
+    ''' read it (EngineSkin.LawGame). Nothing: a file of no traced game, the active one's law.</summary>
+    Public SkinGame As Config_App.Game_Enum?
     ''' <summary>The skin the engine draws when it is not Skinning's: a v83 NiTriShape the engine converts, whose weights and indices are
     ''' P3's (NiTriShapeGeometry.EngineDrawSkinning; Skyrim SE). Read through SkinningHelper.DrawSkinning only while Skinning still holds
     ''' the BoneWeights array it was taken with (EngineDrawSkinFor): a later replacement of Skinning (MorphingHelper.RemoveZaps compacts
@@ -219,7 +222,7 @@ Public Structure SkinnedGeometry
     ' marca si PerVertexSkinMatrix está al día; si no, EnsurePerVertexSkinMatrix lo recompone lazy desde
     ' BoneMatsPose cuando un lector (bounds/picking/export/occlusion) realmente lo pide.
     Public PerVertexMatrixValid As Boolean
-    ''' <summary>PerVertexSkinMatrix holds the engine's blend (EngineSkin.BlendSkin, the row of the active game: UsesEngineLaw) of the palette
+    ''' <summary>PerVertexSkinMatrix holds the engine's blend (EngineSkin.BlendSkin, the row of the file's game, SkinGame: UsesEngineLaw) of the palette
     ''' GPUBoneMatrices holds, vertex by vertex - written with it by its three writers (ExtractSkinnedGeometry, RecomputeGPUBoneMatrices,
     ''' EnsurePerVertexSkinMatrix: FillPerVertexSkinMatrix's result). The engine stage's CPU route reuses it instead of blending again
     ''' (RenderableMesh.EngineSharesViewSkin).</summary>
@@ -348,8 +351,8 @@ Public Class SkinningHelper
     ''' (<c>0x141015800</c>, sin escala por hueso). Las tres filas del motor son las columnas 0..2 de la matriz de la app (fila de vector,
     ''' <see cref="EngineSkin.PaletteRows"/>: fila r del hueso = columna r de la matriz), y la cuarta columna es (0, 0, 0, 1). Reemplaza a
     ''' <c>poseT.ComposeTransforms(localT).ToMatrix4d()</c> (la composicion de la app en Double, redondeada despues).</summary>
-    Private Shared Function PaletaDelMotor(shape As IRenderableShape, k As Integer, poseT As Transform_Class, localT As Transform_Class) As Matrix4d
-        Return PaletaDelMotor(TryCast(shape, IRuntimeSkinOverride)?.EscalaPorHueso, k, poseT, localT, EngineSkin.LawGame())
+    Private Shared Function PaletaDeLaForma(shape As IRenderableShape, k As Integer, poseT As Transform_Class, localT As Transform_Class, juego As Config_App.Game_Enum) As Matrix4d
+        Return PaletaDelMotor(TryCast(shape, IRuntimeSkinOverride)?.EscalaPorHueso, k, poseT, localT, juego)
     End Function
 
     ''' <summary>B2 (user decision 22-dec-2026): THE ONE COUNT of how much a skeleton moves a skinned shape from the bind pose its file
@@ -467,7 +470,7 @@ Public Class SkinningHelper
         If arreglo Is Nothing OrElse mundos Is Nothing OrElse geo.Vertices Is Nothing Then Return Nothing
         Dim datos = shape.ShapeBoneTransforms
         Dim n = Math.Min(mundos.Length, datos.Count)
-        Dim juego = EngineSkin.LawGame()
+        Dim juego = EngineSkin.LawGame(geo.SkinGame)
         Dim conA(n - 1) As Matrix4d, sinA(n - 1) As Matrix4d
         Dim mueve = False
         For k = 0 To n - 1
@@ -480,8 +483,8 @@ Public Class SkinningHelper
         Dim vc = geo.Vertices.Length
         Dim mA As New SkinMatricesSoA(vc), mC As New SkinMatricesSoA(vc)
         Dim piel = DrawSkinning(geo)
-        FillPerVertexSkinMatrix(mA, piel, conA, SkinArith.Ieee)
-        FillPerVertexSkinMatrix(mC, piel, sinA, SkinArith.Ieee)
+        FillPerVertexSkinMatrix(mA, piel, conA, SkinArith.Ieee, juego)
+        FillPerVertexSkinMatrix(mC, piel, sinA, SkinArith.Ieee, juego)
         Dim r(vc - 1) As Matrix4d
         For i = 0 To vc - 1
             Dim a = mA.ComoMatrix4d(i), c = mC.ComoMatrix4d(i)
@@ -509,7 +512,7 @@ Public Class SkinningHelper
         Dim anclada = TryCast(shape, IRuntimeSkinOverride)
         If anclada Is Nothing OrElse Not anclada.HasSyntheticSkin OrElse reposo Is Nothing OrElse reposo.Length = 0 OrElse reposo(0) Is Nothing OrElse
            locales Is Nothing OrElse locales.Count = 0 Then Return Nothing
-        Return EntradaDePose(shape, 0, reposo(0), locales(0))
+        Return EntradaDePose(shape, 0, reposo(0), locales(0), EngineSkin.LawGame(EngineSkin.FileLawGame(shape.NifContent?.Header?.Version)))
     End Function
 
     ''' <summary>THE ONE SEAT of a pose entry of the view (the extraction's and the recompute's, posed and drawn, multi-bone and single-bone):
@@ -526,19 +529,19 @@ Public Class SkinningHelper
     ''' paso 11 to this fix the Protectron's LightPlane:0 (scale 0,2488) was drawn 4 times bigger at a quarter of its height. Skyrim SE's palette
     ''' (0x141015800) is that operator* itself: the same bits either way (ParityGate rigid-world [rw-sse-palette]).</item>
     ''' </list></summary>
-    Private Shared Function EntradaDePose(shape As IRenderableShape, k As Integer, poseT As Transform_Class, localT As Transform_Class) As Matrix4d
+    Private Shared Function EntradaDePose(shape As IRenderableShape, k As Integer, poseT As Transform_Class, localT As Transform_Class, juego As Config_App.Game_Enum) As Matrix4d
         Dim anclada = TryCast(shape, IRuntimeSkinOverride)
 #If DEBUG Then
         ' ParityGate rigid-world's directed mutant: the skin's palette for a rigid geometry (the law from pre-S7 paso 11 to 18-dec-2026)
         If Fo4GBufferConstants.GateMutantOn("rw-palette") Then anclada = Nothing
 #End If
         If anclada IsNot Nothing AndAlso anclada.HasSyntheticSkin Then
-            Return poseT.ComposeDelMotor(localT, EngineSkin.LawGame() = Config_App.Game_Enum.Skyrim).ToMatrix4d()
+            Return poseT.ComposeDelMotor(localT, juego = Config_App.Game_Enum.Skyrim).ToMatrix4d()
         End If
-        Return PaletaDelMotor(shape, k, poseT, localT)
+        Return PaletaDeLaForma(shape, k, poseT, localT, juego)
     End Function
 
-    ''' <summary><see cref="PaletaDelMotor"/> with the array and the game given: the one body (ParityGate bone-scale-array [bsa-paleta] reads
+    ''' <summary><see cref="PaletaDeLaForma"/> with the array given: the one body (ParityGate bone-scale-array [bsa-paleta] reads
     ''' it against the exe's palette, emu_pal; FaceTint CLI --neckseam measures the NNAM with it). Public: the CLI is not a friend assembly.</summary>
     Public Shared Function PaletaDelMotor(arreglo As BoneScaleArray.EntradaDeEscala(), k As Integer, poseT As Transform_Class, localT As Transform_Class,
                                           juego As Config_App.Game_Enum) As Matrix4d
@@ -570,7 +573,7 @@ Public Class SkinningHelper
     ''' </summary>
     Private Shared Function BlendEnScratch(boneWeights As System.Half(), boneIndices As Byte(), baseIdx As Integer,
                                            wpv As Integer, precomputed() As Matrix4d, flatPal As Single(),
-                                           sc As BlendScratch) As BlendScratch
+                                           sc As BlendScratch, juego As Config_App.Game_Enum) As BlendScratch
         If flatPal Is Nothing Then Return Nothing
         If boneWeights Is Nothing OrElse boneIndices Is Nothing OrElse precomputed.Length = 0 OrElse wpv <= 0 Then Return Nothing
         Dim available As Integer = Math.Min(wpv, Math.Min(boneWeights.Length - baseIdx, boneIndices.Length - baseIdx))
@@ -583,8 +586,7 @@ Public Class SkinningHelper
         ' EngineSkin.TryEngineWeights (piel de 4 ranuras); qué ranura entra a la suma, EngineSkin.BakeSlotCounts (FO4: peso > 0; SSE:
         ' todas, cero y negativo incluidos). Otra cantidad de ranuras: la normalizada de abajo.
         Dim ckW = sc.CkW
-        If available >= EngineSkin.Slots AndAlso EngineSkin.TryEngineWeights(boneWeights, baseIdx, wpv, ckW) Then
-            Dim juego = EngineSkin.LawGame()
+        If available >= EngineSkin.Slots AndAlso EngineSkin.TryEngineWeights(boneWeights, baseIdx, wpv, ckW, juego) Then
             For j = 0 To EngineSkin.Slots - 1
                 If EngineSkin.BakeSlotCounts(juego, ckW(j)) Then
                     Dim idxc = boneIndices(baseIdx + j)
@@ -635,7 +637,7 @@ Public Class SkinningHelper
     ''' camino vectorial, y por eso las trampas #4 (orden de los selects) y #5 (NaN) no aplican.</para>
     ''' </summary>
     Public Shared Function BlendBoneMatrices(boneWeights As System.Half(), boneIndices As Byte(), baseIdx As Integer, wpv As Integer, precomputed() As Matrix4d,
-                                              Optional flatPal As Single() = Nothing) As Matrix4d
+                                              juego As Config_App.Game_Enum, Optional flatPal As Single() = Nothing) As Matrix4d
         If boneWeights Is Nothing OrElse boneIndices Is Nothing OrElse precomputed.Length = 0 OrElse wpv <= 0 Then
             Return If(precomputed.Length > 0, precomputed(0), Matrix4d.Identity)
         End If
@@ -643,7 +645,7 @@ Public Class SkinningHelper
         Dim sc = GetBlendScratch(Math.Max(available, EngineSkin.Slots))
 
         If flatPal IsNot Nothing Then
-            Dim listo = BlendEnScratch(boneWeights, boneIndices, baseIdx, wpv, precomputed, flatPal, sc)
+            Dim listo = BlendEnScratch(boneWeights, boneIndices, baseIdx, wpv, precomputed, flatPal, sc, juego)
             If listo IsNot Nothing Then Return FastGeom.LoadMatrixS(listo.Acc, 0)
             ' `Nothing` = una de las ramas de excepcion: se resuelven abajo, con la MISMA ley.
         End If
@@ -653,8 +655,7 @@ Public Class SkinningHelper
         ' vectorial contra escalar DENTRO del camino de la paleta, con FastGeom.ForzarEscalarS.
         Dim nUsed As Integer = 0
         Dim ckW = sc.CkW
-        If available >= EngineSkin.Slots AndAlso EngineSkin.TryEngineWeights(boneWeights, baseIdx, wpv, ckW) Then
-            Dim juego = EngineSkin.LawGame()
+        If available >= EngineSkin.Slots AndAlso EngineSkin.TryEngineWeights(boneWeights, baseIdx, wpv, ckW, juego) Then
             For j = 0 To EngineSkin.Slots - 1
                 If EngineSkin.BakeSlotCounts(juego, ckW(j)) Then
                     Dim idxc = boneIndices(baseIdx + j)
@@ -690,9 +691,9 @@ Public Class SkinningHelper
     ''' world = sum(w M v) + (1 - S) eye), so it puts such a vertex at the eye whatever its position is: no position draws its pose, and the
     ''' game's law leaves the bake (v_baked . bind = v . pose) without an answer for it. Fallout 4 computes the fourth weight
     ''' (1 - the other three): never. No triangle uses one in Skyrim SE's Data (8,617 vertices, 0 referenced).</summary>
-    Private Shared Function MezclaNula(boneWeights As System.Half(), baseIdx As Integer, wpv As Integer) As Boolean
+    Private Shared Function MezclaNula(boneWeights As System.Half(), baseIdx As Integer, wpv As Integer, juego As Config_App.Game_Enum) As Boolean
         Dim w = GetBlendScratch(EngineSkin.Slots).CkW
-        Return EngineSkin.TryEngineWeights(boneWeights, baseIdx, wpv, w) AndAlso w(0) = 0.0F AndAlso w(1) = 0.0F AndAlso w(2) = 0.0F AndAlso w(3) = 0.0F
+        Return EngineSkin.TryEngineWeights(boneWeights, baseIdx, wpv, w, juego) AndAlso w(0) = 0.0F AndAlso w(1) = 0.0F AndAlso w(2) = 0.0F AndAlso w(3) = 0.0F
     End Function
     Private NotInheritable Class BlendScratch
         Public Idx() As Integer
@@ -808,6 +809,7 @@ Public Class SkinningHelper
         Dim pesos As Single() = {0.0F, 1.0F, 0.5F, 0.25F, -0.5F, 0.75F, Single.NaN, 0.125F}
 
         Const wpvMax As Integer = 4
+        Dim juego = EngineSkin.LawGame()
         Dim wgt(wpvMax * 4 - 1) As System.Half
         Dim idx(wpvMax * 4 - 1) As Byte
         Dim a(FastGeom.MatDoubles - 1) As Double
@@ -828,7 +830,7 @@ Public Class SkinningHelper
             ' dos LEYES, no dos implementaciones: sale `escalar=0,14812919066753238`
             ' `vectorial=0,1481291949748993`, que es exactamente la diferencia Double/Single y NO un bug del
             ' vectorial. El toggle `ForzarEscalarS` compara lo que hay que comparar.
-            Dim mVec = BlendBoneMatrices(wgt, idx, baseIdx, wpv, precomputed, flatPal)
+            Dim mVec = BlendBoneMatrices(wgt, idx, baseIdx, wpv, precomputed, juego, flatPal)
             Dim mEsc As Matrix4d
             ' Se restaura el valor PREVIO, no un False fijo: si un arnes dejo el toggle encendido para
             ' medir, correr el self-test se lo apagaba en silencio y la medicion pasaba a ser del camino
@@ -836,7 +838,7 @@ Public Class SkinningHelper
             Dim previoM = FastGeom.ForzarEscalarS
             FastGeom.ForzarEscalarS = True
             Try
-                mEsc = BlendBoneMatrices(wgt, idx, baseIdx, wpv, precomputed, flatPal)
+                mEsc = BlendBoneMatrices(wgt, idx, baseIdx, wpv, precomputed, juego, flatPal)
             Finally
                 FastGeom.ForzarEscalarS = previoM
             End Try
@@ -853,18 +855,18 @@ Public Class SkinningHelper
         ' Degenerados que tienen que devolver LO MISMO por los dos caminos sin tirar.
         Dim vacio() As Matrix4d = Array.Empty(Of Matrix4d)()
         Dim palVacia = FastGeom.BuildFlatPaletteS(vacio)
-        Dim m1 = BlendBoneMatrices(wgt, idx, 0, 4, vacio)
-        Dim m2 = BlendBoneMatrices(wgt, idx, 0, 4, vacio, palVacia)
+        Dim m1 = BlendBoneMatrices(wgt, idx, 0, 4, vacio, juego)
+        Dim m2 = BlendBoneMatrices(wgt, idx, 0, 4, vacio, juego, palVacia)
         FastGeom.StoreMatrix(m1, a, 0) : FastGeom.StoreMatrix(m2, b2, 0)
         For e = 0 To FastGeom.MatDoubles - 1
             If BitConverter.DoubleToInt64Bits(a(e)) <> BitConverter.DoubleToInt64Bits(b2(e)) Then
                 Return $"[skin-blend-empty] element {e} differs with an empty palette"
             End If
         Next
-        If BlendBoneMatrices(Nothing, idx, 0, 4, precomputed, flatPal) <> precomputed(0) Then
+        If BlendBoneMatrices(Nothing, idx, 0, 4, precomputed, juego, flatPal) <> precomputed(0) Then
             Return "[skin-blend-nulo] pesos Nothing no devolvio precomputed(0)"
         End If
-        If BlendBoneMatrices(wgt, idx, 0, 0, precomputed, flatPal) <> precomputed(0) Then
+        If BlendBoneMatrices(wgt, idx, 0, 0, precomputed, juego, flatPal) <> precomputed(0) Then
             Return "[skin-blend-wpv0] wpv=0 no devolvio precomputed(0)"
         End If
 
@@ -880,12 +882,12 @@ Public Class SkinningHelper
                 Dim baseIdx As Integer = CInt(NextB() Mod 3UL) * 4
                 ' Mismo criterio que el bucle de arriba: los dos lados con la paleta plana, el escalar
                 ' forzado con el toggle. Ver el comentario de alla.
-                Dim gVec = BlendBoneMatrices(wgt, idx, baseIdx, 4, precomputed, flatPal)
+                Dim gVec = BlendBoneMatrices(wgt, idx, baseIdx, 4, precomputed, juego, flatPal)
                 Dim gEsc As Matrix4d
                 Dim previoG = FastGeom.ForzarEscalarS
                 FastGeom.ForzarEscalarS = True
                 Try
-                    gEsc = BlendBoneMatrices(wgt, idx, baseIdx, 4, precomputed, flatPal)
+                    gEsc = BlendBoneMatrices(wgt, idx, baseIdx, 4, precomputed, juego, flatPal)
                 Finally
                     FastGeom.ForzarEscalarS = previoG
                 End Try
@@ -957,6 +959,7 @@ Public Class SkinningHelper
         ' the contract of EngineSkinLaw: a skin the engine uses reads as many bones as binds; any other skin takes none
         If boneTrans.Count <> bones.Count Then Throw New InvalidOperationException($"'{shape.ShapeName}': {bones.Count} bones and {boneTrans.Count} binds after EngineSkinLaw")
         Dim Nifversion = shape.NifContent.Header.Version
+        Dim juegoDelArchivo = EngineSkin.FileLawGame(Nifversion), juegoLey = EngineSkin.LawGame(juegoDelArchivo)
 
         Dim GlobalTransform = Matrix4d.Identity
 
@@ -1052,7 +1055,7 @@ Public Class SkinningHelper
             bindT = MundoDeReposoDelHueso(effectiveSkel, moved, bones(k), shape.NifContent, Nothing, singleboneskinning, boneRep, SkeletonBone, movedBone, poseT)
 
             ' The bake reads the two (v_baked . bind = v . pose): the same law on both sides, or a bake with no pose moves vertices.
-            matsBind(k) = EntradaDePose(shape, k, bindT, localT)
+            matsBind(k) = EntradaDePose(shape, k, bindT, localT, juegoLey)
 
             If movedBone Then
                 ' poseT: the seat's
@@ -1062,7 +1065,7 @@ Public Class SkinningHelper
                 poseT = bindT
             End If
             ' pre-S7 paso 11 (F1-4): the pose entry is the engine's palette, with the shape's scale array, or a rigid geometry's world (EntradaDePose)
-            matsPose(k) = EntradaDePose(shape, k, poseT, localT)
+            matsPose(k) = EntradaDePose(shape, k, poseT, localT, juegoLey)
             If movedBone Then
                 ' drawn by the seat: its chain's rest layer went to the notice in MovedBoneWorld
             ElseIf IsNothing(SkeletonBone) Then
@@ -1080,7 +1083,7 @@ Public Class SkinningHelper
 #If DEBUG Then
             If Fo4GBufferConstants.GateMutantOn("ga-f1-annotated") AndAlso Not IsNothing(SkeletonBone) Then NodeRestLayer.GateNoteChain(bones(k), shape.NifContent, boneRep)
 #End If
-            If matsDrawn IsNot Nothing Then matsDrawn(k) = EntradaDePose(shape, k, poseT, localT)
+            If matsDrawn IsNot Nothing Then matsDrawn(k) = EntradaDePose(shape, k, poseT, localT, juegoLey)
             boneWorld(k) = poseT
 
             ' [SKIN-MAT] DIAG A/B: skin-matrix REAL de render por shape/hueso (poseT ∘ localT = world de un
@@ -1167,11 +1170,10 @@ Public Class SkinningHelper
                 '   3. la ley del motor por vertice sin corto-circuito de la compuerta (hoy EngineSkin.UsesEngineLaw)
                 '   4. `AMatrix4(Mtot)` -> Matrix4 intermedia -> indexador -> 12 escrituras
                 ' LA VISTA DE LOS DOS JUEGOS (FO4: D21; SSE: D4): la matriz por vértice y los pesos de GPU van por la ley del motor
-                ' (EngineSkin, la fila del juego activo), siempre. Ver FillPerVertexSkinMatrix.
+                ' (EngineSkin, la fila del juego del archivo), siempre. Ver FillPerVertexSkinMatrix.
                 Dim motorVista = hasSkin AndAlso EngineSkin.UsesEngineLaw(skinWpv)
                 perVertexEsMotor = motorVista
                 Dim filasMotor As Vector4() = Nothing
-                Dim juegoLey = EngineSkin.LawGame()
                 If motorVista Then EngineSkin.PaletteRows(precomputedBoneMatrices, filasMotor)
                 Dim skinningBody As Action(Of Integer, BlendScratch) = Sub(i, scE)
                                                              Dim Mtot As Matrix4d
@@ -1193,7 +1195,7 @@ Public Class SkinningHelper
 
                                                              If hasSkin Then
                                                                  Dim baseSkin = i * skinWpv
-                                                                 Mtot = BlendBoneMatrices(skinFlatWgt, skinFlatIdx, baseSkin, skinWpv, precomputedBoneMatrices, flatPalette)
+                                                                 Mtot = BlendBoneMatrices(skinFlatWgt, skinFlatIdx, baseSkin, skinWpv, precomputedBoneMatrices, juegoLey, flatPalette)
 
                                                                  ' GPU arrays: copy up to 4 slots, normalize weights to sum=1 (the law of a skin without the
                                                                  ' engine's: another slot count; a 4-slot skin of either game took motorVista above).
@@ -1351,6 +1353,7 @@ Public Class SkinningHelper
             .dirtyVertexFlags = dirtyVFlags,
              .CachedTBN = Nothing,
              .Version = Nifversion,
+             .SkinGame = juegoDelArchivo,
              .GPUBoneIndices = gpuBoneIdx,
              .GPUBoneWeights = gpuBoneWgt,
              .GPUBoneMatrices = gpuBoneMats,
@@ -1750,7 +1753,7 @@ Public Class SkinningHelper
     ''' <see cref="MundoDeReposoDelHueso"/> - the skeleton's bone of that name, else the file's - and, when the skeleton resolves none of the shape's,
     ''' the file's chain with its controllers at rest (<see cref="NifOwnDrawn"/> / <see cref="NifOwnDrawnWorld"/>, as the two loops of the view), and its
     ''' palette by <see cref="PaletaDelMotor"/> (Fallout 4 0x14182E190, Skyrim SE 0x141015800; no per-bone scale array: that is an actor's at run
-    ''' time) in the NIF's game. Index k = the shape's palette index (the vertices' bone indices, the same as Huesos). A shape without
+    ''' time) in the NIF's game (EngineSkin.FileLawGame; of no traced game, the active one, as the view). Index k = the shape's palette index (the vertices' bone indices, the same as Huesos). A shape without
     ''' a skin instance (EngineSkinLaw.HasSkin, whatever its vertex format says) is not in the result: the game draws it by its world; nor is
     ''' a skin the engine cannot use (EngineSkinLaw.BonesVerdictOf not None: drawn in no view; EspacioDeShape takes it unplaced, rev-skin-02).</summary>
     Public Shared Function PaletasDelJuego(nif As Nifcontent_Class_Manolo, rig As SkeletonInstance) As Dictionary(Of INiShape, (Huesos As IReadOnlyList(Of NiNode), Paletas As Matrix4d()))
@@ -1758,7 +1761,7 @@ Public Class SkinningHelper
         If nif Is Nothing Then Return r
         Dim formas = nif.GetShapes().ToList()
         Dim skel = If(rig, New SkeletonInstance())
-        Dim juego = If(NifSceneVisibility.TracedEngine(nif).GetValueOrDefault(False), Config_App.Game_Enum.Skyrim, Config_App.Game_Enum.Fallout4)
+        Dim juego = EngineSkin.LawGame(EngineSkin.FileLawGame(nif.Header?.Version))       ' the view's (ExtractSkinnedGeometry)
         For i = 0 To formas.Count - 1
             If Not EngineSkinLaw.HasSkin(nif, formas(i)) Then Continue For          ' the game draws by palettes only with a skin instance ([geo+0x140] / [+0x130])
             Dim p As New NifRenderableShape(nif, formas(i), i)
@@ -1789,7 +1792,7 @@ Public Class SkinningHelper
     ''' vertex, not a byte). For Export Model, which writes such a shape converted.</summary>
     Public Shared Function MarcoQueLeeElVs(geom As IShapeGeometry, v As Vector3(), Optional xEnFloat As Boolean = False) As Vector3()
         Dim tri = TryCast(geom, NiTriShapeGeometry)
-        If v Is Nothing OrElse tri Is Nothing OrElse EngineSkin.LawGame() <> Config_App.Game_Enum.Skyrim OrElse Not tri.EngineConvertsToBSTriShape() Then Return v
+        If v Is Nothing OrElse tri Is Nothing OrElse EngineSkin.LawGame(EngineSkin.FileLawGame(geom.Version)) <> Config_App.Game_Enum.Skyrim OrElse Not tri.EngineConvertsToBSTriShape() Then Return v
         Dim r(v.Length - 1) As Vector3
         For i = 0 To v.Length - 1
             r(i) = EngineVertexPacker.NormalAsTheVsReads(v(i), True)
@@ -2139,6 +2142,7 @@ Public Class SkinningHelper
         ' Acá son DOS porque el blend de este camino mezcla pose y bind a la vez.
         Dim flatPalPose = FastGeom.BuildFlatPaletteS(matsPose)
         Dim flatPalBind = FastGeom.BuildFlatPaletteS(matsBind)
+        Dim juegoPiel = EngineSkin.LawGame(geom.SkinGame)
 
         'A - REVIERTE Skinning y Bakea
         ' Per-vertex linear blend (arithmetic mean) of matsBind y matsPose — coincide
@@ -2205,7 +2209,7 @@ Public Class SkinningHelper
                                 ' `matsPose` y `matsBind` se dimensionan los dos con `bones.Count - 1`, así que el
                                 ' bound del índice es el mismo para las dos.
                                 Dim baseIdx = i * skinWpv
-                                If MezclaNula(skinFlatWgt, baseIdx, skinWpv) Then
+                                If MezclaNula(skinFlatWgt, baseIdx, skinWpv, juegoPiel) Then
                                     ' The game's law gives no answer: the bake, an operation of the app, moves it with the bone the
                                     ' app's own law takes for a vertex with no weight (BlendBoneMatrices, sumW = 0), so it stays with
                                     ' its piece.
@@ -2213,8 +2217,8 @@ Public Class SkinningHelper
                                     MposeBlend = matsPose(k0)
                                     MbindBlend = matsBind(k0)
                                 Else
-                                    MposeBlend = BlendBoneMatrices(skinFlatWgt, skinFlatIdx, baseIdx, skinWpv, matsPose, flatPalPose)
-                                    MbindBlend = BlendBoneMatrices(skinFlatWgt, skinFlatIdx, baseIdx, skinWpv, matsBind, flatPalBind)
+                                    MposeBlend = BlendBoneMatrices(skinFlatWgt, skinFlatIdx, baseIdx, skinWpv, matsPose, juegoPiel, flatPalPose)
+                                    MbindBlend = BlendBoneMatrices(skinFlatWgt, skinFlatIdx, baseIdx, skinWpv, matsBind, juegoPiel, flatPalBind)
                                 End If
                             Else
                                 MposeBlend = matsPose(0)
@@ -2582,7 +2586,7 @@ Public Class SkinningHelper
         ' "por las dudas": hoy seria un no-op demostrable, y codigo especulativo en un camino que
         ' corre por frame es ruido. Si algun dia esos dos valores pudieran diferir, lo que hace falta
         ' es un TEST que lo detecte, no una escritura preventiva.
-        geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(mats, DrawSkinning(geo), BuildPosePalette(poseMats, geo.ParentGlobalTransform, geo.UnSoloHueso), geo.SkinArithmetic)
+        geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(mats, DrawSkinning(geo), BuildPosePalette(poseMats, geo.ParentGlobalTransform, geo.UnSoloHueso), geo.SkinArithmetic, EngineSkin.LawGame(geo.SkinGame))
         geo.PerVertexMatrixValid = True
     End Sub
 
@@ -2593,7 +2597,7 @@ Public Class SkinningHelper
                                     wpv As Integer, palette() As Matrix4d)
         Dim sk As New ShapeSkinningData With {.BoneIndices = idx, .BoneWeights = wgt,
                                               .WeightsPerVertex = wpv, .VertexCount = mats.Length}
-        FillPerVertexSkinMatrix(mats, sk, palette, SkinArith.Ieee)
+        FillPerVertexSkinMatrix(mats, sk, palette, SkinArith.Ieee, EngineSkin.LawGame())
     End Sub
 #End If
 
@@ -2609,7 +2613,7 @@ Public Class SkinningHelper
     ''' sin datos de skin per-vértice el world-cache, los bounds, el picking y el export leen matrices
     ''' rancias.</para>
     ''' </summary>
-    Friend Shared Function FillPerVertexSkinMatrix(mats As SkinMatricesSoA, skinning As ShapeSkinningData, palette() As Matrix4d, aritmetica As SkinArith) As Boolean
+    Friend Shared Function FillPerVertexSkinMatrix(mats As SkinMatricesSoA, skinning As ShapeSkinningData, palette() As Matrix4d, aritmetica As SkinArith, juego As Config_App.Game_Enum) As Boolean
         If mats Is Nothing OrElse palette Is Nothing Then Return False
         Dim vc = mats.Length
         If vc = 0 Then Return False
@@ -2619,11 +2623,10 @@ Public Class SkinningHelper
         Dim hasSkin = (flatIdx IsNot Nothing AndAlso flatWgt IsNot Nothing AndAlso skinning.VertexCount = vc)
         Dim sinSkin = If(palette.Length > 0, palette(0), Matrix4d.Identity)
         ' LA VISTA DE LOS DOS JUEGOS (FO4: decisión del usuario 12-oct-2026, D21; SSE: D4): esta matriz alimenta el skinning de CPU,
-        ' el picking, los bounds y el world cache, y va SIEMPRE por la ley del motor (EngineSkin.BlendSkin con la fila del juego activo,
+        ' el picking, los bounds y el world cache, y va SIEMPRE por la ley del motor (EngineSkin.BlendSkin con la fila del juego del archivo,
         ' la misma función que el stream de la ruta CPU). Una sola compuerta para la vista y el horneado: EngineSkin.UsesEngineLaw.
         If hasSkin AndAlso EngineSkin.UsesEngineLaw(wpv) Then
             Dim rows As Vector4() = Nothing
-            Dim juego = EngineSkin.LawGame()
             EngineSkin.PaletteRows(palette, rows)
             Dim motor As Action(Of Tuple(Of Integer, Integer)) =
                 Sub(rango)
@@ -2669,9 +2672,9 @@ Public Class SkinningHelper
                     ' hash + lookup en el 100 %, ~3,9 ms contra 1,75 de ahorro.
                     For i = rango.Item1 To rango.Item2 - 1
                         Dim b = i * wpv
-                        Dim sc = BlendEnScratch(flatWgt, flatIdx, b, wpv, palette, flatPalette, scR)
+                        Dim sc = BlendEnScratch(flatWgt, flatIdx, b, wpv, palette, flatPalette, scR, juego)
                         If sc Is Nothing Then
-                            mats.EstablecerDesde(i, BlendBoneMatrices(flatWgt, flatIdx, b, wpv, palette, flatPalette))
+                            mats.EstablecerDesde(i, BlendBoneMatrices(flatWgt, flatIdx, b, wpv, palette, juego, flatPalette))
                         Else
                             mats.CopiarDeAcumulador(i, sc.Acc)
                         End If
@@ -2821,7 +2824,7 @@ Public Class SkinningHelper
     ''' packer's half B, 0x14101BD20; the low byte of the partition's bone, 0x14101ACFB..D5E); every other shape, the app's skin
     ''' (<paramref name="appSkin"/>: a BSTriShape's are the NIF's halves the engine copies raw, 0x14100B530).</summary>
     Friend Shared Function EngineDrawSkinOf(shapeGeom As IShapeGeometry, appSkin As ShapeSkinningData) As ShapeSkinningData
-        If EngineSkin.LawGame() <> Config_App.Game_Enum.Skyrim Then Return appSkin
+        If EngineSkin.LawGame(EngineSkin.FileLawGame(shapeGeom?.Version)) <> Config_App.Game_Enum.Skyrim Then Return appSkin
         Dim tri = TryCast(shapeGeom, NiTriShapeGeometry)
         If tri Is Nothing Then Return appSkin
         Dim skin As ShapeSkinningData = Nothing
@@ -2972,7 +2975,8 @@ Public Class SkinningHelper
         geo.Maxv = maxV
     End Sub
 
-    ''' <summary>The box of <paramref name="shape"/>'s referenced vertices at every turn the NiBillboardNodes of its NIF can take (NodeRestLayer.TodoGiro):
+    ''' <summary>A box that holds <paramref name="shape"/>'s referenced vertices at any turn the NiBillboardNodes of its NIF can take (NodeRestLayer.TodoGiro) -
+    ''' a bound: exact under one node of mode 1 or 5, the engine's sphere under the others -:
     ''' <paramref name="mn"/> / <paramref name="mx"/> written and True; untouched and False when none turns it. A shape without a skin turns whole. In a skin
     ''' each bone is asked for: only one the NIF itself places turns (drawn by its chain: NifOwnDrawn; not the skeleton's nor the S6f seat's), and a vertex is
     ''' the sum of w_i M_i v over its four weights as they are (the view's blend: no normalisation, any sign, a bone past the palette adds nothing), so its
@@ -2993,7 +2997,7 @@ Public Class SkinningHelper
                     If Not geo.ReferencedVertex(v) Then Continue For
                     Dim lo, hi As Vector3d
                     giro.Barrer(Vector3d.TransformPosition(geo.Vertices(v), m), lo, hi)
-                    a = Vector3d.ComponentMin(a, lo) : b = Vector3d.ComponentMax(b, hi)
+                    SumarALaCaja(a, b, lo, hi)
                 Next
             Else
                 If Not geo.NifOwnDrawn OrElse geo.GPUBoneWeights Is Nothing OrElse geo.GPUBoneWeights.Length < geo.Vertices.Length * 4 Then Return False
@@ -3004,12 +3008,12 @@ Public Class SkinningHelper
                 Dim alguno = False
                 For k = 0 To giros.Length - 1
                     Dim h = If(geo.UnSoloHueso, 0, k)                       ' one bone draws every entry with bone 0's matrix (BuildPosePalette)
-                    If h >= huesos.Count Then Continue For
+                    If h >= huesos.Count OrElse h >= binds.Count Then Continue For
                     If AsientoDe(geo.MovedBones, huesos(h), Nothing, Nothing, Nothing) Then Continue For
                     giros(k) = NodeRestLayer.TodoGiroDe(huesos(h), nif, origen)
                     If giros(k) Is Nothing Then Continue For
                     alguno = True
-                    mats(k) = EntradaDePose(shape, h, NodeRestLayer.DrawnGlobalSinGiro(huesos(h), nif, origen), binds(h))
+                    mats(k) = EntradaDePose(shape, h, NodeRestLayer.DrawnGlobalSinGiro(huesos(h), nif, origen), binds(h), EngineSkin.LawGame(geo.SkinGame))
                 Next
                 If Not alguno Then Return False
                 For v = 0 To geo.Vertices.Length - 1
@@ -3025,7 +3029,7 @@ Public Class SkinningHelper
                         lo += If(w > 0.0, pl, ph) * w
                         hi += If(w > 0.0, ph, pl) * w
                     Next
-                    a = Vector3d.ComponentMin(a, lo) : b = Vector3d.ComponentMax(b, hi)
+                    SumarALaCaja(a, b, lo, hi)
                 Next
             End If
         End Using
@@ -3033,6 +3037,24 @@ Public Class SkinningHelper
         mn = a : mx = b
         Return True
     End Function
+
+    ''' <summary>The box <paramref name="lo"/>..<paramref name="hi"/> added to <paramref name="mn"/>..<paramref name="mx"/> by comparisons, as
+    ''' ReferencedWorldBounds: a NaN never enters (rev-34).</summary>
+    Private Shared Sub SumarALaCaja(ByRef mn As Vector3d, ByRef mx As Vector3d, lo As Vector3d, hi As Vector3d)
+#If DEBUG Then
+        ' WmMismaEscenaGate [billboard-box-nan] directed mutant: the box by OpenTK's components, which a NaN enters and the next vertex erases with what was counted before it
+        If Fo4GBufferConstants.GateMutantOn("billboard-box-nan") Then
+            mn = Vector3d.ComponentMin(mn, lo) : mx = Vector3d.ComponentMax(mx, hi)
+            Return
+        End If
+#End If
+        If lo.X < mn.X Then mn.X = lo.X
+        If lo.Y < mn.Y Then mn.Y = lo.Y
+        If lo.Z < mn.Z Then mn.Z = lo.Z
+        If hi.X > mx.X Then mx.X = hi.X
+        If hi.Y > mx.Y Then mx.Y = hi.Y
+        If hi.Z > mx.Z Then mx.Z = hi.Z
+    End Sub
 
     ''' <summary>The positions the engine draws (D4, s1_re.md 13.1): p_j = q_j + t_j * <paramref name="eye"/>, q the world cache
     ''' (GetWorldVertices), t = SkinnedGeometry.EyeT; the world cache itself when the skin has no eye term (EyeT Nothing). Picking and the
@@ -3229,6 +3251,7 @@ Public Class SkinningHelper
             Dim ownDrawn = NifOwnDrawn(shape, bones, effectiveSkel)
             Dim layerRep As New NodeRestLayer.ChainReport()
             Dim matsDrawn() As Matrix4d = Nothing
+            Dim juegoPiel = EngineSkin.LawGame(geo.SkinGame)
             ' Threading contract (lock-free read): SkeletonDictionary y globalCache se leen aquí SIN
             ' lock. Es seguro por la invariante documentada en
             ' SkeletonInstance.BuildGlobalTransformCacheForRenderPass: toda mutación del esqueleto y
@@ -3255,8 +3278,8 @@ Public Class SkinningHelper
                     poseT = bindT
                 End If
 
-                Dim matBind = EntradaDePose(shape, k, bindT, localT)                  ' the bake reads the two: the same law on both sides
-                Dim matPose = EntradaDePose(shape, k, poseT, localT)                  ' pre-S7 paso 11 (F1-4): the engine's palette
+                Dim matBind = EntradaDePose(shape, k, bindT, localT, juegoPiel)                  ' the bake reads the two: the same law on both sides
+                Dim matPose = EntradaDePose(shape, k, poseT, localT, juegoPiel)                  ' pre-S7 paso 11 (F1-4): the engine's palette
                 geo.BoneMatsBind(k) = matBind
                 geo.BoneMatsPose(k) = matPose
                 If movedBone Then
@@ -3273,7 +3296,7 @@ Public Class SkinningHelper
 #If DEBUG Then
                 If Fo4GBufferConstants.GateMutantOn("ga-f1-annotated") AndAlso Not IsNothing(SkeletonBone) Then NodeRestLayer.GateNoteChain(bones(k), shape.NifContent, boneRep)
 #End If
-                If matsDrawn IsNot Nothing Then matsDrawn(k) = EntradaDePose(shape, k, poseT, localT)
+                If matsDrawn IsNot Nothing Then matsDrawn(k) = EntradaDePose(shape, k, poseT, localT, juegoPiel)
                 If geo.BoneWorldPose Is Nothing OrElse geo.BoneWorldPose.Length <> bones.Count Then ReDim geo.BoneWorldPose(bones.Count - 1)
                 geo.BoneWorldPose(k) = poseT
             Next
@@ -3311,7 +3334,7 @@ Public Class SkinningHelper
 
             If updatePerVertexSkin Then
                 ' UN SOLO cuerpo, compartido con la recomposición perezosa. Ver FillPerVertexSkinMatrix.
-                geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(perVertexSkinMatrix, localSkinning, precomputedBoneMatrices, aritmetica)
+                geo.PerVertexIsEngineBlend = FillPerVertexSkinMatrix(perVertexSkinMatrix, localSkinning, precomputedBoneMatrices, aritmetica, EngineSkin.LawGame(geo.SkinGame))
                 geo.PerVertexMatrixValid = True
             Else
                 ' GPU-skin + animación + opaco: el shader skinnea del SSBO (GPUBoneMatrices ya
