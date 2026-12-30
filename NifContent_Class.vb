@@ -20,6 +20,10 @@ Public Class Nifcontent_Class_Manolo
     ''' Manager (NpcRenderHost); False, the default, a loose piece. Read by the laws that see only the NIF (SseOwnGraphLaw: what a piece's own graph leaves empty).</summary>
     Public Property PutOnAnActor As Boolean
 
+    ''' <summary>The game hangs the NIF by a connect point (GameAttachKind.ConnectPoint): the graph its root names is not read (SseOwnGraphLaw.BuildModelRestOf). Written when
+    ''' the piece is loaded, with its shapes' GameAttach, by NPC Manager's collector; False, the default, any other piece - the same file opened alone included.</summary>
+    Public Property HungByConnectPoint As Boolean
+
     ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; decisions P5 «Sí, entra» and P5-b «giro sólo al dibujar, sin aviso» of 2-dec): the camera of the
     ''' preview that draws this NIF (PreviewModel.CamaraDelCuadro, EngineCameraLaw.CameraWorld), read ONLY by the drawing path (NodeRestLayer's
     ''' drawn worlds: a NiBillboardNode turns to it, EngineCompositor.BillboardWorld). Nothing outside a preview (bakes, saves, tools, the

@@ -60,7 +60,7 @@ Public Module HelperShapeGate
 
     ''' <summary>The shape is one the scene's export leaves out without its own "include helper shapes": a helper in the file (IsHiddenInFile: its own hidden bit, or no
     ''' shader - a shape the binding hides is written as it is and the game hides it again on load, pre-S7 T2 §3.7 N14), an editor's marker, or
-    ''' one the piece's own behavior graph turns off at rest (Skyrim SE, SseOwnGraphLaw.TurnsOff). The NIF it comes from is
+    ''' one the piece's own behavior graph turns off at rest (both games, SseOwnGraphLaw.TurnsOff). The NIF it comes from is
     ''' never changed.</summary>
     Public Function IsHelperOrMarker(shape As IRenderableShape) As Boolean
         Return shape IsNot Nothing AndAlso (shape.IsHiddenInFile OrElse EditorMarkerLaw.Hides(shape.NifContent, shape.NifShape) OrElse SseOwnGraphLaw.TurnsOff(shape.NifContent, shape.NifShape))

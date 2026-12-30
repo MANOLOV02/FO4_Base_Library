@@ -31,7 +31,6 @@ Public NotInheritable Class NifStaticState
     Private ReadOnly _almacen As Lazy(Of Almacen)
     Private ReadOnly _controllers As Lazy(Of Dictionary(Of NiObject, List(Of NiTimeController)))
     Private _model As Lazy(Of SseOwnGraphLaw.ModelRest)
-    Private _fo4Slots As Lazy(Of SseOwnGraphLaw.ModelRest)
     ''' <summary>SomethingToShow per game and reading (Ranura): 0 = not asked yet in the scope, 1 = no, 2 = yes.</summary>
     Private _algo As Integer()
     Private _leavesEmpty As Lazy(Of Boolean)
@@ -97,7 +96,6 @@ Public NotInheritable Class NifStaticState
                               Return d
                           End Function)
         DelModelo(Parte(Function() SseOwnGraphLaw.BuildModelRestOf(manolo)))
-        _fo4Slots = Parte(Function() SseOwnGraphLaw.BuildFo4Slots(manolo))
     End Sub
 
     ''' <summary>The model's rest <paramref name="model"/> and the parts that read it, empty (the constructor; in Debug, a gate's graph placed in the scope).</summary>
@@ -162,20 +160,13 @@ Public NotInheritable Class NifStaticState
         End Get
     End Property
 
-    ''' <summary>The model's own graph at rest (SseOwnGraphLaw.BuildModelRestOf): Nothing for a NIF that is not Skyrim SE's or has no graph of its own.</summary>
+    ''' <summary>The model's own graph at rest (SseOwnGraphLaw.BuildModelRestOf), in both games: Nothing for a NIF of neither or hung by a connect point.</summary>
     Friend ReadOnly Property ModelRest As SseOwnGraphLaw.ModelRest
         Get
 #If DEBUG Then
             GateContar("ModelRest")
 #End If
             Return _model.Value
-        End Get
-    End Property
-
-    ''' <summary>The hkVis slots of a Fallout 4 model's own graph (SseOwnGraphLaw.BuildFo4Slots); Nothing for a NIF of another game.</summary>
-    Friend ReadOnly Property Fo4Slots As SseOwnGraphLaw.ModelRest
-        Get
-            Return _fo4Slots.Value
         End Get
     End Property
 

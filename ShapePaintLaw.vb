@@ -10,7 +10,7 @@ Imports OpenTK.Mathematics
 ''' No case has a tolerance. They come from the engine's own pass, constants and shader, except the alpha test, which follows what the file DECLARES (below: the engine lets a texel of alpha 255
 ''' through). What cannot be told from the file (a texture's alpha, a falloff by view angle, a palette) counts as painting.
 ''' <list type="bullet">
-''' <item>Both games. Its size in the world is 0: its own scale or a node's of its chain, when no transform controller of that object writes it; in Skyrim SE the scale the piece's own graph leaves
+''' <item>Both games. Its size in the world is 0: its own scale or a node's of its chain, when no transform controller of that object writes it, or the scale the piece's own graph leaves
 ''' (SseOwnGraphLaw.TransformWriteOf).</item>
 ''' <item>Both games. It is blended by its source alpha over ONE or 1 - alpha, and that alpha is 0: the material's at rest, or every vertex's. The vertices' colour, alpha included, enters with the
 ''' technique's bit 0, the flag Vertex_Colors (bit 37: Fallout 4 effects 0x14217841B..42E, Skyrim SE effects 0x14152A2CF..2E2 and lighting 0x14151A956..973), whatever Vertex_Alpha says; a tree's is the

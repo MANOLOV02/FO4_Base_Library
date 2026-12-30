@@ -27,6 +27,13 @@ Public Class TextOverlayRenderer
     Private textWidth As Integer
     Private textHeight As Integer
     Private ReadOnly Labels As New Dictionary(Of String, Bitmap)
+    ''' <summary>The label the texture holds (SetText's key; Nothing: none): the same label again is neither drawn nor uploaded again.</summary>
+    Private _uploadedKey As String
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --notice-classes [notice-laid-out-once]): the texts measured (MeasureLabel) and the labels uploaded (SetText).</summary>
+    Friend Shared GateMeasures As Integer
+    Friend Shared GateUploads As Integer
+#End If
 
     Public Sub New()
         CompileShaders()
@@ -41,6 +48,13 @@ Public Class TextOverlayRenderer
                        Optional textColor As Color? = Nothing, Optional outline As Color? = Nothing)
         ' The cache key holds everything the bitmap depends on: the same text at another size, font, width or colour is another bitmap.
         Dim key = $"{fontSize}|{fontName}|{maxWidth}|{If(textColor, Color.Gray).ToArgb()}|{If(outline.HasValue, outline.Value.ToArgb().ToString(), "-")}|{text}"
+        Dim uploaded = key = _uploadedKey
+#If DEBUG Then
+        ' GATE (ShadowGate --notice-classes, subject mutant): the label uploaded again and laid out again at every frame.
+        If Fo4GBufferConstants.GateMutantOn("notice-laid-out-each-frame") Then uploaded = False
+        If Not uploaded Then GateUploads += 1
+#End If
+        If uploaded Then Exit Sub
         Dim bmp As Bitmap = Nothing
         If Not Labels.TryGetValue(key, bmp) Then
             bmp = GenerateTextBitmap(text, fontSize, fontName, maxWidth, textColor, outline)
@@ -61,6 +75,7 @@ Public Class TextOverlayRenderer
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, CInt(TextureWrapMode.ClampToEdge))
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, CInt(TextureWrapMode.ClampToEdge))
         bmp.UnlockBits(data)
+        _uploadedKey = key
     End Sub
 
     ''' <summary>Size in pixels of the text last set (SetText).</summary>
@@ -201,6 +216,9 @@ void main()
     ''' <summary>The size of a label as GenerateTextBitmap lays it out: the same font, the same rendering hint, the same layout width
     ''' (<paramref name="maxWidth"/> &gt; 0: GDI+ word wrap at that width).</summary>
     Friend Shared Function MeasureLabel(text As String, fontSize As Integer, fontName As String, Optional maxWidth As Integer = 0) As SizeF
+#If DEBUG Then
+        GateMeasures += 1
+#End If
         Using testBmp As New Bitmap(1, 1)
             Using g As Graphics = Graphics.FromImage(testBmp)
                 g.TextRenderingHint = Drawing.Text.TextRenderingHint.AntiAliasGridFit
@@ -279,6 +297,7 @@ void main()
         If vao > 0 Then GL.DeleteVertexArray(vao) : vao = 0
         If vbo > 0 Then GL.DeleteBuffer(vbo) : vbo = 0
         If textureID > 0 Then GL.DeleteTexture(textureID) : textureID = 0
+        _uploadedKey = Nothing
         If shaderProgram > 0 Then
             GL.DeleteProgram(shaderProgram)
 #If DEBUG Then
@@ -3958,10 +3977,23 @@ Public Class PreviewControl
         ' Wrapped at the window's width; when the lines do not fit its height, the first ones and "+K more".
         Dim maxW = Math.Max(1, Me.Width - 2 * NoticeMargin)
         Dim colours = TextOverlayRenderer.NoticeColours(If(Config_App.Current Is Nothing, Color.Black, Config_App.Current.Setting_BackColor))
-        overlay.SetText(TextOverlayRenderer.FitLines(lines, NoticeFontSize, NoticeFontName, maxW, Math.Max(1, Me.Height - 2 * NoticeMargin)),
-                        NoticeFontSize, NoticeFontName, maxW, colours.Text, colours.Ring)
+        Dim maxH = Math.Max(1, Me.Height - 2 * NoticeMargin)
+        Dim key = String.Join(ChrW(0), lines.Concat({maxW.ToString(Globalization.CultureInfo.InvariantCulture), maxH.ToString(Globalization.CultureInfo.InvariantCulture)}))
+#If DEBUG Then
+        ' GATE (ShadowGate --notice-classes, subject mutant): the lines measured at every frame (the notice before 30-dec-2026).
+        If Fo4GBufferConstants.GateMutantOn("notice-laid-out-each-frame") Then _noticeFittedKey = Nothing
+#End If
+        If key <> _noticeFittedKey Then
+            _noticeFitted = TextOverlayRenderer.FitLines(lines, NoticeFontSize, NoticeFontName, maxW, maxH)
+            _noticeFittedKey = key
+        End If
+        overlay.SetText(_noticeFitted, NoticeFontSize, NoticeFontName, maxW, colours.Text, colours.Ring)
         overlay.RenderAt(NoticeMargin, NoticeMargin, overlay.LabelWidth, overlay.LabelHeight, Me.Width, Me.Height)
     End Sub
+
+    ''' <summary>The notice's last text fitted to the window (TextOverlayRenderer.FitLines; it stands every frame: measured once per lines and size).</summary>
+    Private _noticeFittedKey As String
+    Private _noticeFitted As String
 
     ''' <summary>The notice's font size and its margin from the window's top-left corner (the label wraps at the window's width less
     ''' this margin on each side). The status card uses the same layout, margin and font, and this size as its smallest
@@ -7420,11 +7452,12 @@ Public Class PreviewModel
             Friend Function RestDrivenNotice() As String
                 Dim sse = FrameSse()
                 Dim names As List(Of String) = Nothing
-                If Not Rest().IsEmpty Then
+                Dim r = Rest()
+                If Not r.IsEmpty Then
                     ' S6 F3.2 (P-r2-2): the names of the law's game (Rest is empty for a NIF of no traced game)
                     Dim ley = RestGame().GetValueOrDefault()
                     For Each v In RestVariables
-                        If Not RestWrites(v) Then Continue For
+                        If Not r.Has(v) OrElse Not RestWrites(v) Then Continue For
                         If names Is Nothing Then names = New List(Of String)
                         names.Add(MaterialRest.DisplayName(v, ley))
                     Next
@@ -12604,8 +12637,8 @@ Public Class PreviewModel
             Return New RenderableMesh(datos, ParentModel)
         End Function
 
-        ''' <summary>Export Model, the material at rest: what the view draws is the material plus the values its controllers write at rest, and for a Skyrim SE
-        ''' piece with a behavior graph of its own those are the ones that graph's sequences give (SseOwnGraphLaw, read from the root of the source NIF). The
+        ''' <summary>Export Model, the material at rest: what the view draws is the material plus the values its controllers write at rest, and for a piece of
+        ''' either game with a behavior graph of its own those are the ones that graph's sequences give (SseOwnGraphLaw, read from the root of the source NIF). The
         ''' written file has neither that root nor its NiControllerManager, so its controllers alone give their load values: a spriggan lit up, a gargoyle showed
         ''' its stone shell. Each material variable (<see cref="RestVariable"/>) the shape written, read by itself, rests at another value of than this mesh is
         ''' drawn with is written into its block, and the controllers that write that variable (which would put theirs over it) are dropped; every other
@@ -19171,7 +19204,7 @@ Public Class PreviewModel
         ''' <summary>lista 19-dic (l19-10): the same file, when the marker's own material paints nothing either (ShapePaintLaw.PaintsNothing): nothing of the file can be seen. Last of the enum so the
         ''' members before it keep their values.</summary>
         OnlyMarkersPaintNothing
-        ''' <summary>lista 19-dic point 3 (user decision of 20-dec-2026, "Mostrarlos con aviso"): a loose Skyrim SE piece whose own behavior graph leaves nothing to see at rest (the blood of a dragon
+        ''' <summary>lista 19-dic point 3 (user decision of 20-dec-2026, "Mostrarlos con aviso"): a loose piece of either game whose own behavior graph leaves nothing to see at rest (the blood of a dragon
         ''' that is not hurt), shown as its file (SseOwnGraphLaw.ShownAsFile; LoadState.MarkerShown). Last of the enum so the members before it keep their values.</summary>
         OwnGraphLeavesEmpty
         ''' <summary>pre-S7 T2 (propuesta_pre_s7.md §3.4 F2-2, §3.7 point 5; user decision of 21-dec-2026, both games): the binding of the shape's primary property hides it -

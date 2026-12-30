@@ -650,7 +650,7 @@ Public Module NifSceneVisibility
         End If
         Dim estado As New LoadState(hidden, cull.Undrawn, cull.Drawn, causa, cull.UndrawnId, cull.DrawnId, info.Text, info.Id,
                              If(marcador = EditorMarkerLaw.MarkerState.ShownAlone, EditorMarkerLaw.MarkerShownNotice(nif, shape, chain, engine.Value),
-                                If(engine.GetValueOrDefault(False) AndAlso SseOwnGraphLaw.ShownAsFile(nif), SseOwnGraphLaw.ShownAsFileNotice, Nothing)))
+                                If(engine.HasValue AndAlso SseOwnGraphLaw.ShownAsFile(nif), SseOwnGraphLaw.ShownAsFileNotice(nif), Nothing)))
         If withoutRestVisibility Then Return estado
         ' S8: whether the visibility at rest is all that cuts it (the other laws, asked without it), and a slot the engine gives no value to
         Dim sola = cull.Undrawn IsNot Nothing AndAlso cull.UndrawnId = PreviewModel.FrameNoticeId.VisControllerNotDrawn AndAlso
@@ -1409,7 +1409,7 @@ Public Module NifSceneVisibility
             r = (v.Value <> 0)
             If (CInt(vc.Flags.Value) And &H20) <> 0 AndAlso TypeOf interp Is NiBlendBoolInterpolator Then manejado = r
         Next
-        Dim ranura = SseOwnGraphLaw.SlotOf(nif, obj, isSse, lectura)
+        Dim ranura = SseOwnGraphLaw.SlotOf(nif, obj, lectura)
         If Not ranura.HasValue Then Return r
 #If DEBUG Then
         ' ParityGate graph-rest's directed mutants: the rest a controller gives, as before S8; the slot over a running sequence

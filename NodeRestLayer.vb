@@ -663,7 +663,7 @@ Friend Module NodeRestLayer
                            If v.Rotation.HasValue Then local.Rotation = v.Rotation.Value : escritoR = True
                            If v.Scale.HasValue Then local.Scale = v.Scale.Value : escritoS = True
                        End Sub
-        ' What the model's own graph writes (Skyrim SE, SseOwnGraphLaw): by the NiMultiTargetTransformController on the root's chain, which the frame's update
+        ' What the model's own graph writes (SseOwnGraphLaw; the address, Skyrim SE's): by the NiMultiTargetTransformController on the root's chain, which the frame's update
         ' runs before it goes down to the target (0x140EE24D0: an object's controllers, then its children) - so before the target's own controllers; on the
         ' root itself, at the controller's place in the chain.
         Dim cadena = nif.LoadedOwnChain(o)

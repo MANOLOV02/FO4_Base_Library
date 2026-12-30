@@ -962,9 +962,9 @@ Public NotInheritable Class BehaviorClipEnumerator
     End Function
 
     ''' <summary>The modifiers a modifier applies, in application order: itself, or an hkbModifierList's elements in order, each through the wrapper (0x1419D3710);
-    ''' none when it is switched off (<see cref="Encendido"/>). The one reading of EspejosDelModificador and of a piece's own graph (SseOwnGraphLaw).</summary>
-    Friend Shared Function ModificadoresEncendidos(graph As HkxObjectGraph_Class, m As HkxVirtualObjectGraph_Class,
-                                                   iniciales As List(Of Havok.Canon.Objects.HkObj_HkbVariableValue), vistos As HashSet(Of Integer)) As List(Of HkxVirtualObjectGraph_Class)
+    ''' none when it is switched off (<see cref="Encendido"/>).</summary>
+    Private Shared Function ModificadoresEncendidos(graph As HkxObjectGraph_Class, m As HkxVirtualObjectGraph_Class,
+                                                    iniciales As List(Of Havok.Canon.Objects.HkObj_HkbVariableValue), vistos As HashSet(Of Integer)) As List(Of HkxVirtualObjectGraph_Class)
         Dim r As New List(Of HkxVirtualObjectGraph_Class)
         If m Is Nothing OrElse Not vistos.Add(m.RelativeOffset) Then Return r
         Dim base = Havok.Canon.Objects.HkObj_HkbModifier.Leer(graph, m)
