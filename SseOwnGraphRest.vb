@@ -17,12 +17,15 @@ Imports Hk = FO4_Base_Library.Havok.Canon.Objects
 ''' by themselves - the text keys of a running sequence (0x14054CAD0), the triggers of a running clip, the enter and exit events of a state - until none
 ''' is left to be born. The classes that are active in the 1,320 installed graphs, the closed list: hkbStateMachine (the generator of its current
 ''' state; it starts in startStateId, or in the initial value of the variable bound to it), BGSGamebryoSequenceGenerator (a sequence and its weight,
-''' 0x140BAFA60), hkbClipGenerator (a Havok animation: it writes nothing on the NIF; its triggers and its length count), hkbBlenderGenerator (every
+''' 0x140BAFA60), hkbClipGenerator (a Havok animation: it writes the hkVis float slots of the graph; nothing else on the NIF; its triggers and its length count), hkbBlenderGenerator (every
 ''' child), hkbModifierGenerator (its generator; a hkbDampingModifier's damped variable ends in the value it chases), hkbManualSelectorGenerator (the
 ''' selected child). Any other: nothing of it is applied, and the log says so.</para>
 ''' <para>WHAT THE SEQUENCES WRITE (<see cref="ActiveItems"/>, <see cref="TransformWriteOf"/>): each controlled block of an active sequence puts its
 ''' interpolator in the blend interpolator of its controller (0x140F57D50 -&gt; AddInterpInfo 0x140F5C410; the weight and the time of every frame,
-''' 0x140F57670..6E1); from there the value is the blend's own law (ControllerRestLaw / TransformRestLaw). Nothing here touches a block of the file.</para></summary>
+''' 0x140F57670..6E1); from there the value is the blend's own law (ControllerRestLaw / TransformRestLaw). Nothing here touches a block of the file.</para>
+''' <para>WHAT THE CLIPS WRITE (<see cref="ReadSlots"/>; S8, user decision of 7-dec-2026): the hkVis:&lt;node&gt; float slots of the graph's rig (RanurasHkVis), each one the
+''' visibility of ONE node, the first of that name from the root down (0x140BDD1A0 -&gt; 0x140FDDAC0 -&gt; 0x140EE23A0). Who wins over a NiVisController of the same node is in
+''' NifSceneVisibility.VisibleAtRestOfFile. Fallout 4 has the same slots (<see cref="BuildFo4Slots"/>): only they are read of its graphs.</para></summary>
 Friend Module SseOwnGraphLaw
 
     ' ---- the graph ----
@@ -75,29 +78,40 @@ Friend Module SseOwnGraphLaw
         Friend Duration As Double?
         Friend Loops As Boolean
         Friend Triggers As New List(Of (Time As Double, EventName As String))
+        ''' <summary>Clip: what it leaves at its rest in each hkVis slot of the rig (OwnGraph.Slots); Nothing: no slot, or its animation is not installed.</summary>
+        Friend SlotValues As Single()
+        ''' <summary>Clip: additive (RanurasHkVis.CuentaEnMezcla).</summary>
+        Friend Additive As Boolean
     End Class
 
     Friend NotInheritable Class OwnGraph
         Friend Root As GraphNode
         Friend Variables As Integer()
         Friend VariableNames As String()
+        ''' <summary>The hkVis slots of its rig; Nothing without any.</summary>
+        Friend Slots As RanurasHkVis
     End Class
 
     ''' <summary>hkbStateMachine::TransitionInfo, FLAG_DISABLED.</summary>
     Private Const DisabledTransition As Integer = 32
     ''' <summary>hkbClipGenerator::PlaybackMode, MODE_LOOPING.</summary>
     Private Const ModeLooping As Integer = 1
+    Private Const ModeSinglePlay As Integer = 0
+    Private Const ModeUserControlled As Integer = 2
 
     ''' <summary>The graph of a project file, from the same reading of project, character and behavior the actors' graphs use
     ''' (BehaviorClipEnumerator.GrafoDelProyecto). Nothing = one of the files is not there.</summary>
-    Friend Function ReadGraph(project As String, loader As Func(Of String, Byte())) As OwnGraph
-        Dim p = BehaviorClipEnumerator.GrafoDelProyecto(project, loader)
+    Friend Function ReadGraph(project As String, loader As Func(Of String, Byte()), Optional isFallout4 As Boolean = False) As OwnGraph
+        Dim p = BehaviorClipEnumerator.GrafoDelProyecto(project, loader, isFallout4)
         If p.Behavior Is Nothing Then Return Nothing
         Dim bg = Hk.HkObj_HkbBehaviorGraph.Todos(p.Behavior).FirstOrDefault()
         If bg Is Nothing OrElse bg.RootGenerator Is Nothing Then Return Nothing
-        Dim lector As New GraphReader(project, p.Behavior, p.ArchivoDelClip, loader, bg)
+        Dim rig = BehaviorClipEnumerator.LoadFirstHkxCandidate(loader, p.Rig)
+        Dim slots = If(rig Is Nothing, Nothing, RanurasHkVis.DelRig(HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(rig)).EsqueletoDeAnimacion()))
+        Dim lector As New GraphReader(project, p.Behavior, p.ArchivoDelClip, loader, bg, slots, isFallout4)
         Return New OwnGraph With {
             .Root = lector.Read(bg.RootGenerator),
+            .Slots = slots,
             .Variables = If(lector.Initials, New List(Of Hk.HkObj_HkbVariableValue)).Select(Function(v) If(v Is Nothing, 0, v.Value)).ToArray(),
             .VariableNames = If(bg.DataObj?.StringDataObj?.VariableNames, New List(Of String)).ToArray()}
     End Function
@@ -110,10 +124,13 @@ Friend Module SseOwnGraphLaw
         Private ReadOnly _loader As Func(Of String, Byte())
         Private ReadOnly _events As String()
         Private ReadOnly _nodes As New Dictionary(Of Integer, GraphNode)
+        Private ReadOnly _slots As RanurasHkVis
+        Private ReadOnly _isFallout4 As Boolean
         Friend ReadOnly Initials As List(Of Hk.HkObj_HkbVariableValue)
 
-        Friend Sub New(project As String, g As HkxObjectGraph_Class, clipFile As Func(Of String, String), loader As Func(Of String, Byte()), bg As Hk.HkObj_HkbBehaviorGraph)
-            _project = project : _g = g : _clipFile = clipFile : _loader = loader
+        Friend Sub New(project As String, g As HkxObjectGraph_Class, clipFile As Func(Of String, String), loader As Func(Of String, Byte()), bg As Hk.HkObj_HkbBehaviorGraph,
+                       slots As RanurasHkVis, isFallout4 As Boolean)
+            _project = project : _g = g : _clipFile = clipFile : _loader = loader : _slots = slots : _isFallout4 = isFallout4
             Initials = bg.DataObj?.VariableInitialValuesObj?.WordVariableValues
             _events = If(bg.DataObj?.StringDataObj?.EventNames, New List(Of String)).Select(Function(e) If(e, "").ToLowerInvariant()).ToArray()
         End Sub
@@ -203,8 +220,13 @@ Friend Module SseOwnGraphLaw
             n.Kind = GraphNodeKind.Clip : n.Name = If(cl.AnimationName, "")
             n.Loops = cl.Mode = ModeLooping
             Dim v = If(cl.PlaybackSpeed = 0.0F, 1.0R, CDbl(cl.PlaybackSpeed))
-            Dim total = BehaviorClipEnumerator.DuracionDeLaAnimacion(_clipFile(n.Name), _loader)
+            Dim a = BehaviorClipEnumerator.AnimacionDelArchivo(_clipFile(n.Name), _loader), total = a.Duracion
             If total.HasValue Then n.Duration = (total.Value - cl.CropStartAmountLocalTime - cl.CropEndAmountLocalTime) / v
+            If total.HasValue AndAlso _slots IsNot Nothing Then
+                Dim ligado = a.Grafo.BindingPrincipal()
+                n.Additive = ligado IsNot Nothing AndAlso GeneradorSincronizado.SinGenerador.EsAditivo(ligado.BlendHint)
+                n.SlotValues = _slots.Valores(a.Grafo.MuestreadorDe(a.Objeto), ligado?.FloatTrackToFloatSlotIndices, If(ligado Is Nothing, 0, ligado.BlendHint), Not _isFallout4, ClipTimeAtRest(cl, total.Value))
+            End If
             If cl.TriggersObj Is Nothing Then Return
             For Each t In cl.TriggersObj.Triggers
                 Dim e = If(t?.Event Is Nothing, Nothing, EventOf(t.Event.Id))
@@ -213,6 +235,17 @@ Friend Module SseOwnGraphLaw
             Next
             n.Triggers = n.Triggers.OrderBy(Function(t) t.Time).ToList()
         End Sub
+
+        ''' <summary>The time of the animation a clip holds at the preview's rest: a user controlled one, the fraction it carries; one played once, the end it reached; one that
+        ''' repeats, its start (as SequenceTimeAtRest). In the installed corpus every clip of a graph with hkVis slots is at 0: 100 user controlled, with fraction 0, and 3 that
+        ''' repeat.</summary>
+        Private Shared Function ClipTimeAtRest(cl As Hk.HkObj_HkbClipGenerator, duration As Single) As Single
+            Select Case cl.Mode
+                Case ModeUserControlled : Return cl.UserControlledTimeFraction * duration
+                Case ModeSinglePlay : Return duration - cl.CropEndAmountLocalTime
+                Case Else : Return cl.StartTime + cl.CropStartAmountLocalTime
+            End Select
+        End Function
 
         Private Sub NotApplied(what As String, className As String)
             Dim p = _project
@@ -252,6 +285,8 @@ Friend Module SseOwnGraphLaw
         Friend Leaves As New List(Of GraphLeaf)
         ''' <summary>False = the graph never settles (a ring of states): the model stays as its file.</summary>
         Friend Settled As Boolean
+        ''' <summary>A blender is on the way of what it holds.</summary>
+        Friend Mixed As Boolean
         ''' <summary>Every step the graph took: its time and the leaves it held.</summary>
         Friend ReadOnly History As New List(Of (Time As Double, Leaves As List(Of GraphLeaf)))
         Friend ConditionsTaken As Integer
@@ -275,6 +310,7 @@ Friend Module SseOwnGraphLaw
         Friend ReadOnly Leaves As New List(Of GraphLeaf)
         ''' <summary>The machines this walk started.</summary>
         Friend ReadOnly Started As New List(Of GraphNode)
+        Friend Mixed As Boolean
         Private ReadOnly _dampers As New List(Of (Raw As Integer, Damped As Integer))
         Private ReadOnly _path As New HashSet(Of GraphNode)(ReferenceEqualityComparer.Instance)
 
@@ -293,7 +329,7 @@ Friend Module SseOwnGraphLaw
             Started.Clear()
             Dim pasada = 0
             Do
-                Machines.Clear() : Leaves.Clear() : _dampers.Clear()
+                Machines.Clear() : Leaves.Clear() : _dampers.Clear() : Mixed = False
                 Visit(root)
                 Dim cambio = False
                 For Each d In _dampers
@@ -337,6 +373,7 @@ Friend Module SseOwnGraphLaw
                     Dim i = ValueOf(n.StartVariable, n.Start)
                     Visit(If(i >= 0 AndAlso i < n.Children.Length, n.Children(i), Nothing))
                 Case GraphNodeKind.Blender
+                    Mixed = True
                     For Each c In n.Children : Visit(c) : Next
                 Case GraphNodeKind.Sequence
                     Leaves.Add(New GraphLeaf With {.Node = n, .Kind = n.Kind, .Name = n.Sequence, .Weight = SequenceWeight(n, _variables)})
@@ -387,7 +424,7 @@ Friend Module SseOwnGraphLaw
             For Each k In keys
                 If Not since.ContainsKey(k) Then since(k) = t
             Next
-            r.Leaves = New List(Of GraphLeaf)(w.Leaves)
+            r.Leaves = New List(Of GraphLeaf)(w.Leaves) : r.Mixed = w.Mixed
             r.History.Add((t, r.Leaves))
             Dim listeners As New Dictionary(Of String, List(Of (Machine As GraphNode, Transition As GraphTransition)))(StringComparer.Ordinal)
             For Each m In w.Machines
@@ -452,6 +489,11 @@ Friend Module SseOwnGraphLaw
 
     ''' <summary>The graph of a project file of the load order, read once while its files stay the same (safe across threads: the worst case reads it twice).</summary>
     Friend Function GraphOf(project As String) As OwnGraph
+        Return GraphOf(project, False)
+    End Function
+
+    ''' <summary>The same for a graph of either game.</summary>
+    Private Function GraphOf(project As String, isFallout4 As Boolean) As OwnGraph
         Dim m As GraphMemo = Nothing
         If _graphs.TryGetValue(project, m) AndAlso m.Valid() Then Return m.Graph
         Dim files As New Dictionary(Of String, FilesDictionary_class.IdentidadDeLectura)(StringComparer.OrdinalIgnoreCase)
@@ -461,7 +503,7 @@ Friend Module SseOwnGraphLaw
                      End Function
         Dim g As OwnGraph = Nothing
         Try
-            g = ReadGraph(project, loader)
+            g = ReadGraph(project, loader, isFallout4)
         Catch ex As Exception
             Dim msg = ex.Message
             Logger.LogLazy(Function() $"[OWN-GRAPH] {project}: not readable ({msg}); the model stays as its file")
@@ -496,6 +538,16 @@ Friend Module SseOwnGraphLaw
         Friend ReadOnly Active As New List(Of (Sequence As NiControllerSequence, Weight As Single, Time As Single))
         Friend ReadOnly Items As New Dictionary(Of NiBlendInterpolator, List(Of ActiveItem))(ReferenceEqualityComparer.Instance)
         Friend ReadOnly Transforms As New Dictionary(Of NiAVObject, TransformWrite)(ReferenceEqualityComparer.Instance)
+        ''' <summary>The node of each hkVis slot the graph writes, and whether it shows it.</summary>
+        Friend ReadOnly Slots As New Dictionary(Of NiAVObject, Boolean)(ReferenceEqualityComparer.Instance)
+        ''' <summary>Fallout 4: the nodes whose slot the engine leaves without a value (ReadSlots).</summary>
+        Friend ReadOnly UnwrittenSlots As New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
+        ''' <summary>The graph writes nothing on the model.</summary>
+        Friend ReadOnly Property WritesNothing As Boolean
+            Get
+                Return Items.Count = 0 AndAlso Transforms.Count = 0 AndAlso Slots.Count = 0
+            End Get
+        End Property
     End Class
 
     ''' <summary>How a reader reads the model's own graph (propuesta_rendimiento_nif.md §3.10, rni-06: an argument, never the thread's state): AsTheLaw - the law's
@@ -536,7 +588,7 @@ Friend Module SseOwnGraphLaw
     ''' <summary>NifStaticState's builder of GraphLeavesLooseEmpty: with the graph nothing of the file is there to see (NifStaticState.SomethingToShow, Always), and without it
     ''' something is (Never). A piece put on an actor, or one whose graph writes nothing, is not.</summary>
     Friend Function LeavesLooseEmpty(nif As Nifcontent_Class_Manolo, m As ModelRest) As Boolean
-        If m Is Nothing OrElse nif.PutOnAnActor OrElse (m.Items.Count = 0 AndAlso m.Transforms.Count = 0) Then Return False
+        If m Is Nothing OrElse nif.PutOnAnActor OrElse m.WritesNothing Then Return False
         Dim e = NifStaticState.De(nif)
         Return Not e.SomethingToShow(True, GraphReading.Always) AndAlso e.SomethingToShow(True, GraphReading.Never)
     End Function
@@ -551,7 +603,7 @@ Friend Module SseOwnGraphLaw
     ''' <summary>NifStaticState's builder of TurnedOffByGraph: the shapes that show without the graph and not with it.</summary>
     Friend Function ShapesTurnedOff(nif As Nifcontent_Class_Manolo, m As ModelRest) As HashSet(Of INiShape)
         Dim r As New HashSet(Of INiShape)(ReferenceEqualityComparer.Instance)
-        If m Is Nothing OrElse (m.Items.Count = 0 AndAlso m.Transforms.Count = 0) Then Return r
+        If m Is Nothing OrElse m.WritesNothing Then Return r
         For Each s In nif.GetShapes()
             Dim chain = NifSceneVisibility.ParentChain(nif, s)
             If Not ShapePaintLaw.ShowsAtRest(nif, s, chain, True, GraphReading.Always) AndAlso ShapePaintLaw.ShowsAtRest(nif, s, chain, True, GraphReading.Never) Then r.Add(s)
@@ -577,23 +629,86 @@ Friend Module SseOwnGraphLaw
     End Sub
 #End If
 
+    ''' <summary>The graph the model carries, given by <paramref name="graphOfProject"/>; Nothing, with the reason in <paramref name="m"/>, when it has none that speaks.</summary>
+    Private Function GraphOfModel(nif As Nifcontent_Class_Manolo, m As ModelRest, graphOfProject As Func(Of String, OwnGraph)) As OwnGraph
+        Dim bged = TryCast(nif.ExtraDataDeRaizCargada("BGED"), BSBehaviorGraphExtraData)              ' on the root, one, in the 1,320 of the installed corpus
+        If bged Is Nothing Then m.Reason = "no graph of its own" : Return Nothing
+        m.Project = If(bged.BehaviourGraphFile?.String, "")
+        ' Controls Base Skeleton: the graph is tied to the actor's 3D, not to the piece's (0x14021E417..43C)
+        If (bged.ControlsBaseSkeleton.RawValue And &HFFUI) <> 0UI Then m.Reason = "its graph drives the actor's skeleton" : Return Nothing
+        Dim g = graphOfProject(m.Project)
+        If g Is Nothing Then m.Reason = "its graph is not installed" : Return Nothing
+        Return g
+    End Function
+
+    ''' <summary>THE hkVis SLOTS at the graph's rest: the node of each one, hidden when every clip the graph holds leaves its slot at 0 (the ones that count,
+    ''' RanurasHkVis.CuentaEnMezcla), shown otherwise.
+    ''' <para>With no clip on the way no one fills the slot. Fallout 4: a blender's zero tracks fill it with the mark, which shows it (0x1414C73C0); without one, the output its
+    ''' controllers read is not initialized - the engine gives it no value (<see cref="ModelRest.UnwrittenSlots"/>). Skyrim SE: not traced, none in the corpus; not
+    ''' applied.</para></summary>
+    Private Sub ReadSlots(nif As Nifcontent_Class_Manolo, g As OwnGraph, m As ModelRest, isFallout4 As Boolean)
+        If g.Slots Is Nothing Then Return
+        Dim clips = m.Graph.Leaves.Where(Function(h) h.Kind = GraphNodeKind.Clip).ToList(), pn = m.Project
+        If clips.Any(Function(h) h.Node.SlotValues Is Nothing) Then
+            Logger.LogLazy(Function() $"[OWN-GRAPH] {pn}: a clip of its rest is not installed: its hkVis slots are not applied")
+            Return
+        End If
+        For i = 0 To g.Slots.Nodos.Length - 1
+            Dim k = i, nombre = g.Slots.Nodos(i).Nodo
+            Dim o = nif.ObjetosEnOrdenDeEscenaCargada().FirstOrDefault(Function(x) String.Equals(If(x.Name?.String, ""), nombre, StringComparison.OrdinalIgnoreCase))
+            If o Is Nothing Then Continue For
+            If clips.Count > 0 Then
+                Dim valores = clips.Where(Function(h) RanurasHkVis.CuentaEnMezcla(h.Node.SlotValues(k), m.Graph.Mixed AndAlso h.Node.Additive)).Select(Function(h) h.Node.SlotValues(k)).ToList()
+                m.Slots(o) = valores.Count = 0 OrElse valores.Any(Function(v) v <> 0.0F)
+            ElseIf isFallout4 AndAlso m.Graph.Mixed Then
+                m.Slots(o) = True
+            ElseIf isFallout4 Then
+                m.UnwrittenSlots.Add(o)
+            Else
+                Logger.LogLazy(Function() $"[OWN-GRAPH] {pn}: no clip of its rest writes hkVis:{nombre}: not applied")
+            End If
+        Next
+    End Sub
+
+    ''' <summary>NifStaticState's builder of Fo4Slots: the hkVis slots of a Fallout 4 model's own graph, and only them; Nothing for a NIF of another game.</summary>
+    Friend Function BuildFo4Slots(nif As Nifcontent_Class_Manolo, Optional graphOfProject As Func(Of String, OwnGraph) = Nothing) As ModelRest
+        If nif Is Nothing OrElse nif.Blocks Is Nothing OrElse NifSceneVisibility.TracedEngine(nif).GetValueOrDefault(True) Then Return Nothing
+        Dim m As New ModelRest()
+        Dim g = GraphOfModel(nif, m, If(graphOfProject, Function(p As String) GraphOf(p, True)))
+        If g?.Slots Is Nothing Then Return m
+        m.Graph = RestOf(g, New Dictionary(Of String, SequenceTiming))
+        If m.Graph.Settled Then ReadSlots(nif, g, m, isFallout4:=True) Else m.Reason = "its graph never settles"
+        Return m
+    End Function
+
+    ''' <summary>What the hkVis slot of <paramref name="o"/> says of it at the graph's rest, True shown / False hidden; Nothing: it has none that is written.</summary>
+    Friend Function SlotOf(nif As Nifcontent_Class_Manolo, o As NiAVObject, isSse As Boolean, lectura As GraphReading) As Boolean?
+        Dim m = If(isSse, RestOfModel(nif, lectura), NifStaticState.De(nif).Fo4Slots)
+        Dim v As Boolean
+        If m Is Nothing OrElse m.Slots.Count = 0 OrElse Not m.Slots.TryGetValue(o, v) Then Return Nothing
+        Return v
+    End Function
+
+    ''' <summary>Fallout 4: the first of <paramref name="objetos"/> whose hkVis slot the engine leaves without a value; Nothing without any.</summary>
+    Friend Function Fo4UnwrittenSlot(nif As Nifcontent_Class_Manolo, objetos As IEnumerable(Of NiAVObject)) As NiAVObject
+        Dim m = NifStaticState.De(nif).Fo4Slots
+        If m Is Nothing OrElse m.UnwrittenSlots.Count = 0 Then Return Nothing
+        Return objetos.FirstOrDefault(Function(o) o IsNot Nothing AndAlso m.UnwrittenSlots.Contains(o))
+    End Function
+
     ''' <summary>RestOfModel without its memo; <paramref name="graphOfProject"/> gives the graph of a project file (the load order's, or a gate's own) and
     ''' <paramref name="variables"/> its initial values when a gate sets them.</summary>
     Friend Function BuildModelRest(nif As Nifcontent_Class_Manolo, graphOfProject As Func(Of String, OwnGraph),
                                    Optional variables As Func(Of OwnGraph, Integer()) = Nothing) As ModelRest
         Dim m As New ModelRest()
-        Dim bged = TryCast(nif.ExtraDataDeRaizCargada("BGED"), BSBehaviorGraphExtraData)              ' on the root, one, in the 1,320 of the installed corpus
-        If bged Is Nothing Then m.Reason = "no graph of its own" : Return m
-        m.Project = If(bged.BehaviourGraphFile?.String, "")
-        ' Controls Base Skeleton: the graph is tied to the actor's 3D, not to the piece's (0x14021E417..43C)
-        If (bged.ControlsBaseSkeleton.RawValue And &HFFUI) <> 0UI Then m.Reason = "its graph drives the actor's skeleton" : Return m
-        Dim g = graphOfProject(m.Project)
-        If g Is Nothing Then m.Reason = "its graph is not installed" : Return m
+        Dim g = GraphOfModel(nif, m, graphOfProject)
+        If g Is Nothing Then Return m
         Dim raiz = TryCast(GameAttachLaw.ModelRoot(nif), NiObjectNET)
         Dim manager = If(raiz Is Nothing, Nothing, nif.LoadedOwnChain(raiz).OfType(Of NiControllerManager)().FirstOrDefault())     ' 0x14054C8B5
         Dim seqs = SequencesOf(nif, manager)
         m.Graph = RestOf(g, seqs.ToDictionary(Function(s) s.Key, Function(s) TimingOf(nif, s.Value), StringComparer.OrdinalIgnoreCase), variables?.Invoke(g))
         If Not m.Graph.Settled Then m.Reason = "its graph never settles" : Return m
+        ReadSlots(nif, g, m, isFallout4:=False)
         For Each h In m.Graph.Leaves
             Dim s As NiControllerSequence = Nothing
             If h.Kind <> GraphNodeKind.Sequence OrElse Not seqs.TryGetValue(h.Name, s) Then Continue For             ' 0x14054C969: no sequence, nothing done
@@ -674,11 +789,19 @@ Friend Module SseOwnGraphLaw
     ''' pointers, the case ignored), which the controller writes only when active (bit 3 of its flags, 0x140F5DB0F..1E) and the object carries bit 1 of its flags
     ''' ([obj+0xF4], 0x140F5DBF1..BFC). A geometry the loader rebuilt is no longer the object the controller points at (SseLoaderLaw). Nothing = not written.</summary>
     Private Function TargetOf(nif As Nifcontent_Class_Manolo, mt As NiMultiTargetTransformController, name As String) As NiAVObject
-        If name Is Nothing OrElse (mt.Flags.Value And 8) = 0 OrElse mt.ExtraTargets Is Nothing Then Return Nothing
+        If (mt.Flags.Value And 8) = 0 Then Return Nothing
+        Dim o = FirstTargetNamed(nif, mt, name)
+        Return If(o IsNot Nothing AndAlso (o.Flags_ui And 2UI) <> 0UI AndAlso SseLoaderLaw.OwnChainAndExtraAfterLoad(o, nif), o, Nothing)
+    End Function
+
+    ''' <summary>The object a sequence's block names in a NiMultiTargetTransformController: the first of its targets by that name, the case ignored (BSFixedString
+    ''' pointers), or Nothing. The same function in both games: Skyrim SE 0x140F5DEC0, Fallout 4 0x14173C010 (slot 53 of the class's table 0x14268C128). Its readers:
+    ''' TargetOf and Nifcontent_Class_Manolo.BloquesQueAnimanA.</summary>
+    Friend Function FirstTargetNamed(nif As Nifcontent_Class_Manolo, mt As NiMultiTargetTransformController, name As String) As NiAVObject
+        If name Is Nothing OrElse mt?.ExtraTargets Is Nothing Then Return Nothing
         For Each ref In mt.ExtraTargets.References
             Dim o = TryCast(nif.GetBlock(ref), NiAVObject)
-            If o Is Nothing OrElse Not String.Equals(If(o.Name?.String, ""), name, StringComparison.OrdinalIgnoreCase) Then Continue For
-            Return If((o.Flags_ui And 2UI) <> 0UI AndAlso SseLoaderLaw.OwnChainAndExtraAfterLoad(o, nif), o, Nothing)
+            If o IsNot Nothing AndAlso String.Equals(If(o.Name?.String, ""), name, StringComparison.OrdinalIgnoreCase) Then Return o
         Next
         Return Nothing
     End Function

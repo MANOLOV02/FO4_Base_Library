@@ -215,8 +215,7 @@ Partial Public Class HkxObjectGraph_Class
         ' El origen y el largo NO se escriben a mano: salen de la capa TIPADA (`DataItemOffset(0)`
         ' y `DataCount`), que es la misma tabla de reflexion. Lo unico que cambia es que la copia
         ' se hace de una.
-        Dim nDatos = hkr.Raw.DataCount
-        Dim splineBlob = If(nDatos > 0, Me.ReadBytes(hkr.Raw.DataItemOffset(0), nDatos), Array.Empty(Of Byte)())
+        Dim splineBlob = DatosDelSpline(hkr)
 
         ' ⛔ `transformOffsets` LO DECLARA LA REFLEXION Y NADIE LO LEIA.
         Dim transformOffsets = If(hkr.TransformOffsets, New List(Of UInteger))
@@ -237,6 +236,17 @@ Partial Public Class HkxObjectGraph_Class
                                                                   maskAndQuantizationSize)
 
         Return result
+    End Function
+
+    Private Function DatosDelSpline(hkr As Havok.Canon.Objects.HkObj_HkaSplineCompressedAnimation) As Byte()
+        Dim n = hkr.Raw.DataCount
+        Return If(n > 0, Me.ReadBytes(hkr.Raw.DataItemOffset(0), n), Array.Empty(Of Byte)())
+    End Function
+
+    ''' <summary>The sampler of a spline animation without unpacking its frames; Nothing for another class.</summary>
+    Friend Function MuestreadorDe(source As HkxVirtualObjectGraph_Class) As HkaSplineMuestreador
+        Dim hkr = Havok.Canon.Objects.HkObj_HkaSplineCompressedAnimation.Leer(Me, source)
+        Return If(hkr Is Nothing, Nothing, HkaSplineMuestreador.Desde(hkr, DatosDelSpline(hkr)))
     End Function
 
     Private Sub DecompressSplineAnimation(destino As HkxAnimacionDescomprimida_Class, blob As Byte(),

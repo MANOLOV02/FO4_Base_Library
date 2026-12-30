@@ -83,12 +83,12 @@ Public NotInheritable Class PapyrusPexParser
         False, False, False, True, True, True, False, False, False, False,
         False, False, False, False, False, False}
 
-    Private Const OP_CALLMETHOD As Integer = &H17
+    Friend Const OP_CALLMETHOD As Integer = &H17
     Private Const OP_CALLSTATIC As Integer = &H19
     ''' <summary>assign: operands [dest, src].</summary>
-    Private Const OP_ASSIGN As Integer = &HD
+    Friend Const OP_ASSIGN As Integer = &HD
     ''' <summary>cast: operands [dest, src].</summary>
-    Private Const OP_CAST As Integer = &HE
+    Friend Const OP_CAST As Integer = &HE
     ''' <summary>propget: operands [propertyName, objectRef, dest].</summary>
     Private Const OP_PROPGET As Integer = &H1C
     ''' <summary>propset: operands [propertyName, objectRef, value].</summary>
@@ -97,7 +97,7 @@ Public NotInheritable Class PapyrusPexParser
     ' A decoded operand. For our purpose we only need the resolved string (string literal OR identifier — the two
     ' are distinguished by <see cref="IsIdentifier"/> so a call arg that is a script VARIABLE can be resolved to
     ' that variable's initial string value) and the int value (for the variadic count operand).
-    Private Structure Operand
+    Friend Structure Operand
         Public IsString As Boolean     ' string literal or identifier (both resolve to a string-table entry)
         Public IsIdentifier As Boolean ' True only for type-1 (a variable/property reference, not a literal)
         Public Str As String
@@ -127,67 +127,66 @@ Public NotInheritable Class PapyrusPexParser
         Return o
     End Function
 
-    ''' <summary>Read one function body and append any <c>callmethod</c> calls (method name + variadic string
-    ''' args) to <paramref name="sink"/>.</summary>
-    Private Shared Sub ReadFunction(c As Cursor, strings As String(), sink As List(Of (Method As String, Args As List(Of Operand))),
-                                    Optional instrSink As List(Of (Op As Integer, Ops As List(Of Operand))) = Nothing)
+    ''' <summary>One instruction: its opcode, its fixed operands and, for a call, its arguments.</summary>
+    Friend Structure Instruction
+        Public Op As Integer
+        Public Ops As List(Of Operand)
+        Public Args As List(Of Operand)
+    End Structure
+
+    ''' <summary>A function of a script. The names in <see cref="Params"/> and <see cref="Locals"/> are the ones its operands carry.</summary>
+    Friend NotInheritable Class PexFunction
+        Public Name As String
+        Public ReadOnly Params As New List(Of (Name As String, Type As String))
+        Public ReadOnly Locals As New List(Of (Name As String, Type As String))
+        Public ReadOnly Code As New List(Of Instruction)
+    End Class
+
+    ''' <summary>A script: its class, its parent class, its variables, its properties (AutoVar: the variable behind an automatic one, else Nothing) and the
+    ''' functions of its states.</summary>
+    Friend NotInheritable Class PexObject
+        Public Name As String
+        Public Parent As String
+        Public ReadOnly Variables As New List(Of (Name As String, Type As String, Initial As Operand))
+        Public ReadOnly Properties As New List(Of (Name As String, Type As String, AutoVar As String))
+        Public ReadOnly Functions As New List(Of PexFunction)
+    End Class
+
+    Private Shared Function ReadFunction(c As Cursor, strings As String()) As PexFunction
+        Dim fn As New PexFunction
         c.U16() ' return type
         c.U16() ' docstring
         c.U32() ' user flags
         c.U8()  ' flags
         Dim nparams = c.U16()
-        For i = 1 To nparams : c.U16() : c.U16() : Next
+        For i = 1 To nparams : fn.Params.Add((strings(c.U16()), strings(c.U16()))) : Next
         Dim nlocals = c.U16()
-        For i = 1 To nlocals : c.U16() : c.U16() : Next
+        For i = 1 To nlocals : fn.Locals.Add((strings(c.U16()), strings(c.U16()))) : Next
         Dim ninstr = c.U16()
         For i = 1 To ninstr
             Dim op = c.U8()
             If op >= OpFixed.Length Then Throw New FormatException($"bad opcode {op} at {c.Pos}")
-            Dim fixedOperands As New List(Of Operand)(OpFixed(op))
+            Dim ins As New Instruction With {.Op = op, .Ops = New List(Of Operand)(OpFixed(op)), .Args = New List(Of Operand)}
             For k = 1 To OpFixed(op)
-                fixedOperands.Add(ReadOperand(c, strings))
+                ins.Ops.Add(ReadOperand(c, strings))
             Next
-            Dim varArgs As New List(Of Operand)
             If OpVariadic(op) Then
                 Dim cnt = ReadOperand(c, strings)
-                Dim n = If(cnt.IsInt, cnt.IntVal, 0)
-                For k = 1 To n
-                    varArgs.Add(ReadOperand(c, strings))
+                For k = 1 To If(cnt.IsInt, cnt.IntVal, 0)
+                    ins.Args.Add(ReadOperand(c, strings))
                 Next
             End If
-            ' callmethod: fixed [methodName, self, dest] → method = operand 0. callstatic: fixed [scriptName,
-            ' methodName, dest] → method = operand 1. Both carry the variadic arg list captured above.
-            If op = OP_CALLMETHOD AndAlso fixedOperands.Count >= 1 AndAlso fixedOperands(0).IsString Then
-                sink.Add((fixedOperands(0).Str, varArgs))
-            ElseIf op = OP_CALLSTATIC AndAlso fixedOperands.Count >= 2 AndAlso fixedOperands(1).IsString Then
-                sink.Add((fixedOperands(1).Str, varArgs))
-            End If
-            If instrSink IsNot Nothing Then instrSink.Add((op, fixedOperands))
+            fn.Code.Add(ins)
         Next
-    End Sub
+        Return fn
+    End Function
 
-    Private Shared Sub ReadProperty(c As Cursor, strings As String())
-        c.U16() ' name
-        c.U16() ' type
-        c.U16() ' docstring
-        c.U32() ' user flags
-        Dim flags = c.U8()
-        If (flags And &H4) <> 0 Then
-            c.U16() ' auto var name
-        Else
-            If (flags And &H1) <> 0 Then ReadFunction(c, strings, New List(Of (Method As String, Args As List(Of Operand))))
-            If (flags And &H2) <> 0 Then ReadFunction(c, strings, New List(Of (Method As String, Args As List(Of Operand))))
-        End If
-    End Sub
-
-    ''' <summary>Walk a compiled <c>.pex</c> once and return every call it makes (method name + variadic args) plus
-    ''' a map of script string-variable name → its initial string value (so a call arg that is a variable reference
-    ''' can be resolved to the literal it holds — RaceMenu binds node names via <c>NINODE_*</c> string constants).
-    ''' Returns (Nothing, Nothing) on a non-Papyrus / malformed script (never throws).</summary>
-    Private Shared Function ParseScript(bytes As Byte()) As (Calls As List(Of (Method As String, Args As List(Of Operand))), StringVars As Dictionary(Of String, String), Strings As String(), Instrs As List(Of (Op As Integer, Ops As List(Of Operand))))
-        If bytes Is Nothing OrElse bytes.Length < 16 Then Return (Nothing, Nothing, Nothing, Nothing)
+    ''' <summary>THE ONE WALK of a compiled Skyrim <c>.pex</c>: its string table and its scripts. (Nothing, Nothing) on a non-Papyrus or malformed file
+    ''' (never throws: one broken script must not break a scan of the whole load order).</summary>
+    Friend Shared Function ReadScript(bytes As Byte()) As (Strings As String(), Objects As List(Of PexObject))
+        If bytes Is Nothing OrElse bytes.Length < 16 Then Return (Nothing, Nothing)
         ' Skyrim .pex magic 0xFA57C0DE, big-endian. (FO4 .pex is little-endian and irrelevant here.)
-        If Not (bytes(0) = &HFA AndAlso bytes(1) = &H57 AndAlso bytes(2) = &HC0 AndAlso bytes(3) = &HDE) Then Return (Nothing, Nothing, Nothing, Nothing)
+        If Not (bytes(0) = &HFA AndAlso bytes(1) = &H57 AndAlso bytes(2) = &HC0 AndAlso bytes(3) = &HDE) Then Return (Nothing, Nothing)
         Try
             Dim c As New Cursor(bytes)
             c.U32()          ' magic
@@ -219,46 +218,75 @@ Public NotInheritable Class PapyrusPexParser
             For i = 1 To ufcount
                 c.U16() : c.U8()
             Next
-            ' objects
-            Dim calls As New List(Of (Method As String, Args As List(Of Operand)))
-            Dim instrs As New List(Of (Op As Integer, Ops As List(Of Operand)))
-            Dim stringVars As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            Dim objects As New List(Of PexObject)
             Dim ocount = c.U16()
             For i = 1 To ocount
-                c.U16()  ' object name index
+                Dim o As New PexObject With {.Name = strings(c.U16())}
                 c.U32()  ' size
-                c.U16()  ' parent class name
+                o.Parent = strings(c.U16())
                 c.U16()  ' docstring
                 c.U32()  ' user flags
                 c.U16()  ' auto state name
                 Dim vcount = c.U16()
                 For v = 1 To vcount
-                    Dim vnameIdx = c.U16() : c.U16() : c.U32() ' name, type, user flags
-                    Dim initVal = ReadOperand(c, strings) ' initial value
-                    ' A string-literal initial value → remember it against the variable name for later resolution.
-                    If initVal.IsString AndAlso Not initVal.IsIdentifier AndAlso vnameIdx >= 0 AndAlso vnameIdx < strings.Length Then
-                        stringVars(strings(vnameIdx)) = initVal.Str
-                    End If
+                    Dim vname = strings(c.U16()), vtype = strings(c.U16())
+                    c.U32()  ' user flags
+                    o.Variables.Add((vname, vtype, ReadOperand(c, strings)))
                 Next
                 Dim pcount = c.U16()
                 For p = 1 To pcount
-                    ReadProperty(c, strings)
+                    Dim pname = strings(c.U16()), ptype = strings(c.U16()), autoVar As String = Nothing
+                    c.U16()  ' docstring
+                    c.U32()  ' user flags
+                    Dim flags = c.U8()
+                    If (flags And &H4) <> 0 Then
+                        autoVar = strings(c.U16())
+                    Else
+                        If (flags And &H1) <> 0 Then ReadFunction(c, strings)
+                        If (flags And &H2) <> 0 Then ReadFunction(c, strings)
+                    End If
+                    o.Properties.Add((pname, ptype, autoVar))
                 Next
                 Dim stcount = c.U16()
                 For s = 1 To stcount
                     c.U16()  ' state name
                     Dim fcount2 = c.U16()
                     For f = 1 To fcount2
-                        c.U16()  ' function name index
-                        ReadFunction(c, strings, calls, instrs)
+                        Dim fname = strings(c.U16())
+                        Dim fn = ReadFunction(c, strings)
+                        fn.Name = fname
+                        o.Functions.Add(fn)
                     Next
                 Next
+                objects.Add(o)
             Next
-            Return (calls, stringVars, strings, instrs)
+            Return (strings, objects)
         Catch
-            ' A single malformed script must not break the whole catalog scan.
-            Return (Nothing, Nothing, Nothing, Nothing)
+            Return (Nothing, Nothing)
         End Try
+    End Function
+
+    ''' <summary>The script flattened: every call it makes (method name + arguments), a map of script string-variable name → its initial string value (so a
+    ''' call arg that is a variable reference can be resolved to the literal it holds — RaceMenu binds node names via <c>NINODE_*</c> string constants), its
+    ''' strings and its instructions. All Nothing on a non-Papyrus / malformed script.</summary>
+    Private Shared Function ParseScript(bytes As Byte()) As (Calls As List(Of (Method As String, Args As List(Of Operand))), StringVars As Dictionary(Of String, String), Strings As String(), Instrs As List(Of Instruction))
+        Dim script = ReadScript(bytes)
+        If script.Objects Is Nothing Then Return (Nothing, Nothing, Nothing, Nothing)
+        Dim stringVars As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        For Each v In script.Objects.SelectMany(Function(o) o.Variables)
+            If v.Initial.IsString AndAlso Not v.Initial.IsIdentifier Then stringVars(v.Name) = v.Initial.Str
+        Next
+        Dim instrs = script.Objects.SelectMany(Function(o) o.Functions).SelectMany(Function(f) f.Code).ToList()
+        Dim calls As New List(Of (Method As String, Args As List(Of Operand)))
+        For Each ins In instrs
+            ' callmethod: fixed [methodName, self, dest] → method = operand 0. callstatic: fixed [scriptName, methodName, dest] → method = operand 1.
+            If ins.Op = OP_CALLMETHOD AndAlso ins.Ops(0).IsString Then
+                calls.Add((ins.Ops(0).Str, ins.Args))
+            ElseIf ins.Op = OP_CALLSTATIC AndAlso ins.Ops(1).IsString Then
+                calls.Add((ins.Ops(1).Str, ins.Args))
+            End If
+        Next
+        Return (calls, stringVars, script.Strings, instrs)
     End Function
 
     ''' <summary>Every <c>&lt;otherObject&gt;.TargetProp = SourceProp</c> assignment the script performs, as

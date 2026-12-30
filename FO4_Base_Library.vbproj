@@ -205,6 +205,11 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>EstadoAbGate</_Parameter1>
     </AssemblyAttribute>
+    <!-- Avisos U5 (27-dec-2026): Tools/HighHeelsProbe sets the mutants of the law of HHS (HighHeels) by their one entry, SetGateMutant (Debug).
+         NADA se vuelve Public por esto. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>HighHeelsProbe</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <!-- Shared\ NO se compila dentro de esta lib: son fuentes que cada APP linkea a su propio ensamblado.

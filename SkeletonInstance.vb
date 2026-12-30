@@ -454,6 +454,19 @@ Public Class SkeletonInstance
         End SyncLock
     End Sub
 
+    ''' <summary>The pose applied hides <paramref name="node"/> or a node above it (Poses_class.HiddenNodes): the game hides everything that hangs from it.</summary>
+    Friend Function HiddenByPose(node As String) As Boolean
+        Dim ocultos = Pose?.HiddenNodes
+        If ocultos Is Nothing OrElse node Is Nothing Then Return False
+        Dim b As HierarchiBone_class = Nothing
+        If Not SkeletonDictionary.TryGetValue(node, b) Then Return False
+        While b IsNot Nothing
+            If ocultos.Contains(b.BoneName) Then Return True
+            b = b.Parent
+        End While
+        Return False
+    End Function
+
     ''' <summary>Aplica los bone-morphs de apariencia del NPC (race height + body weight +
     ''' face FMRI/FMRS + ARMA sculpt mergeados) a la capa <c>MorphDeltaTransform</c>. Limpia
     ''' SOLO esa capa (<see cref="ResetMorph"/>): la pose/animación (<c>DeltaTransform</c>) y el
@@ -997,6 +1010,13 @@ Public Class SkeletonInstance
             End If
         End SyncLock
     End Sub
+
+    ''' <summary>The rest world a shape of <paramref name="nif"/> that nothing mounts binds <paramref name="bone"/> with: the view's one decision
+    ''' (<see cref="SkinningHelper.MundoDeReposoDelHueso"/>), the bone of this skeleton of that name, else the file's node.</summary>
+    Public Function MundoDeReposo(bone As NiflySharp.Blocks.NiNode, nif As Nifcontent_Class_Manolo) As Transform_Class
+        Dim delEsqueleto As HierarchiBone_class = Nothing, asentado As Boolean, posado As Transform_Class = Nothing
+        Return SkinningHelper.MundoDeReposoDelHueso(Me, Nothing, bone, nif, Nothing, False, Nothing, delEsqueleto, asentado, posado)
+    End Function
 
     Public Function IsInjectedBone(boneName As String) As Boolean
         If String.IsNullOrWhiteSpace(boneName) Then Return False

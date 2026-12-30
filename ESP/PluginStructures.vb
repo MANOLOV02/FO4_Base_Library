@@ -69,7 +69,7 @@ Public Module PluginConstants
     ' (FallBackLeveledActorBase_DO 0EEF4C, 0x140309F2E; EpicLootEpicKeyword 05F42E, 0x14031A2C7). Small types; their cost is measured.
     ' FURN (the power armor, propuesta_servoarmadura.md): NPC_.PFRN names a stand whose CNTO the entry equips (0x14098A339..38B -> 0x14098FC20),
     ' and the stands the user can choose are the FURN with plates (LeyDeServoarmadura.MueblesConPlacas).
-    Public ReadOnly SIGS_NPC_RENDERING As New HashSet(Of String)(
+    Private ReadOnly SIGS_NPC_RENDERING_FO4 As New HashSet(Of String)(
         {"NPC_", "RACE", "ARMO", "ARMA", "OTFT", "HDPT", "TXST", "CLFM", "LVLN", "LVLI", "FLST", "MSWP",
          "CELL", "WRLD", "BPTD", "OMOD", "KYWD", "IDLE", "AACT", "ACHR",
          "ENCH", "TRNS", "EQUP", "SNDR", "MATT", "INNR", "ARTO", "FSTS", "DMGT",
@@ -87,8 +87,23 @@ Public Module PluginConstants
     ' FormLists on first load. Without the QUST record there is nothing to reconstruct it from, and every
     ' custom-race NPC would be offered zero vanilla head parts. See RaceCompatibilityCatalog.
 
+    ' MGEF, SCRL and DOBJ (S8): Skyrim SE's laws of the animations of two actors read its default objects (LeyDePareadosSse, SseMountLaw), and which races can be
+    ' mounted hangs from the effect of the shout that tames a dragon. Nothing of Fallout 4 reads them.
+    Private ReadOnly SIGS_NPC_RENDERING_SSE As New HashSet(Of String)(SIGS_NPC_RENDERING_FO4.Concat({"MGEF", "SCRL", "DOBJ"}), StringComparer.Ordinal)
+
+    ''' <summary>The records NPC Manager reads, for the game chosen now: a caller asks for them when it loads, not before the game is chosen.</summary>
+    Public ReadOnly Property SIGS_NPC_RENDERING As HashSet(Of String)
+        Get
+            Return If(Config_App.Current.Game = Config_App.Game_Enum.Skyrim, SIGS_NPC_RENDERING_SSE, SIGS_NPC_RENDERING_FO4)
+        End Get
+    End Property
+
     ' Default filter kept for backward compatibility
-    Public ReadOnly SIGS_OF_INTEREST As HashSet(Of String) = SIGS_NPC_RENDERING
+    Public ReadOnly Property SIGS_OF_INTEREST As HashSet(Of String)
+        Get
+            Return SIGS_NPC_RENDERING
+        End Get
+    End Property
 
     ''' <summary>All Fallout 4 record type signatures supported by the parser.</summary>
     Public ReadOnly ALL_FO4_SIGNATURES As New HashSet(Of String)(

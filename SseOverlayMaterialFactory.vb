@@ -11,7 +11,7 @@ Imports NiflySharp.Blocks
 ''' type 5 (SkinTint = kShaderType_FaceGenRGBTint), SLSF1 0x82601303, SLSF2 0x02008081, gloss 30, specular (1,1,1) x3,
 ''' lighting effects 0.4 / 2.0, skin tint (1,1,1), slot 0 = Overlays\default.dds.</item>
 ''' <item>Target: the first SkinTint geometry of the ARMA (NifUtils.cpp:901-928) - chosen by the caller.</item>
-''' <item>Copied from the skin: texture-set slots 1..8 (OverlayInterface.cpp:218-224), Model_Space_Normals and
+''' <item>Copied from the skin: texture-set slots 1..8 (OverlayInterface.cpp:217-224; a face layer, from the NPC's headTexture when it has one, below), Model_Space_Normals and
 ''' Vertex_Colors mirrored (:196-204); the geometry is the skin's (shared skin instance, :157/:187-188).</item>
 ''' <item>Forced: NiAlphaProperty flags 4845 / threshold 0 on EVERY layer, also the magic ones (main.cpp:130-132,
 ''' OverlayInterface.cpp:242-247); SLSF1 Decal (main.cpp:133, OverlayInterface.cpp:206-208).</item>
@@ -38,8 +38,10 @@ Imports NiflySharp.Blocks
 ''' the same with the slot's path (s5_re.md 4).</item>
 ''' </list>
 ''' <para>FACE: the normal pool [Ovl] stays in the shared fold (render == bake; FaceGen closed) and never reaches Build; a magic
-''' [SOvl] face layer is built here, its slots 1..8 from the head's texture set (headData-&gt;headTexture,
-''' OverlayInterface.cpp:558-560, 596, 228-232).</para></summary>
+''' [SOvl] face layer is built here, its slots 1..8 from the NPC's head texture, the TXST of its FTST (actorBase-&gt;headData-&gt;headTexture, OverlayInterface.cpp:558-560, 596) - every
+''' one of them, an absent path empty (:226-232), and slot 8 empty: a TXST has 0..7 and gives no path for it (0x14032D880, index above 7) -, and only without one from the texture
+''' set of the head itself (:217-224), as the body layers. The race's default face texture is
+''' not a headTexture: it does not enter.</para></summary>
 Public Module SseOverlayMaterialFactory
 
     ''' <summary>Bytes de cada plantilla, con la <see cref="FilesDictionary_class.ScanGeneration"/> en que se
@@ -201,9 +203,11 @@ Public Module SseOverlayMaterialFactory
     End Structure
 
     ''' <summary>Builds the layer skee64 would install for <paramref name="ov"/> over the skin
-    ''' <paramref name="skinShape"/> (its resolved material and its NIF shader). Nothing when the node is not a body overlay or the template is not installed
+    ''' <paramref name="skinShape"/> (its resolved material and its NIF shader). <paramref name="headTextureSlots"/>: a face layer of an NPC with a headTexture, that TXST's eight slots
+    ''' in the material's order (AlternateTextureLaw.TextureSetPaths); Nothing without one and for every other part. Nothing when the node is not a body overlay or the template is not installed
     ''' (skee64 then installs nothing either).</summary>
-    Public Function Build(skinShape As IRenderableShape, ov As RaceMenuJslot.JslotOverlayNode, options As InstallOptions) As OverlayMaterialLayer
+    Public Function Build(skinShape As IRenderableShape, ov As RaceMenuJslot.JslotOverlayNode, options As InstallOptions,
+                          Optional headTextureSlots As String() = Nothing) As OverlayMaterialLayer
         If skinShape Is Nothing OrElse ov Is Nothing Then Return Nothing
         Dim skinMaterial = skinShape.ShapeMaterial?.material
         If skinMaterial Is Nothing Then Return Nothing
@@ -216,21 +220,33 @@ Public Module SseOverlayMaterialFactory
         Dim shape = tpl.Value.Shape
         Dim shad = tpl.Value.Shader
 
-        ' Copied from the skin (OverlayInterface.cpp:196-204, 218-224).
+        ' Copied from the skin (OverlayInterface.cpp:196-204, 217-232).
         shad.ModelSpace = skinMaterial.ModelSpaceNormals
         Dim skinShader = TryCast(skinShape.NifShader, BSShaderProperty)
         ' pre-S7 T2 (G26): skee reads the skin's LIVE primary ([source+0x128], 0x1800B62EA; bit 5 of +0x3C at 0x1800B6339) after the original
         ' AttachBipedObject (0x18010A867), so after slot 39 bound it: bit 37 as the binding leaves it (SsePrimaryBind; rv41_huecos.md §2)
         Dim ligada = SseRenderPassLaw.SsePrimaryBind(skinShape.NifContent, skinShape.NifShape, skinMaterial)
         shad.HasVertexColors = If(ligada.Bound, ((ligada.Flags >> 37) And 1UL) <> 0UL, skinShader IsNot Nothing AndAlso skinShader.HasVertexColors)
-        Dim skinSlots = skinMaterial.SkyrimTextureSetSlots()
+        Dim skinSlots = If(headTextureSlots, skinMaterial.SkyrimTextureSetSlots())
+#If DEBUG Then
+        ' GATE (ShadowGate --sse-layer-property, subject mutant): the slots always from the head (before 28-dec-2026).
+        If Fo4GBufferConstants.GateMutantOn("face-layer-slots-of-head") Then skinSlots = skinMaterial.SkyrimTextureSetSlots()
+#End If
         Dim texset = If(shad.TextureSetRef Is Nothing OrElse shad.TextureSetRef.Index < 0, Nothing,
                         TryCast(nif.Blocks(shad.TextureSetRef.Index), BSShaderTextureSet))
         If texset Is Nothing OrElse skinSlots Is Nothing Then Return Nothing
         FO4UnifiedMaterial_Class.EnsureTextureSetSlots(texset)
-        For i = 1 To Math.Min(8, Math.Min(skinSlots.Length, texset.Textures.Count) - 1)
+        For i = 1 To Math.Min(8, Math.Min(skinSlots.Length, texset.Textures.Count)) - 1
             texset.Textures(i).Content = skinSlots(i)
         Next
+        ' slot 8, the last of skee's loop (BSTextureSet::kNumTextures = 9) and none of the material's eight: a TXST gives no path for it, so skee writes an empty one
+        ' (0x14153B4C0 with the null of 0x14032D880); without a headTexture, the one of the skin's NIF (skee reads the live set, 0x14153B3C0: where a garment's
+        ' TXST replaced the whole set, that one has none either). No material reads the slot
+        If texset.Textures.Count > 8 Then
+            Dim suya = TryCast(skinShape.NifShader, BSLightingShaderProperty)?.TextureSetRef
+            Dim origen = If(headTextureSlots IsNot Nothing OrElse suya Is Nothing OrElse suya.Index < 0, Nothing, TryCast(skinShape.NifContent.Blocks(suya.Index), BSShaderTextureSet))
+            texset.Textures(8).Content = If(origen IsNot Nothing AndAlso origen.Textures?.Count > 8, If(origen.Textures(8)?.Content, ""), "")
+        End If
 
         ' Forced at install per skee64.ini (OverlayInterface.cpp:206-208 Decal, 242-247 alpha on every layer).
         If options.ForceDecal Then FO4UnifiedMaterial_Class.SetDecalFlag(shad, True)
@@ -260,7 +276,8 @@ Public Module SseOverlayMaterialFactory
         Dim rel = nif.GetRelatedMaterial(shape)
         If rel Is Nothing OrElse rel.material Is Nothing Then Return Nothing
         Return New OverlayMaterialLayer With {
-            .Material = New Nifcontent_Class_Manolo.RelatedMaterial_Class With {.material = rel.material, .path = ""}
+            .Material = New Nifcontent_Class_Manolo.RelatedMaterial_Class With {.material = rel.material, .path = ""},
+            .ShaderProperty = shad
         }
     End Function
 

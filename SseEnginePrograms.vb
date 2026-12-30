@@ -282,6 +282,11 @@ Friend NotInheritable Class SseEnginePrograms
         _imageSpace.Errors.Clear()
     End Sub
 
+    ''' <summary>Every program these programs hold (Fo4DeferredPrograms.All).</summary>
+    Friend Function All() As IEnumerable(Of Shader_Base_Class)
+        Return _built
+    End Function
+
     ''' <summary>Every program deleted, every request still in the builder let go (the control's Clean, the context current).</summary>
     Friend Sub Dispose()
         For Each p In _built : p.Dispose() : Next

@@ -1,12 +1,13 @@
 ﻿' =====================================================================================================================================
-' GeneradorSincronizado - pre-S7 paso 5 (F1-H1, 5.1; the contract of HkxPoseImportSession.Create that S8 6.1 completes without changing
-' the signature): the synchronized clip generator a clip plays under, or the explicit SinGenerador. Every caller of Create passes one;
-' there is no default.
-'  - SinGenerador: every Fallout 4 clip and every normal Skyrim clip - the clip binds by its file's binding (HkxPoseImportSession).
-'  - A Skyrim BSSynchronizedClipGenerator (vtable 0x141A02DF8): its SyncAnimPrefix ([gen+0x58], HkObj_BSSynchronizedClipGenerator) - on
-'    activation it binds by name, prefix + bone name, the first matching track (0x140BB0A14 -> 0x140BBC840 -> 0x140BBD390).
-' S8 adds sAnimationBindingIndex, bApplyMotionFromRoot and the role to this same owner (S8 6.1, 6.2); paso 5 carries only the prefix and
-' does not label (S8 does).
+' GeneradorSincronizado - pre-S7 paso 5 (F1-H1, 5.1) and S8 (6.1, 6.2): the synchronized clip generator a clip plays under, or the explicit
+' SinGenerador. Every caller of HkxPoseImportSession.Create passes one; there is no default.
+'  - SinGenerador: a clip that is not paired - it binds by its file's binding (HkxPoseImportSession).
+'  - A Skyrim BSSynchronizedClipGenerator (vtable 0x141A02DF8): its SyncAnimPrefix ([gen+0x58]), sAnimationBindingIndex ([gen+0x128]) and
+'    bApplyMotionFromRoot ([gen+0x6E]). On activation (0x140BB0910), with index -1 it binds by name, prefix + bone name, the first matching track
+'    (0x140BB0A14 -> 0x140BBC840 -> 0x140BBD390); with another index it plays the character's animationNames[index] with that file's binding.
+'  - Fallout 4 has no such class: a paired clip is the one its graph plays on an event of SyncAnimData (Pareado; BehaviorClipEnumerator), a normal
+'    clip that binds by its file.
+' Every paired clip is shown with the rig's root at the centre, in both games (user, 6 and 7-dec).
 ' The mirror (approved 16-dec, «como el juego»; re\espejo\re_espejo.md): the hkbClipGenerator's FLAG_MIRROR (flags bit 2, Skyrim SE
 ' [gen+0x73], Fallout 4 [gen+0xBF]) with the character's mirroredSkeletonInfo (EspejoDelPersonaje): the sampler then hands the binder the
 ' character's mirrored skeleton (Skyrim SE 0x140AEB1BA..1D6, Fallout 4 0x1414AFACB..AE0) and the session binds through it (EsqueletoEspejado).
@@ -16,6 +17,9 @@ Public NotInheritable Class GeneradorSincronizado
 
     ''' <summary>No synchronized generator and no mirror: the clip binds by its file.</summary>
     Public Shared ReadOnly SinGenerador As New GeneradorSincronizado(Nothing)
+
+    ''' <summary>The prefix of the tracks of the second actor of a file: with "", the only SyncAnimPrefix of Skyrim SE's 769 generators (S8 5.1).</summary>
+    Public Const PrefijoDelSegundo As String = "2_"
 
     ''' <summary>The generator's SyncAnimPrefix ("" for the lead entry, "2_" for the partner); Nothing for no synchronized generator.</summary>
     Public ReadOnly Property Prefijo As String
@@ -29,11 +33,62 @@ Public NotInheritable Class GeneradorSincronizado
     ''' Nothing for none. They mirror the generator's whole output after the binder (<see cref="Espejo"/> is the binder's own mirror).</summary>
     Public ReadOnly Property EspejosDelGrafo As EspejosDelGrafo
 
-    Public Sub New(prefijo As String, Optional espejo As EspejoDelPersonaje = Nothing, Optional espejosDelGrafo As EspejosDelGrafo = Nothing)
+    ''' <summary>The generator's sAnimationBindingIndex: -1 binds by name; another one plays the character's animationNames[index] with its file's binding.</summary>
+    Public ReadOnly Property AnimationBindingIndex As Integer = -1
+
+    ''' <summary>The generator's bApplyMotionFromRoot: at its mark the engine sets the pose of the first bone without a parent to the identity
+    ''' (0x140BBCD70). The app does it for every paired clip (<see cref="Pareado"/>), so nothing reads it to decide a pose.</summary>
+    Public ReadOnly Property ApplyMotionFromRoot As Boolean
+
+    ''' <summary>An animation of two actors: every Skyrim synchronized generator, and Fallout 4's clips of SyncAnimData. The session puts its root at the
+    ''' centre.</summary>
+    Public ReadOnly Property Pareado As Boolean
+
+    ''' <summary>The parts this entry plays (Skyrim SE; LeyDePareadosSse): the one the game sends the event to, its partner.</summary>
+    Public ReadOnly Property Papel As PapelDelPareado
+
+    ''' <summary>The event of the lead comes from an attack (LeyDePareadosSse): the parts are called attacker and victim.</summary>
+    Public ReadOnly Property DeAtaque As Boolean
+
+    Public Sub New(prefijo As String, Optional espejo As EspejoDelPersonaje = Nothing, Optional espejosDelGrafo As EspejosDelGrafo = Nothing,
+                   Optional indice As Integer = -1, Optional movimientoDeLaRaiz As Boolean = False, Optional pareado As Boolean = False,
+                   Optional papel As PapelDelPareado = PapelDelPareado.Ninguno, Optional deAtaque As Boolean = False)
         Me.Prefijo = prefijo
         Me.Espejo = espejo
         Me.EspejosDelGrafo = espejosDelGrafo
+        AnimationBindingIndex = indice
+        ApplyMotionFromRoot = movimientoDeLaRaiz
+        Me.Pareado = pareado OrElse prefijo IsNot Nothing
+        Me.Papel = papel
+        Me.DeAtaque = deAtaque
     End Sub
+
+    ''' <summary>Two generators the list shows as one entry: the parts of both, and paired when one is (Fallout 4: a file that some event of SyncAnimData plays, and
+    ''' another path too, is a paired one, as it is for Wardrobe Manager, which only has the file).</summary>
+    Friend Function UnidoA(otro As GeneradorSincronizado) As GeneradorSincronizado
+        If (Papel Or otro.Papel) = Papel AndAlso (DeAtaque OrElse Not otro.DeAtaque) AndAlso (Pareado OrElse Not otro.Pareado) Then Return Me
+        Return New GeneradorSincronizado(Prefijo, Espejo, EspejosDelGrafo, AnimationBindingIndex, ApplyMotionFromRoot, Pareado OrElse otro.Pareado, Papel Or otro.Papel, DeAtaque OrElse otro.DeAtaque)
+    End Function
+
+    ''' <summary>The clip binds with the generator's local binding, by name (index -1), not with its file's.</summary>
+    Public ReadOnly Property LigaPorNombre As Boolean
+        Get
+            Return Prefijo IsNot Nothing AndAlso AnimationBindingIndex = -1
+        End Get
+    End Property
+
+    ''' <summary>The blendHint of the binding the clip plays with: the local binding's is NORMAL (0x140BBC8BF), else <paramref name="delArchivo"/>, the
+    ''' file's.</summary>
+    Public Function BlendHint(delArchivo As Integer) As Integer
+        Return If(LigaPorNombre, 0, delArchivo)
+    End Function
+
+    ''' <summary>THE ONE ANSWER to «is it additive?», for the session and for the picker's mark: 1 and 2 of the binding the clip plays with
+    ''' (hkbClipGenerator, Fallout 4 0x1414AFEDD: (hint - 1) &lt;= 1, unsigned).</summary>
+    Public Function EsAditivo(blendHintDelArchivo As Integer) As Boolean
+        Dim bh = BlendHint(blendHintDelArchivo)
+        Return bh = 1 OrElse bh = 2
+    End Function
 
     ''' <summary>How many mirrors the entry plays with: the binder's (FLAG_MIRROR) and each modifier's. Each is one more application of the
     ''' engine's mirror (re_espejo.md 6.1: nothing recognizes two mirrors or cancels them), so the bar labels the count.</summary>
@@ -44,6 +99,15 @@ Public NotInheritable Class GeneradorSincronizado
     End Property
 
 End Class
+
+''' <summary>The parts of an animation of two actors: the one the game sends the event to (an IDLE's subject), and its partner, whose graph gets the event with
+''' «pa_» added or taken off (0x14054F980).</summary>
+<Flags>
+Public Enum PapelDelPareado
+    Ninguno = 0
+    Iniciador = 1
+    Companero = 2
+End Enum
 
 ''' <summary>Fallout 4: the hkbMirrorModifiers of the behavior graph that wrap a clip generator, in the order they apply (re\espejo\re_espejo.md 6.1,
 ''' 6.6): hkbModifierGenerator::generate (0x1419D2D20) applies its modifier to its child's output, an hkbModifierList (0x1419D3710) its

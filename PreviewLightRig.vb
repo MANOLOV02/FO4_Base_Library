@@ -74,7 +74,7 @@ Public Structure PreviewLight
     ''' dibujan las sombras" (calidad, suavidad, oscuridad, bias, receptor de suelo) es global a todas y
     ''' vive del otro lado. Mezclarlas obligaria a versionar dos esquemas por el mismo cambio.</para>
     ''' <para>Cuantas castean lo decide CADA preset (ver <see cref="Presets"/>): la mayoria solo la key,
-    ''' Studio las cuatro. Cada luz casteante extra cuesta una capa de M x M en el formato del selector (shadows v3 §4.3, §4.5:
+    ''' Studio, Full moon y Portrait tambien el contraluz. Cada luz casteante extra cuesta una capa de M x M en el formato del selector (shadows v3 §4.3, §4.5:
     ''' AppShadowLaw.ShadowReservedBytes; D16 a 2048 = 8 MiB, D32F 16 MiB), otra igual si esta el receptor de suelo, y su canal del pase de
     ''' visibilidad.</para></summary>
     Public Property CastsShadow As Boolean
@@ -337,14 +337,13 @@ Public Structure PreviewLightRig
     ''' el producto**, así que:
     '''   1. LA SATURACIÓN SE AMPLIFICA. Un tinte "naranja antorcha" (1.00, 0.58, 0.22) llega al shader
     '''      como (1.00, 0.30, 0.035) = rojo casi puro, y si además lo llevan 3 de las 4 luces, TODO el
-    '''      modelo se tiñe. Regla: ningún canal por debajo de ~0.62 salvo la key de un escenario
-    '''      explícitamente coloreado, y que las otras luces lleven la temperatura CONTRARIA o neutra.
-    '''   2. LA FUERZA NO ES LINEAL. strength 0.6 = 0.33 lineal, pero 1.35 = 1.94 = SEIS veces la key de
-    '''      Studio -> quemado. Presupuesto de referencia (Studio, que es el calibrado): directas ≈ 0.62
-    '''      lineal sumadas, ambient sky 0.83 / ground 0.37. Cada set se queda cerca de ese total y gasta la
-    '''      diferencia en CONTRASTE (dónde está la luz y cuánto baja el ambiente), no en potencia.
-    '''      ⚠️ El ground lineal de los cinco sets es ~2,6x mas claro que cuando se calibraron: el nivel
-    '''      dejo de ir adentro del pow (ver AmbientGroundLevel) y los presets no se reexpresaron.</summary>
+    '''      modelo se tiñe. Regla: ningún canal por debajo de ~0.62 salvo en un escenario
+    '''      explícitamente coloreado (Full moon, Sunset), y que el relleno lleve la temperatura CONTRARIA o neutra.
+    '''   2. LA FUERZA NO ES LINEAL EN FALLOUT 4: strength 0.6 = 0.33 lineal y 1.35 = 1.94, seis veces más. Skyrim SE la usa cruda
+    '''      (Render.ResolveFrameLights), así que ahí el relleno y el ambiente aclaran más. Y la exposición de Fallout 4 se ajusta al
+    '''      brillo medio del personaje dentro de los límites del momento (Fo4ImageSpace: Day 1,6..3,25, Sunset 1..2, Night 1..4,5):
+    '''      subir todo el set no aclara la imagen, y un set oscuro (Full moon) tiene que quedar por debajo de ese límite. Se juzga
+    '''      mirando los dos juegos, no por la suma.</summary>
     Public Shared Function Presets() As LightRigPreset()
         ' ⛔ NINGUNA KEY A 0 GRADOS DE LA CAMARA. Una luz frontal pura NO PROYECTA SOMBRA VISIBLE por
         ' construccion: lo que ocluye tapa exactamente su propia sombra. MEDIDO con Tools/ShadowGate sobre
@@ -360,19 +359,22 @@ Public Structure PreviewLightRig
         ' sueltos en bordes con alpha-test (340 px de 648.000 medidos). El golden `rig-presets` los congela
         ' con tolerancia 0,00005 grados — no por precision, sino porque un golden flojo no congela nada.
         ' CUANTAS LUCES CASTEAN POR SET, y no es gratis: cada luz casteante extra es un shadow map completo
-        ' (+16 MB a 2048) y un lookup de PCF por fragmento. Studio castea con las CUATRO (es un set de
-        ' estudio y la simetria es el punto), Portrait con key + fill izquierdo, y Sunny day / Full moon /
-        ' Sunset solo con la key. Agregar una casilla mas a un preset le sube la VRAM a todo el que lo aplique.
+        ' (+16 MB a 2048) y un lookup de PCF por fragmento. Studio, Full moon y Portrait castean con la key y el
+        ' contraluz (sin su sombra, un contraluz fuerte atraviesa la cabeza y le enciende el costado de la nariz; decision del
+        ' usuario 28-dic-2026 para Full moon, que por eso deja dos sombras en el piso); Sunny day / Sunset solo con la key.
+        ' Agregar una casilla mas a un preset le sube la VRAM a todo el que lo aplique.
+        ' VALORES 27-dic-2026: elegidos sobre mujeres de piel clara de los dos juegos (Piper, Cait, Lydia, Ysolda) y aprobados
+        ' por el usuario; las fuentes, las medidas y las hojas, en C:\RE-Tooling\docs\rig_presets\propuesta.md.
         Return New LightRigPreset() {
             New LightRigPreset("Studio", "Day",
-                "Studio: four symmetric directional lights, all casting shadows.",
+                "Studio: Neutral, even light that shows the whole character. Soft key from the upper left, gentle fill from the right and a back light on the hair.",
                 New PreviewLightRig With {
-                    .KeyLight = New PreviewLight(1.0F, azimuthDeg:=0.0F, elevationDeg:=45.0F, color:=RigColor.White, castsShadow:=True),
-                    .FillLeft = New PreviewLight(0.25F, azimuthDeg:=270.0F, elevationDeg:=45.0F, color:=RigColor.White, castsShadow:=True),
-                    .FillRight = New PreviewLight(0.25F, azimuthDeg:=90.0F, elevationDeg:=45.0F, color:=RigColor.White, castsShadow:=True),
-                    .BackLight = New PreviewLight(0.25F, azimuthDeg:=180.0F, elevationDeg:=45.0F, color:=RigColor.White, castsShadow:=True),
-                    .AmbientIntensity = 1.0F,
-                    .AmbientGroundLevel = 0.5F,
+                    .KeyLight = New PreviewLight(1.0F, azimuthDeg:=30.0F, elevationDeg:=35.0F, color:=RigColor.White, castsShadow:=True),
+                    .FillLeft = New PreviewLight(0.35F, azimuthDeg:=300.0F, elevationDeg:=20.0F, color:=RigColor.White, castsShadow:=False),
+                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
+                    .BackLight = New PreviewLight(0.9F, azimuthDeg:=205.0F, elevationDeg:=40.0F, color:=RigColor.White, castsShadow:=True),
+                    .AmbientIntensity = 0.85F,
+                    .AmbientGroundLevel = 0.6F,
                     .AmbientSkyColor = RigColor.White,
                     .AmbientGroundColor = RigColor.White,
                     .ShadowSoftnessTexels = 2.0F,
@@ -380,61 +382,61 @@ Public Structure PreviewLightRig
                     .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = False}),
             New LightRigPreset("Sunny day", "Day",
-                "Sunny day: Hard high sun from the upper right blue sky as fill and a warm bounce off the ground.",
+                "Sunny day: Warm sun from the upper right, a blue sky filling the shadows and a warm bounce off the ground.",
                 New PreviewLightRig With {
-                    .KeyLight = New PreviewLight(1.25F, azimuthDeg:=315.0F, elevationDeg:=45.0F, color:=New RigColor(1.0F, 0.96F, 0.9F), castsShadow:=True),
-                    .FillLeft = New PreviewLight(0.25F, azimuthDeg:=270.0F, elevationDeg:=0.0F, color:=New RigColor(0.82F, 0.88F, 1.0F), castsShadow:=False),
-                    .FillRight = New PreviewLight(0.25F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=New RigColor(0.82F, 0.88F, 1.0F), castsShadow:=False),
-                    .BackLight = New PreviewLight(0.25F, azimuthDeg:=180.0F, elevationDeg:=45.0F, color:=New RigColor(1.0F, 0.97F, 0.92F), castsShadow:=False),
-                    .AmbientIntensity = 1.0F,
-                    .AmbientGroundLevel = 0.5F,
-                    .AmbientSkyColor = New RigColor(0.78F, 0.86F, 1.0F),
-                    .AmbientGroundColor = New RigColor(1.0F, 0.9F, 0.76F),
+                    .KeyLight = New PreviewLight(1.25F, azimuthDeg:=320.0F, elevationDeg:=45.0F, color:=New RigColor(1.0F, 0.95F, 0.87F), castsShadow:=True),
+                    .FillLeft = New PreviewLight(0.0F, azimuthDeg:=270.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
+                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
+                    .BackLight = New PreviewLight(0.0F, azimuthDeg:=180.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
+                    .AmbientIntensity = 0.95F,
+                    .AmbientGroundLevel = 0.6F,
+                    .AmbientSkyColor = New RigColor(0.78F, 0.87F, 1.0F),
+                    .AmbientGroundColor = New RigColor(1.0F, 0.92F, 0.82F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
                     .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = True}),
             New LightRigPreset("Full moon", "Night",
-                "Full moon: Dark night with a full moon over the sky.",
+                "Full moon: Deep night. A faint cold moon from the upper right, a cold back light on the silhouette and almost no fill.",
                 New PreviewLightRig With {
-                    .KeyLight = New PreviewLight(2.0F, azimuthDeg:=75.0F, elevationDeg:=75.0F, color:=New RigColor(0.97F, 0.98F, 1.0F), castsShadow:=True),
-                    .FillLeft = New PreviewLight(0.0F, azimuthDeg:=270.0F, elevationDeg:=0.0F, color:=New RigColor(0.0F, 0.0F, 0.0F), castsShadow:=False),
-                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=New RigColor(0.0F, 0.0F, 0.0F), castsShadow:=False),
-                    .BackLight = New PreviewLight(0.0F, azimuthDeg:=180.0F, elevationDeg:=0.0F, color:=New RigColor(0.0F, 0.0F, 0.0F), castsShadow:=False),
-                    .AmbientIntensity = 1.0F,
+                    .KeyLight = New PreviewLight(0.5F, azimuthDeg:=310.0F, elevationDeg:=40.0F, color:=New RigColor(0.6F, 0.82F, 1.0F), castsShadow:=True),
+                    .FillLeft = New PreviewLight(0.0F, azimuthDeg:=270.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
+                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
+                    .BackLight = New PreviewLight(1.15F, azimuthDeg:=135.0F, elevationDeg:=30.0F, color:=New RigColor(0.6F, 0.8F, 1.0F), castsShadow:=True),
+                    .AmbientIntensity = 0.26F,
                     .AmbientGroundLevel = 0.5F,
-                    .AmbientSkyColor = New RigColor(0.0F, 0.0F, 0.0F),
-                    .AmbientGroundColor = New RigColor(0.0F, 0.0F, 0.0F),
+                    .AmbientSkyColor = New RigColor(0.42F, 0.68F, 1.0F),
+                    .AmbientGroundColor = New RigColor(0.42F, 0.68F, 1.0F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
                     .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = True}),
             New LightRigPreset("Portrait", "Day",
-                "Portrait: Key from the left, high enough to shape the cheekbone, fill opposite offset, off-axis hair kicker and a dark ground so the body falls into shadow.",
+                "Portrait: Warm key from the left that shapes the cheekbone, the far side of the face in shadow, a weak cold fill and a strong cold back light on the edges.",
                 New PreviewLightRig With {
-                    .KeyLight = New PreviewLight(1.35F, azimuthDeg:=35.0F, elevationDeg:=35.0F, color:=New RigColor(1.0F, 0.97F, 0.93F), castsShadow:=True),
-                    .FillLeft = New PreviewLight(0.45F, azimuthDeg:=325.0F, elevationDeg:=35.0F, color:=New RigColor(1.0F, 0.97F, 0.93F), castsShadow:=True),
-                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=New RigColor(0.0F, 0.0F, 0.0F), castsShadow:=False),
-                    .BackLight = New PreviewLight(0.0F, azimuthDeg:=180.0F, elevationDeg:=60.0F, color:=New RigColor(0.0F, 0.0F, 0.0F), castsShadow:=False),
-                    .AmbientIntensity = 0.5F,
+                    .KeyLight = New PreviewLight(1.4F, azimuthDeg:=50.0F, elevationDeg:=30.0F, color:=New RigColor(1.0F, 0.94F, 0.85F), castsShadow:=True),
+                    .FillLeft = New PreviewLight(0.45F, azimuthDeg:=305.0F, elevationDeg:=10.0F, color:=New RigColor(0.8F, 0.9F, 1.0F), castsShadow:=False),
+                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
+                    .BackLight = New PreviewLight(1.4F, azimuthDeg:=215.0F, elevationDeg:=35.0F, color:=New RigColor(0.85F, 0.93F, 1.0F), castsShadow:=True),
+                    .AmbientIntensity = 0.6F,
                     .AmbientGroundLevel = 0.5F,
-                    .AmbientSkyColor = New RigColor(0.96F, 0.97F, 1.0F),
-                    .AmbientGroundColor = New RigColor(0.7F, 0.66F, 0.62F),
+                    .AmbientSkyColor = New RigColor(0.86F, 0.92F, 1.0F),
+                    .AmbientGroundColor = New RigColor(1.0F, 0.92F, 0.84F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
                     .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = False}),
             New LightRigPreset("Sunset", "Sunset",
-                "Sunset: Almost dark with a warm glow from the setting sun.",
+                "Sunset: The last red sun, low from the left, deep shadows with a faint cold sky and a warm glow from behind.",
                 New PreviewLightRig With {
-                    .KeyLight = New PreviewLight(1.75F, azimuthDeg:=60.0F, elevationDeg:=15.0F, color:=New RigColor(1.0F, 0.8F, 0.8F), castsShadow:=True),
-                      .FillLeft = New PreviewLight(0.0F, azimuthDeg:=270.0F, elevationDeg:=0.0F, color:=New RigColor(0.0F, 0.0F, 0.0F), castsShadow:=False),
-                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=New RigColor(0.0F, 0.0F, 0.0F), castsShadow:=False),
-                    .BackLight = New PreviewLight(0.0F, azimuthDeg:=180.0F, elevationDeg:=0.0F, color:=New RigColor(0.0F, 0.0F, 0.0F), castsShadow:=False),
-                    .AmbientIntensity = 0.25F,
+                    .KeyLight = New PreviewLight(1.45F, azimuthDeg:=70.0F, elevationDeg:=10.0F, color:=New RigColor(1.0F, 0.62F, 0.41F), castsShadow:=True),
+                    .FillLeft = New PreviewLight(0.3F, azimuthDeg:=300.0F, elevationDeg:=20.0F, color:=New RigColor(0.72F, 0.82F, 1.0F), castsShadow:=False),
+                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
+                    .BackLight = New PreviewLight(0.8F, azimuthDeg:=215.0F, elevationDeg:=20.0F, color:=New RigColor(1.0F, 0.72F, 0.5F), castsShadow:=False),
+                    .AmbientIntensity = 0.27F,
                     .AmbientGroundLevel = 0.5F,
-                    .AmbientSkyColor = New RigColor(1.0F, 0.8F, 0.8F),
-                    .AmbientGroundColor = New RigColor(0.0F, 0.0F, 0.0F),
+                    .AmbientSkyColor = New RigColor(0.78F, 0.8F, 1.0F),
+                    .AmbientGroundColor = New RigColor(1.0F, 0.8F, 0.7F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
                     .ShadowBiasSeparation = 0.0F,

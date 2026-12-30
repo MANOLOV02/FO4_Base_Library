@@ -63,6 +63,13 @@ Friend Module SseLoaderLaw
         Return bsver.HasValue AndAlso bsver.Value >= 72UI AndAlso bsver.Value <= 100UI
     End Function
 
+    ''' <summary>The stream window Fallout 4's NiStream loads (0x1416DEF94 / 0x1416DEFAC: 72..130; outside it the load fails): the same question of the other
+    ''' engine, beside this one (NifSceneVisibility.OutOfTheActorsGroup).</summary>
+    Friend Function InFallout4LoaderWindow(nif As NifFile) As Boolean
+        Dim bsver = nif?.Header?.Version?.StreamVersion
+        Return bsver.HasValue AndAlso bsver.Value >= 72UI AndAlso bsver.Value <= 130UI
+    End Function
+
     ''' <summary>The converter's class test: its slot 15 (vt+0x78, AsNiTriShape) returns the object (0x14101B09E..0A7) - NiTriShape (and
     ''' BSSegmentedTriShape, its subclass in NiflySharp as in the exe) and BSLODTriShape; NiTriStrips returns 0.</summary>
     Private Function ConverterTakes(o As NiObject) As Boolean

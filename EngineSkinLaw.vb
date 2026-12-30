@@ -29,6 +29,32 @@ Public Module EngineSkinLaw
         Return nif IsNot Nothing AndAlso ns IsNot Nothing AndAlso ns.HasSkinInstance AndAlso nif.GetBlock(ns.SkinInstanceRef) IsNot Nothing
     End Function
 
+    ''' <summary>HOW MANY BONES A SHAPE'S PALETTE MAY HAVE in the game of <paramref name="nif"/>, all of them counted, used or not. Neither engine
+    ''' checks it: past this it writes, or takes, memory that is not the palette's (C:\RE-Tooling\docs\wm\tope_huesos\re.md).
+    ''' <list type="bullet">
+    ''' <item>Skyrim SE, 80: the palette's buffer is 0xF00 bytes, 240 rows (0x141012865), and 3 * NumBones rows are copied into it with no clamp
+    ''' (0x141578D08..45).</item>
+    ''' <item>Fallout 4, 179: the buffers come from a table with one per row count, 1 to 540 (built by 0x141825570: 16 to 8640 bytes,
+    ''' 0x1418255DA..E6; released by the same count, 0x21C at 0x141825BB1). The palette writer 0x1422303D0 takes the one of 3n rows for cb10
+    ''' (0x1422304B3..E4) and the one of 3n + 1 for the previous palette, cb9 (0x142230576..7A): 3n + 1 &lt;= 540.</item>
+    ''' <item>Another game: what one byte of bone index can name (nif.xml, "Bone Indices").</item>
+    ''' </list></summary>
+    Public Function MaxPaletteBones(nif As NifFile) As Integer
+        If nif Is Nothing Then Return Byte.MaxValue + 1
+        Dim skyrim = NifSceneVisibility.TracedEngine(nif)      ' the one owner of a NIF's game: bsver 83 is Skyrim SE's too
+        If Not skyrim.HasValue Then Return Byte.MaxValue + 1
+#If DEBUG Then
+        ' ParityGate sse-palette-writes [limit]'s directed mutant: the game by the file's own version, bsver 83 as another game's.
+        If Fo4GBufferConstants.GateMutantOn("palette-limit-own-version") AndAlso nif.Header.Version.IsSK() Then Return Byte.MaxValue + 1
+#End If
+        Return If(skyrim.Value, 80, 179)
+    End Function
+
+    ''' <summary>A shape of <paramref name="nif"/> may have that many bones (<see cref="MaxPaletteBones"/>).</summary>
+    Public Function PaletteFits(nif As NifFile, bones As Integer) As Boolean
+        Return bones <= MaxPaletteBones(nif)
+    End Function
+
     ''' <summary>The bones of <paramref name="skin"/> the app takes, in order: each link that names a NiNode of the file (a -1, an index past
     ''' the file or a block that is not a node is left out; BonesVerdictOf says what the engine does with such a skin). The one reading of
     ''' every host's IRenderableShape.ShapeBones (NifRenderableShape, Wardrobe Manager's Shape_class).</summary>
@@ -147,8 +173,8 @@ Public Module EngineSkinLaw
     ''' </list></item>
     ''' <item>Fallout 4, a BoneData with MORE entries than bones, and Skyrim SE, MORE bone links than the NiSkinData's bones: no fault - the
     ''' engine reads n bones (EngineBones; CutToEngineBones). User decision of 17-dec-2026: "como el juego", no "out of sync".</item>
-    ''' <item>Any other pair (no game traced, or a skin class the NIF's game is not traced with here - "a NIF of another game", sent to S9 by
-    ''' the user, memory project-fo4-nif-otro-juego-sin-guarda): a skin with no bone, a bone link that names no node or a bone data count that
+    ''' <item>Any other pair (no game traced, or a skin class the NIF's game is not traced with here - a piece of the other game is drawn in no
+    ''' view, NifSceneVisibility.NifOfOtherGame; this verdict is the file's own, whatever game is active): a skin with no bone, a bone link that names no node or a bone data count that
     ''' is not the bones' is not traced - UNDEFINED, the reason says so (coordinator's decision of 17-dec-2026).</item>
     ''' </list>
     ''' "Put on an actor" = GameAttachLaw.IsActorPiece (the host assembled it into an actor). A skin the engine uses, a geometry without skin
@@ -196,8 +222,8 @@ Public Module EngineSkinLaw
             ' never used - nor their nodes (SinResolver looks at the first n)
             Return SinResolver(nif, enlaces, n, worn, "Skyrim SE")
         End If
-        ' no game traced, or a skin class the NIF's game is not traced with here: the theme "a NIF of another game", which the user sent to S9
-        ' (memory project-fo4-nif-otro-juego-sin-guarda; coordinator's decision of 17-dec-2026): "not traced", not drawn, with the notice
+        ' no game traced, or a skin class the NIF's game is not traced with here (coordinator's decision of 17-dec-2026): "not traced", not drawn, with the
+        ' notice. S9 does not change it: whether the piece is the other game's is NifSceneVisibility.NifOfOtherGame's question
         If enlaces.Count = 0 Then
             Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"A {skin.GetType().Name} with no bone, not traced for this NIF's game: the preview cannot place it")
         End If

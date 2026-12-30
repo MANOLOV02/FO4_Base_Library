@@ -212,7 +212,7 @@ Friend Module Fo4GBufferConstants
     ''' ("tbo-lod0-stage-old"), Fo4GBufferTechnique.HasDrawPacket ("pkt-geomtype-ignored", "pkt-propctl-ignored", "pkt-alphactl-ignored",
     ''' "pkt-uv-ignored", "pkt-uv-always", "pkt-programs-ignored"); round 2: NifSceneVisibility.Fo4GeometryClassOf ("geomclass-notreg-ignored"),
     ''' Fo4RenderPassLaw.ListWalk ("lw-0xe-append"), PreviewModel.Fo4MergeList ("ovl-attach-reversed");
-    ''' item 1b oracles (19-oct): ParityGate occlusion-coverage-oracle and Tools\OcclusionRaytracerGate - MaterialData.EngineColourCoverage
+    ''' item 1b oracles (19-oct): ParityGate occlusion-coverage-oracle and Tools\LayerCoverageGate - MaterialData.EngineColourCoverage
     ''' ("cov-fo4-colour-prepass-law", "cov-sse-alpha-one-side", "cov-fo4-va-none", "cov-drawn-ignored", "cov-blendform-diffuse",
     ''' "cov-effect-evaluated"), EngineAlphaCut.Keeps ("cut-equal-discards"), EngineCoverage.Transmittance ("cov-transmit-srcalpha") and
     ''' DrawsAfter ("cov-listorder-reversed"); the A/B instrument of the oracles' --occlusion-ab ("cov-head-threshold": HEAD's ref/255);

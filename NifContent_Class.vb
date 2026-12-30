@@ -26,11 +26,51 @@ Public Class Nifcontent_Class_Manolo
     ''' file's world Transform_Class.GetGlobalTransform): no camera, the file's rotation, without a notice.</summary>
     Friend Property CamaraDeDibujo As Func(Of Havok.Physics.NiTransformDelMotor?)
 
-    Public BaseMaterials As New SortedDictionary(Of String, RelatedMaterial_Class)
     Public Class RelatedMaterial_Class
         Public path As String
         Public material As FO4UnifiedMaterial_Class
     End Class
+
+    ''' <summary>THE MATERIAL OF EACH SHAPE, one per BLOCK (never by name: two shapes of one name are legal in a NIF and each has its own).
+    ''' Its owner is this class: the load fills it for the shapes it takes (<see cref="TakesShape"/>), a clone in the same file gets its copy
+    ''' (<see cref="ClonarShapeConAnimacion"/>), <see cref="RemoveShape_Manolo"/> takes it out and a rename does not touch it. A shape cloned
+    ''' from another file has none until its NIF is loaded.</summary>
+    Private _materiales As New Dictionary(Of INiShape, RelatedMaterial_Class)(System.Collections.Generic.ReferenceEqualityComparer.Instance)
+
+    ''' <summary>The material of <paramref name="shape"/> as the load read it and the edits left it; Nothing for a shape without one.</summary>
+    Public Function MaterialDe(shape As INiShape) As RelatedMaterial_Class
+        Dim rel As RelatedMaterial_Class = Nothing
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode repeated-names [old view]: one material per name, the first shape's of that name
+        If Fo4GBufferConstants.GateMutantOn("rn-material-by-name") Then shape = NifShapes.FirstOrDefault(Function(s) _materiales.ContainsKey(s) AndAlso String.Equals(s.Name?.String, shape?.Name?.String, StringComparison.OrdinalIgnoreCase))
+#End If
+        If shape Is Nothing OrElse Not _materiales.TryGetValue(shape, rel) Then Return Nothing
+        Return rel
+    End Function
+
+    ''' <summary>Makes the material of <paramref name="shape"/> again from its block, as the load does.</summary>
+    Public Sub ReleerMaterial(shape As INiShape)
+        _materiales(shape) = GetRelatedMaterial(shape)
+    End Sub
+
+    ''' <summary>The NIF's shapes that have a material, by name and, for the same name, in block order.</summary>
+    Public Function Materiales() As List(Of (Forma As INiShape, Material As RelatedMaterial_Class))
+        Return NifShapes.Where(Function(s) _materiales.ContainsKey(s)).
+            OrderBy(Function(s) If(s.Name?.String, ""), Comparer(Of String).Default).
+            Select(Function(s) (s, _materiales(s))).ToList()
+    End Function
+
+    ''' <summary>Lets go of every material (the unload of a project).</summary>
+    Public Sub VaciarMateriales()
+        _materiales.Clear()
+    End Sub
+
+    ''' <summary>The material of a clone: its own wrapper and its own object (<see cref="FO4UnifiedMaterial_Class.DuplicarConEstado"/>) with the
+    ''' original's path - an edit of one does not reach the other. An original without a material leaves the clone without one.</summary>
+    Private Sub DuplicarMaterial(orig As INiShape, clon As INiShape)
+        Dim suyo = MaterialDe(orig)
+        If suyo IsNot Nothing Then _materiales(clon) = New RelatedMaterial_Class With {.path = suyo.path, .material = suyo.material?.DuplicarConEstado()}
+    End Sub
     Public Sub Load_Manolo(Filename As String)
         Try
             Using fs As New FileStream(Filename, FileMode.Open, FileAccess.Read, FileShare.Read)
@@ -69,11 +109,9 @@ Public Class Nifcontent_Class_Manolo
         End If
     End Sub
     Private Sub Read_MaterialsDictionary()
-        BaseMaterials.Clear()
+        _materiales.Clear()
         For Each shap In Me.GetShapes
-            If TakesShape(shap) Then
-                BaseMaterials(shap.Name.String) = GetRelatedMaterial(shap)
-            End If
+            If TakesShape(shap) Then ReleerMaterial(shap)
         Next
     End Sub
     ''' <summary><paramref name="headPartsOnly"/>=True hace que OptimizeFor convierta los shapes a
@@ -94,15 +132,8 @@ Public Class Nifcontent_Class_Manolo
         End Select
         Dim result = Me.OptimizeFor(opt)
 
-        ' Rebuild BaseMaterials only when OptimizeFor actually renamed duplicates.
-        ' `result.DuplicatesRenamed = true` means `RenameDuplicateShapes` appended
-        ' "_1"/"_2" etc. to shape names; the dict built in Load_Manolo is keyed by
-        ' the original names and would KeyNotFoundException on subsequent
-        ' `BaseMaterials(shape.Name.String)` lookups (e.g. via RelatedNifMaterial).
-        ' When no rename happened, the dict keys are still valid.
-        If Not IsNothing(result) AndAlso result.DuplicatesRenamed Then
-            Read_MaterialsDictionary()
-        End If
+        ' A conversion replaces the shape blocks, and the materials are by block: they are read again.
+        If Not result.VersionMismatch Then Read_MaterialsDictionary()
 
         Return result
     End Function
@@ -429,6 +460,18 @@ Public Class Nifcontent_Class_Manolo
         Return ObjetosEnPreorden({root}, escenaCargada:=False).OfType(Of INiShape)().ToList()
     End Function
 
+    ''' <summary>The objects under the stream's first root that is a node, in pre-order and without that node: what HHS.dll walks of a NIF it opens by hand
+    ''' (0x18003A750: the first top object with vt+0x18, its children, 0x18003AA30; RE-Tooling docs\wm\avisos_pieza_suelta\hhs\re.md 2).</summary>
+    Friend Function DescendientesDelPrimerNodo() As IEnumerable(Of NiAVObject)
+        Dim nodo = GameAttachLaw.StreamRoots(Me).OfType(Of NiNode)().FirstOrDefault()
+        If nodo Is Nothing Then Return {}
+        Dim todos = ObjetosEnPreorden({nodo}, escenaCargada:=False)
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("hhs-root-extra") Then Return todos
+#End If
+        Return todos.Skip(1)
+    End Function
+
     ''' <summary>S6 audit r3 au-24: THE LOADED SCENE'S OBJECTS IN skee64's VisitObjects ORDER (NifUtils.cpp:629-648), walked from the objects the
     ''' model loader hangs (GameAttachLaw.LoaderRootObjects, in order: the kept root alone, or the new node's children - the new node itself,
     ''' which the walk visits first, is no object of the file: no extra data, no chain) - a child Skyrim SE's loader took out of its node is the
@@ -446,7 +489,7 @@ Public Class Nifcontent_Class_Manolo
     ''' caller ni_casts it after. An object reads its extra data only if it carries it after the load (ExtraDataAfterLoad). (Nothing, Nothing)
     ''' when the walk ends without one. Readers:
     ''' <list type="bullet">
-    ''' <item>NPC Manager's BODYTRI (MeshPathHelpers.ScanBodyTriAnywhere): MorphCache::ApplyMorphs (BodyMorphInterface.cpp:694-708) - a
+    ''' <item>the BODYTRI of Skyrim SE (BodyTriLaw.De): MorphCache::ApplyMorphs (BodyMorphInterface.cpp:694-708) - a
     ''' NiStringExtraData (ni_cast) whose TRI the cache holds after CacheFile (:701-706, :791); one whose TRI does not load leaves the walk going on;</item>
     ''' <item>HighHeels.HhOffsetOf: SkeletonExtender.cpp:162, FindExtraData(objectRoot, "HH_OFFSET") then ni_cast to NiFloatExtraData - the
     ''' first of any class decides.</item>
@@ -497,7 +540,7 @@ Public Class Nifcontent_Class_Manolo
     ''' <summary>S6 audit r3 au-25 (coordinator 6-dec-2026, under the user's "leer como RaceMenu/LooksMenu"): GetExtraData(name) ON THE
     ''' LOADED MODEL'S ROOT, both games - the one owner of the readers that ask the model's root alone:
     ''' <list type="bullet">
-    ''' <item>NPC Manager's MeshPathHelpers.ReadBodyTriPath - Fallout 4's F4EE BodyMorphProcessor::Process (BodyMorphInterface.cpp:1350-1356:
+    ''' <item>BodyTriLaw.DeLaRaiz - Fallout 4's F4EE BodyMorphProcessor::Process (BodyMorphInterface.cpp:1350-1356:
     ''' *root then GetExtraData("BODYTRI")). F4EE replaces f4se's g_TESProcessor ([0x1430EB390], SetModelProcessor :1345-1347), whose
     ''' Process is vt+8; the model loader 0x1417B39B0 stores the model's root in its output (0x1417B3D16..3D22) and calls that Process with
     ''' root** = the output (0x1417B3D46..3D6A). RE-Tooling docs\s6\impl\re\out\au25_f4ee_raiz.txt.</item>
@@ -628,10 +671,12 @@ Public Class Nifcontent_Class_Manolo
         Return New RelatedMaterial_Class With {.material = material, .path = fullpath}
     End Function
 
-    Public Sub SetRelatedMaterial(shap As INiShape, MatPath As String, mat As FO4UnifiedMaterial_Class)
-        Dim prefix = MaterialsPrefix
-        MatPath = FO4UnifiedMaterial_Class.CorrectMaterialPath(MatPath)
-        MatPath = MatPath.StripPrefix(prefix)
+    ''' <summary>Writes in the block of <paramref name="shap"/> ITS material (<see cref="MaterialDe"/>): no caller can give it another shape's.</summary>
+    Public Sub SetRelatedMaterial(shap As INiShape)
+        Dim suyo = MaterialDe(shap)
+        If suyo Is Nothing Then Throw New InvalidOperationException($"SetRelatedMaterial on a shape without a material ('{shap?.Name?.String}').")
+        Dim mat = suyo.material
+        Dim MatPath = FO4UnifiedMaterial_Class.CorrectMaterialPath(suyo.path).StripPrefix(MaterialsPrefix)
 
 
         Dim shad = GetShader(shap)
@@ -807,7 +852,7 @@ Public Class Nifcontent_Class_Manolo
     ''' header is the same object too, with every field it had: NiHeader.Clone leaves out what depends on the blocks, and two of those are not
     ''' rebuilt - the roots of the footer and the group sizes, which have no setter.</summary>
     Public Sub ConReversion(cambio As Action)
-        Dim suyos = Blocks.ToList(), antes = DirectCast(Clone(), NiflySharp.NifFile), materiales As New SortedDictionary(Of String, RelatedMaterial_Class)(BaseMaterials)
+        Dim suyos = Blocks.ToList(), antes = DirectCast(Clone(), NiflySharp.NifFile), materiales As New Dictionary(Of INiShape, RelatedMaterial_Class)(_materiales, _materiales.Comparer)
         Dim encabezado = Header, suEstado = CamposDe(encabezado.GetType()).Select(Function(f) (Campo:=f, Valor:=ListaPropia(f.GetValue(encabezado)))).ToList()
         Try
             cambio()
@@ -821,7 +866,7 @@ Public Class Nifcontent_Class_Manolo
             Next
             Blocks = suyos
             LinkGeometryData()   ' the copied state points to the copies' geometry data
-            BaseMaterials = materiales
+            _materiales = materiales
             Throw
         End Try
     End Sub
@@ -871,8 +916,10 @@ Public Class Nifcontent_Class_Manolo
     ''' Vale para TODOS los llamadores (WM y el export de escena de NPC Manager).
     ''' <para>La shape y su clausura se van con <see cref="RemoveShapeAndOrphanClosure"/> (consciente de ciclos: el
     ''' shader con controller ya no queda huérfano por el Target de su propio controller); el barrido de archivo entero
-    ''' que seguía se conserva para no cambiar la conducta con los huérfanos PREEXISTENTES del NIF.</para></summary>
+    ''' que seguía se conserva para no cambiar la conducta con los huérfanos PREEXISTENTES del NIF.</para>
+    ''' <para>Su material (<see cref="MaterialDe"/>) se va con ella.</para></summary>
     Public Sub RemoveShape_Manolo(Shape As INiShape)
+        _materiales.Remove(Shape)
         QuitarAnimacionDeShape(Shape)
         RemoveShapeAndOrphanClosure(Shape)
         Me.RemoveUnreferencedBlocks()

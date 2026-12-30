@@ -832,6 +832,9 @@ Public Class PreviewControl
         _appAoBlur = ProgramSlot(RowAppAoBlur)
         _shadowVisibilityView = ProgramSlot(RowShadowVisibilityView)
         SharedSseEngine = New SseEnginePrograms(_builder)
+#If DEBUG Then
+        GateSets.Add(SharedSseEngine)
+#End If
         SharedSseSao = New SseSaoPrograms(SharedSseEngine)
         SharedFo4PostApp = New ImageSpaceAppPrograms(_builder)
         CreateFo4Deferred()
@@ -1730,9 +1733,15 @@ Public Class PreviewControl
     ''' <summary>Ola 7g round 2 tester (WmMismaEscenaGate --ola7g, R2-7 / R2-9 / r2b): the Debug counters. Live controls (constructed and not yet
     ''' disposed), the Fallout 4 program holders made (CreateProgramSlots, in OnLoad; their programs are built by their first use), how many times THIS control's Dispose(True) ran, and a switch that makes Clean throw.</summary>
     Friend Shared GateLive As Integer
+    ''' <summary>DEBUG ONLY (WmMismaEscenaGate [billboard-framing-ends]): how many times the last framing of what turns to the camera asked what is drawn
+    ''' (EncuadreDeLosQueGiran), and the most it can: two for the focus and two searches of the distance, each of at most 150 halvings - between 15, whose Single step is
+    ''' 2^-20, and the largest Single, under 2^128, there are 148 of them, and the rounding of the middle - with a question between each two.</summary>
+    Friend Shared GatePreguntasDelEncuadre As Integer
+    Friend Const TopeDePreguntasDelEncuadre As Integer = 2 + 2 * 2 * 150
     Friend Shared GateProgramBuilds As Integer
     Friend Shared GateCleanThrows As Boolean
-    ''' <summary>Every Fallout 4 program holder CreateProgramSlots made (each one's census - the programs it built - is read by the gate after the close).</summary>
+    ''' <summary>Every holder of a game's programs CreateProgramSlots made, both games' (each one's census - All, the programs it built - is read by the gate
+    ''' before the close, which empties it).</summary>
     Friend Shared ReadOnly GateSets As New List(Of Object)
     Friend Shared GateProgramsCreated As Integer
     Friend Shared GateProgramsDeleted As Integer
@@ -3395,7 +3404,7 @@ Public Class PreviewControl
     ''' draws into the frame's framebuffer then, without a gradient, and the frame has no visibility pass (PreviewModel.DrawOpaqueStage).</summary>
     Friend Function BeginSsePrepassGradient() As Boolean
         If _frameFbo = 0 Then Return False
-        Return ShadowVisibility.BeginSsePrepass(_targets.DepthRenderbuffer, Me.Width, Me.Height)
+        Return ShadowVisibility.BeginSsePrepass(_targets.DepthRenderbuffer, _targets.Generation, Me.Width, Me.Height)
     End Function
 
     ''' <summary>The frame's framebuffer bound again after a pass that bound its own (the z-prepass's, the visibility pass), at the frame's viewport.</summary>
@@ -3826,6 +3835,9 @@ Public Class PreviewControl
                 GateRenderFailureCardsDrawn += 1
 #End If
             ElseIf Model.Can_Render Then
+                ' pre-S7 paso 9 (F1-2, unidad 5): this frame's camera for the NiBillboardNodes' turn, before any world or box of the frame is read (the near
+                ' below reads the boxes)
+                Model.ActualizarCamaraDelCuadro(camera)
                 ' D4: every mesh's culling box with this frame's camera (the near probe below reads it too).
                 Dim ojo = camera.GetEyePosition()
                 Model.ApplyFrameEye(New Vector3d(ojo.X, ojo.Y, ojo.Z))
@@ -4208,12 +4220,19 @@ Public Class PreviewControl
     ''' caller has it (the gate prints its pixels' hash, the identity of the PNG saved from it). Nothing in the app.</summary>
     Friend Shared GateCaptureLog As Action(Of Bitmap) = Nothing
 
-    ''' <summary>THE CAPTURE THAT WAITS (F9 r8 rev-21: the only one; Tools and the gates - the apps use RequestCapture): a complete frame
-    ''' is drawn (DrawCompleteFrame: it waits for the programs being built, ProgramBuilder.AwaitAll) and read.</summary>
-    Public Function CaptureBitmap() As Bitmap
-        If Me.IsInDesignMode OrElse Me.Width <= 0 OrElse Me.Height <= 0 Then Return Nothing
+    ''' <summary>A complete frame drawn now (DrawCompleteFrame), for a caller that reads the scene it leaves - the triangles drawn
+    ''' (RenderableMesh.DrawnTriangles), the coverages - and not its pixels. False: the control has no size to draw in.</summary>
+    Public Function DrawFrameNow() As Boolean
+        If Me.IsInDesignMode OrElse Me.Width <= 0 OrElse Me.Height <= 0 Then Return False
         DrawCompleteFrame()
         ThrowIfRenderFailed()
+        Return True
+    End Function
+
+    ''' <summary>THE CAPTURE THAT WAITS (F9 r8 rev-21: the only one; Tools and the gates - the apps use RequestCapture): a complete frame
+    ''' is drawn (DrawFrameNow: it waits for the programs being built, ProgramBuilder.AwaitAll) and read.</summary>
+    Public Function CaptureBitmap() As Bitmap
+        If Not DrawFrameNow() Then Return Nothing
 #If DEBUG Then
         GateDrawingPoint?.Invoke("read")
         If GateCaptureLog IsNot Nothing Then
@@ -4226,8 +4245,8 @@ Public Class PreviewControl
     End Function
 
     ''' <summary>F9: draws the pending frame and, while it comes out pending on programs being built, waits for them (ProgramBuilder.AwaitAll)
-    ''' and draws again - until a complete frame or a program error (the card). The waiting captures only
-    ''' (CaptureBitmap, CaptureSceneLinear).</summary>
+    ''' and draws again - until a complete frame or a program error (the card). DrawFrameNow (CaptureBitmap's frame) and
+    ''' CaptureSceneLinear only.</summary>
     Private Sub DrawCompleteFrame()
         DrawPendingFrame()
         While _lastFramePending AndAlso Not _isTearingDown
@@ -4475,7 +4494,7 @@ Public Class PreviewControl
             Dim viewMatrix As Matrix4 = camera.GetViewMatrix()
             Dim viewProj As Matrix4 = viewMatrix * projection
             Dim camPos = camera.GetEyePosition()
-            For Each mesh In Model.meshes.Where(Function(pf) pf.MeshData.Shape.ShowMask)
+            For Each mesh In Model.meshes.Where(Function(pf) pf.MeshData.Shape.ShowMask AndAlso Not pf.NifOfOtherGame())   ' S9 (D4): not a piece the view does not draw
                 Dim key = mesh.MeshData.Shape
                 ' The positions as drawn (D4: the world cache plus the eye term of the camera that picks, SkinningHelper.DrawnPositions).
                 Dim verts = SkinningHelper.DrawnPositions(mesh.MeshData.Meshgeometry, New Vector3d(camPos.X, camPos.Y, camPos.Z))
@@ -4799,10 +4818,16 @@ Public Class PreviewControl
         If Me.IsInDesignMode Then Return
 
         Dim oldcamera = camera
+        If Config_App.Current.Settings_Camara.FreezeCamera And oldcamera.Optimaldistance <> 0 And Not Force Then
+            UpdateProjection(True)                                  ' the camera stays: nothing to frame
+            Return
+        End If
         camera = New OrbitCamera()
-        CenterCamera()
+        ' the angles this view is left with: the framing of what turns to the camera is the one of the view it is drawn in (CenterCamera)
+        Dim conservaAngulos = Not Config_App.Current.Settings_Camara.ResetAngles And Not Force
+        CenterCamera(If(conservaAngulos, oldcamera.angleX, 0F), If(conservaAngulos, oldcamera.angleY, 0F))
 
-        If Not Config_App.Current.Settings_Camara.ResetAngles And Not Force Then
+        If conservaAngulos Then
             camera.angleX = oldcamera.angleX
             camera.angleY = oldcamera.angleY
             camera.UpdateDirectionFromAngles()
@@ -4812,10 +4837,6 @@ Public Class PreviewControl
                 camera.distance *= (oldcamera.distance / oldcamera.Optimaldistance)
                 camera.distance = Math.Clamp(camera.distance, camera.MinDistance, camera.MaxDistance)
             End If
-        End If
-
-        If Config_App.Current.Settings_Camara.FreezeCamera And oldcamera.Optimaldistance <> 0 And Not Force Then
-            camera = oldcamera
         End If
 
     End Sub
@@ -4830,7 +4851,14 @@ Public Class PreviewControl
 #End If
         min = New Vector3(Single.MaxValue)
         max = New Vector3(Single.MinValue)
-        Dim anyVisible As Boolean = False
+        For Each mesh In MallasDelEncuadre()
+            SumarAlEncuadre(mesh, min, max)
+        Next
+    End Sub
+
+    ''' <summary>The meshes the camera frames: those drawn; all of them when none is.</summary>
+    Private Function MallasDelEncuadre() As List(Of PreviewModel.RenderableMesh)
+        Dim mallas As New List(Of PreviewModel.RenderableMesh)
         ' propuesta_rendimiento_nif (the scope per operation): the framing asks every mesh whether it is drawn - one operation, one scope
         Using PreviewModel.ScopeOf(Model)
         For Each mesh In Model.meshes
@@ -4843,23 +4871,37 @@ Public Class PreviewControl
             ' o sea que la escena entera se aleja por una malla que ni siquiera se dibuja.
             ' A Fallout 4 shape the preview cannot draw yet (preview Gap) leaves every pass (rev-55 a): it is not drawn, so it is
             ' not framed either (PreviewModel.DrawsShape, also the editor's near).
-            If Not Model.DrawsShape(mesh) Then Continue For
-            min = Vector3.ComponentMin(min, mesh.MeshData.Meshgeometry.Minv)
-            max = Vector3.ComponentMax(max, mesh.MeshData.Meshgeometry.Maxv)
-            anyVisible = True
+            If Model.DrawsShape(mesh) Then mallas.Add(mesh)
         Next
         End Using
         ' Fallback: if every shape is hidden, frame all meshes so the camera math doesn't degenerate.
-        If Not anyVisible Then
-            For Each mesh In Model.meshes
-                min = Vector3.ComponentMin(min, mesh.MeshData.Meshgeometry.Minv)
-                max = Vector3.ComponentMax(max, mesh.MeshData.Meshgeometry.Maxv)
-            Next
-        End If
+        Return If(mallas.Count > 0, mallas, Model.meshes.ToList())
+    End Function
+
+    ''' <summary>The box of <paramref name="mesh"/> in the scene's (<see cref="GetSceneBounds"/>), added to <paramref name="min"/> / <paramref name="max"/>: its
+    ''' vertices' box (Minv / Maxv); of a mesh a NiBillboardNode turns, a box that holds any turn the node can take (SkinningHelper.CajaDeTodoGiro) - its
+    ''' vertices' box is the one of the last camera's turn, or of no turn before the first frame, so the framing would follow what was seen before; the framing
+    ''' then comes closer, to the turn of its own view (<see cref="EncuadreDeLosQueGiran"/>). Every other reader of Minv / Maxv (the culling, the alpha list,
+    ''' the shadow) asks where the mesh is in this frame and keeps them.</summary>
+    Private Shared Sub SumarAlEncuadre(mesh As PreviewModel.RenderableMesh, ByRef min As Vector3, ByRef max As Vector3)
+        Dim mn = mesh.MeshData.Meshgeometry.Minv, mx = mesh.MeshData.Meshgeometry.Maxv
+        Dim conGiro = mesh.NifConBillboard
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits [billboard-framing] directed mutant: the framing with the box of the turn the mesh holds.
+        If Fo4GBufferConstants.GateMutantOn("billboard-framing-one-turn") Then conGiro = False
+#End If
+        If conGiro Then SkinningHelper.CajaDeTodoGiro(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, mn, mx)
+        min = Vector3.ComponentMin(min, CType(mn, Vector3))
+        max = Vector3.ComponentMax(max, CType(mx, Vector3))
     End Sub
-    Public Sub CenterCamera()
+
+    ''' <summary>The scene framed (<see cref="FrameBox"/> on its box); with parts that turn to the camera, for the turn they have in the view this leaves, of angles
+    ''' <paramref name="anguloX"/> and <paramref name="anguloY"/> (<see cref="EncuadreDeLosQueGiran"/>).</summary>
+    Private Sub CenterCamera(anguloX As Single, anguloY As Single)
         If Me.IsInDesignMode Then Return
 
+        ' propuesta_rendimiento_nif (the scope per operation): the framing is one operation - it asks each NIF many times for its drawn worlds (EncuadreDeLosQueGiran)
+        Using PreviewModel.ScopeOf(Model)
         ' 1) AABB
         Dim minB As Vector3, maxB As Vector3
         GetSceneBounds(minB, maxB)
@@ -4867,8 +4909,132 @@ Public Class PreviewControl
         ' DataSize 0 -, or a vertex box that is not finite): GetSceneBounds leaves its seeds (+MaxValue / MinValue) or a NaN and the framing
         ' below would make the view NaN (S5 F2 report, Continuacion f F10). The camera stays as constructed (RenderableMesh.NoVertexBox).
         If PreviewModel.RenderableMesh.NoVertexBox(minB, maxB) Then Return
-        FrameBox(minB, maxB)
+        Dim e = EncuadreDeLosQueGiran(minB, maxB, anguloX, anguloY)
+        If e.HasValue Then PonerEncuadre(e.Value.Foco, e.Value.Distancia) Else FrameBox(minB, maxB)
+        End Using
     End Sub
+
+    ''' <summary>THE FRAMING OF A SCENE WITH PARTS THAT TURN TO THE CAMERA (user decision of 29-dec-2026: closer; the piece whole in the first view and in «Reset view»,
+    ''' and turned by hand it may leave it): room only for the turn it is drawn with in that view, of the angles given. Nothing when no NiBillboardNode turns what
+    ''' is framed. <paramref name="minB"/> / <paramref name="maxB"/>: the scene's box, which holds any turn (<see cref="GetSceneBounds"/>).
+    ''' <para>A node can turn by where the camera is and not only by where it looks (EngineCompositor.BillboardWorld: modes 1, 3, 4 and 5, and every node under
+    ''' another), so the turn depends on the framing and the framing on the turn. Every question is answered by the drawing's own law (SkinningHelper.CajaHaciaLaCamara:
+    ''' the scene turned to a camera, as it would be drawn from it) and by the law of every framing (<see cref="DistanciaDeEncuadre"/>, with what is drawn: the
+    ''' distance it asks for).</para>
+    ''' <para>THE FOCUS, two questions: what is drawn from the camera that frames the box of any turn is framed, and the focus is the centre of what is drawn from
+    ''' that second framing. Asking again until it repeats is no way to a centre: moving the camera sideways can roll what it draws, and the centre goes round without
+    ''' ever closing (dlceclipsesky.nif of Skyrim SE: a circle of 7.26 units).</para>
+    ''' <para>THE DISTANCE, for that focus: the box of any turn gives one that holds it and the game's near one that does not (the law asks for it and more); between the
+    ''' two, one question goes where the last answer pointed and the next one to the middle, until no Single is left between the one that fits and the one that does
+    ''' not. It always ends: every second question halves the interval, and two neighbouring Singles, or an end that is not a number, have no Single between them. The
+    ''' distance returned was asked and fits and the Single below it was asked and does not; but when nothing under the box of any turn fits, it is that box's, which holds
+    ''' what is drawn but for the rounding of the two. When it does not come closer than that box from its own centre, that centre is asked too and the closer of the two
+    ''' is taken.</para></summary>
+    Private Function EncuadreDeLosQueGiran(minB As Vector3, maxB As Vector3, anguloX As Single, anguloY As Single) As (Foco As Vector3, Distancia As Single)?
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits directed mutants: [billboard-framing] the box of the turn the mesh holds, [billboard-framing-near] room for any turn.
+        If Fo4GBufferConstants.GateMutantOn("billboard-framing-one-turn") OrElse Fo4GBufferConstants.GateMutantOn("billboard-framing-any-turn") Then Return Nothing
+        If Fo4GBufferConstants.GateSceneBounds.HasValue Then Return Nothing            ' the bounds of another frame (GetSceneBounds)
+        ' [billboard-framing-kept] directed mutant: the view framed as from the front, whatever angles it keeps.
+        If Fo4GBufferConstants.GateMutantOn("billboard-framing-front-only") Then anguloX = 0F : anguloY = 0F
+        GatePreguntasDelEncuadre = 0
+#End If
+        If Not Model.meshes.Any(Function(m) m?.MeshData?.Shape IsNot Nothing AndAlso m.NifConBillboard) Then Return Nothing
+        Dim vista As New OrbitCamera() With {.angleX = anguloX, .angleY = anguloY}
+        vista.UpdateDirectionFromAngles()
+        Dim derecha As New Vector3d(vista.right), adelante As New Vector3d(vista.Forward), arriba As New Vector3d(vista.upPlane)
+        Dim enLaVista = Function(p As Vector3d) New Vector3d(Vector3d.Dot(p, derecha), Vector3d.Dot(p, adelante), Vector3d.Dot(p, arriba))
+        ' the box, along the axes of the view, of the eight corners of a box of the world
+        Dim cajaEnLaVista = Function(a As Vector3d, b As Vector3d) As (Mn As Vector3d, Mx As Vector3d)
+                                Dim lo As New Vector3d(Double.MaxValue), hi As New Vector3d(Double.MinValue)
+                                For i = 0 To 7
+                                    Dim p = enLaVista(New Vector3d(If((i And 1) = 0, a.X, b.X), If((i And 2) = 0, a.Y, b.Y), If((i And 4) = 0, a.Z, b.Z)))
+                                    lo = Vector3d.ComponentMin(lo, p) : hi = Vector3d.ComponentMax(hi, p)
+                                Next
+                                Return (lo, hi)
+                            End Function
+        Dim desdeLaVista = Function() As Func(Of Havok.Physics.NiTransformDelMotor?)
+#If DEBUG Then
+                               GatePreguntasDelEncuadre += 1
+#End If
+                               Dim c As Havok.Physics.NiTransformDelMotor? = EngineCameraLaw.CameraWorld(vista.GetViewMatrix(), vista.GetEyePosition())
+                               Return Function() c
+                           End Function
+        Dim centroDe = Function(caja As (Mn As Vector3d, Mx As Vector3d)) As Vector3
+                           Dim medio = (caja.Mn + caja.Mx) * 0.5
+                           Return CType(derecha * medio.X + adelante * medio.Y + arriba * medio.Z, Vector3)
+                       End Function
+        ' the distance a box asks for from the view's focus: the farther side of the width and of the height, what comes towards the eye (OrbitCamera.Forward goes from
+        ' the focus to it), and its farthest corner
+        Dim pide = Function(caja As (Mn As Vector3d, Mx As Vector3d)) As Single
+                       Dim foco = enLaVista(New Vector3d(vista.FocusPosition)), lo = foco - caja.Mn, hi = caja.Mx - foco, lejos = Vector3d.ComponentMax(lo, hi)
+                       Return DistanciaDeEncuadre(CType(New Vector3d(lejos.X, hi.Y, lejos.Z) * 2.0, Vector3), CSng(lejos.Length))
+                   End Function
+
+        ' the camera that frames the box of any turn, and what is drawn from it: what turns, and the box of what does not
+        Dim deTodoGiro = cajaEnLaVista(New Vector3d(minB), New Vector3d(maxB)), centroT = (minB + maxB) * 0.5F
+        vista.FocusPosition = centroT
+        Dim distanciaT = pide(deTodoGiro)
+        vista.distance = distanciaT
+        Dim giran As New List(Of PreviewModel.RenderableMesh), camaraT = desdeLaVista()
+        Dim quietas = (Mn:=New Vector3d(Double.MaxValue), Mx:=New Vector3d(Double.MinValue)), primera = quietas, mn, mx As Vector3d
+        Dim sumar = Function(a As (Mn As Vector3d, Mx As Vector3d), lo As Vector3d, hi As Vector3d) (Mn:=Vector3d.ComponentMin(a.Mn, lo), Mx:=Vector3d.ComponentMax(a.Mx, hi))
+        For Each m In MallasDelEncuadre()
+            Dim g = m.MeshData.Meshgeometry
+            If m.NifConBillboard AndAlso SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camaraT, derecha, adelante, arriba, mn, mx) Then
+                giran.Add(m)
+                primera = sumar(primera, mn, mx)
+            ElseIf Not PreviewModel.RenderableMesh.NoVertexBox(CType(g.Minv, Vector3), CType(g.Maxv, Vector3)) Then
+                Dim c = cajaEnLaVista(g.Minv, g.Maxv)
+                quietas = sumar(quietas, c.Mn, c.Mx)
+            End If
+        Next
+        If giran.Count = 0 Then Return Nothing
+        primera = sumar(primera, quietas.Mn, quietas.Mx)
+        ' what is drawn from the view, along its axes
+        Dim dibujada = Function() As (Mn As Vector3d, Mx As Vector3d)
+                           Dim r = quietas, camara = desdeLaVista(), lo, hi As Vector3d
+                           For Each m In giran
+                               If SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camara, derecha, adelante, arriba, lo, hi) Then r = sumar(r, lo, hi)
+                           Next
+                           Return r
+                       End Function
+        ' the distance for a focus; caja: what is drawn from near it, whose answer is where the first question goes
+        Dim distancia = Function(foco As Vector3, caja As (Mn As Vector3d, Mx As Vector3d)) As Single
+                            vista.FocusPosition = foco
+                            Dim noEntra = EngineCameraLaw.NearDistance, entra = pide(deTodoGiro), senalada = pide(caja), alMedio = False
+                            Do
+                                Dim d = If(Not alMedio AndAlso senalada > noEntra AndAlso senalada < entra, senalada, noEntra + (entra - noEntra) * 0.5F)
+                                If Not (d > noEntra AndAlso d < entra) Then Return entra
+                                vista.distance = d
+                                Dim pedida = pide(dibujada())
+                                If pedida <= d Then entra = d Else noEntra = d
+                                senalada = If(pedida < entra, pedida, MathF.BitDecrement(entra))
+                                alMedio = Not alMedio
+                            Loop
+                        End Function
+
+        vista.FocusPosition = centroDe(primera)
+        vista.distance = pide(primera)
+        Dim segunda = dibujada()
+        Dim centrado = centroDe(segunda)
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits [billboard-framing-ends] directed mutant: the framing asked again until one repeats itself, stopped at twice the bound the rule asks for.
+        If Fo4GBufferConstants.GateMutantOn("billboard-framing-until-repeats") Then
+            Dim vistos As New HashSet(Of (Vector3, Single))
+            While vistos.Add((vista.FocusPosition, vista.distance)) AndAlso GatePreguntasDelEncuadre <= 2 * TopeDePreguntasDelEncuadre
+                segunda = dibujada()
+                vista.FocusPosition = centroDe(segunda)
+                vista.distance = pide(segunda)
+            End While
+            centrado = vista.FocusPosition
+        End If
+#End If
+        Dim suya = distancia(centrado, segunda)
+        If suya < distanciaT Then Return (centrado, suya)
+        Dim laOtra = distancia(centroT, primera)
+        Return If(laOtra < suya, (centroT, laOtra), (centrado, suya))
+    End Function
 
     ''' <summary>THE APP'S FRAMING OF A BOX (the body of <see cref="CenterCamera"/>, which frames the scene's box with it): the orbit's focus on the box's
     ''' centre, the distance that fits its height and width in the view plus the margin, the zoom limits around it and the angles reset. CierreEnLoteNpcGate's
@@ -4877,10 +5043,13 @@ Public Class PreviewControl
         ' 2) Centro y tamaño
         Dim center As Vector3 = (minB + maxB) * 0.5F
         Dim size As Vector3 = maxB - minB
+        PonerEncuadre(center, DistanciaDeEncuadre(size, size.Length * 0.5F))
+    End Sub
 
-        ' 3) Focus y orbit mode
-        camera.FocusPosition = center
-
+    ''' <summary>The distance the framing gives a box of <paramref name="size"/> seen from the front (X its width, Z its height, Y its depth towards the eye) whose
+    ''' points reach <paramref name="alcance"/> from the focus: it fits the view with the margin, and no point of what does not turn to the camera is nearer than
+    ''' the game's near plane at any angle.</summary>
+    Friend Function DistanciaDeEncuadre(size As Vector3, alcance As Single) As Single
         ' 4) Parámetros de cámara
         Dim fovY As Single = MathHelper.DegreesToRadians(PreviewFovYDegrees)
         Dim aspect As Single = Me.Width / CSng(Me.Height)
@@ -4903,8 +5072,13 @@ Public Class PreviewControl
         ' The auto framing never zooms in past the game's near plane (EngineCameraLaw.NearDistance): with the bounding sphere's
         ' radius every point stays at least that far from the eye for any kept orbit angle, so a small object does not raise the
         ' frame's closer-than-near notice by itself. Manual zoom is not limited.
-        idealDistance = Math.Max(idealDistance, size.Length * 0.5F + EngineCameraLaw.NearDistance)
-        Dim oldMin = camera.MinDistance, oldMax = camera.MaxDistance
+        Return Math.Max(idealDistance, alcance + EngineCameraLaw.NearDistance)
+    End Function
+
+    ''' <summary>The orbit's focus on <paramref name="foco"/>, the distance and the zoom limits around it, and the angles reset.</summary>
+    Private Sub PonerEncuadre(foco As Vector3, idealDistance As Single)
+        ' 3) Focus y orbit mode
+        camera.FocusPosition = foco
         camera.MaxDistance = idealDistance * 10
         camera.MinDistance = idealDistance / 10
         Dim clampedDist = Math.Clamp(idealDistance, camera.MinDistance, camera.MaxDistance)
@@ -6096,21 +6270,32 @@ Public Class PreviewModel
     ''' (PreviewControl's pose path: RecomputeGPUBoneMatrices, the CPU skin's dirty vertices, the bounds, UpdateSkinBuffers_GL,
     ''' UpdateBoneMatricesSSBO), with the world cache and the per-vertex matrices updated. On the render thread (RebuildRenderBuckets).</summary>
     ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; P5 / P5-b): this frame's camera as the engine's NiCamera world (EngineCameraLaw.CameraWorld),
-    ''' the one a NiBillboardNode of a drawn NIF turns to (NodeRestLayer, through Nifcontent_Class_Manolo.CamaraDeDibujo). Nothing before
-    ''' the first frame.</summary>
+    ''' the one a NiBillboardNode of a drawn NIF turns to (NodeRestLayer, through Nifcontent_Class_Manolo.CamaraDeDibujo). It is the camera the
+    ''' loaded meshes were last turned to: Nothing from the load of a scene (<see cref="EntregarCamara"/>) to its first frame.</summary>
     Private _camaraDelCuadro As Havok.Physics.NiTransformDelMotor?
 #If DEBUG Then
-    ''' <summary>rev9-03's measurement (DEBUG ONLY): the shapes built whose NIF instance another PreviewModel already drew.</summary>
+    ''' <summary>rev9-03's measurement (DEBUG ONLY): the NIF instances loaded that another PreviewModel already drew.</summary>
     Friend Shared GateNifsEnDosPreviews As Integer
+    ''' <summary>DEBUG ONLY (the mutant billboard-camera-kept): the camera the last load forgot.</summary>
+    Private _gateCamaraAnterior As Havok.Physics.NiTransformDelMotor?
 #End If
 
     ''' <summary>pre-S7 paso 9 (unidad 5): the camera of <paramref name="camera"/>'s view for this frame; when it changed in bits, the bone
     ''' matrices of every mesh of a NIF with a NiBillboardNode are recomputed (RecomputeMovedBones_GL: the drawn worlds read the camera, as the
-    ''' engine turns the node every frame - FO4 in UpdateWorldData with a camera, SSE in OnVisible).</summary>
-    Private Sub ActualizarCamaraDelCuadro(camera As OrbitCamera)
+    ''' engine turns the node every frame - FO4 in UpdateWorldData with a camera, SSE in OnVisible).
+    ''' <para>The comparison holds only while the meshes are the ones that camera turned: the engine has none (SSE OnVisible 0x140F041D0 and FO4
+    ''' UpdateWorldData 0x1416DBAE0 turn the node every time they visit it), so a load starts without a camera (<see cref="EntregarCamara"/>) and its
+    ''' first frame turns every mesh. And only while the NIF still reads this preview's camera: one another view drew since (Wardrobe Manager's «Import
+    ''' HKX pose» draws the project on screen) reads that view's, so it is taken back and its meshes turned again (<see cref="RecuperarCamara"/>).</para></summary>
+    Friend Sub ActualizarCamaraDelCuadro(camera As OrbitCamera)
         Dim c = EngineCameraLaw.CameraWorld(camera.GetViewMatrix(), camera.GetEyePosition())
         Dim igual = _camaraDelCuadro.HasValue AndAlso MismosBitsCamara(_camaraDelCuadro.Value, c)
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits [billboard-reload] directed mutant: the frame's camera compared with the one of the scene before the load.
+        If Fo4GBufferConstants.GateMutantOn("billboard-camera-kept") AndAlso Not _camaraDelCuadro.HasValue AndAlso _gateCamaraAnterior.HasValue Then igual = MismosBitsCamara(_gateCamaraAnterior.Value, c)
+#End If
         _camaraDelCuadro = c
+        If RecuperarCamara() Then igual = False
         If igual Then Return
         Dim resolver = ParentControl.Intent.SkeletonResolver
         Dim conGiro = meshes.Where(Function(m) m?.MeshData?.Shape IsNot Nothing AndAlso m.NifConBillboard).ToList()
@@ -6120,6 +6305,51 @@ Public Class PreviewModel
             Next
         End Using
     End Sub
+
+    ''' <summary>The start of a load, on its one thread, before any shape is built: the frame's camera forgotten - it turned the meshes that left - and
+    ''' each NIF of <paramref name="shapes"/> given this preview to read it from (P5-b: only the drawing path reads it). Every shape is then built with the
+    ''' file's rotation, whatever thread builds it and whatever its NIF drew before, and the first frame turns them all. Inside the parallel build, the
+    ''' first shape of a NIF handed its brothers the camera of the scene before.</summary>
+    Private Sub EntregarCamara(shapes As IEnumerable(Of IRenderableShape))
+#If DEBUG Then
+        _gateCamaraAnterior = _camaraDelCuadro
+#End If
+        _camaraDelCuadro = Nothing
+        Dim camara As Func(Of Havok.Physics.NiTransformDelMotor?) = AddressOf CamaraDelCuadro
+        For Each nif In shapes.Select(Function(s) s?.NifContent).Where(Function(n) n IsNot Nothing).Distinct()
+#If DEBUG Then
+            ' rev9-03 (revisor implementacion_paso9_r1.md «Ronda 9»): the measurement - a NIF instance another preview already draws (its
+            ' camera would be the other host's); CierreEnLoteNpcGate --mode two-batches reads this line
+            Dim previa = nif.CamaraDeDibujo
+            If previa IsNot Nothing AndAlso previa.Target IsNot Me Then
+                Console.WriteLine($"[rev9-03] NIF instance drawn by two previews: shape '{shapes.First(Function(s) s?.NifContent Is nif).ShapeName}'")
+                Threading.Interlocked.Increment(GateNifsEnDosPreviews)
+            End If
+#End If
+            nif.CamaraDeDibujo = camara
+        Next
+    End Sub
+
+    Private Function CamaraDelCuadro() As Havok.Physics.NiTransformDelMotor?
+        Return _camaraDelCuadro
+    End Function
+
+    ''' <summary>This preview's camera given back to the NIFs of its turning meshes that read another view's (the last one to load a NIF is the one it
+    ''' reads); True when there was one.</summary>
+    Private Function RecuperarCamara() As Boolean
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits [billboard-other-view] directed mutant: the NIF left reading the other view's camera.
+        If Fo4GBufferConstants.GateMutantOn("billboard-other-view") Then Return False
+#End If
+        Dim habia = False
+        For Each m In meshes
+            Dim nif = m?.MeshData?.Shape?.NifContent
+            If nif Is Nothing OrElse Not m.NifConBillboard OrElse nif.CamaraDeDibujo?.Target Is Me Then Continue For
+            nif.CamaraDeDibujo = AddressOf CamaraDelCuadro
+            habia = True
+        Next
+        Return habia
+    End Function
 
     ''' <summary>The two cameras in bits (the three rows, the eye, the scale).</summary>
     Private Shared Function MismosBitsCamara(a As Havok.Physics.NiTransformDelMotor, b As Havok.Physics.NiTransformDelMotor) As Boolean
@@ -6535,6 +6765,11 @@ Public Class PreviewModel
         Private _lastOccluderConDispositivo As Boolean = True
         Private _occlHidden As Boolean() = Nothing
         Private _occlEvaluated As Boolean = False
+        ' rev-101: what EnsureZapIndexBuffer left when it last built the element buffer: some triangle in it, and some triangle the zaps alone would leave
+        ' (what "Render hidden segments" would bring back). Read by Paints.
+        Private _anyTriangleDrawn As Boolean = True
+        Private _anyTriangleUnzapped As Boolean = True
+        Private _drawnTriangles As Boolean() = Nothing
 
         ''' <summary>
         ''' El set de triángulos que la oclusión por segmento/partición dejó FUERA del draw, indexado
@@ -6544,9 +6779,9 @@ Public Class PreviewModel
         ''' buffer del último frame, expuesto para que un consumidor (el export a NIF) LEA lo que se
         ''' dibujó en vez de recalcularlo. Recalcularlo es reproducir el criterio, y dos copias del
         ''' criterio se desincronizan; esto no puede.</para>
-        ''' <para>Sólo es significativo si <see cref="OcclusionEvaluated"/> es True: el cómputo vive
-        ''' dentro de Render(), DESPUÉS del early-return por <c>RenderHide</c>, así que un shape que
-        ''' nunca se dibujó no tiene valor válido acá.</para></summary>
+        ''' <para>Sólo es significativo si <see cref="OcclusionEvaluated"/> es True: lo calcula <see cref="EnsureZapIndexBuffer"/>, que el cuadro
+        ''' llama antes de sus avisos (PreviewModel.ReportUndrawnShapes) y en cada pase que dibuja; un shape que ningún cuadro tuvo a la vista,
+        ''' o con <c>RenderHide</c>, no tiene valor válido acá.</para></summary>
         Public ReadOnly Property HiddenTriangles As Boolean()
             Get
                 Return _occlHidden
@@ -6558,6 +6793,20 @@ Public Class PreviewModel
         Public ReadOnly Property OcclusionEvaluated As Boolean
             Get
                 Return _occlEvaluated
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' THE triangles <see cref="EnsureZapIndexBuffer"/> uploaded in the last frame, by DATA triangle index (same order as
+        ''' <c>Meshgeometry.Indices</c> / 3): False = left out by the zap (ApplyZaps and a corner with VertexMask = -1) or by
+        ''' the segments / partitions law (<see cref="HiddenTriangles"/>). <c>Nothing</c> = every triangle is drawn.
+        ''' <para>Recorded by the same pass that builds the element buffer, so a consumer (Wardrobe Manager's LayerMesh:
+        ''' a zapped or hidden triangle occludes nothing) READS what was drawn instead of re-making the decision, the same
+        ''' contract as <see cref="HiddenTriangles"/>. Meaningful only when <see cref="OcclusionEvaluated"/> is True.</para>
+        ''' </summary>
+        Public ReadOnly Property DrawnTriangles As Boolean()
+            Get
+                Return _drawnTriangles
             End Get
         End Property
 
@@ -6580,6 +6829,33 @@ Public Class PreviewModel
             ''' Defaults Nothing, so every existing mesh resolves through ParentMeshData.Shape.ShapeMaterial
             ''' exactly as before (the no-overlay path is unchanged).</summary>
             Public Property OverrideRelatedMaterial As Nifcontent_Class_Manolo.RelatedMaterial_Class = Nothing
+
+            ''' <summary>The overlay layer this material is of (<see cref="ForLayer"/>); Nothing for a shape's.</summary>
+            Friend ReadOnly Layer As OverlayMaterialLayer
+
+            ''' <summary>The material of <paramref name="layer"/> over the shape of <paramref name="malla"/>: the one way an overlay layer's is made.</summary>
+            Friend Shared Function ForLayer(malla As MeshData_Class, layer As OverlayMaterialLayer) As MaterialData
+                Return New MaterialData(malla, layer) With {.OverrideRelatedMaterial = layer.Material}
+            End Function
+
+            Private Sub New(malla As MeshData_Class, layer As OverlayMaterialLayer)
+                Me.New(malla)
+                Me.Layer = layer
+            End Sub
+
+            ''' <summary>THE PROPERTY THIS MATERIAL IS DRAWN WITH, the one read of a shader property in this class: a Skyrim SE overlay layer's own
+            ''' (OverlayMaterialLayer.ShaderProperty), else the shape's - a Fallout 4 layer's clone starts from a copy of its host's (OverlayReplacesHostShaderProperty: when
+            ''' F4EE makes it a new one).</summary>
+            Friend ReadOnly Property DrawnShader As NiflySharp.INiShader
+                Get
+#If DEBUG Then
+                    ' ShadowGate --sse-layer-property's directed mutant: the layer drawn with the skin's property, as before 28-dec-2026
+                    If Layer IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("layer-property-of-skin") Then Return ParentMeshData.Shape?.NifShader
+#End If
+                    If Layer IsNot Nothing AndAlso RestGame().GetValueOrDefault() Then Return Layer.ShaderProperty
+                    Return ParentMeshData.Shape?.NifShader
+                End Get
+            End Property
 
             Public ReadOnly Property MaterialBase As FO4UnifiedMaterial_Class
                 Get
@@ -6708,12 +6984,12 @@ Public Class PreviewModel
             ''' The editable fields (alpha state, ZTest / ZWrite, decal, alpha, falloff, refraction, palette alpha, specular and - rev-05,
             ''' 7-oct-2026 - env map, eye env map, glow map, soft / rim / back light and tree anim; chunk C8 - two-sided, model-space
             ''' normals, anisotropic light and, on an effect, effect lighting, soft, weapon blood and palette colour: Create_From_Shader reads them from
-            ''' these same SLSF1 / SLSF2 bits and Save_To_Shader writes them back) come from the material; the flags the material does not carry, from the NIF shader property's
-            ''' SLSF1 / SLSF2.</summary>
+            ''' these same SLSF1 / SLSF2 bits and Save_To_Shader writes them back) come from the material; the flags the material does not carry, from the shader property's
+            ''' SLSF1 / SLSF2 (DrawnShader: the layer's own for an overlay layer).</summary>
             Friend Function SseInputs() As SseRenderPassLaw.SseShapeInputs
                 Dim mb = MaterialBase
                 Dim shp = ParentMeshData.Shape
-                Dim sh = shp?.NifShader
+                Dim sh = DrawnShader
                 Dim f1 As UInteger = If(sh Is Nothing, 0UI, CUInt(sh.ShaderFlags_SSPF1))
                 Dim f2 As UInteger = If(sh Is Nothing, 0UI, CUInt(sh.ShaderFlags_SSPF2))
                 Dim bit = Function(v As UInteger, b As Integer) ((v >> b) And 1UI) <> 0UI
@@ -6770,7 +7046,7 @@ Public Class PreviewModel
             ''' <summary>Skyrim SE: the lighting technique's bit 1 SKINNED = SLSF1 bit 1 of the NIF's shader property, no vertexDesc test
             ''' (descriptor 0x14151A976..988); the one owner, read by SseInputs (LitSkinned) and EngineSkinnedBit.</summary>
             Friend Function SseLitSkinnedBit() As Boolean
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim v = sh IsNot Nothing AndAlso (CUInt(sh.ShaderFlags_SSPF1) And 2UI) <> 0UI
 #If DEBUG Then
                 ' WmMismaEscenaGate --mode capture [wm-skin-noweights] (S5 F2 fh): the mutant draws a skinned shape without skin weights as a
@@ -6818,7 +7094,7 @@ Public Class PreviewModel
             End Function
 
             ''' <summary>This shape is part of an actor's 3D (RenderIntent.EngineActorView): its load 0x1402E9EE0 sets flag 40 on the whole node, 0x1402EA5CD..5DA -&gt; 0x1414E81F0(node, 0x28, 1, 0).</summary>
-            Private Function EngineActorView() As Boolean
+            Friend Function EngineActorView() As Boolean
                 Dim pc = ParentMeshData?.ParentMesh?.ParentModel?.ParentControl
                 Return pc IsNot Nothing AndAlso pc.Intent.EngineActorView AndAlso Not ParentMeshData.ArchivoSuelto
             End Function
@@ -6851,7 +7127,7 @@ Public Class PreviewModel
             ''' and the F4SF1 / F4SF2 bits the material does not carry from the NIF shader property.</summary>
             Friend Function Fo4Inputs() As Fo4RenderPassLaw.Fo4ShapeInputs
                 Dim mb = MaterialBase
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim geo = ParentMeshData.Shape?.NifShape
                 Dim indicesPresentes = ParentMeshData.Meshgeometry.Geometry IsNot Nothing
                 ' The flags GetRenderPasses reads (rev-40: one owner, Fo4Flags; the BGSM applicator and the slot-42 fixer included).
@@ -6899,7 +7175,7 @@ Public Class PreviewModel
             ''' 0x14216AF90 when a material file was applied, else the flags of the block the save writes; then the slot-42 fixer
             ''' 0x1421793F0); an effect's through Fo4EffectFlags (ola 3: the applicator for a .bgem, the effect's slot 42 0x142177570).</summary>
             Friend Function Fo4Flags() As ULong
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim raw As ULong = If(sh Is Nothing, 0UL, CULng(CUInt(sh.ShaderFlags_F4SPF1)) Or (CULng(CUInt(sh.ShaderFlags_F4SPF2)) << 32))
 #If DEBUG Then
                 If GateFo4RawFlags Then Return raw
@@ -6925,7 +7201,7 @@ Public Class PreviewModel
             Friend Function OverlayReplacesHostShaderProperty() As Boolean
                 If OverrideRelatedMaterial Is Nothing Then Return False
                 Dim efecto = OverlayMaterialLayer.IsEffectTemplate(OverrideRelatedMaterial.path)
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Return If(efecto, Not TypeOf sh Is NiflySharp.Blocks.BSEffectShaderProperty, Not TypeOf sh Is NiflySharp.Blocks.BSLightingShaderProperty)
             End Function
 
@@ -7006,7 +7282,7 @@ Public Class PreviewModel
             ''' not determinable - its rest is not determined (Rest = None) and the shape's notice says so (RestNotDeterminableClause, read by
             ''' BuildFo4GBufferPass's gap).</summary>
             Private Function RestNotDeterminable(isSse As Boolean) As Boolean
-                Return Not isSse AndAlso TypeOf ParentMeshData.Shape?.NifShader Is NiflySharp.Blocks.BSLightingShaderProperty AndAlso Fo4EngineStateError() IsNot Nothing
+                Return Not isSse AndAlso TypeOf DrawnShader Is NiflySharp.Blocks.BSLightingShaderProperty AndAlso Fo4EngineStateError() IsNot Nothing
             End Function
 
             ''' <summary>S6 P-I4-1: the clause the state-error gap carries when the shape has controllers whose rest that error leaves undetermined
@@ -7029,7 +7305,7 @@ Public Class PreviewModel
             ''' <summary>S6 F3.2: the Target of this shape's shader controllers (RestTarget.ForShader): Skyrim SE's material class by the factory,
             ''' Fallout 4's the game's material's (Fo4EngineState().Material.Feature, the file's material applied or LoadBinary's by the Shader Type).</summary>
             Private Function RestTargetOfDraw(isSse As Boolean) As RestTarget
-                Dim sh = TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty)
+                Dim sh = TryCast(DrawnShader, NiflySharp.Blocks.BSShaderProperty)
                 Dim feature = -1
                 If Not isSse AndAlso TypeOf sh Is NiflySharp.Blocks.BSLightingShaderProperty Then
                     Dim st = Fo4EngineState()
@@ -7042,7 +7318,7 @@ Public Class PreviewModel
             ''' (RestTarget.ForShader, the one reading of SseLightingConstants.FactoryClass by the block's Shader Type); Nothing = not a lighting
             ''' property, or a Shader Type the factory builds no class for. The block is the one SseInputs reads its flags from.</summary>
             Friend Function SseFactoryClass() As SseLightingConstants.SseMaterialClass?
-                Dim tg = RestTarget.ForShader(TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty), True, -1)
+                Dim tg = RestTarget.ForShader(TryCast(DrawnShader, NiflySharp.Blocks.BSShaderProperty), True, -1)
                 If tg.Kind <> RestTargetKind.LightingProperty OrElse tg.MaterialClass < 0 Then Return Nothing
                 Return CType(tg.MaterialClass, SseLightingConstants.SseMaterialClass)
             End Function
@@ -7068,7 +7344,7 @@ Public Class PreviewModel
             ''' no traced game reads the frame's game's field, as before S6). Every draw-side reader of a RestVariable float goes through here.</summary>
             Friend Function RestValue(v As RestVariable, Optional own As Single? = Nothing) As Single
                 Dim mat = If(own.HasValue, own.Value, MaterialRest.MaterialValue(MaterialBase, v, If(RestGame(), FrameSse()),
-                                                                                  TryCast(ParentMeshData.Shape?.NifShader, NiflySharp.Blocks.BSShaderProperty)))
+                                                                                  TryCast(DrawnShader, NiflySharp.Blocks.BSShaderProperty)))
                 ' pre-S7 T2 F2-1: Skyrim SE's slot 40 (c) sets the material's glossiness to 1.0 on load (0x141519707..71B), before any controller
                 If v = RestVariable.Glossiness AndAlso Not own.HasValue AndAlso If(RestGame(), FrameSse()) AndAlso SseBoundPrimary().Finish.GlossinessOne Then mat = 1.0F
                 Return If(RestWrites(v), Rest().Value(v, mat), mat)
@@ -7232,7 +7508,7 @@ Public Class PreviewModel
             ''' the material in memory (Fo4GBufferTechnique.EngineState). Nothing for an effect or without a lighting block.</summary>
             Friend Function Fo4EngineState() As (Flags As ULong, Material As Fo4EngineLightingMaterial)?
                 Dim mb = MaterialBase
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim lsh = TryCast(sh, NiflySharp.Blocks.BSLightingShaderProperty)
                 If mb Is Nothing OrElse mb.IsBGEM() OrElse lsh Is Nothing Then Return Nothing
                 Dim frame = If(ParentMeshData.ParentMesh?.ParentModel Is Nothing, -2, ParentMeshData.ParentMesh.ParentModel.FrameSerial)
@@ -7345,10 +7621,10 @@ Public Class PreviewModel
                 Return d.HasValue AndAlso d.Value.Gap <> ""
             End Function
 
-            ''' <summary>Ola 2 (H5b): the owning renderable's engine layout carries UV2 / LAND data (RenderableMesh.EngineLayoutUnsupported),
-            ''' through the renderable that owns this material - the path Fo4GBufferPass reads the frame by.</summary>
-            Private Function EngineLayoutUnsupportedOf() As Boolean
-                Return ParentMeshData?.ParentMesh IsNot Nothing AndAlso ParentMeshData.ParentMesh.EngineLayoutUnsupported()
+            ''' <summary>Ola 2 (H5b), S9: why the owning renderable has no engine buffer in this frame (RenderableMesh.EngineStageGapInView), through the renderable that
+            ''' owns this material - the path Fo4GBufferPass reads the frame by.</summary>
+            Private Function EngineStageGapOf() As String
+                Return ParentMeshData?.ParentMesh?.EngineStageGapInView()
             End Function
 
             ''' <summary>Ola 2 v5: the owning renderable's vertex stage takes the CPU route (RenderableMesh.EngineCpuRoute, its one owner).</summary>
@@ -7400,10 +7676,6 @@ Public Class PreviewModel
 
             ''' <summary>Why a cut's value has factors the CPU does not evaluate (EngineAlphaCut.Unknown); shown by the occlusion dialog.</summary>
             Private Const EffectAlphaHole As String = "effect alpha not evaluated on the CPU (falloff by view angle, palette, soft depth)"
-            ''' <summary>The pass gap of a vertex desc with UV2 / LAND data (EngineLayoutUnsupported: NiflySharp's BSVertexData.Sync has
-            ''' no field for them, the preview has no source), for both Fallout 4 passes (the G-buffer's and the effect's): one text
-            ''' (FrameNoticeId.PassGap; the line reads "Not drawn by the preview (n shapes): ...", ola 7e wording).</summary>
-            Private Const UnreadVertexDataGap As String = "Vertex data the NIF reader does not support (UV2 / LAND)"
             Private Const SsePrepassPaletteHole As String = "Skyrim SE effect z-prepass with palette alpha not evaluated on the CPU"
             Private Const Fo4BlendRecordHole As String = "Fallout 4 G-buffer blend without technique bit 15: the record's output alpha is not traced"
             ''' <summary>t9 of the DISMEMBERMENT_MEATCUFF records (technique AND 0x600000) is NOT a slot of the shape's material:
@@ -7512,7 +7784,7 @@ Public Class PreviewModel
             ''' <summary>A SHAPE'S COVERAGE IN THE GAME'S WORLD RENDER (EngineColourCoverage): the passes that can hide what is behind it and,
             ''' for each, its cut; where it lands in the draw order; whether its colour draw writes depth or blends, and with which
             ''' destination factor; the diffuse UV and address mode. Composing it by depth and draw order is the caller's
-            ''' (Wardrobe Manager's OcclusionRaytracer).</summary>
+            ''' (Wardrobe Manager's LayerMaterial).</summary>
             Public Structure EngineCoverage
                 ''' <summary>The game draws the shape's colour pass (Fo4Pass / SsePass Drawn, and no pass for an alpha at rest of 0).</summary>
                 Public Drawn As Boolean
@@ -7972,8 +8244,8 @@ Public Class PreviewModel
 #End If
                     If fallido Then
                         d.Gap = "program build failed: " & errorText
-                    ElseIf EngineLayoutUnsupportedOf() Then
-                        d.Gap = UnreadVertexDataGap
+                    Else
+                        d.Gap = If(EngineStageGapOf(), d.Gap)
                     End If
                 End If
                 Return d
@@ -7990,7 +8262,7 @@ Public Class PreviewModel
                 Dim mb = MaterialBase
                 If mb Is Nothing OrElse Not mb.IsBGEM() Then Return Nothing
                 Dim overlay = OverrideRelatedMaterial IsNot Nothing
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 If Not overlay AndAlso Not TypeOf sh Is NiflySharp.Blocks.BSEffectShaderProperty Then Return Nothing
                 Dim frame = If(ParentMeshData.ParentMesh?.ParentModel Is Nothing, -2, ParentMeshData.ParentMesh.ParentModel.FrameSerial)
                 If frame >= 0 AndAlso frame = _fo4EffFrame Then Return _fo4Eff
@@ -8062,8 +8334,8 @@ Public Class PreviewModel
                     ' F9 (r4 rev-18): "program build failed" only for a failed build; a pending program is not a gap
                     If d.ProgramState = ProgramState.Failed Then
                         d.Gap = "program build failed: " & errorText
-                    ElseIf d.ProgramState = ProgramState.Built AndAlso EngineLayoutUnsupportedOf() Then
-                        d.Gap = UnreadVertexDataGap
+                    ElseIf d.ProgramState = ProgramState.Built AndAlso EngineStageGapOf() IsNot Nothing Then
+                        d.Gap = EngineStageGapOf()
                         d.Program = Nothing
 #If DEBUG Then
                         ' Ola 7e tester (ShadowGate --notice-classes c8): the effect pass with HEAD's second copy of the text.
@@ -8113,7 +8385,7 @@ Public Class PreviewModel
             ''' that the engine applied overrides it with bTileU * 2 + bTileV -, the FaceGen technique, the env map min LOD.</summary>
             Friend Function SamplerInputs(isSse As Boolean) As SamplerLaw.SamplerInputs
                 Dim mb = MaterialBase
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 Dim esEfecto = mb.IsBGEM()
                 Dim clamp = 3
                 Dim lsp = TryCast(sh, NiflySharp.Blocks.BSLightingShaderProperty)
@@ -8162,7 +8434,7 @@ Public Class PreviewModel
             ''' NIF's SLSF1 / F4SF1 bits 1, 2, 12, 13, 16 and SLSF2 / F4SF2 bits 5, 28, 31.</summary>
             Friend Function Refraction(isSse As Boolean) As RefractionLaw.RefractionPass
                 Dim mb = MaterialBase
-                Dim sh = ParentMeshData.Shape?.NifShader
+                Dim sh = DrawnShader
                 ' FO4: the flags GetRenderPasses reads (v4 B-rev-01: Fo4Flags, the one owner - applicator / inline material and the
                 ' slot-42 fixer, RE_REFRACTION_BOTH 4.1 builds the technique on them); SSE: the NIF's.
                 Dim ff As ULong = If(isSse, 0UL, Fo4Flags())
@@ -8999,7 +9271,7 @@ Public Class PreviewModel
 
         ''' <summary>This shape has the engine's vertex buffer: the frame's game took a stage it can pack (EngineStage_Take, EngineVbo_Setup; released by
         ''' EngineStage_Release_GL). Without it no draw of the engine's programs runs, and Skyrim SE's debug views draw it without the texture and the vertex alpha of
-        ''' their alpha test (user decision P-S7-4).</summary>
+        ''' their alpha test (user decision P-S7-4; since S9 a piece of this game only, EngineStageGap: the other game's is drawn in no view).</summary>
         Friend Function HasEngineStage() As Boolean
             Return engineVbo <> 0
         End Function
@@ -9030,37 +9302,30 @@ Public Class PreviewModel
         Private _engineStage1 As Byte()
         Friend engineVboSlot1 As Integer
 
-        ''' <summary>This BSTriShape's block is not of the format of the game drawing the frame (BSVertexDataSSE against BSVertexData: float positions, shader flags, skin space): a Skyrim SE frame gives it
-        ''' no stage (EngineStageDesc), a Fallout 4 frame packs it from the live arrays with no base (EngineVbo_Setup).</summary>
-        Private Function EngineBlockOfOtherFormat() As Boolean
-            Dim tri = TryCast(MeshData.Meshgeometry.Geometry, BSTriShapeGeometry)
-            Return tri IsNot Nothing AndAlso tri.Version.IsSSE <> (_engineGame = Config_App.Game_Enum.Skyrim)
+        ''' <summary>S9: this piece's file is the other game's for the frame's (NifSceneVisibility.NifOfOtherGame, the law): no stage, no view draws it, and its one line
+        ''' says so (<see cref="ReportOtherGame"/>). It reaches a frame by a game switch with a scene loaded (Wardrobe Manager's Config_Form) or a NIF of the other
+        ''' game in the Data.</summary>
+        Friend Function NifOfOtherGame() As Boolean
+            Dim shp = MeshData?.Shape
+            Return ParentModel IsNot Nothing AndAlso shp?.NifShape IsNot Nothing AndAlso NifSceneVisibility.NifOfOtherGame(shp.NifContent, shp.NifShape, ParentModel.FrameIsSse)
         End Function
 
         ''' <summary>The vertex desc of this shape's engine stage: Fallout 4's quantized shapes, the NIF block's; Skyrim SE: a BSTriShape's as the
-        ''' block holds it (the engine copies the buffer raw, 0x14100B530), a converted v83's the packer's (P3). 0 = no stage.</summary>
+        ''' block holds it (the engine copies the buffer raw, 0x14100B530), a converted v83's the packer's (P3). 0 = no stage: also a piece of the other game's, whose
+        ''' block no row of this one reads (S9).</summary>
         Private Function EngineStageDesc() As ULong
             Dim nif = MeshData.Shape?.NifShape
-            If nif Is Nothing Then Return 0UL
+            If nif Is Nothing OrElse NifOfOtherGame() Then Return 0UL
             If _engineGame <> Config_App.Game_Enum.Skyrim Then Return If(_vboQuantized, MaterialData.VertexDescValue(nif), 0UL)
             Dim v83 = TryCast(MeshData.Meshgeometry.Geometry, NiTriShapeGeometry)
-            If v83 Is Nothing Then
-                ' A Skyrim SE stage is a block of Skyrim SE's format (BSVertexDataSSE: float positions; NifVertexBytes' same test). A block of another format (a Fallout 4 NIF: half positions,
-                ' vertices in skin space, its own shader flags) has no stage: no row reads it, and DrawSseEngineLit says so. It reaches this frame by a game switch with a scene loaded
-                ' (Wardrobe Manager's Config_Form) or a NIF of the other game in the Data.
-                Dim otroFormato = EngineBlockOfOtherFormat()
-#If DEBUG Then
-                ' ShadowGate full [sse-other-format]: the block of the other format through Skyrim SE's row.
-                If Fo4GBufferConstants.GateMutantOn("sse-stage-other-format") Then otroFormato = False
-#End If
-                Return If(otroFormato, 0UL, MaterialData.VertexDescValue(nif))
-            End If
+            If v83 Is Nothing Then Return MaterialData.VertexDescValue(nif)
             _engineV83 = EngineVertexPacker.PackV83(v83, False)
             Return If(_engineV83 Is Nothing, 0UL, _engineV83.Desc)
         End Function
 
         ''' <summary>The engine stage's buffers and layouts, the one release (Clean, and a game switch: RefreshLeafPose_GL).</summary>
         Private Sub EngineStage_Release_GL()
+            _engineTomado = False
             DeleteMeshBuffer(engineVbo)
             DeleteMeshBuffer(engineVboSlot1)
             DeleteMeshBuffer(engineCpuVbo)
@@ -9109,7 +9374,38 @@ Public Class PreviewModel
             _engineGame = If(Me.ParentModel.FrameIsSse, Config_App.Game_Enum.Skyrim, Config_App.Game_Enum.Fallout4)
             _engineV83 = Nothing : _engineBase = Nothing : _engineBase1 = Nothing : _engineStage1 = Nothing
             _engineDesc = EngineStageDesc()
+            _engineTomado = True
         End Sub
+
+        ''' <summary>A game took this shape's stage (EngineStage_Take) and has not released it: until then having no buffer says nothing of the shape.</summary>
+        Private _engineTomado As Boolean
+
+        ''' <summary>The vertex data of a shape carries UV2 / LAND (EngineLayoutUnsupported: NiflySharp's BSVertexData.Sync has no field for them, the preview has no source):
+        ''' one text for every pass and both games (FrameNoticeId.PassGap; the line reads "Not drawn by the preview (n shapes): ...", ola 7e wording).</summary>
+        Private Const UnreadVertexDataGap As String = "Vertex data the NIF reader does not support (UV2 / LAND)"
+
+        ''' <summary>S9 (user decision D3 of 26-dec-2026): WHY A PIECE OF THIS GAME HAS NO ENGINE BUFFER, with vertices and with the frame's game having taken its stage:
+        ''' its desc carries UV2 / LAND, or the preview cannot lay it out - a desc of 0 or of stride 0, a NiTriShape the packer gives nothing for. Nothing for a piece with
+        ''' its buffer, of the other game (its own line says it), without vertices, or whose stage is still the other game's (the frame before RebuildRenderBuckets).
+        ''' Export Model reads it in any view; the frame and its notice, <see cref="EngineStageGapInView"/>.</summary>
+        Friend Function EngineStageGap() As String
+#If DEBUG Then
+            ' ShadowGate --notice-classes [c8 gap] directed mutant: the piece without a buffer says nothing (Skyrim SE before S9).
+            If Fo4GBufferConstants.GateMutantOn("stage-gap-silent") Then Return Nothing
+#End If
+            If Not _engineTomado OrElse HasEngineStage() OrElse ParentModel Is Nothing Then Return Nothing
+            If (_engineGame = Config_App.Game_Enum.Skyrim) <> ParentModel.FrameIsSse Then Return Nothing
+            Dim v = MeshData.Meshgeometry.Vertices
+            If v Is Nothing OrElse v.Length = 0 OrElse NifOfOtherGame() Then Return Nothing
+            Return If(EngineLayoutUnsupported(), UnreadVertexDataGap, "Vertex data the preview cannot lay out as the game does")
+        End Function
+
+        ''' <summary><see cref="EngineStageGap"/> where the frame draws with the engine's buffers: Nothing for a wireframe and in the debug views, which draw the app's own.</summary>
+        Friend Function EngineStageGapInView() As String
+            If MeshData?.Shape Is Nothing OrElse MeshData.Shape.Wireframe OrElse ParentModel Is Nothing Then Return Nothing
+            If Not ParentModel.FrameSseEngineLit AndAlso Not ParentModel.FrameUsesFo4Deferred Then Return Nothing
+            Return EngineStageGap()
+        End Function
 
         Private Sub EngineVbo_Setup()
             Dim n = MeshData.Meshgeometry.Vertices.Length
@@ -9130,7 +9426,7 @@ Public Class PreviewModel
             Dim guardaMarco = g.LoadNormals IsNot Nothing
             If _engineV83 IsNot Nothing Then
                 _engineBase = _engineV83.Slot0
-            ElseIf tri IsNot Nothing AndAlso Not EngineBlockOfOtherFormat() AndAlso (guardaMarco OrElse ((_engineDesc >> 44) And &H11UL) = &H1UL) Then
+            ElseIf tri IsNot Nothing AndAlso (guardaMarco OrElse ((_engineDesc >> 44) And &H11UL) = &H1UL) Then
                 _engineBase = tri.NifVertexBytes(stride)
             End If
             If guardaMarco Then _engineBase1 = tri?.NifDynamicBytes()
@@ -10116,7 +10412,7 @@ Public Class PreviewModel
             If p Is Nothing Then
                 Dim missing = Fo4UtilitySource.MissingEnginePrograms(t) IsNot Nothing
                 pm.ShadowEmitterMissed = True
-                pm.ReportUndrawn(NoticeName(Nothing), $"Shadow map technique 0x{t:X8}: {errorText}",
+                ReportUndrawn(Nothing, $"Shadow map technique 0x{t:X8}: {errorText}",
                                  If(missing, FrameNoticeId.ShadowMapWithoutEngineProgram, FrameNoticeId.ShadowMapProgramGap))
                 Exit Sub
             End If
@@ -10174,6 +10470,7 @@ Public Class PreviewModel
         ''' 0x38; FILT 3: SamplerLaw.UtilityDiffuse); the cull of a utility draw (Fo4UtilityTechnique.CullsBack); depth LESS_EQUAL,
         ''' written only with Refraction_Writes_Depth (RefractionLaw r.DepthWrite). Returns False when it is not drawn.</summary>
         Private Function RenderRefractionNormalsFo4(r As RefractionLaw.RefractionPass, fade As Single) As Boolean
+            If Not HasEngineStage() Then Return False                                ' S9: as DrawFo4EnginePrepass
             Dim md = MeshData.Material
             Dim pm = Me.ParentModel
             Dim t = CUInt(r.Technique)
@@ -10182,7 +10479,7 @@ Public Class PreviewModel
             Dim p = pm.ParentControl.SharedFo4Deferred.UtilityProgram(t, errorText, cpu)
             If p Is Nothing Then
                 Dim missing = Fo4UtilitySource.MissingEnginePrograms(t) IsNot Nothing
-                pm.ReportUndrawn(NoticeName(Nothing), $"Refraction normals technique 0x{t:X8}: {errorText}",
+                ReportUndrawn(Nothing, $"Refraction normals technique 0x{t:X8}: {errorText}",
                                  If(missing, FrameNoticeId.RefractionNormalsWithoutEngineProgram, FrameNoticeId.RefractionNormalsProgramGap))
                 Return False
             End If
@@ -10502,13 +10799,13 @@ Public Class PreviewModel
             Dim key = New Fo4Technique(t).Key()
             ' The host IS drawn by an engine stage but its position cannot be captured: the overlay keeps the app's position, said so.
             If Fo4GBufferSource.Tessellates(key.Hs) Then                ' a tessellated host: its last stage's vertices are not the mesh's
-                pm.ReportUndrawn(NoticeName(Nothing), OverlayTessellatedHostNotice, FrameNoticeId.OverlayTessellatedHost)
+                ReportUndrawn(Nothing, OverlayTessellatedHostNotice, FrameNoticeId.OverlayTessellatedHost)
                 Return False
             End If
             Dim cpu = EngineCpuRoute()
             Dim p = programs.EnginePositionProgram(key.Vs, cpu)
             If p Is Nothing Then
-                pm.ReportUndrawn(NoticeName(Nothing), OverlayNoPositionProgramNotice, FrameNoticeId.OverlayHostStageNotBuilt)
+                ReportUndrawn(Nothing, OverlayNoPositionProgramNotice, FrameNoticeId.OverlayHostStageNotBuilt)
                 Return False
             End If
             Dim n = MeshData.Meshgeometry.Vertices.Length
@@ -10668,7 +10965,8 @@ Public Class PreviewModel
         ''' <summary>S-W: the positions VBO carries the TREE_ANIM rest pose exactly when this frame asks for it (LeafRawNormals). A game
         ''' switch (RenderBucketsGame) or a material edit that changes the technique rebuilds the buckets (PreviewModel.RebuildRenderBuckets
         ''' calls this): a mismatch re-uploads every position, through the dense branch, which records the new state. A game switch also
-        ''' rebuilds the engine stage (EngineStage_Take, EngineVbo_Setup) before that upload fills it.</summary>
+        ''' rebuilds what SetupMesh_GL left for the game of the load: the engine stage (EngineStage_Take, EngineVbo_Setup), before that upload fills it, and
+        ''' whether Skyrim SE's eye has its centres.</summary>
         Friend Sub RefreshLeafPose_GL()
             If MeshData Is Nothing Then Exit Sub
             Dim v = MeshData.Meshgeometry.Vertices
@@ -10682,6 +10980,7 @@ Public Class PreviewModel
             If Not juegoCambio AndAlso (LeafRawNormals() IsNot Nothing) = _vboLeafPose AndAlso WantsFo4Quantization() = _vboQuantized Then Exit Sub
             _vboQuantized = WantsFo4Quantization() : _vboHalfPositions = _vboQuantized AndAlso Not EngineVertexPacker.PositionIsFloat(Config_App.Game_Enum.Fallout4, MaterialData.VertexDescValue(MeshData.Shape.NifShape) >> 44)
             If juegoCambio Then
+                _sseEyeHasCentres = SseEyeHasCentres()                               ' of the game that draws, as the stage
                 EngineStage_Release_GL()
                 EngineStage_Take()
                 If _engineDesc <> 0UL Then EngineVbo_Setup()
@@ -11232,6 +11531,9 @@ Public Class PreviewModel
                     SubirTriangulosDibujados(DrawOrderIndices(), BufferUsageHint.StaticDraw)
                     _zapFilteredActive = False
                 End If
+                _anyTriangleDrawn = True
+                _anyTriangleUnzapped = True
+                _drawnTriangles = Nothing
                 _lastApplyZaps = applyZaps
                 _lastCoveredSlotsMask = coveredMask
                 _lastDrawHidden = drawHidden
@@ -11245,6 +11547,9 @@ Public Class PreviewModel
 
             Dim vmask = geom.VertexMask
             Dim filtered As New List(Of UInteger)(full.Length)
+            Dim anyUnzapped = False
+            ' DrawnTriangles: by DATA triangle index, True for each triangle this pass uploads (the same decision, recorded, not re-made).
+            Dim dibujados(full.Length \ 3 - 1) As Boolean
             ' In the game's draw order (S-83A, DrawOrderTriangles); the masks are read by the DATA triangle index.
             Dim drawOrder = DrawOrderTriangles()
             For drawPos = 0 To drawOrder.Length - 1
@@ -11257,12 +11562,17 @@ Public Class PreviewModel
                 ' vmask is non-Nothing whenever the vertex-zap path is active (anyZap requires vm IsNot Nothing);
                 ' the per-segment-only path may run with no zaps, so the vertex test is null-safe here.
                 Dim vertZapped As Boolean = (vmask IsNot Nothing AndAlso (vmask(CInt(a)) = -1 OrElse vmask(CInt(b)) = -1 OrElse vmask(CInt(c)) = -1))
+                If Not (applyZaps AndAlso vertZapped) Then anyUnzapped = True
                 If Not triHidden AndAlso Not vertZapped Then
                     filtered.Add(a) : filtered.Add(b) : filtered.Add(c)
+                    dibujados(ti) = True
                 End If
             Next
             SubirTriangulosDibujados(filtered.ToArray(), BufferUsageHint.DynamicDraw)
+            _drawnTriangles = dibujados
             _zapFilteredActive = True
+            _anyTriangleDrawn = filtered.Count > 0
+            _anyTriangleUnzapped = anyUnzapped
             _lastApplyZaps = applyZaps
             _lastCoveredSlotsMask = coveredMask
             _lastDrawHidden = drawHidden
@@ -11316,7 +11626,7 @@ Public Class PreviewModel
         ''' input layout has no TEXCOORD2, 0x141011AB8..B0E).</summary>
         Private Function SseEyeHasCentres() As Boolean
             If Config_App.Current.Game <> Config_App.Game_Enum.Skyrim OrElse MeshData.Material Is Nothing OrElse MeshData.Material.SseLitTechniqueType() <> &H10 Then Return False
-            Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+            Dim lsh = TryCast(MeshData.Material.DrawnShader, NiflySharp.Blocks.BSLightingShaderProperty)
             Dim geo = MeshData.Meshgeometry
             If lsh Is Nothing OrElse Not lsh.IsTypeEyeEnvironmentMap OrElse geo.Geometry Is Nothing OrElse Not geo.Geometry.HasEyeData Then Return False
             Return geo.Eyedata IsNot Nothing AndAlso geo.Eyedata.Length = geo.Vertices.Length
@@ -11484,7 +11794,7 @@ Public Class PreviewModel
 #If DEBUG Then
             Threading.Interlocked.Increment(GateBoundsCalls(0))
 #End If
-            ' The exact box AABB(Q) of the referenced vertices (Minv / Maxv, camera independent: the framing and the BLENDED key, rev-26);
+            ' The exact box AABB(Q) of the referenced vertices (Minv / Maxv, without the eye term: the BLENDED key, rev-26, and the framing);
             ' the culling adds the eye term of each frame's camera (SetCullBase / ApplyFrameEye).
             SetCullBase(MeshData.Meshgeometry.Minv, MeshData.Meshgeometry.Maxv, scaled:=False)
         End Sub
@@ -11786,7 +12096,7 @@ Public Class PreviewModel
                 ' S5 F7g: a geometry Fallout 4's connect point leaves under its point (UnderPoint) whose point the host did not give: its own reason.
                 Dim reason = If(layer Is Nothing AndAlso GameAttachLaw.Fo4ConnectPointSkinOf(MeshData.Shape) = GameAttachLaw.Fo4ConnectPointSkin.UnderPoint,
                                 ConnectPointBoundMissingNotice, WorldBoundMissingNotice)
-                ParentModel?.ReportUndrawn(NoticeName(layer), reason, FrameNoticeId.PlacedWithoutEngineBound)
+                ReportUndrawn(layer, reason, FrameNoticeId.PlacedWithoutEngineBound)
             End If
             Return s
         End Function
@@ -12051,10 +12361,17 @@ Public Class PreviewModel
         ''' decision 19-nov-2026 (1) - and the model the engine does not load), a material the game crashes on, and the layer's own cull
         ''' (HelperShapeGate.IsLayerDrawable over LayerVisibility, the view's rule as a shape's).</summary>
         Friend Function IsLayerDrawable() As Boolean
+            Return LayerDrawableWith(Config_App.ShowHelperShapesEfectivo())
+        End Function
+
+        ''' <summary><see cref="IsLayerDrawable"/> with the checkbox "Render hidden shapes" given.</summary>
+        Private Function LayerDrawableWith(showHelpers As Boolean) As Boolean
             Dim shp = MeshData?.Shape
             If shp Is Nothing OrElse shp.RenderHide Then Return False
+            If NifOfOtherGame() Then Return False                                    ' S9: no checkbox and no view brings it back
             If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) Then Return False
-            Return HelperShapeGate.IsLayerDrawable(shp, LayerVisibility(), DrawEngineSkippedForEditing())
+            If Not showHelpers AndAlso HiddenByAnimation() Then Return False
+            Return HelperShapeGate.IsLayerDrawable(shp, LayerVisibility(), DrawEngineSkippedForEditing(), showHelpers)
         End Function
 
         ''' <summary>The view draws, for editing, what the game does not (RenderIntent.DrawEngineSkippedForEditing, C2 L5); a mesh outside
@@ -12089,18 +12406,35 @@ Public Class PreviewModel
             Dim cut = MeshData.Material.EngineShadowMapCastsCut(isSse)
             If cut IsNot Nothing Then Return cut
             If Not isSse AndAlso MeshData.Material.Fo4PreviewGap(programs) Then Return "a declared Fallout 4 preview gap (Fo4PreviewGap)"
-            Return Nothing
+            Return EngineStageGapInView()                                           ' S9: a piece without the engine's buffer is drawn by no pass, nor casts
         End Function
 
         ''' <summary>The draw gate of every pass of this mesh: HelperShapeGate.IsShapeDrawable with this frame's SceneVisibility and view;
         ''' before it, what the game never draws in any view: a material that crashes it and a skinned technique without skin weights
         ''' (SkinnedWithoutSkinWeights, user decision 19-nov-2026 (B): not even with the checkbox on).</summary>
         Friend Function IsDrawable() As Boolean
+            Return DrawableWith(Config_App.ShowHelperShapesEfectivo())
+        End Function
+
+        ''' <summary><see cref="IsDrawable"/> with the checkbox "Render hidden shapes" given.</summary>
+        Private Function DrawableWith(showHelpers As Boolean) As Boolean
             Dim shp = MeshData?.Shape
             If shp Is Nothing OrElse shp.RenderHide Then Return False
+            If NifOfOtherGame() Then Return False                                    ' S9: no checkbox and no view brings it back
             If MaterialCrashesTheGame(shp.ShapeMaterial) OrElse GeometryLoadNotDrawn(shp) Then Return False
             If SkinnedWithoutSkinWeights(MeshData.Material) Then Return False
-            Return HelperShapeGate.IsShapeDrawable(shp, SceneVisibility(), DrawEngineSkippedForEditing())
+            If Not showHelpers AndAlso HiddenByAnimation() Then Return False
+            Return HelperShapeGate.IsShapeDrawable(shp, SceneVisibility(), DrawEngineSkippedForEditing(), showHelpers)
+        End Function
+
+        ''' <summary>S8 (user decision of 7-dec-2026: the shield is hidden when the animation hides it): the animation being shown hides the actor's node this whole model
+        ''' hangs from, or one above it (SkeletonInstance.HiddenByPose: the hkVis slots of the clip, RanurasHkVis). A state of the frame, not of the piece's rest
+        ''' (NifSceneVisibility.Evaluate); the checkbox "Render hidden shapes" draws it, with its notice.</summary>
+        Friend Function HiddenByAnimation() As Boolean
+            Dim m = TryCast(MeshData?.Shape, IRuntimeSkinOverride)?.WholeMountResult
+            If Not m.HasValue OrElse m.Value.Destination <> GameAttachLaw.WholeMountDestination.Node Then Return False
+            Dim esqueleto = ParentModel?.ParentControl?.Intent?.SkeletonResolver?.ResolveFor(MeshData.Shape)
+            Return esqueleto IsNot Nothing AndAlso esqueleto.HiddenByPose(m.Value.Target)
         End Function
 
         ''' <summary>Whether the view shows this mesh: the draw gate of every pass (<see cref="IsDrawable"/>) and a pass that paints its material
@@ -12108,14 +12442,87 @@ Public Class PreviewModel
         ''' rev-201: a shape the view does not draw is not written).</summary>
         Public ReadOnly Property SeDibuja As Boolean
             Get
-                Return IsDrawable() AndAlso Not IsPrecombinedWithoutGeometry() AndAlso (MeshData.Material?.MaterialBase Is Nothing OrElse MuestraSuMaterial(MeshData.Material))
+                Return SeDibujaCon(Config_App.ShowHelperShapesEfectivo())
             End Get
         End Property
 
-        ''' <summary>Why the view does not show this mesh by a problem of the PREVIEW's own (<see cref="PreviewGap"/>: the game draws it), Nothing for a mesh it
-        ''' shows or one that is hidden or that the game does not draw (<see cref="SeDibuja"/>'s other reasons). Export Model names it as failed.</summary>
+        ''' <summary><see cref="SeDibuja"/> with the checkbox "Render hidden shapes" given.</summary>
+        Private Function SeDibujaCon(showHelpers As Boolean) As Boolean
+            Return DrawableWith(showHelpers) AndAlso Not IsPrecombinedWithoutGeometry() AndAlso (MeshData.Material?.MaterialBase Is Nothing OrElse MuestraSuMaterial(MeshData.Material))
+        End Function
+
+        ''' <summary>The frame paints some triangle of this shape - or of its overlay layer <paramref name="layer"/>, a geometry of its own with its material and its
+        ''' base's triangles - with the checkbox "Render hidden shapes" as given and "Render hidden segments" on (<paramref name="segmentsOn"/>) or as it is.
+        ''' The triangles left are the element buffer's (EnsureZapIndexBuffer: segments and zaps), built for this frame by ReportUndrawnShapes.</summary>
+        Private Function Paints(layer As OverlayMaterialLayer, showHelpers As Boolean, segmentsOn As Boolean) As Boolean
+            If Not If(segmentsOn, _anyTriangleUnzapped, _anyTriangleDrawn) Then Return False
+            If layer Is Nothing Then Return SeDibujaCon(showHelpers)
+            If Not LayerIsWired(layer) OrElse MaterialCrashesTheGame(layer.Material) OrElse IsPrecombinedWithoutGeometry() OrElse Not LayerDrawableWith(showHelpers) Then Return False
+            Dim md = OverlayMaterialData(layer)
+            Return Not SkinnedWithoutSkinWeights(md) AndAlso md.MaterialBase IsNot Nothing AndAlso MuestraSuMaterial(md)
+        End Function
+
+        Private _paintedValid As Boolean
+        Private _paintedKey As (Frame As Integer, Layer As OverlayMaterialLayer, Helpers As Boolean)
+        Private _paintedNow As Boolean
+        Private _boxSilences As Boolean?   ' of _paintedKey too; Nothing until a line asks
+
+        ''' <summary><see cref="Paints"/> with the checkboxes as they are. Asked only by a line that depends on it, once per frame for each shape and layer.</summary>
+        Private Function PaintedNow(layer As OverlayMaterialLayer) As Boolean
+            Dim key = (Frame:=ParentModel.FrameSerial, Layer:=layer, Helpers:=Config_App.ShowHelperShapesEfectivo())
+            If Not _paintedValid OrElse key.Frame < 0 OrElse Not key.Equals(_paintedKey) Then
+                _paintedNow = Paints(layer, key.Helpers, segmentsOn:=False)
+                _boxSilences = Nothing
+                _paintedKey = key
+                _paintedValid = True
+            End If
+            Return _paintedNow
+        End Function
+
+        ''' <summary>A checkbox of the view is what keeps this shape, or its overlay layer, out of it (HelperShapeGate.BoxSilences, the law): it gives no line. Asked
+        ''' only by a line about to be listed; kept with <see cref="PaintedNow"/>.</summary>
+        Private Function BoxSilences(layer As OverlayMaterialLayer) As Boolean
+            ' Neither checkbox leaves anything of it out as they are: the law's two answers are one and the same, no need of either
+            If Config_App.ShowHelperShapesEfectivo() AndAlso _anyTriangleDrawn = _anyTriangleUnzapped Then Return False
+            Dim ahora = PaintedNow(layer)
+            If Not _boxSilences.HasValue Then _boxSilences = HelperShapeGate.BoxSilences(ahora, ahora OrElse Paints(layer, True, segmentsOn:=True))
+            Return _boxSilences.Value
+        End Function
+
+        ''' <summary>THE WAY A SHAPE'S LINE REACHES THE FRAME'S NOTICE (PreviewModel.ReportUndrawn, the sink), under its name or its overlay layer's: none of one
+        ''' that a checkbox of the view leaves out (<see cref="BoxSilences"/>), and of a piece of the other game only its own (S9: whatever else some step would say of
+        ''' it is of a piece this game has not). ParityGate notice-producers: no other call of this class to the sink.</summary>
+        Friend Sub ReportUndrawn(layer As OverlayMaterialLayer, reason As String, id As FrameNoticeId)
+            If ParentModel Is Nothing Then Exit Sub
+            If NifOfOtherGame() AndAlso Not String.Equals(reason, HelperShapeGate.OtherGameReason(MeshData.Shape), StringComparison.Ordinal) Then Exit Sub
+            Dim calla = BoxSilences(layer)
+#If DEBUG Then
+            ' ShadowGate --hidden-segments-toggle, --attach-law and ParityGate primary-bind directed mutant: a line of what the checkbox leaves out (before 27-dec-2026)
+            If Fo4GBufferConstants.GateMutantOn("box-notices-listed") Then calla = False
+            ' ShadowGate --notice-classes (k9): the checkbox's silence without the visibility at rest (S8 V4)
+            If Fo4GBufferConstants.GateMutantOn("box-notices-vis-rest") AndAlso SceneVisibility().VisCullAlone Then calla = False
+#End If
+            If Not calla Then ParentModel.ReportUndrawn(NoticeName(layer), reason, id)
+        End Sub
+
+        ''' <summary>S9: THE ONE LINE of a piece of the other game (HelperShapeGate.OtherGameReason), as a material that crashes the game has its own: what its file hides has no line
+        ''' with the checkbox off, whatever else would keep it out does not matter.</summary>
+        Friend Sub ReportOtherGame()
+            Dim shp = MeshData.Shape
+            If HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) Then ReportUndrawn(Nothing, HelperShapeGate.OtherGameReason(shp), FrameNoticeId.PassGap)
+        End Sub
+
+        ''' <summary>Why the view does not show this mesh by a problem of the PREVIEW's own (<see cref="PreviewGap"/>: the game draws it), or because its file is the other
+        ''' game's; Nothing for a mesh it shows or one that is hidden or that the game does not draw (<see cref="SeDibuja"/>'s other reasons). Export Model names it as
+        ''' failed. S9: a piece without the engine's buffer (<see cref="EngineStageGap"/>) has its reason also where a wireframe or a debug view draws it, and with the
+        ''' checkbox off when no checkbox would bring it; what its own file hides, none.</summary>
         Public Function HuecoDeLaVista() As String
-            If MeshData?.Shape Is Nothing OrElse MeshData.Material?.MaterialBase Is Nothing OrElse Not IsDrawable() OrElse IsPrecombinedWithoutGeometry() Then Return Nothing
+            Dim shp = MeshData?.Shape
+            If shp Is Nothing Then Return Nothing
+            If NifOfOtherGame() Then Return If(HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()), HelperShapeGate.OtherGameReason(shp), Nothing)
+            Dim sinBuffer = EngineStageGap()
+            If sinBuffer IsNot Nothing AndAlso HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) AndAlso DrawableWith(showHelpers:=True) Then Return sinBuffer
+            If MeshData.Material?.MaterialBase Is Nothing OrElse Not IsDrawable() OrElse IsPrecombinedWithoutGeometry() Then Return Nothing
             Return PreviewGap(MeshData.Material)
         End Function
 
@@ -12335,10 +12742,12 @@ Public Class PreviewModel
             Return shp?.NifContent IsNot Nothing AndAlso shp.NifShape IsNot Nothing AndAlso shp.NifContent.HasPrecombinedData(shp.NifShape)
         End Function
 
-        ''' <summary>The preview's own gap for <paramref name="md"/> in Fallout 4's deferred frame (Fo4GBufferDraw.Gap), Nothing when
-        ''' it has none. One place: ReportUndrawn reads it for the gap notice and to know whether the preview draws the shape.</summary>
+        ''' <summary>The preview's own gap for <paramref name="md"/>: in Fallout 4's deferred frame its pass's (Fo4GBufferDraw.Gap), in Skyrim SE's the shape's without a
+        ''' buffer (EngineStageGapInView, S9); Nothing when it has none. One place: ReportUndrawn reads it for the gap notice and to know whether the preview draws the
+        ''' shape.</summary>
         Private Function PreviewGap(md As MaterialData) As String
             Dim pm = Me.ParentModel
+            If pm.FrameIsSse Then Return EngineStageGapInView()
             If Not pm.FrameUsesFo4Deferred Then Return Nothing
 #If DEBUG Then
             ' CierreEnLoteNpcGate --mode export-scene [export-names-gap]'s forced case: the first mesh of the model has a gap of the preview
@@ -12383,14 +12792,20 @@ Public Class PreviewModel
             Dim shp = MeshData.Shape
             Dim layers = shp?.OverlayLayers
             If layers Is Nothing OrElse shp.Wireframe OrElse shp.NifShape Is Nothing Then Exit Sub
-            If Not HelperShapeGate.IsLayerShown(shp, LayerVisibility()) Then Exit Sub
+            If Not LayersAreInTheView() Then Exit Sub
             For Each l In layers
                 If l Is Nothing Then Continue For
-                Dim name = NoticeName(l)
-                If l.MaterialNotFound IsNot Nothing Then ParentModel.ReportUndrawn(name, l.MaterialNotFound, FrameNoticeId.OverlayMaterialNotFound)
-                If l.MaterialUnreadable IsNot Nothing Then ParentModel.ReportUndrawn(name, l.MaterialUnreadable, FrameNoticeId.OverlayMaterialUnreadable)
+                If l.MaterialNotFound IsNot Nothing Then ReportUndrawn(l, l.MaterialNotFound, FrameNoticeId.OverlayMaterialNotFound)
+                If l.MaterialUnreadable IsNot Nothing Then ReportUndrawn(l, l.MaterialUnreadable, FrameNoticeId.OverlayMaterialUnreadable)
             Next
         End Sub
+
+        ''' <summary>The view has this shape's overlay layers, so what is wrong with them is listed: their part of the checkbox (HelperShapeGate.IsLayerShown),
+        ''' and the game makes them (it makes no layer of a base outside the skinned attach). One owner: the three producers of a layer's lines.</summary>
+        Private Function LayersAreInTheView() As Boolean
+            Dim lv = LayerVisibility()
+            Return HelperShapeGate.IsLayerShown(MeshData.Shape, lv, Config_App.ShowHelperShapesEfectivo()) AndAlso lv.Vis.OutsideAttachReason Is Nothing
+        End Function
 
         ''' <summary>THE producer of the material file's two notices, for this shape's own material and each of its overlay layers'
         ''' (called by PreviewModel.ReportUndrawnShapes with the shape's own notice: the same frustum and visibility):
@@ -12409,42 +12824,37 @@ Public Class PreviewModel
 #End If
             Dim shp = MeshData.Shape
             If shp Is Nothing OrElse shp.Wireframe OrElse shp.NifShape Is Nothing Then Exit Sub
-            If HelperShapeGate.IsShapeShown(shp, SceneVisibility()) Then ReportMaterialFileNotices(NoticeName(Nothing), shp.ShapeMaterial)
-            ' S6 3.5b (P-V-2): the geometry the game crashes on, from the same producer and with the same visibility as its material's
-            Dim choque = GeometryCrashReason(shp)
-            ' (IsUndrawnShapeListed: also when only the binding hides it - no view draws it, so this line is the one that says why)
-            If choque IsNot Nothing AndAlso HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) Then
-                ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(choque), FrameNoticeId.SseGeometryCrashesTheGame)
-            End If
-            ' S6 audit r1 au-07 (user decision of 5-dec-2026): the geometry whose loaded triangles are undefined, from the same producer
-            Dim indefinida = GeometryUndefinedReason(shp)
-            If indefinida IsNot Nothing AndAlso HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) Then
-                ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(indefinida), FrameNoticeId.SseGeometryUndefinedIndices)
-            End If
-            ' skin sin huesos (user decision of 17-dec-2026): a skin whose bones the game reads from memory it never wrote, from the same producer
-            Dim pielIndefinida = SkinBonesUndefinedReason(shp)
-            If pielIndefinida IsNot Nothing AndAlso HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) Then
-                ParentModel.ReportUndrawn(NoticeName(Nothing), GeometryCrashNotice(pielIndefinida), FrameNoticeId.SkinBonesUndefinedNotDrawn)
+            If HelperShapeGate.IsUndrawnShapeListed(shp, SceneVisibility()) Then
+                ReportMaterialFileNotices(Nothing, shp.ShapeMaterial)
+                ' S6 3.5b (P-V-2): the geometry the game crashes on, from the same producer and with the same visibility as its material's
+                Dim choque = GeometryCrashReason(shp)
+                If choque IsNot Nothing Then ReportUndrawn(Nothing, GeometryCrashNotice(choque), FrameNoticeId.SseGeometryCrashesTheGame)
+                ' S6 audit r1 au-07 (user decision of 5-dec-2026): the geometry whose loaded triangles are undefined, from the same producer
+                Dim indefinida = GeometryUndefinedReason(shp)
+                If indefinida IsNot Nothing Then ReportUndrawn(Nothing, GeometryCrashNotice(indefinida), FrameNoticeId.SseGeometryUndefinedIndices)
+                ' skin sin huesos (user decision of 17-dec-2026): a skin whose bones the game reads from memory it never wrote, from the same producer
+                Dim pielIndefinida = SkinBonesUndefinedReason(shp)
+                If pielIndefinida IsNot Nothing Then ReportUndrawn(Nothing, GeometryCrashNotice(pielIndefinida), FrameNoticeId.SkinBonesUndefinedNotDrawn)
             End If
             ' S5 F2.2: a layer's material file with the layer's own visibility (LayerVisibility).
-            If shp.OverlayLayers Is Nothing OrElse Not HelperShapeGate.IsLayerShown(shp, LayerVisibility()) Then Exit Sub
+            If shp.OverlayLayers Is Nothing OrElse Not LayersAreInTheView() Then Exit Sub
             For Each l In shp.OverlayLayers
-                If l IsNot Nothing Then ReportMaterialFileNotices(NoticeName(l), l.Material)
+                If l IsNot Nothing Then ReportMaterialFileNotices(l, l.Material)
             Next
         End Sub
 
-        ''' <summary>The two notices of one material file (ReportMaterialFileCrash).</summary>
-        Private Sub ReportMaterialFileNotices(name As String, rm As Nifcontent_Class_Manolo.RelatedMaterial_Class)
+        ''' <summary>The two notices of one material file, this shape's or its layer <paramref name="layer"/>'s (ReportMaterialFileCrash).</summary>
+        Private Sub ReportMaterialFileNotices(layer As OverlayMaterialLayer, rm As Nifcontent_Class_Manolo.RelatedMaterial_Class)
             Dim mat = rm?.material
             If mat Is Nothing Then Exit Sub
             Dim cierre = mat.CierreDelJuego()
-            If cierre IsNot Nothing Then ParentModel.ReportUndrawn(name, $"{rm.path} ({cierre})", FrameNoticeId.MaterialFileWrongType)
+            If cierre IsNot Nothing Then ReportUndrawn(layer, $"{rm.path} ({cierre})", FrameNoticeId.MaterialFileWrongType)
 #If DEBUG Then
             ' Ola JSON tester: the 271-byte WARNING has no producer.
             If Fo4GBufferConstants.GateMutantOn("oj-271-sin-aviso") Then Exit Sub
 #End If
             For Each t In mat.TexturasQueDesbordanElBuffer()
-                ParentModel.ReportUndrawn(name, $"Texture path longer than 271 bytes overflows Fallout 4's buffer: {t}", FrameNoticeId.TexturePathOverflowsBuffer)
+                ReportUndrawn(layer, $"Texture path longer than 271 bytes overflows Fallout 4's buffer: {t}", FrameNoticeId.TexturePathOverflowsBuffer)
             Next
         End Sub
 
@@ -12587,62 +12997,66 @@ Public Class PreviewModel
                 ' S5 F2.2: an overlay layer is a geometry with its own node chain (LayerVisibility, re\hueco_capas.md): its own cull first.
                 If Not ReportLayerCull(layer, vis) Then Exit Sub
             Else
-                ' pre-S7 T2 (§3.4 F2-2, §3.7 point 5): a shape the binding of its primary property hides is listed always - not drawn with the
-                ' checkbox off, drawn with it on (HelperShapeGate.ShownBy) - with the editor's marker as its second cause when the marker law hides it too
-                Dim bindShown = HelperShapeGate.IsShapeShown(shp, vis)
-                Dim bind = NifSceneVisibility.BindHiddenNotice(shp, bindShown)
-                If bind IsNot Nothing Then ParentModel.ReportUndrawn(NoticeName(Nothing), bind, If(bindShown, FrameNoticeId.BindHiddenShown, FrameNoticeId.BindHiddenNotDrawn))
-                If Not HelperShapeGate.IsShapeShown(shp, vis) Then Exit Sub
+                ' What a checkbox leaves out has no line (ReportUndrawn(layer, reason, id)): the causes below are the ones no checkbox lifts.
+                If Not HelperShapeGate.IsUndrawnShapeListed(shp, vis) Then Exit Sub
+                ' S8: what the animation hides, drawn by the checkbox; and a node Fallout 4 gives no visibility to, whatever the file says of it
+                If HiddenByAnimation() AndAlso PaintedNow(Nothing) Then ReportUndrawn(Nothing, NifSceneVisibility.NoticeHiddenByAnimation(ParentModel.FrameIsSse), FrameNoticeId.HiddenByAnimationShown)
+                If vis.UnwrittenSlot IsNot Nothing Then ReportUndrawn(Nothing, vis.UnwrittenSlot, FrameNoticeId.Fo4UnwrittenVisSlot)
+                ' pre-S7 T2 (§3.4 F2-2, §3.7 point 5): a shape the binding of its primary property hides, drawn by the checkbox - with the editor's marker as
+                ' its second cause when the marker law hides it too
+                Dim bind = NifSceneVisibility.BindHiddenShownNotice(shp)
+                If bind IsNot Nothing AndAlso PaintedNow(Nothing) Then ReportUndrawn(Nothing, bind, FrameNoticeId.BindHiddenShown)
                 ' Ola 7b (user decision 19-oct-2026): a *_faceBones.nif opened by hand is drawn, with the notice that the game only reads it
                 ' as face input (GameAttachKind.FaceBonesInput, the mesh's path fixed when it was built: p7b-01); listed once, under the base shape.
                 If layer Is Nothing AndAlso GameAttach = GameAttachKind.FaceBonesInput Then
-                    ParentModel.ReportUndrawn(NoticeName(Nothing), GameAttachLaw.FaceBonesNotice, FrameNoticeId.FaceBonesInput)
+                    ReportUndrawn(Nothing, GameAttachLaw.FaceBonesNotice, FrameNoticeId.FaceBonesInput)
                 End If
                 ' S5 F2 fh (user decision 19-nov-2026, (B)): a skinned technique without skin weights is never drawn (IsDrawable), in any view
                 ' and with the checkbox on; listed whatever else cuts it - it is the file's to fix - and no branch below says "drawn" for it.
-                If sinPesos Then ParentModel.ReportUndrawn(NoticeName(Nothing), SkinnedWithoutSkinWeightsNotice, FrameNoticeId.SkinnedWithoutSkinWeightsNotDrawn)
+                If sinPesos Then ReportUndrawn(Nothing, SkinnedWithoutSkinWeightsNotice, FrameNoticeId.SkinnedWithoutSkinWeightsNotDrawn)
                 ' Ola 7b: the biped's attach (GameAttachLaw.AttachNoticeOf: Outside, or NotMounted by its cause, S5 F2 P1) leaves the shape
                 ' out of the actor before any culling (0x14035ED52..EDBB): composite view not drawn (EngineUndrawn), piece view drawn for editing
                 ' (DrawnForEditing) - and a composite view whose checkbox "Render hidden shapes" shows an Outside shape (user decision
-                ' 19-nov-2026, P1 point 1) draws it, with the piece view's notice. Listed once.
+                ' 19-nov-2026, P1 point 1) draws it, with the piece view's notice. Listed once. An Outside shape the checkbox does not bring back
+                ' (its culling, its material...) goes on to that cause.
                 If vis.OutsideAttachReason IsNot Nothing Then
-                    If Not sinPesos AndAlso (DrawEngineSkippedForEditing() OrElse vis.AttachShownBy(Config_App.ShowHelperShapesEfectivo())) Then
-                        ParentModel.ReportUndrawn(NoticeName(Nothing), vis.OutsideAttachShown, vis.OutsideAttachShownId)
-                    Else
-                        ParentModel.ReportUndrawn(NoticeName(Nothing), vis.OutsideAttachReason, vis.OutsideAttachReasonId)
+                    If PaintedNow(Nothing) Then
+                        ReportUndrawn(Nothing, vis.OutsideAttachShown, vis.OutsideAttachShownId)
+                        Exit Sub
+                    ElseIf Not vis.OutsideAttachByCheckbox Then
+                        ReportUndrawn(Nothing, vis.OutsideAttachReason, vis.OutsideAttachReasonId)
+                        Exit Sub
                     End If
-                    Exit Sub
                 End If
                 ' C-NAN (chunk C3) first: the game's culling never reaches GetRenderPasses for it (BSCullingProcess SSE 0x140FEDA82, FO4
-                ' 0x1417E1C6D), so no later reason applies. A shape with its OWN hidden bit or without a shader (IsHelperShape) is not listed
-                ' even with the checkbox on (user decision rev-05, C-NAN only). Composite view: not drawn (EngineUndrawn); piece view: drawn
+                ' 0x1417E1C6D), so no later reason applies. A shape with its OWN hidden bit or without a shader (HelperSinLaLigadura) is not
+                ' listed even with the checkbox on (user decision rev-05, C-NAN only); one the binding hides is. Composite view: not drawn (EngineUndrawn); piece view: drawn
                 ' for editing (DrawnForEditing, C2 L5).
+                ' S9: with the cut lifted and still not painted, the line is the cause that keeps it out, below.
                 If vis.BoundCullReason IsNot Nothing Then
-                    If Not shp.IsHelperShape Then
-                        If DrawEngineSkippedForEditing() AndAlso Not sinPesos Then
-                            ParentModel.ReportUndrawn(NoticeName(Nothing), vis.BoundCullShown, vis.BoundCullShownId)
-                        Else
-                            ParentModel.ReportUndrawn(NoticeName(Nothing), vis.BoundCullReason, vis.BoundCullReasonId)
-                        End If
+                    If NifSceneVisibility.HelperSinLaLigadura(shp) Then Exit Sub
+                    If Not DrawEngineSkippedForEditing() AndAlso Not vis.ShownByCheckbox(Config_App.ShowHelperShapesEfectivo()) Then
+                        ReportUndrawn(Nothing, vis.BoundCullReason, vis.BoundCullReasonId)
+                        Exit Sub
                     End If
-                    Exit Sub
+                    If PaintedNow(Nothing) Then
+                        ReportUndrawn(Nothing, vis.BoundCullShown, vis.BoundCullShownId)
+                        Exit Sub
+                    End If
                 End If
                 ' S5 F7d (D-S5-16): a shape Fallout 4 draws where a reference's culling would cut it (a world bound of radius 0 in the actor's
                 ' list; S5 F7f, D-S5-19 Q5: a loose piece's radius-0 cut drawn): listed as information, and the shape's other notices
                 ' follow. It is the C-NAN / pto 14 law's notice, so a shape with its OWN hidden bit or without a shader (IsHelperShape) is not
-                ' listed, as above (user decision rev-05).
-                If vis.DrawnInfo IsNot Nothing AndAlso Not shp.IsHelperShape Then ParentModel.ReportUndrawn(NoticeName(Nothing), vis.DrawnInfo, vis.DrawnInfoId)
-                ' S5 F7f (D-S5-19 Q1): a loose piece's shape the biped would leave out when worn: drawn, with the notice.
-                If vis.AttachDrawnInfo IsNot Nothing Then ParentModel.ReportUndrawn(NoticeName(Nothing), vis.AttachDrawnInfo, vis.AttachDrawnInfoId)
+                ' listed, as above (user decision rev-05); nor one the frame does not paint (S9).
+                If vis.DrawnInfo IsNot Nothing AndAlso Not shp.IsHelperShape AndAlso PaintedNow(Nothing) Then ReportUndrawn(Nothing, vis.DrawnInfo, vis.DrawnInfoId)
             End If
             Dim pm = Me.ParentModel
-            Dim name = NoticeName(layer)
             Dim md = If(layer Is Nothing, MeshData.Material, OverlayMaterialData(layer))
             Dim precombined = layer Is Nothing AndAlso IsPrecombinedWithoutGeometry()
             ' lista 19-dic (user decision of 19-dec-2026, "mostrarlos con aviso"): an editor's marker drawn because the app has nothing else of the file to show (or whose material paints nothing,
             ' EditorMarkerLaw.MarkerShownNotice); not said of a marker no pass draws
             Dim marcadorSolo = Sub()
-                                   If layer Is Nothing AndAlso vis.MarkerShown IsNot Nothing AndAlso Not shp.IsHelperShape Then pm.ReportUndrawn(name, vis.MarkerShown, vis.MarkerShownId)
+                                   If layer Is Nothing AndAlso vis.MarkerShown IsNot Nothing AndAlso Not shp.IsHelperShape Then ReportUndrawn(layer, vis.MarkerShown, vis.MarkerShownId)
                                End Sub
             If md?.MaterialBase IsNot Nothing Then
                 Dim alpha0 = AlphaZeroNotice(md, layer)
@@ -12650,10 +13064,10 @@ Public Class PreviewModel
                     ' Shown: the preview has vertices and a pass paints the material (MuestraSuMaterial): drawn for editing (L5; ola 0c pto 19).
                     Dim shown = Not precombined AndAlso MuestraSuMaterial(md) AndAlso Not sinPesos
                     If shown Then
-                        pm.ReportUndrawn(name, alpha0.Value.Drawn, alpha0.Value.DrawnId)
+                        ReportUndrawn(layer, alpha0.Value.Drawn, alpha0.Value.DrawnId)
                         marcadorSolo()
                     Else
-                        pm.ReportUndrawn(name, alpha0.Value.Undrawn, alpha0.Value.UndrawnId)
+                        ReportUndrawn(layer, alpha0.Value.Undrawn, alpha0.Value.UndrawnId)
                     End If
                     Exit Sub
                 End If
@@ -12661,7 +13075,7 @@ Public Class PreviewModel
             ' S5 F2 fh: not drawn (IsDrawable), already listed above: no notice of a drawn shape follows.
             If sinPesos Then Exit Sub
             If precombined Then
-                pm.ReportUndrawn(name, PrecombinedGap, FrameNoticeId.PrecombinedGeometry)
+                ReportUndrawn(layer, PrecombinedGap, FrameNoticeId.PrecombinedGeometry)
                 Exit Sub
             End If
             If md?.MaterialBase Is Nothing Then Exit Sub
@@ -12674,12 +13088,12 @@ Public Class PreviewModel
                 ' Ola 7e tester (ShadowGate --notice-classes c10, --fo4-gbuffer-scenes 11): the record's gap back (the guard undone).
                 If Fo4GBufferConstants.GateMutantOn("pipboy-unrecognized") Then screen = False
 #End If
-                pm.ReportUndrawn(name, If(screen, PipboyScreenNotice, gap), If(screen, FrameNoticeId.PipboyScreenNotDrawn, FrameNoticeId.PassGap))
+                ReportUndrawn(layer, If(screen, PipboyScreenNotice, gap), If(screen, FrameNoticeId.PipboyScreenNotDrawn, FrameNoticeId.PassGap))
                 Exit Sub
             End If
             Dim why = EngineUndrawnNotice(md)
             If why IsNot Nothing Then
-                pm.ReportUndrawn(name, why, FrameNoticeId.EngineDrawsNoPass)
+                ReportUndrawn(layer, why, FrameNoticeId.EngineDrawsNoPass)
                 Exit Sub
             End If
             marcadorSolo()
@@ -12688,7 +13102,7 @@ Public Class PreviewModel
             ' triangles (its own line would repeat the base's).
             If layer Is Nothing Then
                 For Each s In SegmentLaw().Notices
-                    pm.ReportUndrawn(name, s.Text, s.Id)
+                    ReportUndrawn(layer, s.Text, s.Id)
                 Next
             End If
             ' C10 rev-04 (user decision 7-oct-2026): a value this draw takes from a shader controller at rest, not from the block
@@ -12696,10 +13110,10 @@ Public Class PreviewModel
             ' overlay layers (a layer animates with its host's chains, re24 addendum 3), never a helper shape the user chose to see.
             If Not shp.IsHelperShape Then
                 Dim driven = md.RestDrivenNotice()
-                If driven IsNot Nothing Then pm.ReportUndrawn(name, driven, FrameNoticeId.ValueDrivenAtRest)
+                If driven IsNot Nothing Then ReportUndrawn(layer, driven, FrameNoticeId.ValueDrivenAtRest)
                 ' S6 F3.2 (P-S6-1 / P-r2-1): the controllers whose write at rest is not applied, one line each
                 For Each outside In md.RestOutsideNotices()
-                    pm.ReportUndrawn(name, outside, FrameNoticeId.ControllerWritesOutsideMaterial)
+                    ReportUndrawn(layer, outside, FrameNoticeId.ControllerWritesOutsideMaterial)
                 Next
             End If
             If layer Is Nothing AndAlso Not shp.IsHelperShape Then
@@ -12712,25 +13126,25 @@ Public Class PreviewModel
                 ' controllers' rest - Driven -, and the F2 notice of Ola 7b ("drawn as the file") is gone.
                 Dim rl = MeshData.Meshgeometry.RestLayer
                 If rl IsNot Nothing Then
-                    If rl.Driven IsNot Nothing Then pm.ReportUndrawn(name, rl.Driven, FrameNoticeId.TransformDrivenAtRest)
+                    If rl.Driven IsNot Nothing Then ReportUndrawn(layer, rl.Driven, FrameNoticeId.TransformDrivenAtRest)
                     If rl.Excluded IsNot Nothing Then
-                        pm.ReportUndrawn(name, $"transform driven by a controller at rest, not applied - skinned shape mounted on the skeleton (drawn as the file or by the skeleton; the game NOT TRACED): {rl.Excluded}",
+                        ReportUndrawn(layer, $"transform driven by a controller at rest, not applied - skinned shape mounted on the skeleton (drawn as the file or by the skeleton; the game NOT TRACED): {rl.Excluded}",
                                          FrameNoticeId.MountedTransformNotTraced)
                     End If
                     ' rev-99 (D-S5-19): a loose piece's mounted chains - drawn as its file by the user's decision, not for want of a trace
                     If rl.LooseExcluded IsNot Nothing Then
-                        pm.ReportUndrawn(name, $"transform driven by a controller at rest, not applied: a loose piece is drawn as its file (the skin bones the skeleton resolves are posed by the skeleton): {rl.LooseExcluded}",
+                        ReportUndrawn(layer, $"transform driven by a controller at rest, not applied: a loose piece is drawn as its file (the skin bones the skeleton resolves are posed by the skeleton): {rl.LooseExcluded}",
                                          FrameNoticeId.LooseMountedAtRest)
                     End If
-                    If rl.Hole IsNot Nothing Then pm.ReportUndrawn(name, $"transform at rest not determinable: {rl.Hole}", FrameNoticeId.TransformRestNotDeterminable)
-                    If rl.Path IsNot Nothing Then pm.ReportUndrawn(name, rl.Path, FrameNoticeId.PathControllerAtRest)
+                    If rl.Hole IsNot Nothing Then ReportUndrawn(layer, $"transform at rest not determinable: {rl.Hole}", FrameNoticeId.TransformRestNotDeterminable)
+                    If rl.Path IsNot Nothing Then ReportUndrawn(layer, rl.Path, FrameNoticeId.PathControllerAtRest)
                 End If
                 ' S5 F2 P2 (S6f, propuesta_raiz.md 5.1): the physics XML the NIF declares and the preview could not read - every moved bone by
                 ' the law, without physics (GameAttachLaw.PhysicsXmlNotReadNotice).
                 Dim mv = MeshData.Meshgeometry.MovedBones
-                If mv?.PhysicsXmlNotice IsNot Nothing Then pm.ReportUndrawn(name, mv.PhysicsXmlNotice, FrameNoticeId.SmpPhysicsXmlNotRead)
+                If mv?.PhysicsXmlNotice IsNot Nothing Then ReportUndrawn(layer, mv.PhysicsXmlNotice, FrameNoticeId.SmpPhysicsXmlNotRead)
                 ' pre-S7 paso 8 (rev8-01): an actor without [biped+8] where the game crashes - drawn with the identity frame
-                If mv?.BipedRootNotice IsNot Nothing Then pm.ReportUndrawn(name, mv.BipedRootNotice, FrameNoticeId.BipedRootMissing)
+                If mv?.BipedRootNotice IsNot Nothing Then ReportUndrawn(layer, mv.BipedRootNotice, FrameNoticeId.BipedRootMissing)
             End If
             ' C4: missing textures, empty slots sampled with a non-neutral default, what the preview draws differently
             ' (MaterialData.TextureNotices) - only for a shape the frame draws as the game does (the earlier exits: alpha 0,
@@ -12740,7 +13154,7 @@ Public Class PreviewModel
 #End If
             If layer Is Nothing AndAlso shp.IsHelperShape Then Exit Sub
             For Each n In md.TextureNotices()
-                pm.ReportUndrawn(name, n.Reason, n.Id)
+                ReportUndrawn(layer, n.Reason, n.Id)
             Next
             ' TECHNIQUE NOTICES of Skyrim SE (what the preview draws differently because of the technique), under the same exits as
             ' C4's lines above: only a shape the frame draws as the game does, never a helper shape the user chose to see.
@@ -12749,41 +13163,41 @@ Public Class PreviewModel
             ' layout has no TEXCOORD2 for it (0x141011AB8..B0E) and what it draws is not traced; the foot takes the app's branch
             ' (uAppEyeWithoutData, Q-ojo (b)).
             If pm.FrameIsSse AndAlso md.SseLitTechniqueType() = &H10 AndAlso layer Is Nothing AndAlso Not _sseEyeHasCentres Then
-                pm.ReportUndrawn(name, SseEyeWithoutEyeData, FrameNoticeId.SseEyeWithoutEyeData)
+                ReportUndrawn(layer, SseEyeWithoutEyeData, FrameNoticeId.SseEyeWithoutEyeData)
             End If
             ' C3: triangles whose skinned draw does not write the palette and that no earlier write of the same draw precedes (Skyrim SE
             ' EngineSkin.SeesOwnPalette, Fallout 4 EngineSkin.Fo4SkinWritesPalette): the game draws them with the previous skinned draw's
             ' palette, the preview with the shape's own (0 triangles in both games' Data, ParityGate sse-palette-writes / fo4-palette-writes).
             If layer Is Nothing AndAlso SkinningHelper.TrianglesWithPreviousPalette(MeshData.Meshgeometry.PaletteDraws) > 0 Then
-                pm.ReportUndrawn(name, PaletteOfPreviousDraw, FrameNoticeId.PaletteOfPreviousDraw)
+                ReportUndrawn(layer, PaletteOfPreviousDraw, FrameNoticeId.PaletteOfPreviousDraw)
             End If
             ' S-P (user decision 6-oct-2026): a Parallax technique whose view vector the game leaves unwritten (ParallaxViewNotice).
             Dim parallaxV = ParallaxViewNotice(md)
-            If parallaxV IsNot Nothing Then pm.ReportUndrawn(name, parallaxV, FrameNoticeId.ParallaxUndefinedView)
+            If parallaxV IsNot Nothing Then ReportUndrawn(layer, parallaxV, FrameNoticeId.ParallaxUndefinedView)
         End Sub
 
         ''' <summary>S5 F2.2: an overlay layer's own cull in the frame's notice (LayerVisibility), before its material's notices. Not listed when
         ''' the view does not show it (HelperShapeGate.IsLayerShown) or when the game makes no layer (its base outside the skinned attach: the
         ''' base's own line says so); cut by the culling, its reason under its own name - composite view not drawn, piece view drawn for
         ''' editing - unless <paramref name="baseVis"/> is cut for the same reason (one line per cause, the base's). True: the layer reaches
-        ''' GetRenderPasses and its material's notices follow.</summary>
+        ''' GetRenderPasses and its material's notices follow; also when the view lifts the cut and still does not paint it (S9: they say why).</summary>
         Private Function ReportLayerCull(layer As OverlayMaterialLayer, baseVis As NifSceneVisibility.LoadState) As Boolean
             Dim lv = LayerVisibility()
-            If Not HelperShapeGate.IsLayerShown(MeshData.Shape, lv) Then Return False
+            If Not LayersAreInTheView() Then Return False
             Dim vis = lv.Vis
-            If vis.OutsideAttachReason IsNot Nothing Then Return False
-            If Not vis.GameSkips Then
+            If Not vis.GameSkips OrElse (vis.VisCullAlone AndAlso Config_App.ShowHelperShapesEfectivo()) Then
                 ' S5 F7d (D-S5-16): the layer's Info notice of a drawn radius 0 (Fo4LayerStateOf in the actor's list), one line per cause.
-                If vis.DrawnInfo IsNot Nothing AndAlso Not String.Equals(vis.DrawnInfo, baseVis.DrawnInfo, StringComparison.Ordinal) Then
-                    ParentModel.ReportUndrawn(NoticeName(layer), vis.DrawnInfo, vis.DrawnInfoId)
+                If vis.DrawnInfo IsNot Nothing AndAlso Not String.Equals(vis.DrawnInfo, baseVis.DrawnInfo, StringComparison.Ordinal) AndAlso PaintedNow(layer) Then
+                    ReportUndrawn(layer, vis.DrawnInfo, vis.DrawnInfoId)
                 End If
                 Return True
             End If
+            If DrawEngineSkippedForEditing() AndAlso Not PaintedNow(layer) Then Return True
             If Not String.Equals(vis.BoundCullReason, baseVis.BoundCullReason, StringComparison.Ordinal) Then
                 If DrawEngineSkippedForEditing() Then
-                    ParentModel.ReportUndrawn(NoticeName(layer), vis.BoundCullShown, vis.BoundCullShownId)
+                    ReportUndrawn(layer, vis.BoundCullShown, vis.BoundCullShownId)
                 Else
-                    ParentModel.ReportUndrawn(NoticeName(layer), vis.BoundCullReason, vis.BoundCullReasonId)
+                    ReportUndrawn(layer, vis.BoundCullReason, vis.BoundCullReasonId)
                 End If
             End If
             Return False
@@ -12884,6 +13298,7 @@ Public Class PreviewModel
         ''' 0x1438E2770 = 0x1438E25F0 + 3 x 16 entries) and the texture's LOD byte +0x3C: BindUtilityBaseTexture, SamplerLaw.UtilityDiffuse.
         ''' The prepass VAO takes this shape's element buffer with the zap filter of every draw (EnsureZapIndexBuffer).</para></summary>
         Private Sub DrawFo4EnginePrepass(material As MaterialData, faceMode As Integer, layer As OverlayMaterialLayer)
+            If Not HasEngineStage() Then Exit Sub                                    ' S9: a shape without vertices (a worn piece is framed by its sphere), as DrawSseEngineLit
             Dim inp = material.Fo4Inputs()
             Dim pass = Fo4RenderPassLaw.Classify(inp)
             Dim progs = Me.ParentModel.ParentControl.SharedFo4Deferred
@@ -13126,7 +13541,7 @@ Public Class PreviewModel
         ''' <summary>S7 F1b: THE ALPHA TEST OF THE COLOUR PASS IN SKYRIM SE'S DEBUG VIEWS (user decision P-S7-2: the views cut a shape as the frame does), for a lighting
         ''' shape: what the lighting PS's DO_ALPHA_TEST reads besides the pass law's bAlphaTest / alphaThreshold and the material's alpha - the uv of the engine's VS (TEXCOORD0
         ''' of its stage with TexcoordOffset, BindSseLitPass's writer), the vertex alpha of its stage as the colour draw feeds it (SseVertexAlphaStream) and whether the
-        ''' technique's PS multiplies it (SseRenderPassLaw.LitTestReadsVertexAlpha). A shape without the engine's stage: none of the three (P-S7-4). The fragment runs it
+        ''' technique's PS multiplies it (SseRenderPassLaw.LitTestReadsVertexAlpha). A shape without the engine's stage (EngineStageGap): none of the three (P-S7-4). The fragment runs it
         ''' only where the z-prepass's cut does not (bPrepassCut, ApplySseEditViewDepthCut).</summary>
         Private Sub ApplySseEditViewColourTest(shader As Shader_Base_Class, material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, litType As Integer)
             shader.SetBool("bSseTestEngineStage", HasEngineStage())
@@ -13152,7 +13567,7 @@ Public Class PreviewModel
                 pm.ShadowEmitterMissed = True
                 If st = ProgramState.Failed Then
                     Dim missing = SseUtilityTechnique.MissingEnginePrograms(t) IsNot Nothing
-                    pm.ReportUndrawn(NoticeName(Nothing), $"Shadow map technique 0x{t:X8}: {errorText}",
+                    ReportUndrawn(Nothing, $"Shadow map technique 0x{t:X8}: {errorText}",
                                      If(missing, FrameNoticeId.ShadowMapWithoutEngineProgram, FrameNoticeId.ShadowMapProgramGap))
                 End If
                 Exit Sub
@@ -13213,7 +13628,7 @@ Public Class PreviewModel
             If p Is Nothing Then
                 If st = ProgramState.Failed Then
                     Dim missing = SseUtilityTechnique.MissingEnginePrograms(t) IsNot Nothing
-                    pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), $"z-prepass technique 0x{t:X8}: {errorText}", If(missing, FrameNoticeId.EngineDrawsNoPass, FrameNoticeId.PassGap))
+                    ReportUndrawn(OverlayLayerOf(material), $"z-prepass technique 0x{t:X8}: {errorText}", If(missing, FrameNoticeId.EngineDrawsNoPass, FrameNoticeId.PassGap))
                 End If
                 Exit Sub
             End If
@@ -13286,12 +13701,7 @@ Public Class PreviewModel
         ''' </list></summary>
         Private Sub DrawSseEngineLit(material As MaterialData, decalBase As DecalBaseStep, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
-            If Not HasEngineStage() Then
-                If _engineDesc = 0UL AndAlso TryCast(MeshData.Meshgeometry.Geometry, BSTriShapeGeometry) IsNot Nothing Then
-                    pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), "NIF of another game's format: no Skyrim SE vertex stage reads it", FrameNoticeId.PassGap)
-                End If
-                Exit Sub
-            End If
+            If Not HasEngineStage() Then Exit Sub
             If MeshData.Shape.RenderHide Then Exit Sub
             Dim s = material.SseInputs()
             If decalBase <> DecalBaseStep.None Then
@@ -13330,7 +13740,7 @@ Public Class PreviewModel
             GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
             Dim bias = ResolveDepthBias(material)
             Dim biasMissing = ApplyRasterBias(bias)
-            If biasMissing IsNot Nothing Then pm.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
+            If biasMissing IsNot Nothing Then ReportUndrawn(Nothing, biasMissing, FrameNoticeId.DepthBiasNotMeasured)
 
             ' The attachments of the key (the frame's AO list state is its own, one read per draw: SseRenderPassLaw.AoNormalWrite).
             Dim listAfter As Boolean
@@ -13439,7 +13849,7 @@ Public Class PreviewModel
         ''' <summary>A lighting technique without its program (the engine has none, or its build failed) in the frame's notice.</summary>
         Private Sub ReportSseLitUndrawn(material As MaterialData, t As UInteger, errorText As String)
             Dim missing = SseLightingTechnique.MissingEnginePrograms(t) IsNot Nothing
-            Me.ParentModel.ReportUndrawn(NoticeName(OverlayLayerOf(material)), $"Lighting technique 0x{t:X8}: {errorText}", If(missing, FrameNoticeId.EngineDrawsNoPass, FrameNoticeId.PassGap))
+            ReportUndrawn(OverlayLayerOf(material), $"Lighting technique 0x{t:X8}: {errorText}", If(missing, FrameNoticeId.EngineDrawsNoPass, FrameNoticeId.PassGap))
         End Sub
 
         ''' <summary>The user's toggle of the vertex colour (the edit view's, MaterialData.UseVertexColor) takes the stream out of a lighting draw.</summary>
@@ -13533,7 +13943,7 @@ Public Class PreviewModel
         Private Sub DrawSseBaseDepth(p As Shader_Base_Class, material As MaterialData, vao As Integer, colourOff As Boolean)
             GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
             Dim biasMissing = ApplyRasterBias(ResolveDepthBias(material))
-            If biasMissing IsNot Nothing Then Me.ParentModel.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
+            If biasMissing IsNot Nothing Then ReportUndrawn(Nothing, biasMissing, FrameNoticeId.DepthBiasNotMeasured)
             p.SetInt("uCoverageMode", 0)
             BeginSseVertices(vao, colourOff)
             ApplyDecalBaseState(p, material, Nothing)
@@ -13585,12 +13995,7 @@ Public Class PreviewModel
         ''' view + notice). Not in this module's reach (the app, CPU state): RenderHide no draw, the zap in the element buffer.</summary>
         Private Sub DrawSseEngineEffect(material As MaterialData, decalBase As DecalBaseStep, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
-            If Not HasEngineStage() Then
-                If _engineDesc = 0UL AndAlso TryCast(MeshData.Meshgeometry.Geometry, BSTriShapeGeometry) IsNot Nothing Then
-                    pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), "NIF of another game's format: no Skyrim SE vertex stage reads it", FrameNoticeId.PassGap)
-                End If
-                Exit Sub
-            End If
+            If Not HasEngineStage() Then Exit Sub
             If MeshData.Shape.RenderHide Then Exit Sub
             Dim s = material.SseInputs()
             Dim pass = SseRenderPassLaw.Classify(s)
@@ -13605,7 +14010,7 @@ Public Class PreviewModel
             If p Is Nothing Then
                 If st = ProgramState.Failed Then
                     Dim missing = SseEffectTechnique.MissingEnginePrograms(t) IsNot Nothing
-                    pm.ReportUndrawn(NoticeName(OverlayLayerOf(material)), $"Effect technique 0x{t:X8}: {errorText}", If(missing, FrameNoticeId.EngineDrawsNoPass, FrameNoticeId.PassGap))
+                    ReportUndrawn(OverlayLayerOf(material), $"Effect technique 0x{t:X8}: {errorText}", If(missing, FrameNoticeId.EngineDrawsNoPass, FrameNoticeId.PassGap))
                 End If
                 Exit Sub
             End If
@@ -13627,7 +14032,7 @@ Public Class PreviewModel
             GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
             Dim bias = ResolveDepthBias(material)
             Dim biasMissing = ApplyRasterBias(bias)
-            If biasMissing IsNot Nothing Then pm.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
+            If biasMissing IsNot Nothing Then ReportUndrawn(Nothing, biasMissing, FrameNoticeId.DepthBiasNotMeasured)
             Dim faceMode = ResolveDrawFaceMode(material)
             BeginSseVertices(vao, False)
 
@@ -14096,7 +14501,7 @@ Public Class PreviewModel
             Dim parts As New List(Of String)
             If past.Count > 0 Then parts.Add(clause(past, "past the material"))
             If other.Count > 0 Then parts.Add(clause(other, "another field of it"))
-            Me.ParentModel.ReportUndrawn(NoticeName(layer), String.Join("; ", parts), FrameNoticeId.SseTechniqueReadsOutsideMaterial)
+            ReportUndrawn(layer, String.Join("; ", parts), FrameNoticeId.SseTechniqueReadsOutsideMaterial)
         End Sub
 
         ''' <summary>The engine's sampler of each slot of a draw that binds its textures at the slot's own unit (no remap) - Skyrim SE's
@@ -14215,7 +14620,7 @@ Public Class PreviewModel
             If ty = &H10 Then
                 ' S6 F3.3 / F3.3c: the Eye class's centres (its load 0x1415257F0 reads them as NiPoint3 at +0xB4 and +0xC0), lighting vars 4..7 at rest
                 ' over +0xB8..+0xC4 (ShaderControllerMatrix); +0xB4 and +0xC8 no controller writes. Another class: the cross law.
-                Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+                Dim lsh = TryCast(material.DrawnShader, NiflySharp.Blocks.BSLightingShaderProperty)
                 If lsh IsNot Nothing AndAlso SseLitBinds(c.Cross, SseLightingConstants.SseTechniqueReader.EyeCenters) Then
                     Dim rest = SseLitRest(material, lsh)
                     Dim ec = SseLightingConstants.EyeCenters(ty, New Vector3(lsh.LeftEyeReflectionCenter.X, rest(RestVariable.LeftEyeCentreY), rest(RestVariable.LeftEyeCentreZ)),
@@ -14246,7 +14651,7 @@ Public Class PreviewModel
             Dim mb = material.MaterialBase
             Dim lights = pm.FrameLights
             Dim ty = c.LitType
-            Dim lsh = TryCast(MeshData.Shape?.NifShader, NiflySharp.Blocks.BSLightingShaderProperty)
+            Dim lsh = TryCast(material.DrawnShader, NiflySharp.Blocks.BSLightingShaderProperty)
             ' S6 F3.3: the value at rest (SseLitRest), and a colour's (MaterialData.RestColourAt).
             Dim rest = SseLitRest(material, lsh)
             Dim colourAtRest As Func(Of RestVariable, Vector3, Vector3) = Function(v As RestVariable, field As Vector3) material.RestColourAt(v, field)
@@ -14454,7 +14859,7 @@ Public Class PreviewModel
             If Fo4GBufferConstants.GateMutantOn("sse-decal-base-surface-inherited") Then Exit Sub
 #End If
             Dim biasMissing = ApplyRasterBias(ResolveDepthBias(material))
-            If biasMissing IsNot Nothing Then Me.ParentModel.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
+            If biasMissing IsNot Nothing Then ReportUndrawn(Nothing, biasMissing, FrameNoticeId.DepthBiasNotMeasured)
 #If DEBUG Then
             ' ShadowGate --sse-decal-viewport [sse-decal-base-surface] directed mutant: the surface with the range [0, 1].
             If Fo4GBufferConstants.GateMutantOn("sse-decal-base-surface-base-range") Then GL.DepthRange(0.0, 1.0)
@@ -14588,7 +14993,7 @@ Public Class PreviewModel
             If Fo4GBufferConstants.GateMutantOn("decal-surface-silent") Then Exit Sub
 #End If
             If errorText Is Nothing Then Exit Sub
-            Me.ParentModel.ReportUndrawn(NoticeName(Nothing), DecalBaseSurfaceNotBuiltNotice & errorText, FrameNoticeId.PassGap)
+            ReportUndrawn(Nothing, DecalBaseSurfaceNotBuiltNotice & errorText, FrameNoticeId.PassGap)
         End Sub
 
         ''' <summary>The start of the notice of a decal base surface that did not build (ReportDecalBaseSurfaceNotBuilt; the build's
@@ -14900,6 +15305,7 @@ Public Class PreviewModel
 #End If
             If shader IsNot Nothing AndAlso sinTempranas Then shader = RecordWithoutEarlyTests(shader, gbuf)
             If shader Is Nothing Then Exit Sub
+            If (gbuf.HasValue OrElse fx.HasValue) AndAlso Not HasEngineStage() Then Exit Sub      ' S9: as DrawFo4EnginePrepass
             shader.Use()
 #If DEBUG Then
             ' GATE ONLY (shadows v3 adenda 11 rev-f41, the facet census): this draw names itself to the census's writer
@@ -15049,7 +15455,7 @@ Public Class PreviewModel
                 If Fo4GBufferConstants.GateMutantOn("sse-ninode-skeleton-drawn") Then cortar = False
 #End If
                 If cortar Then
-                    Me.ParentModel.ReportUndrawn(NoticeName(Nothing), SseActorFadeNodeNotice, FrameNoticeId.EngineDrawsNoPass)
+                    ReportUndrawn(Nothing, SseActorFadeNodeNotice, FrameNoticeId.EngineDrawsNoPass)
                     Return False
                 End If
             End If
@@ -15091,7 +15497,7 @@ Public Class PreviewModel
             If p Is Nothing Then
                 If st = ProgramState.Failed Then
                     Dim missing = SseUtilityTechnique.MissingEnginePrograms(t) IsNot Nothing
-                    pm.ReportUndrawn(NoticeName(Nothing), $"Refraction normals technique 0x{t:X8}: {errorText}",
+                    ReportUndrawn(Nothing, $"Refraction normals technique 0x{t:X8}: {errorText}",
                                      If(missing, FrameNoticeId.RefractionNormalsWithoutEngineProgram, FrameNoticeId.RefractionNormalsProgramGap))
                 End If
                 Return False
@@ -15139,7 +15545,7 @@ Public Class PreviewModel
 
         ' Per-layer transient MaterialData cache for the overlay render path. Built once per layer
         ' (keyed on the layer instance) so RenderOverlayLayer does not allocate a MaterialData every
-        ' frame. Each entry has OverrideRelatedMaterial = layer.Material so MaterialBase + all the
+        ' frame. Each entry (MaterialData.ForLayer) has OverrideRelatedMaterial = layer.Material so MaterialBase + all the
         ' *_ID/Has* props flow from the overlay material; ParentMeshData stays this mesh's MeshData so
         ' Shape-derived state (TintColor/ShowTexture/...) still resolves to the BASE shape, matching
         ' how ApplyMaterial reads MeshData.Shape directly (~2905-2925).
@@ -15185,6 +15591,16 @@ Public Class PreviewModel
             Return Nothing
         End Function
 
+        ''' <summary><paramref name="layer"/> has what its draw reads: its material and, over a Skyrim SE shape, its own property (OverlayMaterialLayer.ShaderProperty). One built
+        ''' without it is a wiring error, not a layer to draw with the skin's: it is not drawn, and the log says so.</summary>
+        Friend Function LayerIsWired(layer As OverlayMaterialLayer) As Boolean
+            If layer?.Material Is Nothing Then Return False
+            Dim nif = MeshData?.Shape?.NifContent
+            If layer.ShaderProperty IsNot Nothing OrElse nif Is Nothing OrElse Not NifSceneVisibility.TracedEngine(nif).GetValueOrDefault() Then Return True
+            Logger.LogLazy(Function() $"[OVERLAY-SSE] '{MeshData.ShapeName}': an overlay layer without its shader property: not drawn")
+            Return False
+        End Function
+
         ''' <summary>The transient MaterialData of an overlay layer (shared with RenderOverlayLayer).</summary>
         Friend Function OverlayMaterialData(layer As OverlayMaterialLayer) As MaterialData
             Return GetOverlayMaterialData(layer)
@@ -15194,7 +15610,7 @@ Public Class PreviewModel
             If _overlayMaterialCache Is Nothing Then _overlayMaterialCache = New Dictionary(Of OverlayMaterialLayer, MaterialData)
             Dim md As MaterialData = Nothing
             If Not _overlayMaterialCache.TryGetValue(layer, md) Then
-                md = New MaterialData(MeshData) With {.OverrideRelatedMaterial = layer.Material}
+                md = MaterialData.ForLayer(MeshData, layer)
                 _overlayMaterialCache(layer) = md
             End If
             Return md
@@ -15210,7 +15626,7 @@ Public Class PreviewModel
             Dim paths As New List(Of String)
             For Each layer In layers
                 If layer Is Nothing OrElse layer.Material Is Nothing Then Continue For
-                Dim md As New MaterialData(meshData) With {.OverrideRelatedMaterial = layer.Material}
+                Dim md = MaterialData.ForLayer(meshData, layer)
                 paths.AddRange(md.Textures_Path_List)
             Next
             Return paths
@@ -15224,7 +15640,7 @@ Public Class PreviewModel
             Dim paths As New List(Of String)
             For Each layer In layers
                 If layer Is Nothing OrElse layer.Material Is Nothing Then Continue For
-                Dim md As New MaterialData(meshData) With {.OverrideRelatedMaterial = layer.Material}
+                Dim md = MaterialData.ForLayer(meshData, layer)
                 paths.AddRange(md.ColorTextures_Path_List)
             Next
             Return paths
@@ -15235,7 +15651,7 @@ Public Class PreviewModel
         ''' is a geometry of its own, F4EE's clone of the host, routed and drawn like any other: re24).</summary>
         Public Sub RenderOverlayLayer(projection As Matrix4, ByRef camera As OrbitCamera, layer As OverlayMaterialLayer, Optional ssePrepass As Boolean = False,
                                       Optional decalBase As DecalBaseStep = DecalBaseStep.None)
-            If layer Is Nothing OrElse layer.Material Is Nothing Then Exit Sub
+            If Not LayerIsWired(layer) Then Exit Sub
             DrawMaterial(projection, camera, GetOverlayMaterialData(layer), layer, ssePrepass, decalBase)
         End Sub
 
@@ -15426,6 +15842,14 @@ Public Class PreviewModel
             End If
             Return f
         End Function
+
+        ''' <summary>The faces of the shape its colour pass draws (<see cref="ResolveDrawFaceMode"/>, the one rule of the cull): a face that is
+        ''' culled hides nothing from that side. Wardrobe Manager's LayerMaterial reads it.</summary>
+        Public Sub DrawnFaces(ByRef front As Boolean, ByRef back As Boolean)
+            Dim f = If(MeshData?.Material?.MaterialBase Is Nothing, EffectiveFaceMode.DrawCCW, ResolveDrawFaceMode(MeshData.Material))
+            front = f <> EffectiveFaceMode.DrawCW
+            back = f <> EffectiveFaceMode.DrawCCW
+        End Sub
 
         Private Shared Function ResolveEffectiveFaceMode(shape As IRenderableShape, materialBase As FO4UnifiedMaterial_Class) As EffectiveFaceMode
             Dim fallback As EffectiveFaceMode = ResolveDefaultFaceMode(materialBase)
@@ -15956,7 +16380,7 @@ Public Class PreviewModel
             ' v5: a depth format whose unit cannot be measured leaves THIS draw without its bias, said in the frame's notice; the frame
             ' goes on (Gl43.DepthBias).
             Dim biasMissing = ApplyRasterBias(bias)
-            If biasMissing IsNot Nothing Then Me.ParentModel.ReportUndrawn(NoticeName(Nothing), biasMissing, FrameNoticeId.DepthBiasNotMeasured)
+            If biasMissing IsNot Nothing Then ReportUndrawn(Nothing, biasMissing, FrameNoticeId.DepthBiasNotMeasured)
 
             ' === Culling ===
             ' Se resuelve en la etapa de draw según el face mode efectivo del shape.
@@ -16052,7 +16476,7 @@ Public Class PreviewModel
                 Dim reg = Me.ParentModel.ParentControl.Fo4EnvMap.Register(material.EnvmapTexture())
                 slice = reg.Slice
                 ' Ola 7e (7c-8, C18): a cube with more mips than the array - the engine's copy shifts its faces, the preview's does not.
-                If reg.ShiftedFaces IsNot Nothing Then Me.ParentModel.ReportUndrawn(NoticeName(OverlayLayerOf(material)), reg.ShiftedFaces, FrameNoticeId.EnvCubeMoreMipsThanArray)
+                If reg.ShiftedFaces IsNot Nothing Then ReportUndrawn(OverlayLayerOf(material), reg.ShiftedFaces, FrameNoticeId.EnvCubeMoreMipsThanArray)
             End If
             shader.SetVector4("CubeMapIdxR_EnvmapScaleG", Fo4GBufferConstants.CubeMapIdxEnvmapScale(d.Flags, slice, em.MaterialD0, w(3)))
             shader.SetVector4("cb12_30", Vector4.Zero)
@@ -16066,7 +16490,7 @@ Public Class PreviewModel
             ' below replace them in a draw that has both. Another class with the bit: neither is bound, the frame's notice says so (D-S5-5).
             Dim lodLand = SamplerLaw.Fo4LodLandscapeSlots(t, em.Feature)
             If lodLand Is Nothing Then
-                Me.ParentModel.ReportUndrawn(NoticeName(OverlayLayerOf(material)), Fo4LodLandscapeOutsideMaterial, FrameNoticeId.Fo4LodLandscapeOutsideMaterial)
+                ReportUndrawn(OverlayLayerOf(material), Fo4LodLandscapeOutsideMaterial, FrameNoticeId.Fo4LodLandscapeOutsideMaterial)
             ElseIf lodLand.Length > 0 Then
                 For Each b In lodLand
                     ' rev-L2-1 of the S5 closing: each upload by its literal uniform name (build_source_v6.py G1 rev-B10: an upload by a
@@ -16413,6 +16837,7 @@ Public Class PreviewModel
         Dim lista = LoadedShapes
         Dim porIndice(lista.Count - 1) As RenderableMesh
         Dim fallas(lista.Count - 1) As String
+        EntregarCamara(lista)
         Parallel.For(0, lista.Count, OpcionesDeCarga(), Sub(i) porIndice(i) = LoadShapeSafe(lista(i), resolver, fallas(i)))
         ' `LoadShapeSafe` devuelve Nothing para una shape que no se pudo cargar: esos huecos se saltean, y
         ' las que si cargaron conservan su posicion relativa. Ola 7e (p7e-06): la que fallo por una excepcion va al aviso del
@@ -16514,17 +16939,6 @@ Public Class PreviewModel
             mesh.Material = New RenderableMesh.MaterialData(mesh)
 
             Dim Renderable = New RenderableMesh(mesh, Me)
-            ' pre-S7 paso 9 (unidad 5): the drawn NIF reads this preview's camera (its NiBillboardNodes turn to it; P5-b: only the drawing path)
-#If DEBUG Then
-            ' rev9-03 (revisor implementacion_paso9_r1.md «Ronda 9»): the measurement - a NIF instance another preview already draws (its
-            ' camera would be the other host's); CierreEnLoteNpcGate --mode two-batches reads this line
-            Dim previa = shape.NifContent?.CamaraDeDibujo
-            If previa IsNot Nothing AndAlso previa.Target IsNot Me Then
-                Console.WriteLine($"[rev9-03] NIF instance drawn by two previews: shape '{shape.ShapeName}'")
-                Threading.Interlocked.Increment(GateNifsEnDosPreviews)
-            End If
-#End If
-            If shape.NifContent IsNot Nothing Then shape.NifContent.CamaraDeDibujo = Function() _camaraDelCuadro
             ' S5 F2.2: the actor's skeleton skee hangs this shape's layers from, from the load on (the pose pass refreshes it).
             Renderable.SetFrameSkeleton(skel)
 
@@ -18569,13 +18983,6 @@ Public Class PreviewModel
         ''' <summary>S5 F2 fh (user decision 19-nov-2026, (B)): a shape whose skinned technique has no skin weights in its vertices - the
         ''' game binds no input layout and draws nothing, in any view (RenderableMesh.SkinnedWithoutSkinWeights).</summary>
         SkinnedWithoutSkinWeightsNotDrawn
-        ''' <summary>S5 F4.4 / F4.5: Fallout 4 triangles no range of the segment draw covers (SegmentVisibilityLaw, the checkbox "Render hidden
-        ''' segments" off): the game does not draw them in any view - the file's data.</summary>
-        Fo4OutsideSegmentsNotDrawn
-        ''' <summary>S5 F4.4: a Fallout 4 shape whose segment data gives the draw no range: the game draws nothing of it (SegmentVisibilityLaw).</summary>
-        Fo4NoSegmentRangesNotDrawn
-        ''' <summary>S5 F4.2: the partitions of a Skyrim SE loose piece whose PartFlag low byte is 0 (SegmentVisibilityLaw, checkbox off).</summary>
-        SsePartFlagOffNotDrawn
         ''' <summary>S5 F7d (D-S5-16): a Fallout 4 geometry under an inactive child of a switch node, outside the actor's geometry list
         ''' (NifSceneVisibility.NoticeFo4NotInActorList).</summary>
         Fo4NotInActorListNotDrawn
@@ -18585,9 +18992,6 @@ Public Class PreviewModel
         Fo4NotInRootListNotDrawn
         ''' <summary>S5 F7f (P-7d-4): under a nested fade node whose own list is empty (NifSceneVisibility.NoticeFo4NestedFadeEmpty).</summary>
         Fo4NestedFadeEmptyNotDrawn
-        ''' <summary>S5 F7f (task 3, D-S5-9): a worn Fallout 4 piece's parent segment triangles that no visible sub-segment covers
-        ''' (SegmentVisibilityLaw, BSTriShapeGeometry.WornParentUncoveredTriangles; the checkbox "Render hidden segments" off).</summary>
-        Fo4ParentSegmentNotDrawn
         ''' <summary>S5 F7d (D-S5-16): a Fallout 4 actor whose root's bound has radius 0 (NifSceneVisibility.NoticeFo4ActorBound0).</summary>
         Fo4ActorBound0NotDrawn
         ' ---- DrawnForEditing: the game does not draw it, the piece view draws it to edit it (the same causes as above)
@@ -18771,11 +19175,14 @@ Public Class PreviewModel
         ''' that is not hurt), shown as its file (SseOwnGraphLaw.ShownAsFile; LoadState.MarkerShown). Last of the enum so the members before it keep their values.</summary>
         OwnGraphLeavesEmpty
         ''' <summary>pre-S7 T2 (propuesta_pre_s7.md §3.4 F2-2, §3.7 point 5; user decision of 21-dec-2026, both games): the binding of the shape's primary property hides it -
-        ''' Skyrim SE slot 39 (0x14151921D..274), Fallout 4 slot 42 (0x142179459..4A8) - not drawn with the checkbox off (NifSceneVisibility.BindHiddenNotice). Last of the enum
-        ''' so the members before it keep their values.</summary>
-        BindHiddenNotDrawn
-        ''' <summary>The same shape drawn because the checkbox "Render hidden shapes" is on. Last of the enum so the members before it keep their values.</summary>
+        ''' Skyrim SE slot 39 (0x14151921D..274), Fallout 4 slot 42 (0x142179459..4A8) - drawn because the checkbox "Render hidden shapes" is on (NifSceneVisibility.BindHiddenShownNotice). Last of the
+        ''' enum so the members before it keep their values.</summary>
         BindHiddenShown
+        ''' <summary>S8 (user decision of 7-dec-2026): a piece whose animation hides the node it hangs from, drawn because the checkbox "Render hidden shapes" is on
+        ''' (NifSceneVisibility.NoticeHiddenByAnimation).</summary>
+        HiddenByAnimationShown
+        ''' <summary>S8 (user decision of 7-dec-2026): a node whose hkVis slot Fallout 4 leaves without a value (NifSceneVisibility.NoticeFo4UnwrittenSlot). Last of the enum.</summary>
+        Fo4UnwrittenVisSlot
     End Enum
 
     ''' <summary>THE classification of the frame's notices (ola 7e, the one owner): the kind (map and line label) and the class of
@@ -18825,10 +19232,9 @@ Public Class PreviewModel
             Case FrameNoticeId.Fo4UntracedClassNotDrawn
                 Return (FrameNoticeKind.EngineUndrawn, E)                           ' what the preview cannot draw (not traced)
             Case FrameNoticeId.AlphaZeroNotDrawn, FrameNoticeId.ScaleZeroNotDrawn, FrameNoticeId.BoundRadius0NotDrawn, FrameNoticeId.NodeRadius0NotDrawn,
-                 FrameNoticeId.VisControllerNotDrawn, FrameNoticeId.Fo4OutsideSegmentsNotDrawn, FrameNoticeId.Fo4NoSegmentRangesNotDrawn,
-                 FrameNoticeId.SsePartFlagOffNotDrawn, FrameNoticeId.Fo4NotInActorListNotDrawn, FrameNoticeId.Fo4HiddenStageNotDrawn,
+                 FrameNoticeId.VisControllerNotDrawn, FrameNoticeId.Fo4NotInActorListNotDrawn, FrameNoticeId.Fo4HiddenStageNotDrawn,
                  FrameNoticeId.Fo4ActorBound0NotDrawn, FrameNoticeId.Fo4NotInRootListNotDrawn, FrameNoticeId.Fo4NestedFadeEmptyNotDrawn,
-                 FrameNoticeId.Fo4ParentSegmentNotDrawn, FrameNoticeId.OnlyMarkersPaintNothing, FrameNoticeId.BindHiddenNotDrawn
+                 FrameNoticeId.OnlyMarkersPaintNothing
                 Return (FrameNoticeKind.EngineUndrawn, I)                           ' not drawn by the file's data (user decision 20-oct-2026:
                                                                                     ' alpha 0, scale 0, radius 0), a controller at rest
             Case FrameNoticeId.AlphaNaNShown, FrameNoticeId.BoundNaNShown,
@@ -18842,7 +19248,7 @@ Public Class PreviewModel
                  FrameNoticeId.Fo4NoSegmentRangesShown, FrameNoticeId.SsePartFlagOffShown, FrameNoticeId.WornSegmentShown, FrameNoticeId.WornPartitionShown,
                  FrameNoticeId.Fo4NotInActorListShown, FrameNoticeId.Fo4HiddenStageShown, FrameNoticeId.Fo4ActorBound0Shown,
                  FrameNoticeId.Fo4NotInRootListShown, FrameNoticeId.Fo4NestedFadeEmptyShown, FrameNoticeId.Fo4ParentSegmentShown,
-                 FrameNoticeId.OnlyMarkersShown, FrameNoticeId.OwnGraphLeavesEmpty, FrameNoticeId.BindHiddenShown
+                 FrameNoticeId.OnlyMarkersShown, FrameNoticeId.OwnGraphLeavesEmpty, FrameNoticeId.BindHiddenShown, FrameNoticeId.HiddenByAnimationShown
                 Return (FrameNoticeKind.DrawnForEditing, I)                         ' the class of its cause; a face input file: the editor's design;
                                                                                     ' S5 F4: the file's data (segments, PartFlag) and the worn law
                                                                                     ' shown by the checkbox (s5_propuesta F4.6: DrawnForEditing / Info)
@@ -18862,7 +19268,7 @@ Public Class PreviewModel
                  FrameNoticeId.SseEyeWithoutEyeData, FrameNoticeId.TexturePathOverflowsBuffer, FrameNoticeId.PaletteOfPreviousDraw,
                  FrameNoticeId.Fo4LodLandscapeOutsideMaterial, FrameNoticeId.ControllerWritesOutsideMaterial,
                  FrameNoticeId.SseTechniqueReadsOutsideMaterial,
-                 FrameNoticeId.BipedRootMissing
+                 FrameNoticeId.BipedRootMissing, FrameNoticeId.Fo4UnwrittenVisSlot
                 Return (FrameNoticeKind.UndefinedInGame, W)                         ' what the game leaves undefined (a stack overrun: user decision 27-oct-2026;
                                                                                     ' S5 F6.2: textures read from outside the material, D-S5-5;
                                                                                     ' S6 F3.2: a controller writing outside the material, P-S6-1;
@@ -18918,7 +19324,7 @@ Public Class PreviewModel
     End Function
 
     ''' <summary>The map of <paramref name="kind"/> (FrameNoticeKind).</summary>
-    Private Function NoticeMap(kind As FrameNoticeKind) As SortedDictionary(Of String, SortedSet(Of String))
+    Friend Function NoticeMap(kind As FrameNoticeKind) As SortedDictionary(Of String, SortedSet(Of String))
         Select Case kind
             Case FrameNoticeKind.PreviewGap : Return FramePreviewGaps
             Case FrameNoticeKind.EngineUndrawn : Return FrameEngineUndrawn
@@ -19135,9 +19541,6 @@ Public Class PreviewModel
             ParentControl.Processing_Status(unavailable)
             Exit Sub
         End If
-
-        ' pre-S7 paso 9 (F1-2, unidad 5): this frame's camera for the NiBillboardNodes' turn, before any world of the frame is read
-        ActualizarCamaraDelCuadro(camera)
 
         ' SOMBRAS: el shadow map se dibuja ANTES de cualquier pase iluminado y DESPUES de resolver el rig,
         ' porque la direccion de la key sale de _frameLights.KeyDir — la MISMA que va a los uniforms del
@@ -19447,7 +19850,7 @@ Public Class PreviewModel
             Dim sph = NifSceneVisibility.FrameSphere(g.Nif, g.Node, hoja, isSse, g.Origin, g.RootLoad, g.SseDynamicLoad)
             If Not sph.HasValue Then
                 For Each mb In g.Members
-                    ReportUndrawn(mb.Mesh.NoticeName(Nothing), RenderableMesh.OrderedNodeBoundMissingNotice, FrameNoticeId.PlacedWithoutEngineBound)
+                    mb.Mesh.ReportUndrawn(Nothing, RenderableMesh.OrderedNodeBoundMissingNotice, FrameNoticeId.PlacedWithoutEngineBound)
                 Next
                 g.Members.Clear()
                 Continue For
@@ -19546,7 +19949,7 @@ Public Class PreviewModel
                     ' ShadowGate --sse-fade-node [sse-fade-undecided] directed mutant: the fallback silent, as before.
                     If Fo4GBufferConstants.GateMutantOn("sse-fade-undecided-silent") Then avisar = False
 #End If
-                    If avisar Then ReportUndrawn(mesh.NoticeName(Nothing), RenderableMesh.FadeNodeBoundMissingNotice, FrameNoticeId.PlacedWithoutEngineBound)
+                    If avisar Then mesh.ReportUndrawn(Nothing, RenderableMesh.FadeNodeBoundMissingNotice, FrameNoticeId.PlacedWithoutEngineBound)
                 End If
                 If Not centre.HasValue Then centre = If(lodScale = 0.0F, mesh.WorldBoundCentre(), mesh.FrameWorldBoundCentre(Nothing))
                 If Not abierto Then ParentControl.BeginRefractionNormals(FrameIsSse) : abierto = True
@@ -19652,11 +20055,12 @@ Public Class PreviewModel
 #End If
 
     ''' <summary>THE GROUPS OF THE FRAME'S MESHES BY THEIR FADE NODE / ACTOR (RefractionLaw.FadeGroupOf, the one rule; in registration order),
-    ''' read by the refraction's fade nodes (FadeNodes) and by Fallout 4's actor root (Fo4ActorBoundOf).</summary>
+    ''' read by the refraction's fade nodes (FadeNodes) and by Fallout 4's actor root (Fo4ActorBoundOf). Not a piece whose file the frame's game does not load (S9,
+    ''' NifSceneVisibility.OutOfTheActorsGroup): it would move the actor's centre and sphere.</summary>
     Private Function FadeGroups() As Dictionary(Of Object, (Meshes As List(Of RenderableMesh), IsActor As Boolean))
         Dim resolver = ParentControl?.Intent?.SkeletonResolver
         Dim groups As New Dictionary(Of Object, (Meshes As List(Of RenderableMesh), IsActor As Boolean))(ReferenceEqualityComparer.Instance)
-        For Each m In meshes.Where(Function(x) x?.MeshData?.Shape?.NifContent IsNot Nothing).OrderBy(Function(x) x.RegistrationKey)
+        For Each m In meshes.Where(Function(x) x?.MeshData?.Shape?.NifContent IsNot Nothing AndAlso Not NifSceneVisibility.OutOfTheActorsGroup(x.MeshData.Shape.NifContent, FrameIsSse)).OrderBy(Function(x) x.RegistrationKey)
             Dim shp = m.MeshData.Shape
             ' IRenderableShape.IsSkinned covers the synthetic anchor skin of a rigid piece mounted on a bone (IRuntimeSkinOverride).
             Dim fg = RefractionLaw.FadeGroupOf(GameAttachLaw.IsActorPiece(shp), shp.IsSkinned, If(resolver Is Nothing, Nothing, CObj(resolver.ResolveFor(shp))), shp.NifContent)
@@ -20859,18 +21263,31 @@ Public Class PreviewModel
     ''' the notice does not depend on which pass reaches the shape. A shape no view can place - a precombined shape without vertices, or
     ''' vertex positions that are not finite (RenderableMesh.HasNoVertexBox, S5 F2 tramo h), or (S6 3.5b, P-V-2) a geometry the game crashes on - is listed without a frustum test, whatever
     ''' its box. ShadowGate --fo4-undrawn-notice (7a-bypass) proves it in a scene with a finite bound (the
-    ''' precombined NIF with the musket): finite planes, the empty-geometry box outside them, every precombined mesh still listed.</summary>
+    ''' precombined NIF with the musket): finite planes, the empty-geometry box outside them, every precombined mesh still listed.
+    ''' A shape's line depends on whether the frame leaves it some triangle (RenderableMesh.Paints), so its element buffer is filtered first, with the mesh's own
+    ''' VAO bound as in every pass (a geometry the game does not load is never filtered: its indices may name no vertex; nor a shape with RenderHide, which has no line:
+    ''' its new element buffer would redraw every shadow map for the same image).
+    ''' S9: a piece of the other game has one line, of no camera and no other step (RenderableMesh.ReportOtherGame).</summary>
     Private Sub ReportUndrawnShapes()
         For Each mesh In meshes
             If mesh?.MeshData?.Shape Is Nothing Then Continue For
+            If mesh.NifOfOtherGame() Then
+                mesh.ReportOtherGame()
+                Continue For
+            End If
             If Not mesh.HasNoVertexBox() AndAlso Not InFrameView(mesh, Nothing, mesh.BoundsMin, mesh.BoundsMax) Then Continue For
 #If DEBUG Then
             PreviewControl.GateDrawingPoint?.Invoke("undrawn")
 #End If
+            If Not mesh.MeshData.Shape.RenderHide AndAlso Not RenderableMesh.GeometryLoadNotDrawn(mesh.MeshData.Shape) Then
+                GL.BindVertexArray(mesh.vao)
+                mesh.EnsureZapIndexBuffer()
+            End If
             mesh.ReportUndrawn(Nothing)
             mesh.ReportMissingOverlayMaterials()
             mesh.ReportMaterialFileCrash()
         Next
+        GL.BindVertexArray(0)
         For Each it In AllOverlayItems()
             it.Mesh.ReportUndrawn(it.Layer)
         Next
@@ -20878,7 +21295,7 @@ Public Class PreviewModel
         ReportControllersOutsideShapes()
         ' Ola 1, editor rule: exactly the shapes that lowered this frame's near (NearShapes, one owner).
         For Each mesh In FrameCloserThanNear
-            ReportUndrawn(mesh.NoticeName(Nothing), CloserThanGameNearReason, FrameNoticeId.CloserThanGameNear)
+            mesh.ReportUndrawn(Nothing, CloserThanGameNearReason, FrameNoticeId.CloserThanGameNear)
         Next
     End Sub
 
@@ -20896,9 +21313,10 @@ Public Class PreviewModel
     ''' another class (sky, water...) - and that the engine would write at rest (Nifcontent_Class_Manolo.ControladoresFueraDeSusProperties, the
     ''' NIF's seat NifStaticState.ControllersByTarget, the law's game TracedEngine): not applied, listed under the NIF (its file, _nifPaths; else its root's name) and the
     ''' controller's block, with the Target's class (FrameNoticeId.ControllerWritesOutsideMaterial, the shape's producer's id). No frustum test:
-    ''' no shape of the frame carries them.</summary>
+    ''' no shape of the frame carries them. Not of a NIF of the other game, which this one does not play (S9).</summary>
     Private Sub ReportControllersOutsideShapes()
         For Each nif In _untakenNifs
+            If NifSceneVisibility.NifOfOtherGame(nif, Nothing, FrameIsSse) Then Continue For
             Dim juego = NifSceneVisibility.TracedEngine(nif)
             If Not juego.HasValue Then Continue For
             Dim fuera = nif.ControladoresFueraDeSusProperties(NifStaticState.De(nif).ControllersByTarget, juego.Value)
@@ -20920,11 +21338,11 @@ Public Class PreviewModel
     Friend Shared ReadOnly CloserThanGameNearReason As String =
         $"Closer than the game's near plane ({EngineCameraLaw.NearDistance.ToString(Globalization.CultureInfo.InvariantCulture)}): depth precision differs from the game"
 
-    ''' <summary>The frame draws this shape (the camera's framing and the editor's near): drawable, and not a Fallout 4 preview Gap
-    ''' (rev-55 a). FrameIsSse is computed from the control's current shader (it is not set by RenderAll), so it holds before
+    ''' <summary>The frame draws this shape (the camera's framing and the editor's near): drawable, with its engine buffer where the frame draws with it (S9, both games),
+    ''' and not a Fallout 4 preview Gap (rev-55 a). FrameIsSse is computed from the control's current shader (it is not set by RenderAll), so it holds before
     ''' RenderAll too.</summary>
     Friend Function DrawsShape(mesh As RenderableMesh) As Boolean
-        If mesh Is Nothing OrElse Not mesh.IsDrawable() Then Return False
+        If mesh Is Nothing OrElse Not mesh.IsDrawable() OrElse mesh.EngineStageGapInView() IsNot Nothing Then Return False
         If Not FrameIsSse AndAlso mesh.MeshData.Material IsNot Nothing AndAlso
            mesh.MeshData.Material.Fo4PreviewGap(ParentControl.SharedFo4Deferred) Then Return False
         Return True
@@ -20965,13 +21383,14 @@ Public Class PreviewModel
             If mesh Is Nothing OrElse mesh.MeshData Is Nothing Then Continue For
             ' Ola 7h round 4d: the per-layer MaterialData cache follows the current layers (RenderableMesh.PruneOverlayMaterialCache).
             mesh.PruneOverlayMaterialCache()
+            If mesh.NifOfOtherGame() Then Continue For                              ' S9: nor its layers; before its skin counts for the others'
             Dim layers = mesh.MeshData.Shape?.OverlayLayers
             If layers Is Nothing OrElse layers.Count = 0 Then Continue For
             ' S5 F2.2: a layer shares its base shape's skin (F4EE OverlayInterface.cpp:155, skee :186-187), whatever the frustum.
             If EngineSkinLaw.HasSkin(mesh.MeshData.Shape.NifContent, mesh.MeshData.Shape.NifShape) Then FrameSkinnedLayer = True   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
             For posicion = 0 To layers.Count - 1
                 Dim layer = layers(posicion)
-                If layer Is Nothing OrElse layer.Material Is Nothing Then Continue For
+                If Not mesh.LayerIsWired(layer) Then Continue For
                 ' S5 F2 tramo l34 (C9): each layer by its own frustum box (RenderableMesh.FrustumBoxOf: its base's, or its own vertices
                 ' through its world when it has a palette of its own). S5 F7 (L34-2 note): only in Fallout 4, whose clone keeps its base's
                 ' flags and model sphere (CreateClone COPY_EXACT 0x1416C80BD..C4, 0x1416C80CB..814C) and goes through the sphere test. Skyrim

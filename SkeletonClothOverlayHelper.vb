@@ -24,11 +24,6 @@ Imports OpenTK.Mathematics
 ' (Nifcontent_Class_Manolo no guarda su filename), así que el embebido es la fuente in-memory.
 ' Si BSClothExtraData falta (CloneShape_Original no lo transfiere) la solución correcta es preservarlo
 ' en el clone / leer del NIF source — NO recalcular desde el skin. Ver [[25-cloth-inyeccion-de-huesos]].
-'
-' PENDIENTES CONOCIDOS:
-'  - NormalizeBoneName usa ToUpperInvariant(). Consistente con el resto de
-'    bone lookups (OrdinalIgnoreCase). Revisar si hay casos edge con nombres
-'    de huesos que usen caracteres no-ASCII.
 ' =============================================================================
 
 Public NotInheritable Class SkeletonClothOverlayHelper_Class
@@ -62,7 +57,7 @@ Public NotInheritable Class SkeletonClothOverlayHelper_Class
     ''' </summary>
     Public Shared Function ResolveClothBlockForShape(shape As IRenderableShape) As BSClothExtraData
         If IsNothing(shape) OrElse IsNothing(shape.NifContent) Then Return Nothing
-        Dim nifShape = ResolveShapeNifShape(shape)
+        Dim nifShape = shape?.NifShape
         If Not IsNothing(nifShape) Then
             Dim block = ResolveShapeClothBlock(nifShape, shape.NifContent)
             If block IsNot Nothing Then Return block
@@ -118,7 +113,7 @@ Public NotInheritable Class SkeletonClothOverlayHelper_Class
         If Not shape.HasPhysics Then Exit Sub
         If IsNothing(shape.NifContent) Then Exit Sub
 
-        Dim nifShape = ResolveShapeNifShape(shape)
+        Dim nifShape = shape?.NifShape
         If IsNothing(nifShape) Then Exit Sub
 
         Dim relatedBones = ResolveShapeBones(shape, nifShape)
@@ -175,23 +170,6 @@ Public NotInheritable Class SkeletonClothOverlayHelper_Class
             Logger.LogLazy(Function() $"[CLOTH-BIND] excepción inyectando cloth-bones (HKX) para '{shapeName}': {ex.Message}")
         End Try
     End Sub
-
-    Private Shared Function ResolveShapeNifShape(shape As IRenderableShape) As INiShape
-        If IsNothing(shape) OrElse IsNothing(shape.NifContent) Then Return Nothing
-
-        Dim expectedNames = New List(Of String) From {
-            NormalizeBoneName(shape.ShapeName),
-            NormalizeBoneName(shape.ShapeTarget)
-        }
-
-        For Each nifShape In shape.NifContent.NifShapes
-            Dim nifName = NormalizeBoneName(nifShape?.Name?.String)
-            If String.IsNullOrWhiteSpace(nifName) Then Continue For
-            If expectedNames.Any(Function(name) String.IsNullOrWhiteSpace(name) = False AndAlso String.Equals(name, nifName, StringComparison.OrdinalIgnoreCase)) Then Return nifShape
-        Next
-
-        Return Nothing
-    End Function
 
     ' Returns the first BSClothExtraData referenced from the shape's own ExtraDataList, or Nothing.
     ' Espeja la lógica probada de Tools\HkxLoadOrderAudit\Program.vb (AvHasClothRef): recorre
@@ -326,11 +304,6 @@ Public NotInheritable Class SkeletonClothOverlayHelper_Class
         Dim nm = nombre, sh = shapeName
         Logger.LogLazy(Function() $"[CLOTH-BINDDIF] '{nm}' (shape '{sh}') ya existia con OTRO bind: dT={dT:F3} dAng={ang:F2} ⇒ la fisica y el render usan espacios distintos para este hueso")
     End Sub
-
-    Private Shared Function NormalizeBoneName(name As String) As String
-        If String.IsNullOrWhiteSpace(name) Then Return String.Empty
-        Return name.Trim().ToUpperInvariant()
-    End Function
 
 
 End Class

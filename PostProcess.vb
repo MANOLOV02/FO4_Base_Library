@@ -1333,6 +1333,15 @@ Friend NotInheritable Class SceneTargets
         End Get
     End Property
 
+    ''' <summary>Which targets these are: one more each time <see cref="Ensure"/> makes them (0 before the first). What attaches one of them to a framebuffer of its own compares this,
+    ''' never the object's name, which GL gives again once the object is deleted.</summary>
+    Public ReadOnly Property Generation As Long
+        Get
+            Return _generation
+        End Get
+    End Property
+    Private _generation As Long
+
     ''' <summary>The targets at <paramref name="w"/> x <paramref name="h"/> (made when the size changed). <paramref name="backColor"/>: what a new
     ''' size shows of the kept picture where that picture did not reach.</summary>
     Public Function Ensure(w As Integer, h As Integer, backColor As Color) As Boolean
@@ -1351,6 +1360,7 @@ Friend NotInheritable Class SceneTargets
             End If
         End If
         FreeFrame()
+        _generation += 1
 
         _depthRb = GL.GenRenderbuffer()
         GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _depthRb)

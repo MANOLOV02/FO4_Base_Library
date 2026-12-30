@@ -186,9 +186,24 @@ Public Module GameAttachLaw
         End Sub
     End Structure
 
-    ''' <summary>S6 audit r2 au-18: THE ONE OWNER OF THE LOADED MODEL'S ROOT - what the model loader does with the stream's roots (the footer's,
-    ''' NiHeader.RootBlockIds; block 0 when the footer lists none, as NiflySharp writes it, NiHeader.WriteFooter). ModelRoot and
-    ''' LoaderRootObjects read it; nothing else reads the footer. RE-Tooling docs\s6\impl\re\out\au01_re.txt, au01_slots.txt,
+    ''' <summary>The stream's top objects, in the footer's order (NiHeader.RootBlockIds; block 0 when the footer lists none, as NiflySharp writes it,
+    ''' NiHeader.WriteFooter); Nothing for an index outside the blocks. The one reader of the footer.</summary>
+    Friend Function StreamRoots(nif As NifFile) As List(Of NiObject)
+        Dim roots As New List(Of NiObject)
+        If nif?.Blocks Is Nothing OrElse nif.Blocks.Count = 0 Then Return roots
+        Dim ids = nif.Header?.RootBlockIds
+        If ids IsNot Nothing AndAlso ids.Count > 0 Then
+            For Each i In ids
+                roots.Add(If(CInt(i) >= 0 AndAlso CInt(i) < nif.Blocks.Count, TryCast(nif.Blocks(CInt(i)), NiObject), Nothing))
+            Next
+        Else
+            roots.Add(TryCast(nif.Blocks(0), NiObject))
+        End If
+        Return roots
+    End Function
+
+    ''' <summary>S6 audit r2 au-18: THE ONE OWNER OF THE LOADED MODEL'S ROOT - what the model loader does with the stream's roots
+    ''' (StreamRoots). ModelRoot and LoaderRootObjects read it. RE-Tooling docs\s6\impl\re\out\au01_re.txt, au01_slots.txt,
     ''' au01_fo4_fade_re.txt:
     ''' <list type="bullet">
     ''' <item>Skyrim SE (BSModelDB's reader 0x140FC86E0): with at least one root and root 0 a node (vt+0x18, 0x140FC8874..8898) root 0 alone -
@@ -205,16 +220,8 @@ Public Module GameAttachLaw
     ''' the first root of the stream (Nothing for an index outside the blocks). Another game (TracedEngine Nothing): FileRoot kept.</summary>
     Private Function LoaderRoot(nif As NifFile) As (FileRoot As NiObject, Kept As NiObject, Hung As List(Of NiObject))
         Dim hung As New List(Of NiObject)
-        If nif Is Nothing OrElse nif.Blocks.Count = 0 Then Return (Nothing, Nothing, hung)
-        Dim ids = nif.Header?.RootBlockIds
-        Dim roots As New List(Of NiObject)
-        If ids IsNot Nothing AndAlso ids.Count > 0 Then
-            For Each i In ids
-                roots.Add(If(CInt(i) >= 0 AndAlso CInt(i) < nif.Blocks.Count, TryCast(nif.Blocks(CInt(i)), NiObject), Nothing))
-            Next
-        Else
-            roots.Add(TryCast(nif.Blocks(0), NiObject))
-        End If
+        Dim roots = StreamRoots(nif)
+        If roots.Count = 0 Then Return (Nothing, Nothing, hung)
         Dim fileRoot = roots(0)
         Dim juego = NifSceneVisibility.TracedEngine(nif)
         If Not juego.HasValue Then Return (fileRoot, fileRoot, hung)
@@ -264,7 +271,7 @@ Public Module GameAttachLaw
     ''' <para>S5 F7f (user decision D-S5-19 of 23-nov-2026, "Todo lo que asuma que es ropa, no lo hagas. Es como el archivo"): the biped puts on only
     ''' an actor's piece - IsActorPiece, the one trigger of every worn law (NPC Manager's NPC and its NpcRenderHost editors, the gates' worn
     ''' scenes); a loose piece in any host (Wardrobe Manager alone or on the preset's body, Nif Explorer, Item Sorter, SafeScrap, FabricRender,
-    ''' the selectors) is NotApplied and is drawn as its file. Its Outside is only a notice (LooseAttachNoticeOf, Q1).</para></summary>
+    ''' the selectors) is NotApplied and is drawn as its file, with no notice of the biped's attach: nothing in the app knows it is worn.</para></summary>
     Friend Function BipedAttachFateOf(shape As IRenderableShape) As BipedAttach
         ' pre-S7 paso 9, rev9-01: one Link of the shape's NIF for its fate's walks (DirectChildren, TreeHasSkin, Padre)
         Using NifStaticState.Ambito(shape?.NifContent)
@@ -286,13 +293,6 @@ Public Module GameAttachLaw
         End If
 #End If
         If Not actorPiece Then Return New BipedAttach(BipedAttachFate.NotApplied, False)
-        Return BipedFateWhenWorn(shape, worn)
-    End Function
-
-    ''' <summary>The biped's attach of <paramref name="shape"/> evaluated as if <paramref name="worn"/> (BipedAttachFateOf's law; the loose
-    ''' piece's notice reads it with worn True, LooseAttachNoticeOf).</summary>
-    Private Function BipedFateWhenWorn(shape As IRenderableShape, worn As Boolean) As BipedAttach
-        If shape Is Nothing Then Return New BipedAttach(BipedAttachFate.NotApplied, False)
 #If DEBUG Then
         ' ParityGate fo4-attach-law directed mutants (Fo4GBufferConstants.GateMutantOn, the one switch): the law applied to a connect-point part
         If Fo4GBufferConstants.GateMutantOn("ga-connectpoint-applies") Then worn = worn OrElse shape.GameAttach = GameAttachKind.ConnectPoint
@@ -997,17 +997,6 @@ Public Module GameAttachLaw
                 Return Reason IsNot Nothing
             End Get
         End Property
-        ''' <summary>S5 F7f (D-S5-19 Q1): a loose piece's notice of a shape the biped would leave out when worn - drawn, never cut
-        ''' (Applies False); Nothing otherwise.</summary>
-        Friend ReadOnly Info As String
-        Friend ReadOnly InfoId As PreviewModel.FrameNoticeId
-        Private Sub New(info As String, infoId As PreviewModel.FrameNoticeId)
-            Me.Info = info : Me.InfoId = infoId
-        End Sub
-        ''' <summary>S5 F7f (D-S5-19 Q1): the drawn-only notice (Info).</summary>
-        Friend Shared Function DrawnOnly(info As String, infoId As PreviewModel.FrameNoticeId) As AttachNotice
-            Return New AttachNotice(info, infoId)
-        End Function
         Friend Sub New(reason As String, shown As String, reasonId As PreviewModel.FrameNoticeId, shownId As PreviewModel.FrameNoticeId, byCheckbox As Boolean)
             Me.Reason = reason : Me.Shown = shown : Me.ReasonId = reasonId : Me.ShownId = shownId : Me.ByCheckbox = byCheckbox
         End Sub
@@ -1016,9 +1005,9 @@ Public Module GameAttachLaw
     ''' <summary>The attach notice of <paramref name="shape"/> (AttachNotice): Outside and NotMounted (by its cause); nothing otherwise.
     ''' Its one caller is NifSceneVisibility.OutsideAttachOf.</summary>
     Friend Function AttachNoticeOf(shape As IRenderableShape) As AttachNotice
-        If shape IsNot Nothing AndAlso Not IsActorPiece(shape) Then Return LooseAttachNoticeOf(shape)
+        If Not IsActorPiece(shape) Then Return Nothing      ' a loose piece (D-S5-19): nobody declares it worn
         ' pre-S7 paso 4 (user decision of 7-dec-2026): an Object Template piece the actor's tree does not hang (RecordConnectPointNotHung)
-        Dim noColgada = If(shape IsNot Nothing AndAlso shape.GameAttach = GameAttachKind.ConnectPoint, TryCast(shape, IRuntimeSkinOverride)?.ConnectPointNotHung, Nothing)
+        Dim noColgada = If(shape.GameAttach = GameAttachKind.ConnectPoint, TryCast(shape, IRuntimeSkinOverride)?.ConnectPointNotHung, Nothing)
         If noColgada IsNot Nothing Then
             Return New AttachNotice(ConnectPointNotHungNotice(noColgada), ConnectPointNotHungShownNotice(noColgada),
                                     PreviewModel.FrameNoticeId.ConnectPointNotHungNotDrawn, PreviewModel.FrameNoticeId.ConnectPointNotHungShown, False)
@@ -1067,24 +1056,6 @@ Public Module GameAttachLaw
     End Function
     Private ReadOnly _sseWornCrash As New System.Runtime.CompilerServices.ConditionalWeakTable(Of IRenderableShape, System.Runtime.CompilerServices.StrongBox(Of String))
 
-    ''' <summary>S5 F7f (user decision D-S5-19 of 23-nov-2026, Q1: "WM dibuja las formas que el bipedo dejaria fuera + aviso"; P-1 of 14-nov-2026: a
-    ''' loose view draws everything with the notice of what the game would hide): a loose piece (not IsActorPiece) is drawn as its file; when
-    ''' its host declares it an outfit piece (BipedWorn: Wardrobe Manager's project shape) the biped's attach is evaluated as if worn only for
-    ''' the notice "Fallout 4: outside the skinned attach when worn" (AttachNotice.DrawnOnly: its Info, the piece view's text). A loose piece no
-    ''' host declares worn (Unknown: Nif Explorer, the selectors, Item Sorter, SafeScrap, FabricRender, a gate's scene) gets no notice - the
-    ''' app never assumes a piece is clothing (D-S5-19). The other fates (Kept, Whole, NotMounted) change nothing drawn of a loose piece and
-    ''' give no notice: the decision names the Outside.</summary>
-    Private Function LooseAttachNoticeOf(shape As IRenderableShape) As AttachNotice
-        If shape.GameAttach <> GameAttachKind.BipedWorn Then Return Nothing
-        Dim a = BipedFateWhenWorn(shape, True)
-#If DEBUG Then
-        ' ParityGate biped-fate-law [d19-loose]'s directed mutant (rev-L5a-3): Q1's notice on every loose shape declared BipedWorn
-        If Fo4GBufferConstants.GateMutantOn("d19-q1-every-loose") Then Return AttachNotice.DrawnOnly(OutsideAttachShownNotice(a.IsSse), PreviewModel.FrameNoticeId.OutsideSkinnedAttachShown)
-#End If
-        If a.Fate <> BipedAttachFate.Outside Then Return Nothing
-        Return AttachNotice.DrawnOnly(OutsideAttachShownNotice(a.IsSse), PreviewModel.FrameNoticeId.OutsideSkinnedAttachShown)
-    End Function
-
     ''' <summary>Ola 7b ronda 3: a Fallout 4 NIF (NifFile version FO4) - the game of the two laws of this module traced on Fallout4.exe
     ''' 1.11.240 only: Resolve's *_faceBones file (0x140653410) and RestTraceOf's rest layer. The biped's attach reads both games since S5 F2 P1
     ''' (BipedAttachFateOf, NifSceneVisibility.TracedEngine).</summary>
@@ -1104,7 +1075,7 @@ Public Module GameAttachLaw
         Dim actorPiece = IsActorPiece(shape)
         Dim kind = shape.GameAttach
 #If DEBUG Then
-        ' the d19-loose-worn directed mutant (BipedAttachFateOf): the loose piece with Wardrobe Manager's declaration of ola 7b
+        ' the d19-loose-worn directed mutant (BipedAttachFateOf): the loose piece declared worn, as Wardrobe Manager did in ola 7b
         If Fo4GBufferConstants.GateMutantOn("d19-loose-worn") AndAlso Not actorPiece Then
             actorPiece = True
             If kind = GameAttachKind.Unknown Then kind = GameAttachKind.BipedWorn
@@ -1384,30 +1355,6 @@ Public Module GameAttachLaw
     ''' 0x140FDDAC0(3D, 0x1401544F0(), 1); the table 0x14219DF30's first string, 0x140224BFD..C04). The one place both readings live.</summary>
     Public Function NodoDelBipedDelActor(isSse As Boolean, nodoDeLaParteRaiz As String) As String
         Return If(isSse, NifSceneVisibility.SseNpcRootName, nodoDeLaParteRaiz)
-    End Function
-
-    ''' <summary>pre-S7 paso 14 (decision of the user of 16-dic, «WM no lee esp! No la compliques»; pre_s7\decisiones_usuario.md «16-dic (paso
-    ''' 14), referencia = juego»): [biped+8] of a view with no race (Wardrobe Manager), the node the game uses with the character skeleton.
-    ''' Skyrim SE: "NPC Root [Root]" for every actor (the biped's ctor 0x140217C10, 0x140217CF0..D03). Fallout 4: the Part Node of the race's
-    ''' BPTD part of type 0x12 (0x1403585D0, 0x1403586F2..760 -&gt; 0x140377A10), which is "Root" in the 12 race-sexes with NPC that use
-    ''' actors\Character\CharacterAssets\skeleton.nif (re\prenda_huesos\censo\fo4_biped8.tsv). The one place of that datum.</summary>
-    Public Function NodoDelBipedSinRaza(isSse As Boolean) As String
-        Return If(isSse, NifSceneVisibility.SseNpcRootName, Fo4NodoDelBipedDelEsqueletoDePersonaje)
-    End Function
-
-    ''' <summary>See <see cref="NodoDelBipedSinRaza"/>: Fallout 4's [biped+8] with the character skeleton.</summary>
-    Private Const Fo4NodoDelBipedDelEsqueletoDePersonaje As String = "Root"
-
-    ''' <summary>pre-S7 paso 14 (decision of the user of 16-dic): the [biped+8] of a chosen rig with no race - its node
-    ''' <see cref="NodoDelBipedSinRaza"/> for the rig's game (<see cref="SkeletonInstance.JuegoDelEsqueleto"/>), else - no node of that name,
-    ''' or a rig of no traced game, which has no name to look for - the root of the rig's file (SkeletonStructure(0)). Nothing without a rig. Remark: both games look the node up by name in the actor's 3D (Fallout 4 0x140377A10,
-    ''' Skyrim SE 0x140FDDAC0); the file's root when the rig has no node of that name is the user's decision, not the game's (where Fallout 4
-    ''' does not hang the bone and Skyrim SE crashes: AnclaDelBiped).</summary>
-    Public Function NodoDelBipedDelRig(skel As SkeletonInstance) As String
-        If skel Is Nothing OrElse skel.SkeletonStructure.Count = 0 Then Return Nothing
-        Dim juego = skel.JuegoDelEsqueleto
-        Dim nombre = If(juego.HasValue, NodoDelBipedSinRaza(juego.Value), Nothing)
-        Return If(nombre IsNot Nothing AndAlso skel.SkeletonDictionary.ContainsKey(nombre), nombre, skel.SkeletonStructure(0).BoneName)
     End Function
 
     ''' <summary>pre-S7 paso 8 (prenda-huesos): the skeleton bone that is the actor's [biped+8] - <see cref="SkeletonInstance.NodoDelBiped"/>

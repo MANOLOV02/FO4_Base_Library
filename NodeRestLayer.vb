@@ -90,9 +90,14 @@ Friend Module NodeRestLayer
         Return MundoDeNivel(o, local, parentWorld, sse)
     End Function
 
-    ''' <summary>pre-S7 paso 9 (unidad 5): the drawn NIF's camera (Nifcontent_Class_Manolo.CamaraDeDibujo), Nothing outside a preview.</summary>
+    ''' <summary>The camera of the question this thread is answering (<see cref="DrawnGlobalDesde"/>), in place of the drawn NIF's for every world read to answer it;
+    ''' Nothing: no question.</summary>
+    <ThreadStatic> Private _camaraPreguntada As Func(Of Havok.Physics.NiTransformDelMotor?)
+
+    ''' <summary>pre-S7 paso 9 (unidad 5): the drawn NIF's camera (Nifcontent_Class_Manolo.CamaraDeDibujo), Nothing outside a preview; the asked one inside
+    ''' <see cref="DrawnGlobalDesde"/>.</summary>
     Private Function CamaraDe(nif As Nifcontent_Class_Manolo) As Havok.Physics.NiTransformDelMotor?
-        Dim f = nif.CamaraDeDibujo
+        Dim f = If(_camaraPreguntada, nif.CamaraDeDibujo)
         Return If(f Is Nothing, CType(Nothing, Havok.Physics.NiTransformDelMotor?), f())
     End Function
 
@@ -893,11 +898,113 @@ Friend Module NodeRestLayer
     End Sub
 #End If
 
+    ''' <summary>A BOUND OF THE PLACES A POINT CAN TAKE while the NiBillboardNodes above it turn to a camera (EngineCompositor.BillboardWorld: every turn is about
+    ''' the node's pivot and keeps the distances), as a box (<see cref="Barrer"/>). By the mode of the node, &amp; 7: 1 leaves its Y where it is and 5 takes
+    ''' the world's rotation instead of its own, so its Z is the world's - the point goes around that axis -; 0 and 2 to 4 leave no axis - the sphere on the
+    ''' pivot -; 6 and 7 do not turn. Under more than one node, the sphere on the outermost pivot whose radius is the point's distance to the nearest pivot
+    ''' plus each pivot's to the next one up, as the engine's own bound of the class adds them (FO4 0x1416DBA50, SSE 0x140F02ED0: centre = the node's world
+    ''' translation, radius = the distance to its children's bound + their radius). The points and the worlds are those without a turn (DrawnGlobalSinGiro),
+    ''' so the answer is the same bits whatever camera drew last.</summary>
+    Friend NotInheritable Class TodoGiro
+        Private ReadOnly _pivote As OpenTK.Mathematics.Vector3d
+        Private ReadOnly _centro As OpenTK.Mathematics.Vector3d
+        Private ReadOnly _suma As Double
+        Private ReadOnly _conEje As Boolean
+        Private ReadOnly _eje As OpenTK.Mathematics.Vector3d
+        Private ReadOnly _ejeAlGirar As OpenTK.Mathematics.Vector3d
+        Private ReadOnly _ancho As OpenTK.Mathematics.Vector3d
+
+        Friend Sub New(nodos As List(Of (Modo As UShort, Mundo As Transform_Class)))
+            Dim punto = Function(t As Transform_Class) New OpenTK.Mathematics.Vector3d(t.Translation.X, t.Translation.Y, t.Translation.Z)
+            _pivote = punto(nodos(0).Mundo)
+            _centro = _pivote
+            For k = 1 To nodos.Count - 1
+                Dim siguiente = punto(nodos(k).Mundo)
+                _suma += (siguiente - _centro).Length
+                _centro = siguiente
+            Next
+            Dim modo = nodos(0).Modo
+            If nodos.Count > 1 OrElse (modo <> 1US AndAlso modo <> 5US) Then Return
+            Dim r = nodos(0).Mundo.Rotation                    ' v * M: row k = where the local axis k points
+            _conEje = True
+            _eje = If(modo = 1US, New OpenTK.Mathematics.Vector3d(r.M21, r.M22, r.M23), New OpenTK.Mathematics.Vector3d(r.M31, r.M32, r.M33)).Normalized()
+            _ejeAlGirar = If(modo = 1US, _eje, OpenTK.Mathematics.Vector3d.UnitZ)
+            ' the circle of radius 1 around the axis, along each axis of the world
+            _ancho = New OpenTK.Mathematics.Vector3d(Math.Sqrt(Math.Max(0.0, 1.0 - _ejeAlGirar.X * _ejeAlGirar.X)), Math.Sqrt(Math.Max(0.0, 1.0 - _ejeAlGirar.Y * _ejeAlGirar.Y)),
+                                                     Math.Sqrt(Math.Max(0.0, 1.0 - _ejeAlGirar.Z * _ejeAlGirar.Z)))
+        End Sub
+
+        Friend Sub Barrer(p As OpenTK.Mathematics.Vector3d, ByRef mn As OpenTK.Mathematics.Vector3d, ByRef mx As OpenTK.Mathematics.Vector3d)
+            Dim d = p - _pivote
+            If _conEje Then
+                Dim h = OpenTK.Mathematics.Vector3d.Dot(d, _eje)
+                Dim c = _pivote + _ejeAlGirar * h, r = _ancho * Math.Sqrt(Math.Max(0.0, d.LengthSquared - h * h))
+                mn = c - r : mx = c + r
+            Else
+                Dim r As New OpenTK.Mathematics.Vector3d(d.Length + _suma)
+                mn = _centro - r : mx = _centro + r
+            End If
+        End Sub
+    End Class
+
+    ''' <summary>The NiBillboardNodes that turn <paramref name="o"/> when its drawn world is composed from <paramref name="origin"/> (DrawnGlobalOrNothing), from
+    ''' the nearest up, with their mode &amp; 7; empty: none does - no NiBillboardNode above it that turns, a NIF of no traced game (its nodes do not turn,
+    ''' NivelDibujado), or a shape hung from the mount without its NIF's nodes (Remounted).</summary>
+    Friend Function NodosQueGiran(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As List(Of (Modo As UShort, Nodo As NiBillboardNode))
+        Dim nodos As New List(Of (Modo As UShort, Nodo As NiBillboardNode))
+        If o Is Nothing OrElse nif Is Nothing OrElse origin = GameAttachLaw.NifChainOrigin.Remounted OrElse Not NifSceneVisibility.TracedEngine(nif).HasValue Then Return nodos
+        Using NifStaticState.Ambito(nif)
+            Dim vistos As New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
+            Dim cur As NiAVObject = o
+            While cur IsNot Nothing AndAlso vistos.Add(cur)
+                Dim bb = TryCast(cur, NiBillboardNode)
+                If bb IsNot Nothing Then
+                    Dim modo = CUShort(bb.BillboardMode) And 7US
+                    If modo < 6US Then nodos.Add((modo, bb))
+                End If
+                cur = Padre(nif, cur)
+            End While
+            Return nodos
+        End Using
+    End Function
+
+    ''' <summary>The turns that move <paramref name="o"/> (<see cref="NodosQueGiran"/>); Nothing: none does.</summary>
+    Friend Function TodoGiroDe(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As TodoGiro
+        Dim nodos = NodosQueGiran(o, nif, origin)
+        If nodos.Count = 0 Then Return Nothing
+        Using NifStaticState.Ambito(nif)
+            Return New TodoGiro(nodos.Select(Function(n) (n.Modo, DrawnGlobalSinGiro(n.Nodo, nif, origin))).ToList())
+        End Using
+    End Function
+
     ''' <summary>DrawnGlobalOrNothing, or the file's world when it gives Nothing (the file's bits).</summary>
     Friend Function DrawnGlobal(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
                                 Optional report As ChainReport = Nothing) As Transform_Class
         If o Is Nothing OrElse nif Is Nothing Then Return New Transform_Class()
         Return If(DrawnGlobalOrNothing(o, nif, origin, report), FileGlobal(o, nif))
+    End Function
+
+    ''' <summary><see cref="DrawnGlobal"/> as drawn from <paramref name="camara"/> and not from the drawn NIF's: the NiBillboardNodes of its chain, and of every world its
+    ''' controllers read (a NiLookAtInterpolator's), turned to that camera - of a view not drawn yet (PreviewControl's framing) - or to none when it answers Nothing
+    ''' (<see cref="SinCamara"/>).</summary>
+    Friend Function DrawnGlobalDesde(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin,
+                                     camara As Func(Of Havok.Physics.NiTransformDelMotor?)) As Transform_Class
+        Dim deAfuera = _camaraPreguntada
+        _camaraPreguntada = camara
+        Try
+            Return DrawnGlobal(o, nif, origin)
+        Finally
+            _camaraPreguntada = deAfuera
+        End Try
+    End Function
+
+    ''' <summary>No camera (<see cref="DrawnGlobalDesde"/>): no NiBillboardNode turns.</summary>
+    Friend ReadOnly SinCamara As Func(Of Havok.Physics.NiTransformDelMotor?) = Function() Nothing
+
+    ''' <summary><see cref="DrawnGlobal"/> without the turn of its NiBillboardNodes: the world of a preview before its first frame, the same bits whatever
+    ''' camera drew last.</summary>
+    Friend Function DrawnGlobalSinGiro(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As Transform_Class
+        Return DrawnGlobalDesde(o, nif, origin, SinCamara)
     End Function
 
     ''' <summary>The file's world transform of <paramref name="o"/> (Transform_Class.GetGlobalTransform, by the block's kind), with the local the

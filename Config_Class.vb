@@ -154,6 +154,85 @@ Public Class Config_App
         If Game = Game_Enum.Skyrim Then Setting_GameIniDir_SSE = v Else Setting_GameIniDir_FO4 = v
         GamePathsResolver.Invalidate()
     End Sub
+
+    ' The executable of each game: the last one its setup window was accepted with (user, 27-dec-2026). <see cref="FO4ExePath"/> stays the one in
+    ' use; these two only give it back when the user changes the game.
+    ''' <summary>Fallout 4's executable, the last one accepted. "" = none yet.</summary>
+    Public Property Setting_ExePath_FO4 As String = ""
+    ''' <summary>Skyrim's executable, the last one accepted. "" = none yet.</summary>
+    Public Property Setting_ExePath_SSE As String = ""
+
+    ''' <summary>The game an executable is by its file name; Nothing when the name is neither game's.</summary>
+    Public Shared Function GameOfExe(exePath As String) As Game_Enum?
+        Dim name = IO.Path.GetFileName(If(exePath, ""))
+        If name.Contains("fallout4", StringComparison.OrdinalIgnoreCase) Then Return Game_Enum.Fallout4
+        If name.Contains("skyrim", StringComparison.OrdinalIgnoreCase) OrElse name.Contains("sse", StringComparison.OrdinalIgnoreCase) Then Return Game_Enum.Skyrim
+        Return Nothing
+    End Function
+
+    ''' <summary>Is the executable in use, by its name, the other game's?</summary>
+    Public Shared Function ExeIsOfTheOtherGame() As Boolean
+        Dim g = GameOfExe(Current.FO4ExePath)
+        Return g.HasValue AndAlso g.Value <> Current.Game
+    End Function
+
+    ''' <summary>The executable remembered for <paramref name="game"/>, "" when there is none.</summary>
+    Public Function RememberedExe(game As Game_Enum) As String
+        Return If(If(game = Game_Enum.Skyrim, Setting_ExePath_SSE, Setting_ExePath_FO4), "")
+    End Function
+
+    ''' <summary>Remembers the executable in use for the game in use. Called when a setup window was accepted and what it checks passed
+    ''' (LoadOrderPreflight_Form with its load done; Wardrobe Manager's Config_Form uses <see cref="RememberExeOf"/>). An executable of the other game,
+    ''' by its name, is not remembered: it would come back on the next change of game.</summary>
+    Public Shared Sub RememberExe()
+        If Not Check_FOFolder() OrElse ExeIsOfTheOtherGame() Then Return
+        Current.RememberExeOf(Current.Game, Current.FO4ExePath)
+    End Sub
+
+    ''' <summary>An executable already known to be good for <paramref name="game"/> (<see cref="RememberExe"/>; Config_Form, for a game left valid in its
+    ''' window that is not the one in use).</summary>
+    Public Sub RememberExeOf(game As Game_Enum, exe As String)
+        If game = Game_Enum.Skyrim Then Setting_ExePath_SSE = exe Else Setting_ExePath_FO4 = exe
+    End Sub
+
+    ' The skeleton of each game (user, 27-dec-2026), as the executables: <see cref="SkeletonPath"/> is the one in use.
+    ''' <summary>Fallout 4's skeleton, the last one accepted. "" = none yet.</summary>
+    Public Property Setting_SkeletonPath_FO4 As String = ""
+    ''' <summary>Skyrim's skeleton, the last one accepted. "" = none yet.</summary>
+    Public Property Setting_SkeletonPath_SSE As String = ""
+
+    ''' <summary>The skeleton remembered for <paramref name="game"/>, "" when there is none.</summary>
+    Public Function RememberedSkeleton(game As Game_Enum) As String
+        Return If(If(game = Game_Enum.Skyrim, Setting_SkeletonPath_SSE, Setting_SkeletonPath_FO4), "")
+    End Function
+
+    Public Sub RememberSkeletonOf(game As Game_Enum, path As String)
+        If game = Game_Enum.Skyrim Then Setting_SkeletonPath_SSE = path Else Setting_SkeletonPath_FO4 = path
+    End Sub
+
+    ''' <summary>The game the paths in use are of: the one of the executable's name, or the game in use.</summary>
+    Public Shared Function GameOfThePathsInUse() As Game_Enum
+        Return If(GameOfExe(Current.FO4ExePath), Current.Game)
+    End Function
+
+    ''' <summary>A config.json from before these keys: the executable in use, when it is valid, and its skeleton are the remembered ones of their
+    ''' game. In memory: they are written with the next save.</summary>
+    Friend Shared Sub SeedRememberedPaths()
+        If Not Check_FOFolder() Then Return
+        Dim g = GameOfThePathsInUse()
+        If Current.RememberedExe(g) = "" Then Current.RememberExeOf(g, Current.FO4ExePath)
+        If Current.RememberedSkeleton(g) = "" Then Current.RememberSkeletonOf(g, If(Current.SkeletonPath, ""))
+    End Sub
+
+    ''' <summary>The folder a Browse of the executable opens in: the remembered one's of the game in use, or that of
+    ''' <paramref name="shown"/>; "" when neither exists.</summary>
+    Public Shared Function FolderToBrowseExe(shown As String) As String
+        For Each p In {Current.RememberedExe(Current.Game), If(shown, "")}
+            Dim dir = If(p = "", "", IO.Path.GetDirectoryName(p))
+            If Not String.IsNullOrEmpty(dir) AndAlso IO.Directory.Exists(dir) Then Return dir
+        Next
+        Return ""
+    End Function
     ' BSAFiles, BSAFiles_Clonables, Allowed_To_Clone, and all WM-only settings moved to WM_Config
     ''' <summary>The box «Single bone skinning». Read it only through <see cref="SingleBoneSkinningEfectivo"/>.</summary>
     Public Property Setting_SingleBoneSkinning As Boolean = False
@@ -898,6 +977,7 @@ Public Class Config_App
         Dim cfg = JsonConfigIO.Load(Of Config_App)(ConfigFilePath, "configuration")
         If cfg IsNot Nothing Then
             Current = cfg
+            SeedRememberedPaths()   ' in memory only, so it does not count for hayQueGrabar
             ' TODA rama que MUTE `Current` aca tiene que marcar `hayQueGrabar`: la de TBN corre UNA VEZ por
             ' version, asi que no hay "grabado gratis" del que colgarse — sin la marca, la reparacion queda
             ' SOLO EN MEMORIA y se rehace el mismo trabajo en cada arranque.
@@ -974,14 +1054,24 @@ Public Class Config_App
     ''' elección del usuario con el de BodySlide, sin avisar. El defecto no lo trajo el selector nuevo;
     ''' el selector nuevo lo hizo alcanzable desde el diálogo donde este chequeo se mira.</para></summary>
     Public Shared Function Check_Skeleton() As Boolean
+        Return SkeletonState().GetValueOrDefault(False)
+    End Function
+
+    ''' <summary><see cref="Check_Skeleton"/> with its third answer: Nothing = not known yet. The skeleton is not a loose file and the files loaded are
+    ''' not those of the configured Data (a setup window with the other game chosen, before they are loaded): it may be in one of its archives. Outside that
+    ''' Data there is no archive to wait for: a file that is not there is missing.</summary>
+    Public Shared Function SkeletonState() As Boolean?
         Dim ruta = Current.SkeletonPath
         If String.IsNullOrEmpty(ruta) Then Return False
         If IO.File.Exists(ruta) Then Return True
+        Dim data = Current.DataPath
+        If data = "" Then Return False
         ' Mismo camino que el loader: la clave del diccionario es la ruta RELATIVA a Data.
         Try
-            Dim relativa = IO.Path.GetRelativePath(Current.DataPath, ruta)
-            Dim entrada As FilesDictionary_class.File_Location = Nothing
-            Return FilesDictionary_class.Dictionary.TryGetValue(relativa, entrada)
+            Dim clave = IO.Path.GetRelativePath(data, ruta)
+            If IO.Path.IsPathRooted(clave) OrElse clave = ".." OrElse clave.StartsWith("..\", StringComparison.Ordinal) Then Return False
+            If Not FilesDictionary_class.IsMountedData(data) Then Return Nothing
+            Return FilesDictionary_class.Dictionary.ContainsKey(clave)
         Catch
             Return False
         End Try

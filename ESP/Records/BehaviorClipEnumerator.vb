@@ -31,7 +31,7 @@ Public NotInheritable Class BehaviorClipEnumerator
     ''' </list>
     ''' Un clip que no encuentra archivo recibe en el juego la pose de referencia del esqueleto (0x1414B2BE0): no se ofrece.
     ''' Skyrim SE: el archivo de cada clip lo da el personaje del proyecto (adenda § rv-22); un clip de un BSSynchronizedClipGenerator se
-    ''' ofrece con su prefijo (5.1, unidad 6).</summary>
+    ''' ofrece con su prefijo y su papel, si la raza lo puede reproducir (S8 6.2; <see cref="LeyDePareadosSse"/>).</summary>
     Public Shared Function EnumerateClips(rb As ResolvedRaceBehavior,
                                           loadBehaviorHkx As Func(Of String, Byte())) As List(Of ResolvedAnimationClip)
         Dim result As New List(Of ResolvedAnimationClip)
@@ -40,8 +40,6 @@ Public NotInheritable Class BehaviorClipEnumerator
         ' subgraphs the race lists, which hang from the project's graph
         If String.IsNullOrWhiteSpace(rb.Project) Then Return result
         Dim actorRoot = DirName(rb.Project)
-        Dim byClip As New Dictionary(Of String, ResolvedAnimationClip)(StringComparer.OrdinalIgnoreCase)
-        Dim graphCache As New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)
         Dim existe = Function(ruta As String) LoadFirstHkxCandidate(loadBehaviorHkx, ruta) IsNot Nothing
         ' the project's character, read once: its root behavior, Skyrim SE's clip files, Fallout 4's bundles and the mirror of both games
         Dim personaje = LeerPersonaje(rb.Project, loadBehaviorHkx, actorRoot)
@@ -49,7 +47,8 @@ Public NotInheritable Class BehaviorClipEnumerator
         ' The mirror (approved 16-dec, re\espejo\re_espejo.md): every clip generator of the actor's graph plays under the actor's character
         ' setup, so a FLAG_MIRROR generator mirrors with THIS character's mirroredSkeletonInfo (Skyrim SE [[setup+0x40]+0xA0], 0x140AFFED6;
         ' Fallout 4 [[setup+0x40]+0xB8], 0x141489E70), whichever behavior (root, subgraph, reference) holds it.
-        Dim espejo = If(personaje Is Nothing, Nothing, personaje.Espejo)
+        Dim rec As New Recorrido With {.Rb = rb, .Loader = loadBehaviorHkx, .Espejo = If(personaje Is Nothing, Nothing, personaje.Espejo), .Result = result}
+        Dim carpetaDelProyecto = DirName(CanonHkx(rb.Project))
 
         If Config_App.Current.Game <> Config_App.Game_Enum.Fallout4 Then
             ' Skyrim SE (unit 16, rv-22): sin personaje legible no hay grafo ni archivo: el actor no reproduce nada (adenda § rv-22, punto 1).
@@ -64,18 +63,25 @@ Public NotInheritable Class BehaviorClipEnumerator
                                    Return If(archivosSse.TryGetValue(ClaveDelClipSse(animationName), f) AndAlso animSetSse.Contains(f), f, "")
                                End Function
             If rootBeh <> "" Then
-                EnumBehaviorClips(rootBeh, porPersonaje, "Core", "Normal", False, espejo, loadBehaviorHkx, byClip, result, graphCache,
+                rec.Raiz = PareadosDelProyecto(rb.Project, loadBehaviorHkx, rec.GraphCache).Raiz
+                rec.ArchivoPorIndice = Function(i As Integer) As String
+                                           Dim f = ArchivoDeLaAnimacion(personaje, rb.Project, i)
+                                           Return If(animSetSse.Contains(f), f, "")
+                                       End Function
+                EnumBehaviorClips(rootBeh, carpetaDelProyecto, porPersonaje, "Core", "Normal", False, rec.BajoPareado(rootBeh, carpetaDelProyecto), rec,
                                   New HashSet(Of String)(StringComparer.OrdinalIgnoreCase), 0)
             End If
             UnificarPorArchivo(result)
             Return result
         End If
 
+        rec.EventosDePareados = EventosDeSyncAnimData(loadBehaviorHkx)
+
         ' (1) Behavior raíz del proyecto (0x14131E6D0 -> 0x1413985E0 -> 0x14139E930).
         If rootBeh <> "" Then
             Dim ligadas As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
             Dim raiz = Function(animationName As String) ArchivoDeLaRaiz(animationName, personaje, DirName(NormHkx(rb.Project)), ligadas, existe)
-            EnumBehaviorClips(rootBeh, raiz, "Core", "Normal", False, espejo, loadBehaviorHkx, byClip, result, graphCache,
+            EnumBehaviorClips(rootBeh, carpetaDelProyecto, raiz, "Core", "Normal", False, rec.BajoPareado(rootBeh, carpetaDelProyecto), rec,
                               New HashSet(Of String)(StringComparer.OrdinalIgnoreCase), 0)
         End If
 
@@ -96,7 +102,7 @@ Public NotInheritable Class BehaviorClipEnumerator
                 Dim carpetas = sg.Carpetas
                 porLista = Function(animationName As String) ArchivoPorCarpetas(animationName, carpetas, existe)
             End If
-            EnumBehaviorClips(NormHkx(sg.Behavior), porLista, RoleName(sg.Rol), axis, reqFemale, espejo, loadBehaviorHkx, byClip, result, graphCache,
+            EnumBehaviorClips(NormHkx(sg.Behavior), Nothing, porLista, RoleName(sg.Rol), axis, reqFemale, rec.BajoPareado(NormHkx(sg.Behavior), Nothing), rec,
                               New HashSet(Of String)(StringComparer.OrdinalIgnoreCase), 0)
         Next
 
@@ -105,9 +111,10 @@ Public NotInheritable Class BehaviorClipEnumerator
         ' declarar algún behavior que el actor carga desde esas claves (hkbBehaviorGraphStringData.eventNames).
         Dim claves As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         Dim raizIdles = RaizDeLosIdles(rb, loadBehaviorHkx)
-        If raizIdles <> "" Then claves.Add(CanonHkx(raizIdles))
-        For Each sg In rb.Subgraphs : claves.Add(CanonHkx(NormHkx(sg.Behavior))) : Next
-        Dim eventos = EventosDeLosBehaviors(claves, loadBehaviorHkx, graphCache)
+        Dim conOrigen As New List(Of (Ruta As String, CarpetaDelProyecto As String))
+        If raizIdles <> "" Then claves.Add(CanonHkx(raizIdles)) : conOrigen.Add((CanonHkx(raizIdles), DirName(CanonHkx(rb.ProyectoDeLosIdles))))
+        For Each sg In rb.Subgraphs : claves.Add(CanonHkx(NormHkx(sg.Behavior))) : conOrigen.Add((CanonHkx(NormHkx(sg.Behavior)), Nothing)) : Next
+        Dim eventos = EventosDeLosBehaviors(conOrigen, loadBehaviorHkx, rec.GraphCache)
         Dim carpetas3 = rb.Subgraphs.SelectMany(Function(s) s.Carpetas).Where(Function(p) Not String.IsNullOrWhiteSpace(p)).
                         Select(Function(p) CanonHkx(p.Replace("/"c, "\"c).TrimEnd("\"c))).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
         Dim animSet = BuildAnimExistenceSet()
@@ -249,14 +256,7 @@ Public NotInheritable Class BehaviorClipEnumerator
             If String.Equals(key.Substring(i + Carpeta.Length), "dirlist.txt", StringComparison.OrdinalIgnoreCase) Then Continue For
             Dim bytes = loader(key)
             If bytes Is Nothing Then Continue For
-            Dim lineas = Text.Encoding.Latin1.GetString(bytes).Split({vbLf}, StringSplitOptions.None).
-                         Select(Function(l) l.TrimEnd()).ToList()
-            Dim p = 0
-            Dim leer = Function() As String
-                           Dim s = If(p < lineas.Count, lineas(p), "")
-                           p += 1
-                           Return s
-                       End Function
+            Dim leer = LectorDeRenglones(bytes)
             Dim version = Atoi(leer())
             Dim esSubgrafo = version >= 2 AndAlso Atoi(leer()) > 0
             Dim nombre = If(version >= 3, leer(), "")
@@ -272,6 +272,53 @@ Public NotInheritable Class BehaviorClipEnumerator
     End Function
 
     Private Shared _listasAfd As Dictionary(Of ULong, List(Of String))
+    Private Shared _eventosDeSync As HashSet(Of String)
+
+    ''' <summary>The lines of a text file of AnimTextData, one per call, without the blanks at the end (0x14165BD80); "" past the last one.</summary>
+    Private Shared Function LectorDeRenglones(bytes As Byte()) As Func(Of String)
+        Dim lineas = Text.Encoding.Latin1.GetString(bytes).Split({vbLf}, StringSplitOptions.None)
+        Dim p = 0
+        Return Function() As String
+                   Dim s = If(p < lineas.Length, lineas(p).TrimEnd(), "")
+                   p += 1
+                   Return s
+               End Function
+    End Function
+
+    ''' <summary>Fallout 4's events of animations of two actors: the ones BGSSynchronizedAnimationManager loads from every file of
+    ''' Meshes\AnimTextData\SyncAnimData\ but DirList.txt (0x140813770 -&gt; 0x1408156C0; S8 4): the version (atoi from the second character of the first
+    ''' line, 0x1408157E6), over 1 the number of blocks (0x140815823), and for each block (0x140813AE0) its events - name, number, translation and rotation, and
+    ''' three more lines up to version 3 (0x140813F4A) - and, from version 3, its numbers (0x1408141C3). Once per load order.</summary>
+    Friend Shared Function EventosDeSyncAnimData(loader As Func(Of String, Byte())) As HashSet(Of String)
+        Dim r = Threading.Volatile.Read(_eventosDeSync)
+        If r Is Nothing Then r = LeerSyncAnimData(loader) : Threading.Volatile.Write(_eventosDeSync, r)
+        Return r
+    End Function
+
+    Private Shared Function LeerSyncAnimData(loader As Func(Of String, Byte())) As HashSet(Of String)
+        Dim r As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Const Carpeta As String = "\animtextdata\syncanimdata\"
+        For Each key In FilesDictionary_class.Dictionary.Keys.ToList()
+            Dim i = key.IndexOf(Carpeta, StringComparison.OrdinalIgnoreCase)
+            If i < 0 OrElse String.Equals(key.Substring(i + Carpeta.Length), "dirlist.txt", StringComparison.OrdinalIgnoreCase) Then Continue For
+            Dim bytes = loader(key)
+            If bytes Is Nothing Then Continue For
+            Dim leer = LectorDeRenglones(bytes)
+            Dim primero = leer()
+            Dim version = Atoi(If(primero.Length > 1, primero.Substring(1), ""))
+            For b = 1 To If(version > 1, Atoi(leer()), 0)
+                For ev = 1 To Atoi(leer())
+                    r.Add(leer())
+                    For k = 1 To If(version <= 3, 6, 3) : leer() : Next
+                Next
+                If version >= 3 Then
+                    For n = 1 To Atoi(leer()) : leer() : Next
+                End If
+            Next
+        Next
+        r.Remove("")
+        Return r
+    End Function
 
     ''' <summary>atoi: los dígitos del principio (con signo), 0 si no hay.</summary>
     Private Shared Function Atoi(s As String) As Integer
@@ -284,26 +331,133 @@ Public NotInheritable Class BehaviorClipEnumerator
     End Function
 
     ''' <summary>Los eventos que declaran los behaviors que el actor carga desde <paramref name="claves"/> y sus referencias
-    ''' (hkbBehaviorGraphStringData.eventNames): una transición sólo dispara con un evento de esa lista (adenda §1.3).</summary>
-    Private Shared Function EventosDeLosBehaviors(claves As IEnumerable(Of String), loader As Func(Of String, Byte()),
+    ''' (hkbBehaviorGraphStringData.eventNames): una transición sólo dispara con un evento de esa lista (adenda §1.3). Cada clave lleva su origen
+    ''' (<see cref="RutaDeLaCita"/>): un behavior alcanzado por los dos se recorre una vez por cada uno.</summary>
+    Private Shared Function EventosDeLosBehaviors(claves As IEnumerable(Of (Ruta As String, CarpetaDelProyecto As String)), loader As Func(Of String, Byte()),
                                                   graphCache As Dictionary(Of String, HkxObjectGraph_Class)) As HashSet(Of String)
         Dim r As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         Dim visto As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-        Dim pila As New Stack(Of String)(claves)
+        Dim pila As New Stack(Of (Ruta As String, CarpetaDelProyecto As String))(claves)
         While pila.Count > 0
             Dim b = pila.Pop()
-            If String.IsNullOrWhiteSpace(b) OrElse Not visto.Add(b) Then Continue While
-            Dim g = GrafoDe(b, loader, graphCache)
+            If String.IsNullOrWhiteSpace(b.Ruta) OrElse Not visto.Add(b.Ruta & "|" & b.CarpetaDelProyecto) Then Continue While
+            Dim g = GrafoDe(b.Ruta, loader, graphCache)
             If g Is Nothing Then Continue While
             For Each o In g.GetObjectsByClassName(Havok.Canon.Objects.HkObj_HkbBehaviorGraphStringData.NombreDeClase)
                 Dim sd = Havok.Canon.Objects.HkObj_HkbBehaviorGraphStringData.Read(g, o)
                 If sd IsNot Nothing AndAlso sd.EventNames IsNot Nothing Then r.UnionWith(sd.EventNames.Where(Function(e) e IsNot Nothing))
             Next
-            Dim behRoot = ActorRootOfAnim(b)
-            For Each refObj In g.GetObjectsByClassName(Havok.Canon.Objects.HkObj_HkbBehaviorReferenceGenerator.NombreDeClase)
-                Dim rl = Havok.Canon.Objects.HkObj_HkbBehaviorReferenceGenerator.Read(g, refObj)
-                Dim rn = If(rl Is Nothing, "", If(rl.BehaviorName, ""))
-                If rn <> "" Then pila.Push(CanonHkx(NormHkx(CombineActor(behRoot, rn))))
+            For Each c In CitasDe(g, b.Ruta, b.CarpetaDelProyecto) : pila.Push((c.Ruta, b.CarpetaDelProyecto)) : Next
+        End While
+        Return r
+    End Function
+
+    ''' <summary>THE ONE LAW of the path of a behavior another one names (hkbBehaviorReferenceGenerator.behaviorName). It hangs from how the graph was loaded, not
+    ''' from the name of a folder:
+    ''' <list type="bullet">
+    ''' <item>from the root of a project, both games: the folder of the project's .hkx + the name, with «..\» and «.\» resolved, the same folder at any depth
+    ''' (Skyrim SE 0x140BE5C12..5C1B, Fallout 4 0x14139E510); <paramref name="carpetaDelProyecto"/>;</item>
+    ''' <item>from a race's subgraph, Fallout 4 (<paramref name="carpetaDelProyecto"/> Nothing): the folder of the behavior that names it + the name's file
+    ''' (0x1413A280A..2872).</item>
+    ''' </list></summary>
+    Friend Shared Function RutaDeLaCita(nombre As String, citante As String, carpetaDelProyecto As String) As String
+        If String.IsNullOrWhiteSpace(nombre) Then Return ""
+        Dim n = nombre.Replace("/"c, "\"c)
+#If DEBUG Then
+        ' ParityGate behavior-refs' mutant: from the folder of the behavior that names it (dies in [br-wolf])
+        If carpetaDelProyecto IsNot Nothing AndAlso Fo4GBufferConstants.GateMutantOn("behavior-ref-from-citer") Then carpetaDelProyecto = DirName(citante)
+#End If
+        If carpetaDelProyecto Is Nothing Then Return CanonHkx(DirName(citante) & "\" & n.Substring(n.LastIndexOf("\"c) + 1))
+        Return CanonHkx(JuntarRuta(carpetaDelProyecto, n))
+    End Function
+
+    ''' <summary>The behaviors a graph names, with the object that names each one. One that is not in the load order adds nothing, and is logged where it is
+    ''' loaded (<see cref="GrafoDe"/>).</summary>
+    Private Shared Iterator Function CitasDe(graph As HkxObjectGraph_Class, citante As String, carpetaDelProyecto As String) As IEnumerable(Of (Ruta As String, Objeto As HkxVirtualObjectGraph_Class))
+        For Each o In graph.GetObjectsByClassName(Havok.Canon.Objects.HkObj_HkbBehaviorReferenceGenerator.NombreDeClase)
+            Dim ruta = RutaDeLaCita(Havok.Canon.Objects.HkObj_HkbBehaviorReferenceGenerator.Read(graph, o)?.BehaviorName, citante, carpetaDelProyecto)
+            If ruta <> "" Then Yield (ruta, o)
+        Next
+    End Function
+
+    ' what the walk of the events takes from a behavior file, once per load order: each enumeration opens the graphs again
+    Private Shared ReadOnly _pareadosPorBehavior As New Concurrent.ConcurrentDictionary(Of String, List(Of PareadoDelGrafo))(StringComparer.OrdinalIgnoreCase)
+    Private Shared ReadOnly _clipsPareadosPorBehavior As New Concurrent.ConcurrentDictionary(Of String, HashSet(Of Integer))(StringComparer.OrdinalIgnoreCase)
+    Private Shared ReadOnly _bajoPareadoPorRaiz As New Concurrent.ConcurrentDictionary(Of String, HashSet(Of String))(StringComparer.OrdinalIgnoreCase)
+    Private Shared ReadOnly _pareadosPorProyecto As New Concurrent.ConcurrentDictionary(Of String, PareadosDeUnProyecto)(StringComparer.OrdinalIgnoreCase)
+
+    ''' <summary>Skyrim SE: the root behavior of a project's character (<see cref="CanonHkx"/>) and every event that reaches a synchronized generator of its graphs.
+    ''' Once per load order.</summary>
+    Friend Shared Function PareadosDelProyecto(proyecto As String, loader As Func(Of String, Byte()), Optional graphCache As Dictionary(Of String, HkxObjectGraph_Class) = Nothing) As PareadosDeUnProyecto
+        Dim clave = CanonHkx(proyecto), ya As PareadosDeUnProyecto = Nothing
+        If _pareadosPorProyecto.TryGetValue(clave, ya) Then Return ya
+        Dim carpeta = DirName(clave)
+        Dim r As New PareadosDeUnProyecto With {.Raiz = CanonHkx(RaizDelPersonaje(LeerPersonaje(proyecto, loader, DirName(proyecto)), carpeta))}
+        Dim visto As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase), pila As New Stack(Of String)({r.Raiz})
+        Dim grafos = If(graphCache, New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase))
+        While pila.Count > 0
+            Dim b = pila.Pop()
+            If b = "" OrElse Not visto.Add(b) Then Continue While
+            Dim g = GrafoDe(b, loader, grafos)
+            If g Is Nothing Then Continue While
+            For Each p In PareadosDelBehavior(b, g) : r.Eventos.UnionWith(p.Eventos) : Next
+            For Each c In CitasDe(g, b, carpeta) : pila.Push(c.Ruta) : Next
+        End While
+        _pareadosPorProyecto(clave) = r
+        Return r
+    End Function
+
+    Friend Shared Function PareadosDelBehavior(behFile As String, graph As HkxObjectGraph_Class) As List(Of PareadoDelGrafo)
+        Return _pareadosPorBehavior.GetOrAdd(behFile, Function(k As String) PareadoDelGrafo.DelGrafo(graph))
+    End Function
+
+    ''' <summary>What <see cref="PareadosDelProyecto"/> gives.</summary>
+    Friend NotInheritable Class PareadosDeUnProyecto
+        Public Raiz As String = ""
+        Public ReadOnly Eventos As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+    End Class
+
+    ''' <summary>The names (<see cref="NombreSinCarpetaNiExtension"/>) of the clips of two actors of every behavior graph of the load order, for a tool that opens
+    ''' a file and has no graph (Wardrobe Manager): a paired file is one with the name of a paired clip's animationName (S8 6.8) - in Fallout 4, a clip an event of
+    ''' SyncAnimData plays; in Skyrim SE, the one of a synchronized generator. The graphs are looked for outside the \animations\ folders, where the games' are. Once
+    ''' per content of the dictionary (ScanGeneration).</summary>
+    Public Shared Function NombresDePareados(loader As Func(Of String, Byte())) As HashSet(Of String)
+        Dim generacion = FilesDictionary_class.ScanGeneration
+        Dim ya = Threading.Volatile.Read(_nombresDePareados)
+        If ya IsNot Nothing AndAlso ya.Item1 = generacion Then Return ya.Item2
+        Dim eventos = If(Config_App.Current.Game = Config_App.Game_Enum.Fallout4, LeerSyncAnimData(loader), Nothing)
+        Dim marca = Text.Encoding.ASCII.GetBytes(Havok.Canon.Objects.HkObj_HkbBehaviorGraph.NombreDeClase)
+        Dim claves = FilesDictionary_class.Dictionary.Keys.Where(Function(k) k.EndsWith(".hkx", StringComparison.OrdinalIgnoreCase) AndAlso k.IndexOf("\animations\", StringComparison.OrdinalIgnoreCase) < 0).ToArray()
+        Dim r = claves.AsParallel().SelectMany(Function(k) NombresDeUnGrafo(k, marca, eventos, loader)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+        Threading.Volatile.Write(_nombresDePareados, Tuple.Create(generacion, r))
+        Return r
+    End Function
+
+    Private Shared _nombresDePareados As Tuple(Of Integer, HashSet(Of String))
+
+    ''' <summary>Is this file one of <see cref="NombresDePareados"/>?</summary>
+    Public Shared Function EsDePareado(archivo As String, pareados As HashSet(Of String)) As Boolean
+        Return pareados.Contains(NombreSinCarpetaNiExtension(archivo))
+    End Function
+
+    Private Shared Function NombresDeUnGrafo(clave As String, marca As Byte(), eventos As HashSet(Of String), loader As Func(Of String, Byte())) As IEnumerable(Of String)
+        Dim r As New List(Of String)
+        Dim bytes = loader(clave)
+        If bytes Is Nothing OrElse bytes.AsSpan().IndexOf(marca) < 0 Then Return r
+        Dim grafos As New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)
+        Dim visto As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim pila As New Stack(Of (Ruta As String, Entero As Boolean))({(CanonHkx(clave), False)})
+        While pila.Count > 0
+            Dim b = pila.Pop()
+            If Not visto.Add(b.Ruta) Then Continue While
+            Dim g = GrafoDe(b.Ruta, loader, grafos)
+            If g Is Nothing Then Continue While
+            Dim suyos = If(b.Entero, Nothing, If(eventos Is Nothing, PareadoDelGrafo.ClipsSincronizados(g), PareadoDelGrafo.ClipsQueAlcanzan(g, eventos)))
+            For Each o In g.GetObjectsByClassName(Havok.Canon.Objects.HkObj_HkbClipGenerator.NombreDeClase)
+                If b.Entero OrElse suyos.Contains(o.RelativeOffset) Then r.Add(NombreSinCarpetaNiExtension(Havok.Canon.Objects.HkObj_HkbClipGenerator.Read(g, o)?.AnimationName))
+            Next
+            For Each c In CitasDe(g, b.Ruta, Nothing)
+                If b.Entero OrElse suyos.Contains(c.Objeto.RelativeOffset) Then pila.Push((c.Ruta, True))
             Next
         End While
         Return r
@@ -363,6 +517,14 @@ Public NotInheritable Class BehaviorClipEnumerator
         Return $"(mirrored x{espejos})"
     End Function
 
+    ''' <summary>The part of an entry of an animation of two actors (user, P-S8-7 (b)): the one that starts it and its partner, attacker and victim when the event
+    ''' comes from an attack.</summary>
+    Public Shared Function RotuloDelPapel(papel As PapelDelPareado, deAtaque As Boolean) As String
+        If papel = PapelDelPareado.Ninguno Then Return ""
+        If (papel And PapelDelPareado.Iniciador) <> 0 Then Return If(deAtaque, "(attacker)", "(lead)")
+        Return If(deAtaque, "(victim)", "(partner)")
+    End Function
+
 ''' <summary>Dos cosas que son propiedad de la LISTA, no de un clip suelto, y por eso van aca y no en
 ''' la etiqueta.
 ''' <para>(1) Propaga a todas las variantes del mismo archivo la metadata que el walk acumula POR OBJETO.
@@ -404,6 +566,11 @@ Public NotInheritable Class BehaviorClipEnumerator
                 c.RequiresFemale = reqF
             Next
 
+            ' the part, only in a file whose two parts this actor plays: one with a single part has nothing to tell apart
+            Dim inician = lista.Where(Function(c) (c.Generador.Papel And PapelDelPareado.Iniciador) <> 0).ToList()
+            Dim losDosPapeles = inician.Count > 0 AndAlso lista.Any(Function(c) c.Generador.Papel = PapelDelPareado.Companero)
+            Dim deAtaque = inician.Any(Function(c) c.Generador.DeAtaque)
+
             ' (2) sufijo desambiguante
             Dim vistos As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
             For Each c In lista
@@ -422,7 +589,7 @@ Public NotInheritable Class BehaviorClipEnumerator
                     partes.Add($"×{vel.ToString("0.###", ci)}")
                 End If
                 If c.IsPingPong Then partes.Add("↔ rebota")
-                Dim rotulo = RotuloDeEspejos(c.Generador.CuantosEspejos)
+                Dim rotulo = String.Join(" ", {If(losDosPapeles, RotuloDelPapel(c.Generador.Papel, deAtaque), ""), RotuloDeEspejos(c.Generador.CuantosEspejos)}.Where(Function(x) x <> ""))
                 If rotulo <> "" Then partes.Add(rotulo)
                 Dim su = If(partes.Count = 0, "", " · " & String.Join(" ", partes))
                 Dim n = 0
@@ -471,7 +638,7 @@ Public NotInheritable Class BehaviorClipEnumerator
                 d = LeerDatosDeArchivo(loadHkx, c.AnimationFile)
                 _memoArchivos(c.AnimationFile) = d
             End If
-            c.IsAdditive = d.EsAditivo
+            c.IsAdditive = c.Generador.EsAditivo(d.BlendHint)
             ' ⛔ Se pregunta por el crop de ESTE clip, no del archivo. Y con la MISMA funcion que el player
             ' usa despues para aplicarlo: si el picker avisara con una ley propia, las dos divergirian.
             If d.Leido AndAlso (c.CropStartLocalTime <> 0.0F OrElse c.CropEndLocalTime <> 0.0F) Then
@@ -493,14 +660,19 @@ Public NotInheritable Class BehaviorClipEnumerator
     ''' un cambio de load order puede hacer que la misma ruta resuelva a OTROS bytes.</summary>
     Public Shared Sub LimpiarMemoDeArchivos()
         _memoArchivos.Clear()
+        _pareadosPorProyecto.Clear()
+        _pareadosPorBehavior.Clear()
+        _clipsPareadosPorBehavior.Clear()
+        _bajoPareadoPorRaiz.Clear()
         Threading.Volatile.Write(_listasAfd, Nothing)
+        Threading.Volatile.Write(_eventosDeSync, Nothing)
     End Sub
 
     ''' <summary>Lo que se lee UNA vez por archivo. <c>Leido = False</c> si no se pudo abrir o parsear:
     ''' ahi no se afirma nada del crop, en vez de asumir que esta bien.</summary>
     Private Structure DatosDeArchivo
         Public Leido As Boolean
-        Public EsAditivo As Boolean
+        Public BlendHint As Integer
         Public Frames As Integer
         Public DuracionDeFrame As Double
         Public Duracion As Double
@@ -514,7 +686,7 @@ Public NotInheritable Class BehaviorClipEnumerator
             Dim g = HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(bytes))
             ' ⛔ El binding sale de `hkaAnimationContainer.bindings`, no del primer bloque serializado.
             Dim ab = g.BindingPrincipal()
-            If ab IsNot Nothing Then d.EsAditivo = (ab.BlendHint <> 0)
+            If ab IsNot Nothing Then d.BlendHint = ab.BlendHint
             ' ⛔⛔ TRES ESCALARES SE LEEN COMO TRES ESCALARES. NO se llama a `ParseAnimations`.
             '
             ' Aca decia "el grafo YA esta construido: leer frames y duracion no cuesta ni un archivo ni
@@ -560,6 +732,7 @@ Public NotInheritable Class BehaviorClipEnumerator
         Dim graph As HkxObjectGraph_Class = Nothing
         If graphCache.TryGetValue(behFile, graph) Then Return graph
         Dim bytes = LoadFirstHkxCandidate(loader, behFile)
+        If bytes Is Nothing Then Logger.LogLazy(Function() $"[ANIM-ENUM] behavior '{behFile}' is not in the load order: it adds nothing.")
         If bytes IsNot Nothing AndAlso bytes.Length > 0 Then
             Try
                 graph = HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(bytes))
@@ -570,33 +743,66 @@ Public NotInheritable Class BehaviorClipEnumerator
         Return graph
     End Function
 
+    ''' <summary>What one enumeration carries through every behavior of the actor.</summary>
+    Private NotInheritable Class Recorrido
+        Public Rb As ResolvedRaceBehavior
+        Public Loader As Func(Of String, Byte())
+        ''' <summary>The character's mirroredSkeletonInfo.</summary>
+        Public Espejo As EspejoDelPersonaje
+        Public ReadOnly ByClip As New Dictionary(Of String, ResolvedAnimationClip)(StringComparer.OrdinalIgnoreCase)
+        Public Result As List(Of ResolvedAnimationClip)
+        Public ReadOnly GraphCache As New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)
+        ''' <summary>Skyrim SE: the root behavior of the character, and the file of its animationNames[i] ("" if it is not there).</summary>
+        Public Raiz As String
+        Public ArchivoPorIndice As Func(Of Integer, String)
+        ''' <summary>Fallout 4: the events of SyncAnimData.</summary>
+        Public EventosDePareados As HashSet(Of String)
+
+        ''' <summary>Fallout 4: the hkbClipGenerators and hkbBehaviorReferenceGenerators of the graph that an event of SyncAnimData reaches; Skyrim SE: none.</summary>
+        Public Function AlcanzadosPorPareado(behFile As String, graph As HkxObjectGraph_Class) As HashSet(Of Integer)
+            If EventosDePareados Is Nothing Then Return New HashSet(Of Integer)
+            Return _clipsPareadosPorBehavior.GetOrAdd(CanonHkx(behFile), Function(k As String) PareadoDelGrafo.ClipsQueAlcanzan(graph, EventosDePareados))
+        End Function
+
+        ''' <summary>Fallout 4: of the behaviors that <paramref name="raiz"/> loads, the ones named from where an event of SyncAnimData reaches, and the ones those
+        ''' name. Once per load order, so that the clips are enumerated in one walk.</summary>
+        Public Function BajoPareado(raiz As String, carpetaDelProyecto As String) As HashSet(Of String)
+            If EventosDePareados Is Nothing Then Return New HashSet(Of String)
+            Return _bajoPareadoPorRaiz.GetOrAdd(CanonHkx(raiz) & "|" & carpetaDelProyecto,
+                Function(k As String)
+                    Dim bajo As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase), visto As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+                    Dim pila As New Stack(Of String)({raiz})
+                    While pila.Count > 0
+                        Dim b = pila.Pop()
+                        ' one already walked is walked again when it is found to be under a paired one
+                        If Not visto.Add(If(bajo.Contains(b), "|", "") & b) Then Continue While
+                        Dim g = GrafoDe(b, Loader, GraphCache)
+                        If g Is Nothing Then Continue While
+                        Dim alcanzados = AlcanzadosPorPareado(b, g)
+                        For Each c In CitasDe(g, b, carpetaDelProyecto)
+                            If bajo.Contains(b) OrElse alcanzados.Contains(c.Objeto.RelativeOffset) Then bajo.Add(c.Ruta)
+                            pila.Push(c.Ruta)
+                        Next
+                    End While
+                    Return bajo
+                End Function)
+        End Function
+    End Class
+
     ''' <summary>Enumera los clips de un behavior y de los behaviors que referencia (hkbBehaviorReferenceGenerator, precargados igual:
     ''' 0x1413A26EC..289B), con el MISMO ligado <paramref name="archivoDelClip"/> (animationName -> archivo, "" si el clip no encuentra
-    ''' archivo) y el mismo Role/eje. visited (por subgrafo) evita ciclos.
-    ''' <para>pre-S7 paso 5 (5.1, unidad 6): un hkbClipGenerator que un BSSynchronizedClipGenerator de Skyrim reproduce (su pClipGenerator)
-    ''' se ofrece con el prefijo de ese generador (SyncAnimPrefix, [gen+0x58]; 0x140BB0A14 -> 0x140BBC840), uno por prefijo distinto, sin
-    ''' rótulo (los rótulos son de S8); el que no reproduce ninguno, con <see cref="GeneradorSincronizado.SinGenerador"/>.</para></summary>
-    Private Shared Sub EnumBehaviorClips(behFile As String, archivoDelClip As Func(Of String, String), role As String, stateAxis As String, reqFemale As Boolean,
-                                         espejo As EspejoDelPersonaje,
-                                         loadBehaviorHkx As Func(Of String, Byte()),
-                                         byClip As Dictionary(Of String, ResolvedAnimationClip),
-                                         result As List(Of ResolvedAnimationClip),
-                                         graphCache As Dictionary(Of String, HkxObjectGraph_Class),
-                                         visited As HashSet(Of String), depth As Integer)
+    ''' archivo) y el mismo Role/eje. <paramref name="carpetaDelProyecto"/>: <see cref="RutaDeLaCita"/>. visited (por subgrafo) evita ciclos.
+    ''' <para>Skyrim SE: un hkbClipGenerator que un BSSynchronizedClipGenerator reproduce (su pClipGenerator) se ofrece una vez por cada generador que la raza
+    ''' puede reproducir, con su prefijo, su índice y su papel (<see cref="LeyDePareadosSse"/>). Fallout 4: el que alcanza un evento de SyncAnimData, o está en un
+    ''' behavior citado desde ahí (<paramref name="bajoPareado"/>), es pareado.</para></summary>
+    Private Shared Sub EnumBehaviorClips(behFile As String, carpetaDelProyecto As String, archivoDelClip As Func(Of String, String), role As String, stateAxis As String, reqFemale As Boolean,
+                                         bajoPareado As HashSet(Of String), rec As Recorrido, visited As HashSet(Of String), depth As Integer)
         If depth > 12 OrElse String.IsNullOrWhiteSpace(behFile) OrElse Not visited.Add(behFile) Then Return
-        Dim graph = GrafoDe(behFile, loadBehaviorHkx, graphCache)
+        Dim graph = GrafoDe(behFile, rec.Loader, rec.GraphCache)
         If graph Is Nothing Then Return
-
-        Dim prefijos As New Dictionary(Of (Integer, Integer), List(Of String))
-        For Each so In graph.GetObjectsByClassName(Havok.Canon.Objects.HkObj_BSSynchronizedClipGenerator.NombreDeClase)
-            Dim sg = Havok.Canon.Objects.HkObj_BSSynchronizedClipGenerator.Read(graph, so)
-            If sg Is Nothing OrElse sg.PClipGenerator Is Nothing Then Continue For
-            Dim k = (sg.PClipGenerator.SectionIndex, sg.PClipGenerator.RelativeOffset)
-            Dim l As List(Of String) = Nothing
-            If Not prefijos.TryGetValue(k, l) Then l = New List(Of String) : prefijos(k) = l
-            Dim p = If(sg.SyncAnimPrefix, "")
-            If Not l.Contains(p) Then l.Add(p)
-        Next
+        Dim espejo = rec.Espejo
+        Dim sincronizados = PareadosDelBehavior(CanonHkx(behFile), graph).ToLookup(Function(p) p.Clip)
+        Dim alcanzados = rec.AlcanzadosPorPareado(behFile, graph), bajo = bajoPareado.Contains(behFile)
 
         ' Fallout 4, the graph's mirrors (approved 17-dec): the chains of hkbMirrorModifiers around each clip generator (CadenasDeEspejo); they
         ' act only with the character's mirroredSkeletonInfo (0x1419D264C) and Skyrim SE's are outside the approved scope (0 behaviors)
@@ -606,39 +812,48 @@ Public NotInheritable Class BehaviorClipEnumerator
             Dim cg = Havok.Canon.Objects.HkObj_HkbClipGenerator.Read(graph, obj)
             If IsNothing(cg) OrElse String.IsNullOrWhiteSpace(cg.AnimationName) Then Continue For
             Dim animFile = archivoDelClip(cg.AnimationName)
-            If String.IsNullOrEmpty(animFile) Then Continue For
-            Dim generadores As New List(Of GeneradorSincronizado)
+            If String.IsNullOrEmpty(animFile) AndAlso Not sincronizados.Contains(obj.RelativeOffset) Then Continue For
+            Dim generadores As New List(Of (Archivo As String, Generador As GeneradorSincronizado))
             ' the mirror: the clip generator's FLAG_MIRROR (ClipFlags of the reflection, 4; flags Skyrim SE [gen+0x73], Fallout 4 [gen+0xBF];
             ' tested at Skyrim SE 0x140AEB1BA / Fallout 4 0x1414AFACB) with the actor's character's mirroredSkeletonInfo; a synchronized one mirrors too (its own
             ' clip generator samples, Skyrim SE 0x140AEAB00)
             Dim espejoDelGenerador = If((cg.Flags And 4) <> 0, espejo, Nothing)
-            Dim ps As List(Of String) = Nothing
+            Dim pareado = bajo OrElse alcanzados.Contains(obj.RelativeOffset)
+            Dim sinCadena = If(espejoDelGenerador Is Nothing AndAlso Not pareado, GeneradorSincronizado.SinGenerador, New GeneradorSincronizado(Nothing, espejoDelGenerador, pareado:=pareado))
             Dim cadenasDelClip As List(Of Integer()) = Nothing
-            If prefijos.TryGetValue((obj.SectionIndex, obj.RelativeOffset), ps) Then
-                generadores.AddRange(ps.Select(Function(p) New GeneradorSincronizado(p, espejoDelGenerador)))
+            If sincronizados.Contains(obj.RelativeOffset) Then
+                For Each p In sincronizados(obj.RelativeOffset)
+                    ' another index than -1: the character's animationNames[index], with that file's binding (GeneradorSincronizado)
+                    Dim archivo = If(p.Indice = -1, animFile, rec.ArchivoPorIndice(p.Indice))
+                    If archivo = "" Then Continue For
+                    Dim papeles = rec.Rb.Pareados.Papeles(rec.Rb.RaceFormID, rec.Rb.SexoCrudo, rec.Raiz, p, rec.Loader)
+                    If papeles.Ofrecidos = PapelDelPareado.Ninguno Then Continue For
+                    generadores.Add((archivo, New GeneradorSincronizado(p.Prefijo, espejoDelGenerador, indice:=p.Indice, movimientoDeLaRaiz:=p.MovimientoDeLaRaiz, papel:=papeles.Ofrecidos,
+                                                                       deAtaque:=papeles.DeAtaque AndAlso (papeles.Ofrecidos And PapelDelPareado.Iniciador) <> 0)))
+                Next
             ElseIf cadenas IsNot Nothing AndAlso cadenas.TryGetValue(obj.RelativeOffset, cadenasDelClip) Then
                 ' one entry per distinct chain the graph plays the generator under (none: the plain one); FLAG_FORCE_DENSE_POSE = 8 (ClipFlags)
                 For Each cadena In cadenasDelClip
                     If cadena.Length = 0 Then
-                        generadores.Add(If(espejoDelGenerador Is Nothing, GeneradorSincronizado.SinGenerador, New GeneradorSincronizado(Nothing, espejoDelGenerador)))
+                        generadores.Add((animFile, sinCadena))
                     Else
                         Dim aditivos = cadena.Select(Function(m) Havok.Canon.Objects.HkObj_HkbMirrorModifier.ReadAt(graph, m).IsAdditive).ToArray()
-                        generadores.Add(New GeneradorSincronizado(Nothing, espejoDelGenerador, New EspejosDelGrafo(espejo, aditivos, (cg.Flags And 8) <> 0)))
+                        generadores.Add((animFile, New GeneradorSincronizado(Nothing, espejoDelGenerador, New EspejosDelGrafo(espejo, aditivos, (cg.Flags And 8) <> 0), pareado:=pareado)))
                     End If
                 Next
-            ElseIf espejoDelGenerador IsNot Nothing Then
-                generadores.Add(New GeneradorSincronizado(Nothing, espejoDelGenerador))
             Else
-                generadores.Add(GeneradorSincronizado.SinGenerador)
+                generadores.Add((animFile, sinCadena))
             End If
             Dim velEfectiva = VelocidadEfectiva(cg.PlaybackSpeed)
             Dim esPP = EsPingPong(cg.Mode)
-            For Each gen In generadores
-                Dim claveClip = ClaveDedup(animFile, cg.CropStartAmountLocalTime, cg.CropEndAmountLocalTime, velEfectiva, esPP, gen)
+            For Each entrada In generadores
+                Dim gen = entrada.Generador
+                If String.IsNullOrEmpty(entrada.Archivo) Then Continue For
+                Dim claveClip = ClaveDedup(entrada.Archivo, cg.CropStartAmountLocalTime, cg.CropEndAmountLocalTime, velEfectiva, esPP, gen)
                 Dim clip As ResolvedAnimationClip = Nothing
-                If Not byClip.TryGetValue(claveClip, clip) Then
+                If Not rec.ByClip.TryGetValue(claveClip, clip) Then
                     clip = New ResolvedAnimationClip With {
-                        .AnimationFile = animFile,
+                        .AnimationFile = entrada.Archivo,
                         .ClipName = If(cg.Name, ""),
                         .PlaybackSpeed = cg.PlaybackSpeed,
                         .CropStartLocalTime = cg.CropStartAmountLocalTime,
@@ -648,8 +863,10 @@ Public NotInheritable Class BehaviorClipEnumerator
                         .VelocidadReproduccion = velEfectiva,
                         .Generador = gen
                     }
-                    byClip(claveClip) = clip
-                    result.Add(clip)
+                    rec.ByClip(claveClip) = clip
+                    rec.Result.Add(clip)
+                Else
+                    clip.Generador = clip.Generador.UnidoA(gen)
                 End If
                 If Not clip.SourceBehaviorFiles.Contains(behFile, StringComparer.OrdinalIgnoreCase) Then clip.SourceBehaviorFiles.Add(behFile)
                 If Not clip.Roles.Contains(role) Then clip.Roles.Add(role)
@@ -658,15 +875,9 @@ Public NotInheritable Class BehaviorClipEnumerator
             Next
         Next
 
-        ' Referencias a otros behaviors (relativas al actor del behavior referenciante), MISMO ligado/Role/eje.
-        Dim behRoot = ActorRootOfAnim(behFile)
-        For Each refObj In graph.GetObjectsByClassName(Havok.Canon.Objects.HkObj_HkbBehaviorReferenceGenerator.NombreDeClase)
-            ' ⛔ `hkbBehaviorReferenceGenerator.behaviorName` DEL LECTOR GENERADO (el packfile elige el offset por juego).
-            Dim refLector = Havok.Canon.Objects.HkObj_HkbBehaviorReferenceGenerator.Read(graph, refObj)
-            Dim refName = If(refLector Is Nothing, String.Empty, If(refLector.BehaviorName, String.Empty))
-            If String.IsNullOrWhiteSpace(refName) Then Continue For
-            EnumBehaviorClips(NormHkx(CombineActor(behRoot, refName)), archivoDelClip, role, stateAxis, reqFemale, espejo, loadBehaviorHkx,
-                              byClip, result, graphCache, visited, depth + 1)
+        ' Referencias a otros behaviors, MISMO ligado/Role/eje y MISMO origen.
+        For Each c In CitasDe(graph, behFile, carpetaDelProyecto)
+            EnumBehaviorClips(c.Ruta, carpetaDelProyecto, archivoDelClip, role, stateAxis, reqFemale, bajoPareado, rec, visited, depth + 1)
         Next
     End Sub
 
@@ -766,32 +977,41 @@ Public NotInheritable Class BehaviorClipEnumerator
         Return r
     End Function
 
-    ''' <summary>The behavior a Skyrim SE project file gives (project -&gt; character -&gt; behaviorFilename: LeerPersonaje) and the file of each of its clips
-    ''' (<see cref="ArchivosDelPersonajeSse"/>; "" = the character does not have it) - for the graph of a piece (SseOwnGraphLaw). Behavior Nothing = one of them is
-    ''' not there.</summary>
-    Friend Shared Function GrafoDelProyecto(proyecto As String, loader As Func(Of String, Byte())) As (Behavior As HkxObjectGraph_Class, ArchivoDelClip As Func(Of String, String))
+    ''' <summary>The behavior a project file gives (project -&gt; character -&gt; behaviorFilename: LeerPersonaje), the file of each of its clips
+    ''' (<see cref="ArchivosDelPersonajeSse"/>, or <paramref name="esFallout4"/>, <see cref="ArchivoDeLaRaiz"/>; "" = the character does not have it) and its rig - for
+    ''' the graph of a piece (SseOwnGraphLaw). Behavior Nothing = one of them is not there.</summary>
+    Friend Shared Function GrafoDelProyecto(proyecto As String, loader As Func(Of String, Byte()), Optional esFallout4 As Boolean = False) As (Behavior As HkxObjectGraph_Class, ArchivoDelClip As Func(Of String, String), Rig As String)
         If String.IsNullOrWhiteSpace(proyecto) Then Return Nothing
         Dim carpeta = DirName(NormHkx(proyecto))
         Dim personaje = LeerPersonaje(proyecto, loader, carpeta)
         Dim raiz = RaizDelPersonaje(personaje, carpeta)
         If raiz = "" Then Return Nothing
-        Dim archivos = If(ArchivosDelPersonajeSse(personaje, proyecto), New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase))
-        Return (GrafoDe(raiz, loader, New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)),
-                Function(nombre As String) As String
-                    Dim f As String = Nothing
-                    Return If(archivos.TryGetValue(ClaveDelClipSse(nombre), f), f, "")
-                End Function)
+        Dim deUnClip As Func(Of String, String)
+        If esFallout4 Then
+            Dim ligadas As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            deUnClip = Function(nombre As String) ArchivoDeLaRaiz(nombre, personaje, carpeta, ligadas, Function(ruta As String) LoadFirstHkxCandidate(loader, ruta) IsNot Nothing)
+        Else
+            Dim archivos = If(ArchivosDelPersonajeSse(personaje, proyecto), New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase))
+            deUnClip = Function(nombre As String) As String
+                           Dim f As String = Nothing
+                           Return If(archivos.TryGetValue(ClaveDelClipSse(nombre), f), f, "")
+                       End Function
+        End If
+        Return (GrafoDe(raiz, loader, New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)), deUnClip, ResolveActorRelative(carpeta, personaje.RigName))
     End Function
 
-    ''' <summary>The length of the animation of a file, of any of Havok's animation classes (hkaAnimation.duration, the header's scalar); Nothing = no file, or
-    ''' no animation in it.</summary>
-    Friend Shared Function DuracionDeLaAnimacion(archivo As String, loader As Func(Of String, Byte())) As Single?
+    ''' <summary>The animation of a file, of any of Havok's animation classes, with its graph and its length (hkaAnimation.duration, the header's scalar); nothing of
+    ''' it = no file, or no animation in it.</summary>
+    Friend Shared Function AnimacionDelArchivo(archivo As String, loader As Func(Of String, Byte())) As (Grafo As HkxObjectGraph_Class, Objeto As HkxVirtualObjectGraph_Class, Duracion As Single?)
         If String.IsNullOrEmpty(archivo) Then Return Nothing
         Dim bytes = LoadFirstHkxCandidate(loader, archivo)
         If bytes Is Nothing Then Return Nothing
         Dim g = HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(bytes))
-        Dim a = g.AnimacionesDeclaradas(ClasesDeAnimacion).Select(Function(x) Havok.Canon.Objects.HkObj_HkaAnimation.Leer(g, x)).FirstOrDefault(Function(x) x IsNot Nothing)
-        Return a?.Duration
+        For Each o In g.AnimacionesDeclaradas(ClasesDeAnimacion)
+            Dim a = Havok.Canon.Objects.HkObj_HkaAnimation.Leer(g, o)
+            If a IsNot Nothing Then Return (g, o, a.Duration)
+        Next
+        Return Nothing
     End Function
 
     ''' <summary>Las clases concretas de hkaAnimation de la tabla de reflexion (un archivo sin hkaAnimationContainer se barre por clase).</summary>
@@ -967,17 +1187,23 @@ Public NotInheritable Class BehaviorClipEnumerator
             Dim archivo = If(i < archivos.Count AndAlso Not String.IsNullOrEmpty(archivos(i)), archivos(i), nombres(i))
             If Not String.IsNullOrEmpty(archivo) Then conArchivo.Add(clave(nombres(i)))
         Next
-        Dim carpeta = DirName(NormHkx(proj)) & "\" & p.AnimationPath
         Dim r As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
         For Each kv In indice
             If Not conArchivo.Contains(kv.Key) Then Continue For
-            Dim i = kv.Value
-            Dim nombre = If(nombres(i), If(i < archivos.Count, archivos(i), "")).Replace("/"c, "\"c)
-            Dim ruta = ResolveActorRelative(carpeta, nombre)
-            If String.IsNullOrEmpty(ruta) Then Continue For
-            r(kv.Key) = CanonHkx(ruta.Substring(0, ruta.Length - 1) & "x")
+            Dim ruta = ArchivoDeLaAnimacion(p, proj, kv.Value)
+            If ruta <> "" Then r(kv.Key) = ruta
         Next
         Return r
+    End Function
+
+    ''' <summary>Skyrim SE: the file of the character's animation <paramref name="i"/> (0x140BDF110; <see cref="ArchivosDelPersonajeSse"/>); "" if it has no such
+    ''' one.</summary>
+    Private Shared Function ArchivoDeLaAnimacion(p As PersonajeDelProyecto, proj As String, i As Integer) As String
+        If p Is Nothing OrElse p.AnimationNames Is Nothing OrElse i < 0 OrElse i >= p.AnimationNames.Count Then Return ""
+        Dim archivos = If(p.AnimationFilenames, New List(Of String))
+        Dim nombre = If(p.AnimationNames(i), If(i < archivos.Count, archivos(i), ""))
+        Dim ruta = ResolveActorRelative(DirName(NormHkx(proj)) & "\" & p.AnimationPath, nombre.Replace("/"c, "\"c))
+        Return If(String.IsNullOrEmpty(ruta), "", CanonHkx(ruta.Substring(0, ruta.Length - 1) & "x"))
     End Function
 
     ''' <summary>La clave de un animationName de un hkbClipGenerator (0x140BE6188..61C6): la cola desde la ultima '\', o el nombre entero.</summary>
@@ -1019,17 +1245,6 @@ Public NotInheritable Class BehaviorClipEnumerator
     End Function
 
 
-    ' Actor root de un path de animación = prefijo antes de la subcarpeta estándar. Maneja creatures DLC
-    ' de 3 segmentos: "Actors\DLC03\Angler\Animations\X.hkx" → "Actors\DLC03\Angler".
-    Private Shared Function ActorRootOfAnim(animPath As String) As String
-        If String.IsNullOrWhiteSpace(animPath) Then Return ""
-        For Each marker In {"\Animations\", "\CharacterAssets\", "\Characters\", "\Behaviors\"}
-            Dim i = animPath.IndexOf(marker, StringComparison.OrdinalIgnoreCase)
-            If i > 0 Then Return animPath.Substring(0, i)
-        Next
-        Return DirName(animPath)
-    End Function
-
     ''' <summary>True si el clip rebota en vez de loopear. ⛔ Se normaliza porque la clave del dedup tiene que
     ''' separar por lo que el consumidor REALMENTE hace: en la app los modos 0, 1 y 2 se reproducen los tres en
     ''' loop (decisión del usuario: que un SINGLE_PLAY loopee es deliberado), así que meterlos crudos en la
@@ -1069,7 +1284,7 @@ Public NotInheritable Class BehaviorClipEnumerator
                              "|", c1.ToString("R", ci),
                              "|", (velocidadEfectiva + 0.0F).ToString("R", ci),
                              "|", If(esPingPong, "pp", "lp"),
-                             "|", If(generador.Prefijo Is Nothing, "-", "s:" & generador.Prefijo),
+                             "|", If(generador.Prefijo Is Nothing, "-", "s:" & generador.Prefijo & "#" & generador.AnimationBindingIndex.ToString(ci)),
                              If(generador.Espejo Is Nothing, "", "|m"),
                              If(generador.EspejosDelGrafo Is Nothing, "", "|g" & String.Concat(generador.EspejosDelGrafo.Aditivos.Select(Function(a) If(a, "1", "0")))))
     End Function
@@ -1093,9 +1308,17 @@ Public NotInheritable Class BehaviorClipEnumerator
     ' "Actors\Molerat" + "..\Bloatfly\Animations\X.hkx" = "Actors\Bloatfly\Animations\X.hkx").
     Private Shared Function ResolveActorRelative(actorRoot As String, rel As String) As String
         If String.IsNullOrWhiteSpace(rel) Then Return ""
-        Dim combined = CombineActor(actorRoot, rel)
+        Return SinPuntos(CombineActor(actorRoot, rel))
+    End Function
+
+    ''' <summary>The engine's join of a folder and a path: always one after the other, with «.\» skipped and «..\» going up (0x140EC1280, 0x14167F0B0).</summary>
+    Private Shared Function JuntarRuta(carpeta As String, rel As String) As String
+        Return SinPuntos(carpeta & "\" & rel)
+    End Function
+
+    Private Shared Function SinPuntos(ruta As String) As String
         Dim stack As New List(Of String)
-        For Each seg In combined.Split("\"c)
+        For Each seg In ruta.Split("\"c)
             If seg = "" OrElse seg = "." Then Continue For
             If seg = ".." Then
                 If stack.Count > 0 Then stack.RemoveAt(stack.Count - 1)
@@ -1221,12 +1444,10 @@ Public Class ResolvedAnimationClip
     ''' `Case Else` con ClipPlaybackSpeed = -1 y ReadSingleAt devuelve 0.0F para TODOS los generators de ese
     ''' archivo (HkxBehaviorGraphParser.vb:272-273, :297). Medido: 34 clips con speed 0 en vanilla.</para></summary>
     Public VelocidadReproduccion As Single = 1.0F
-    ''' <summary>pre-S7 paso 5 (5.1, unit 6): the synchronized generator the clip plays under (a Skyrim BSSynchronizedClipGenerator's
-    ''' SyncAnimPrefix), or <see cref="GeneradorSincronizado.SinGenerador"/>. The session binds by it (HkxPoseImportSession.Create).</summary>
+    ''' <summary>pre-S7 paso 5 (5.1, unit 6), S8: the synchronized generator the clip plays under and the actor's part in it, a paired clip of Fallout 4, or <see cref="GeneradorSincronizado.SinGenerador"/>. The session binds by it (HkxPoseImportSession.Create).</summary>
     Public Generador As GeneradorSincronizado = GeneradorSincronizado.SinGenerador
-    ''' <summary>Aditivo: el archivo de animación resuelto tiene hkaAnimationBinding.BlendHint &lt;&gt; 0
-    ''' (1=ADDITIVE_DEPRECATED, 2=ADDITIVE; ambos = overlay, no pose standalone). Lo puebla
-    ''' DetectHkxFlags (lazy, carga el archivo). El selector lo muestra con insignia ⊕.</summary>
+    ''' <summary>Aditivo (overlay, no pose standalone): lo que contesta el dueño único, <see cref="GeneradorSincronizado.EsAditivo"/>, con el blendHint del
+    ''' archivo. Lo puebla DetectHkxFlags (lazy, carga el archivo). El selector lo muestra con insignia ⊕.</summary>
     Public IsAdditive As Boolean = False
     ''' <summary>El crop que declara el hkbClipGenerator NO se puede honrar y el clip se va a reproducir
     ''' ENTERO. Lo decide <c>HkxAnimationPlayer.RangoDeCrop</c>, la MISMA funcion que despues aplica el

@@ -42,6 +42,7 @@ Partial Public Class LoadOrderPreflight_Form
         ButtonUnmarkAll = New Button()
         ListViewPlugins = New ListView()
         ColumnHeaderOrder = New ColumnHeader()
+        ColumnHeaderNote = New ColumnHeader()
         ButtonResetOrder = New Button()
         ButtonMoveUp = New Button()
         ButtonMoveDown = New Button()
@@ -240,11 +241,12 @@ Partial Public Class LoadOrderPreflight_Form
         '
         ListViewPlugins.Anchor = AnchorStyles.Top Or AnchorStyles.Bottom Or AnchorStyles.Left Or AnchorStyles.Right
         ListViewPlugins.CheckBoxes = True
-        ListViewPlugins.Columns.AddRange(New ColumnHeader() {ColumnHeaderPlugin, ColumnHeaderState, ColumnHeaderOrder})
+        ListViewPlugins.Columns.AddRange(New ColumnHeader() {ColumnHeaderPlugin, ColumnHeaderState, ColumnHeaderOrder, ColumnHeaderNote})
         ListViewPlugins.FullRowSelect = True
         ListViewPlugins.GridLines = True
         ListViewPlugins.Location = New Point(12, 156)
         ListViewPlugins.Name = "ListViewPlugins"
+        ListViewPlugins.ShowItemToolTips = True
         ListViewPlugins.Size = New Size(680, 465)
         ListViewPlugins.TabIndex = 8
         ListViewPlugins.UseCompatibleStateImageBehavior = False
@@ -253,17 +255,22 @@ Partial Public Class LoadOrderPreflight_Form
         ' ColumnHeaderPlugin
         '
         ColumnHeaderPlugin.Text = "Plugin"
-        ColumnHeaderPlugin.Width = 440
+        ColumnHeaderPlugin.Width = 270
         '
         ' ColumnHeaderState
         '
         ColumnHeaderState.Text = "State"
-        ColumnHeaderState.Width = 110
+        ColumnHeaderState.Width = 70
         '
         ' ColumnHeaderOrder
         '
         ColumnHeaderOrder.Text = "Load #"
-        ColumnHeaderOrder.Width = 105
+        ColumnHeaderOrder.Width = 60
+        '
+        ' ColumnHeaderNote
+        '
+        ColumnHeaderNote.Text = "Note"
+        ColumnHeaderNote.Width = 255
         '
         ' ButtonMoveUp
         '
@@ -340,6 +347,7 @@ Partial Public Class LoadOrderPreflight_Form
         '
         ' LabelStatus
         '
+        LabelStatus.AutoEllipsis = True
         LabelStatus.Anchor = AnchorStyles.Bottom Or AnchorStyles.Left Or AnchorStyles.Right
         LabelStatus.Location = New Point(12, 679)
         LabelStatus.Name = "LabelStatus"
@@ -443,6 +451,7 @@ Partial Public Class LoadOrderPreflight_Form
     Friend WithEvents ButtonUnmarkAll As Button
     Friend WithEvents ListViewPlugins As ListView
     Friend WithEvents ColumnHeaderOrder As ColumnHeader
+    Friend WithEvents ColumnHeaderNote As ColumnHeader
     Friend WithEvents ButtonResetOrder As Button
     Friend WithEvents ButtonMoveUp As Button
     Friend WithEvents ButtonMoveDown As Button

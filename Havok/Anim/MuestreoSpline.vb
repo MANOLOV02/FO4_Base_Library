@@ -156,6 +156,11 @@ Public NotInheritable Class HkaSplineMuestreador
         Return Muestrear(t, _nT, transforms, _nF, floats)
     End Function
 
+    ''' <summary>The float tracks alone at <paramref name="t"/>: the same function with no transform track (samplePartialTracks, 0x1419B1978 je).</summary>
+    Friend Function FloatsAtTime(t As Single, floats As Single()) As Integer
+        Return Muestrear(t, 0, Array.Empty(Of Single)(), _nF, floats)
+    End Function
+
     ''' <summary>Igual, con buffers nuevos en cero.</summary>
     Public Function PoseAtTime(t As Single) As (Transforms As Single(), Floats As Single(), Bloque As Integer)
         Dim tr(Math.Max(0, 12 * _nT) - 1) As Single
