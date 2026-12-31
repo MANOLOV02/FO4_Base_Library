@@ -28,7 +28,7 @@ Imports OpenTK.Mathematics
 ''' <list type="bullet">
 ''' <item><see cref="IsTurnedOff"/>: the file or its graph leaves it off - with an alpha of 0 it is, whatever faint rest a palette's first row holds. It says what a piece shows when it is opened alone
 ''' (ShowsAtRest: a piece its graph leaves with nothing is shown as the file has it, with a notice, 20-dec-2026; the editor's markers of a file with nothing else, 19-dec-2026) and what Export Model leaves out.</item>
-''' <item><see cref="PaintsNothing"/>: the game leaves no pixel of it, exactly - 1 of 255 is a pixel. It says what the view makes no room for (PreviewModel.OccupiesView: the framing, the editor's near, the box of
+''' <item><see cref="PaintsNothing"/>: the game leaves no pixel of it, exactly - 1 of 255 is a pixel -, or its opacity is its switch and it is off, whatever faint rest a palette's first row holds (HeldOff; user decision of 31-dec-2026). It says what the view makes no room for (PreviewModel.OccupiesView: the framing, the editor's near, the box of
 ''' the shadow maps; 30-dec-2026). One question for both would open a magic effect almost invisible and without its notice, or cut the smoke of an explosion.</item>
 ''' </list>
 ''' NoColourPass is the other question, of the shapes the game may well show: they have no pass that writes colour.
@@ -89,7 +89,12 @@ Friend Module ShapePaintLaw
         If Not porSuAlfa AndAlso (Not isSse OrElse (Not m.IsBGEM() AndAlso Not ea.Test)) Then Return sinTamano()
         Dim shader = nif.GetShader(shape), rest = RestOf(nif, shape, shader, porTarget, isSse, lectura), alpha = If(viewAlpha, rest.Value(RestVariable.Alpha, m.Alpha))
         If ea.Present AndAlso m.NifAlphaPropertyPresent Then ea.Threshold = CByte(rest.Value(RestVariable.AlphaTestRef, ea.Threshold))
-        If (porSuAlfa AndAlso alpha = 0.0F AndAlso (Not byThePixel OrElse ZeroAlphaLeavesNothing(nif, shape, m, shader, ea, alpha, isSse, fromVertices:=False, lookup))) OrElse sinTamano() Then Return True
+        If porSuAlfa AndAlso alpha = 0.0F Then
+            If Not byThePixel OrElse ZeroAlphaLeavesNothing(nif, shape, m, shader, ea, alpha, isSse, fromVertices:=False, lookup) Then Return True
+            ' what is left is a palette's first row: of a shape that is switched off, no room for it
+            If lookup IsNot Nothing AndAlso HeldOff(nif, shape, porTarget, lectura) Then Return True
+        End If
+        If sinTamano() Then Return True
         If porSuAlfa AndAlso Not VertexAlphaAbove(nif, shape, shader, m, 0.0F) AndAlso
            (Not byThePixel OrElse ZeroAlphaLeavesNothing(nif, shape, m, shader, ea, alpha, isSse, fromVertices:=True, lookup)) Then Return True
         If Not isSse Then Return False
@@ -118,6 +123,39 @@ Friend Module ShapePaintLaw
         Return New SseRenderPassLaw.SseShapeInputs With {.IsEffect = True, .Alpha = alpha, .SoftEffect = m.SoftEnabled, .HasNormals = g IsNot Nothing AndAlso g.HasNormals,
             .AlphaPropertyPresent = m.NifAlphaPropertyPresent OrElse ea.Blend, .Blend = ea.Blend, .Test = ea.Test, .TestRef = ea.Threshold, .ZTest = m.ZBufferTest, .ZWrite = m.ZBufferWrite, .Decal = m.RendersAsDecal(),
             .HairSoftLighting = (CUInt(shader.ShaderFlags_SSPF1) And (1UI << 18)) <> 0UI, .NoTransparencyMultisampling = (CUInt(shader.ShaderFlags_SSPF2) And (1UI << 22)) <> 0UI}
+    End Function
+
+    ''' <summary>The effect's opacity is its switch, and it is off: the sequences its own graph runs at rest hold it at 0 from end to end, and another one raises it, which the graph runs when an event comes (the water
+    ''' splash under what floats, Fallout 4: hoverpickfx.nif, `waterOn`, 0x140C71F80). An opacity that starts at 0 and rises by itself (an explosion's smoke) is not off, nor one that nothing says is ever raised.</summary>
+    Private Function HeldOff(nif As Nifcontent_Class_Manolo, shape As INiShape, porTarget As Dictionary(Of NiObject, List(Of NiTimeController)), lectura As SseOwnGraphLaw.GraphReading) As Boolean
+#If DEBUG Then
+        ' ParityGate paints-nothing [pn-held-off]'s directed mutant: what the palette leaves of it counts (before)
+        If Fo4GBufferConstants.GateMutantOn("held-off-counts") Then Return False
+#End If
+        Dim m = SseOwnGraphLaw.RestOfModel(nif, lectura)
+        If m Is Nothing OrElse m.CanRun.Count = 0 Then Return False
+        Dim suya = nif.ListasDeReposo(shape, porTarget).DeShader.OfType(Of BSEffectShaderPropertyFloatController)().Where(Function(c) c.ControlledVariable = EffectShaderControlledVariable.AlphaTransparency).ToList()
+        If suya.Count = 0 Then Return False
+        For Each c In suya
+            Dim bl = If(c.Interpolator Is Nothing, Nothing, TryCast(nif.GetBlock(c.Interpolator), NiBlendInterpolator)), corren As List(Of SseOwnGraphLaw.ActiveItem) = Nothing
+            If bl Is Nothing OrElse Not m.Items.TryGetValue(bl, corren) Then Return False
+            Dim pesan = corren.Where(Function(i) i.Weight <> 0.0F).Select(Function(i) ValoresDe(nif, i.Interpolator)).ToList()
+            If pesan.Count = 0 OrElse Not pesan.All(Function(v) v.Todos AndAlso v.Mayor <= 0.0F) Then Return False
+        Next
+        Return m.CanRun.Any(Function(s) s.ControlledBlocks IsNot Nothing AndAlso s.ControlledBlocks.Any(
+            Function(b) b.Controller IsNot Nothing AndAlso b.Interpolator IsNot Nothing AndAlso suya.Contains(TryCast(nif.GetBlock(b.Controller), BSEffectShaderPropertyFloatController)) AndAlso
+                        ValoresDe(nif, nif.GetBlock(b.Interpolator)).Mayor > 0.0F))
+    End Function
+
+    ''' <summary>The largest value <paramref name="i"/> holds, of its keys or, without them, its pose, and whether no value of its curve is above it. That is known of straight and held keys, and of tangents all at 0; not
+    ''' of others, nor of the keys whose tangents come from the ones beside them (TBC). One that writes nothing - a pose of -FLT_MAX, Fallout 4 0x14174C400, Skyrim SE 0x140F6ECB0 - holds no value.</summary>
+    Private Function ValoresDe(nif As Nifcontent_Class_Manolo, i As NiInterpolator) As (Mayor As Single, Todos As Boolean)
+        Dim f = TryCast(i, NiFloatInterpolator)
+        If f Is Nothing Then Return (Single.MinValue, False)
+        Dim datos = If(f.Data Is Nothing, Nothing, nif.GetBlock(f.Data))
+        If datos Is Nothing OrElse datos.Data.Keys Is Nothing OrElse datos.Data.Keys.Count = 0 Then Return (f.Value, f.Value <> Single.MinValue)
+        Dim llaves = datos.Data.Keys, tipo = datos.Data.Interpolation
+        Return (llaves.Max(Function(k) k.Value), tipo = KeyType.LINEAR_KEY OrElse tipo = KeyType.CONST_KEY OrElse (tipo = KeyType.QUADRATIC_KEY AndAlso llaves.All(Function(k) k.Forward = 0.0F AndAlso k.Backward = 0.0F)))
     End Function
 
     ''' <summary>With an alpha of 0 - its own at rest or, <paramref name="fromVertices"/>, its vertices' - the pixel shader leaves no pixel. True for a lighting shape. Of the effect pixel shaders of the two

@@ -11,7 +11,7 @@ Imports FO4_Base_Library.Canon.CanonInterpretacion
 '''
 ''' SET vs ADD semantics fall out naturally from this order: each ShapeMaterialOverrides.ApplyMaterialSwap
 ''' mutates the shape's current material in place, so a later ADD acts on whatever the previous SET left
-''' there; a ColorRemappingIndex property accumulates into the instance's index (ola 0c pto 17), which
+''' there; a ColorRemappingIndex property goes into the instance's index by the engine's account (InstancePropertyLaw.OpFloat), which
 ''' ShapeMaterialOverrides.ApplyColorRemapIndex writes once per shape.
 ''' No vanilla case mixes SET+ADD inside a single combination's Properties (33 NPC_ cases
 ''' have multiple MSWPs of the same op kind), but the order-respecting walk handles both
@@ -22,8 +22,8 @@ Imports FO4_Base_Library.Canon.CanonInterpretacion
 ''' (idx 4 / 5) for NPC_. WEAP is parsed but ignored for shape rendering (weapon meshes are
 ''' a separate path).
 '''
-''' Non-visual properties (Keywords, ForcedInventory, Weight, Value, Rating, etc.) are
-''' silently skipped — they have no rendering side-effect.
+''' Properties that change no shape are silently skipped (Keywords, Weight, Value, Rating, etc.). ForcedInventory is one of
+''' them here and is seen anyway: it puts garments on the actor (ForcedInventoryLaw), which come with shapes of their own.
 '''
 ''' OMOD chunks (an OMOD with a non-empty ModelPath) are NOT applied here — they hang by their connect point, a different path
 ''' (the actor's tree, ConnectPointTreeLaw, pre-S7 F1-H0). They're logged with [OMOD-MESH-DEFERRED].
@@ -53,7 +53,7 @@ Public Module OmodResolutionApplier
 
         ' pre-S7 paso 7c (rv-81, propuesta §2.10.13 «El orden de las propiedades, un dueño»): the engine's walk (PropiedadesEnOrdenDelMotor).
         For Each x In PropiedadesEnOrdenDelMotor(res, formTypeContext)
-            ApplyOneProperty(x.Propiedad, formTypeContext, shapeList, pm, x.Fuente, remap)
+            ApplyOneProperty(x.Propiedad, formTypeContext, shapeList, pm, x.Fuente, remap, res, x.Include)
         Next
     End Sub
 
@@ -131,7 +131,9 @@ Public Module OmodResolutionApplier
                                  shapes As IEnumerable(Of IRenderableShape),
                                  pm As PluginManager,
                                  sourceTag As String,
-                                 remap As ShapeMaterialOverrides.ColorRemapInputs)
+                                 remap As ShapeMaterialOverrides.ColorRemapInputs,
+                                 res As ObjectTemplateResolver.CombinationResolution,
+                                 include As Integer)
         Dim prop = vista.LeerPropiedad()
         Dim logEnabled = Logger.Enabled
         ' Dispatch by (FormType context, PropertyIdx) — only visual properties produce side-effects.
@@ -164,7 +166,7 @@ Public Module OmodResolutionApplier
 
         Select Case dispatched
             Case "CREMAP"
-                ApplyColorRemapProp(prop, sourceTag, remap)
+                ApplyColorRemapProp(vista, prop.Value1, formTypeContext, remap, InstancePropertyLaw.RangoDe(res, include))
             Case "MSWP"
                 ApplyMswpProp(prop, pm, sourceTag, remap)
         End Select
@@ -185,28 +187,18 @@ Public Module OmodResolutionApplier
         ShapeMaterialOverrides.EditInstanceSwaps(remap.InstanceSwaps, CInt(prop.FunctionType), mswpFid)
     End Sub
 
-    ''' <summary>Ola 0c pto 17: an OMOD ColorRemappingIndex property accumulates into the instance's index (+0x44, read by vfunc +0x80,
-    ''' ARMO 0x1404612A0); ShapeMaterialOverrides.ApplyColorRemapIndex writes it once per shape. SET = the value; ADD = the current value
-    ''' + Value1. NOT TRACED (declared, user decision 12-oct-2026: future): the writer of +0x44 (the float property law SET / ADD /
-    ''' MUL_ADD) - an ADD with no value yet and MUL_ADD are not applied, and logged. Census 12-oct (omod_muladd.py): the 69
-    ''' ColorRemappingIndex properties of the 80 plugins are all SET.</summary>
-    Private Sub ApplyColorRemapProp(prop As OMOD_Property,
-                                    sourceTag As String,
-                                    remap As ShapeMaterialOverrides.ColorRemapInputs)
-        Select Case prop.FunctionType
-            Case 0
-                remap.Instance = prop.Value1
-            Case 2
-                If remap.Instance.HasValue Then
-                    remap.Instance = remap.Instance.Value + prop.Value1
-                ElseIf Logger.Enabled Then
-                    Logger.LogLazy(Function() $"[CREMAP-ADD-NO-BASE] src={sourceTag} v1={prop.Value1:F4} - the instance index has no value yet; its initial value is not traced")
-                End If
-            Case 1
-                If Logger.Enabled Then
-                    Logger.LogLazy(Function() $"[CREMAP-MUL_ADD-STUB] src={sourceTag} v1={prop.Value1:F4} v2={prop.Value2:F4} - MUL_ADD not implemented (future)")
-                End If
-        End Select
+    ''' <summary>An OMOD ColorRemappingIndex property on the instance's index (InstancePropertyLaw.OpFloat; ARMO 0x140463370 -&gt; [inst+0x44], NPC_ 0x1406600D0 -&gt; [inst+0x30]), which
+    ''' ShapeMaterialOverrides.ApplyColorRemapIndex writes once per shape. The «base» a MUL_ADD multiplies is the form's base instance's index: FLT_MAX in an ARMO (its instance is born with it and no
+    ''' loader writes it), 0 in an NPC_ (it has no base instance, 0x1402623E0, 0x14066011A).</summary>
+    Private Sub ApplyColorRemapProp(vista As Canon.IBloque_Properties4, valor1 As Single, formTypeContext As String,
+                                    remap As ShapeMaterialOverrides.ColorRemapInputs, rango As Byte)
+        Dim base = If(formTypeContext = "NPC_", 0.0F, InstancePropertyLaw.SinIndice)
+#If DEBUG Then
+        ' ParityGate color-remap-law [cri-forms]'s directed mutant: an ARMO's base index 0, as an NPC_'s
+        If Fo4GBufferConstants.GateMutantOn("cri-base-cero") Then base = 0.0F
+#End If
+        remap.Instance = InstancePropertyLaw.OpFloat(valor1, vista.PropertyFunctionType, InstancePropertyLaw.Paso16(vista.PropertyStep, InstancePropertyLaw.VersionDelNodo(vista.Node)),
+                                                     remap.Instance, base, rango)
     End Sub
 
 End Module

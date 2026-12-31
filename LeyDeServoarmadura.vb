@@ -6,8 +6,7 @@
 ' 0x140CAE960 -> 0x140CBDF90 -> 0x140CE5E20), and inside the power armor (0x1409893F0) redoes it (0x140CA8D4B -> 0x1409883D0): the frame of
 ' the inventory is removed and another one elected (0x1409884C4 -> 0x140987EF0) and put on (0x14098859A), then every ARMO ArmorTypePower of
 ' the inventory in its order (0x1409885E1 -> 0x140990060). A piece put on takes off the whole of each worn piece that shares a biped slot
-' with it (0x140CAECC4..EF5D), one after the other (Puestas). The collector then draws them through its one EquipResolver.Resolve with the app's
-' own «extended underarmor» rule OFF inside (§10.1, re_segunda_vestida.md §8: on, 1.177 of 2.880 draws come out wrong) - ONE place, OpcionesDeEquipo.
+' with it (0x140CAECC4..EF5D), one after the other (Puestas, over EquipResolver.PutOn). The collector draws what comes out of it, worn already.
 ' The law is written over abstract pieces (Pieza) so the gate (ParityGate power-armor-law) feeds it the emulated exe's cases
 ' (oraculos\exportar_ley_pa.py); the app builds the pieces from the records (PiezaDeArmo).
 ' =====================================================================================
@@ -144,17 +143,11 @@ Public Module LeyDeServoarmadura
     End Function
 
     ''' <summary>RULE 2 of §10.1, the order the pieces are put on: the outfit (0x140CA8D43), the frame (0x14098859A) and every ARMO ArmorTypePower of
-    ''' the inventory in its order (0x1409885E1 -> 0x140990060). A piece put on again while still worn changes nothing (0x140CAD357..35F), and one
-    ''' taken off in between is put back: each piece keeps its LAST place (Puestas reads the sequence in this order).</summary>
+    ''' the inventory in its order (0x1409885E1 -> 0x140990060): a piece of the outfit that is ArmorTypePower has two turns (<see cref="Puestas"/>).</summary>
     Public Function Secuencia(atuendo As IList(Of Pieza), placas As IList(Of Pieza), marcoDeLaEntrada As Pieza, marco As Pieza, atuendoAntes As Boolean,
                               kwArmadura As UInteger, kwMarco As UInteger) As List(Of Pieza)
         Dim inv = InventarioDeLaSegunda(atuendo, placas, marcoDeLaEntrada, marco, atuendoAntes, kwMarco)
-        Dim todo = SinRepetir(atuendo).Concat({marco}).Concat(inv.Where(Function(p) p.Keywords.Contains(kwArmadura))).ToList()
-        Dim ultima As New Dictionary(Of String, Integer)
-        For i = 0 To todo.Count - 1
-            ultima(todo(i).Clave()) = i
-        Next
-        Return todo.Where(Function(p, i) ultima(p.Clave()) = i).ToList()
+        Return SinRepetir(atuendo).Concat({marco}).Concat(inv.Where(Function(p) p.Keywords.Contains(kwArmadura))).ToList()
     End Function
 
     ''' <summary>svi-01: the entry's condition on what is WORN (re.md §1, reader 1 0x140505006..084): with PFRN on the base (the caller's
@@ -172,39 +165,21 @@ Public Module LeyDeServoarmadura
         Return Not lleva
     End Function
 
-    ''' <summary>THE ONE PLACE the app's «extended underarmor» rule is turned off: inside the power armor (sv-12; re_segunda_vestida.md §8). Outside it
-    ''' stays as it is.</summary>
-    Public Function OpcionesDeEquipo(adentro As Boolean) As EquipResolver.EquipOptions
-        ' (since Puestas the collector gets pieces with no biped slot in common, and the rule acts only on pieces that overlap: ParityGate
-        ' power-armor-law measures how many drawn pieces it would change: 0 in every case inside; it stays off here so a geometry wider than a
-        ' BOD2 cannot take a piece away)
-        Return New EquipResolver.EquipOptions With {.ExtendedUnderarmorException = Not adentro}
-    End Function
-
-    ''' <summary>RULE 3 of §10.1, what stays worn: the pieces put on in the order of the sequence, each one taking off the WHOLE of every worn piece that
-    ''' shares a biped slot with it (0x140CAECC4..EF5D: for each slot of its BOD2, the piece the biped holds there is taken off); a piece already worn
-    ''' changes nothing (0x140CAD357..35F); a piece with no armature for the race is not in the biped, so it neither takes off nor is taken off and stays
-    ''' worn. Written as the exe does it, one piece after the other: EquipResolver.Resolve («the last one wins», descending) is not the same when a piece
-    ''' taken off had taken off an earlier one (ParityGate power-armor-law over the emulated exe, azar006: «otro cuerpo» takes off «cuero torso» and the
-    ''' frame takes off «otro cuerpo»; Resolve leaves «cuero torso»).</summary>
-    Public Function Puestas(secuencia As IList(Of Pieza)) As List(Of Pieza)
-        Dim puesto As New List(Of Pieza)
+    ''' <summary>RULE 3 of §10.1, what stays worn: the pieces put on in the order of the sequence (EquipResolver.PutOn, the one writing of the law); a piece still worn when its turn comes again changes nothing
+    ''' (0x140CAD357..35F). <paramref name="inventario"/>: the order the worn pieces are looked up in, when it is not the sequence's (<see cref="InventarioDeLaSegunda"/>). The result keeps each piece at its last turn.</summary>
+    Public Function Puestas(secuencia As IList(Of Pieza), Optional inventario As IList(Of Pieza) = Nothing) As List(Of Pieza)
+        Dim lugar As New Dictionary(Of String, Integer), turno As New Dictionary(Of String, Integer)
+        For Each p In If(inventario, secuencia) : lugar.TryAdd(p.Clave(), lugar.Count) : Next
+        For i = 0 To secuencia.Count - 1
+            turno(secuencia(i).Clave()) = i
+            lugar.TryAdd(secuencia(i).Clave(), lugar.Count)
+        Next
+        Dim puesto As New List(Of Pieza), cuelgan As New HashSet(Of Pieza)
         For Each p In secuencia
             If puesto.Any(Function(x) x.Clave() = p.Clave()) Then Continue For
-            If p.TieneArma Then puesto.RemoveAll(Function(x) x.TieneArma AndAlso (x.Mascara And p.Mascara) <> 0UI)
-            puesto.Add(p)
+            EquipResolver.PutOn(puesto, cuelgan, p, Function(x) x.Mascara, p.TieneArma, Function(x) False, Function(x) lugar(x.Clave()) < lugar(p.Clave()))
         Next
-        Return puesto
-    End Function
-
-    ''' <summary>What the collector draws of <paramref name="puestas"/>: its one EquipResolver.Resolve, with the options of <see cref="OpcionesDeEquipo"/> (the
-    ''' biped slots of each piece, and its armatures' geometry, <paramref name="geometria"/>, which the app's own «extended underarmor» rule reads); the
-    ''' pieces with no armature are not drawn.</summary>
-    Public Function Dibujadas(puestas As IList(Of Pieza), geometria As Func(Of Pieza, UInteger), adentro As Boolean) As List(Of Pieza)
-        Dim items = puestas.Where(Function(p) p.TieneArma).Select(Function(p, i) New EquipResolver.EquipItem With {.ArmoFormID = p.FormID, .EquipMask = p.Mascara,
-                                                                                                                    .GeometryMask = geometria(p), .Order = i, .Tag = p}).ToList()
-        Dim res = EquipResolver.Resolve(items, OpcionesDeEquipo(adentro))
-        Return res.Winners.OrderBy(Function(x) x.Order).Select(Function(x) DirectCast(x.Tag, Pieza)).ToList()
+        Return puesto.OrderBy(Function(x) turno(x.Clave())).ToList()
     End Function
 
     Private Function SinRepetir(l As IList(Of Pieza)) As List(Of Pieza)

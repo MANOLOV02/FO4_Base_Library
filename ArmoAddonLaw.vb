@@ -10,7 +10,7 @@ Option Explicit On
 ''' engine's order (<see cref="OmodResolutionApplier.PropiedadesEnOrdenDelMotor"/>, the one owner of the order, rv-81) with each one's rank
 ''' (<see cref="OmodRankLaw"/>); with no instance (the skin, 0x140359739 -&gt; 0x140436B50 with r8 = 0) the FNAM (0x1405237D0..E5,
 ''' 0x14035973E);</item>
-''' <item>the operation (<see cref="AddonIndexOp"/>): 0x1404632D0 -&gt; 0x14043A120, entire;</item>
+''' <item>the operation (<see cref="InstancePropertyLaw.OpEntera"/>): 0x1404632D0 -&gt; 0x14043A120, entire;</item>
 ''' <item>the groups (<see cref="GruposCargados"/>): the rule of 0x1404629D0.</item>
 ''' </list>
 ''' The slot rule (which loaded ARMA keeps each biped slot, P-RANURA) is pre-S7 paso 7e's.</summary>
@@ -18,67 +18,6 @@ Public Module ArmoAddonLaw
 
     ''' <summary>The AddonIndex property's index in the ARMO's handler table (0x142EE1570 + 7 * 0x30 = 0x142EE16C0 -&gt; 0x1404632D0).</summary>
     Public Const PropiedadAddonIndex As UShort = 7US
-
-    ''' <summary>C- = [0x14248F8B4] = 0xBC23D70A (-0.01) and C+ = [0x142929400] = 0x3C23D70A (+0.01), the constants of 0x14043A120.</summary>
-    Private ReadOnly CNeg As Single = BitConverter.Int32BitsToSingle(CInt(&HBC23D70AUI - &H100000000L))
-    Private ReadOnly CPos As Single = BitConverter.Int32BitsToSingle(&H3C23D70A)
-    ''' <summary>100.0 = [0x142929588] (0x42C80000), the step's scale in the loader 0x14043A630.</summary>
-    Private Const Cien As Single = 100.0F
-
-    ''' <summary>The Form Version the bytes of <paramref name="nodo"/> were parsed with: the first node up the tree that carries it (the
-    ''' record's root, or the graft of a template's field, CanonHerencia.Materializar). A tree created in memory (-1) is a new record: the
-    ''' version the CK / xEdit stamp on one (WbCore VersionPorDefecto, wbImplementation.pas:10145-10152, 131 in Fallout 4).</summary>
-    Public Function VersionDelNodo(nodo As Canon.WbNode) As UShort
-        Dim n = nodo
-        While n IsNot Nothing
-            If n.ParsedFormVersion >= 0 Then Return CUShort(n.ParsedFormVersion)
-            n = n.Parent
-        End While
-        Return Canon.WbContext.VersionPorDefecto(Canon.WbGame.Fallout4)
-    End Function
-
-    ''' <summary>The loader 0x14043A630's [p+0xC]: the low 16 bits of cvttss2si(step * 100.0f) (0x14043A79C, 0x14043A7D2..7D6), from Form
-    ''' Version 0x58 (24-byte properties); before, 20 bytes and the step is 0.0 (0x14043A640..643, 0x14043A74E..757).</summary>
-    Public Function Paso16(paso As Single, versionDelForm As UShort) As Short
-        If versionDelForm < &H58US Then Return 0S
-        Dim x As Single = paso * Cien
-        Dim v = EngineX86.Cvttss2si(x) And &HFFFF
-        Return CShort(If(v >= &H8000, v - &H10000, v))
-    End Function
-
-    ''' <summary>0x14043A120, entire (rv-75 §1.3): op = function &amp; 3 (the loader's [p+8] bits 11..12); rm1 = rank - 1 (0 with rank 0);
-    ''' s = the step as int16; everything in float32 (cvtdq2ps, mulss, addss) and truncated by cvttss2si (EngineX86.Cvttss2si), with 32-bit
-    ''' wrapping integers; the exe does not look at the value type: SET and ADD read [p] as an integer, MUL_ADD as a float.
-    ''' <list type="bullet">
-    ''' <item>0 SET: [p] - cvttss2si((s * C-) * rm1) (0x14043A1C5..1FC);</item>
-    ''' <item>2 ADD: ([p] - cvttss2si((s * C-) * rm1)) + actual (0x14043A141..17B);</item>
-    ''' <item>1 MUL_ADD: cvttss2si(((s * C+) * rm1 + [p] as float) * float(base)) + actual (0x14043A17F..1C4);</item>
-    ''' <item>3: actual (0x14043A13F -&gt; 0x14043A17C).</item>
-    ''' </list>
-    ''' The handler 0x1404632D0 keeps the low 16 bits (<see cref="Guardado"/>).</summary>
-    Public Function AddonIndexOp(valor1 As UInteger, funcion As Byte, paso16 As Short, actual As UShort, base As UShort, rango As Byte) As UInteger
-        Dim op = funcion And CByte(3)
-#If DEBUG Then
-        ' mutant addon-ley-escrita (ParityGate object-template-law [addon-ley]): the law written before round 4 (pre_s7\scripts\emu_addon.py
-        ' Law.op_written): SET = value, ADD = actual + value, MUL_ADD = actual + value * base (integers), no step
-        If Fo4GBufferConstants.GateMutantOn("addon-ley-escrita") Then
-            If op = 0 Then Return valor1
-            If op = 2 Then Return CUInt((CLng(actual) + valor1) And &HFFFFFFFFL)
-            If op = 1 Then Return CUInt((CLng(actual) + CLng(BitConverter.ToInt32(BitConverter.GetBytes(valor1), 0)) * base) And &HFFFFFFFFL)
-            Return actual
-        End If
-#End If
-        If op = 3 Then Return actual
-        Dim rm1 As Integer = If(rango <> 0, CInt(rango) - 1, 0)
-        Dim s As Single = CSng(paso16)
-        Dim t As Single = CSng(CSng(s * If(op = 1, CPos, CNeg)) * CSng(rm1))
-        If op = 1 Then
-            Dim x As Single = CSng(CSng(t + BitConverter.UInt32BitsToSingle(valor1)) * CSng(CInt(base)))
-            Return CUInt((CLng(EngineX86.Cvttss2si(x)) + actual) And &HFFFFFFFFL)
-        End If
-        Dim r = CUInt((CLng(valor1) - EngineX86.Cvttss2si(t)) And &HFFFFFFFFL)
-        Return If(op = 0, r, CUInt((CLng(r) + actual) And &HFFFFFFFFL))
-    End Function
 
     ''' <summary>What 0x1404632D0 stores in [inst+0x56]: the low 16 bits of the operation (0x14046331B..33E).</summary>
     Public Function Guardado(resultado As UInteger) As UShort
@@ -95,7 +34,7 @@ Public Module ArmoAddonLaw
 
     ''' <summary>The requested index of a worn ARMO: from its base instance (<see cref="PedidoBase"/>), each AddonIndex property (index 7) of
     ''' <paramref name="res"/> in the engine's order (0x140463930: priorities, passes, the combination and its mothers with rank 1 and every
-    ''' included OMOD with its entry's rank, 0x140463981 / 0x140463CDE..D08) folded by <see cref="AddonIndexOp"/>. An empty resolution (the
+    ''' included OMOD with its entry's rank, InstancePropertyLaw.RangoDe) folded by <see cref="InstancePropertyLaw.OpEntera"/>. An empty resolution (the
     ''' skin, an ARMO without Object Template) gives the FNAM.</summary>
     Public Function PedidoAddon(armo As Canon.ArmoFO4, res As ObjectTemplateResolver.CombinationResolution) As UShort
         Dim baseIdx = PedidoBase(armo)
@@ -104,15 +43,9 @@ Public Module ArmoAddonLaw
         For Each x In OmodResolutionApplier.PropiedadesEnOrdenDelMotor(res, "ARMO")
             Dim p = x.Propiedad
             If p Is Nothing OrElse p.[Property] <> PropiedadAddonIndex Then Continue For
-            Dim rango As Byte = 1
-            If x.Include >= 0 Then
-                If x.Include >= res.IncludedOmodRank.Count Then
-                    Throw New InvalidOperationException($"ArmoAddonLaw.PedidoAddon: include {x.Include} has no rank (the resolution lists {res.IncludedOmodRank.Count}); every resolution carries one rank per include (OmodRankLaw)")
-                End If
-                rango = res.IncludedOmodRank(x.Include)
-            End If
             Dim valor1 = BitConverter.SingleToUInt32Bits(Canon.CanonInterpretacion.LeerPropiedad(p).Value1)
-            actual = Guardado(AddonIndexOp(valor1, p.PropertyFunctionType, Paso16(p.PropertyStep, VersionDelNodo(p.Node)), actual, baseIdx, rango))
+            Dim paso = InstancePropertyLaw.Paso16(p.PropertyStep, InstancePropertyLaw.VersionDelNodo(p.Node))
+            actual = Guardado(InstancePropertyLaw.OpEntera(valor1, p.PropertyFunctionType, paso, actual, baseIdx, InstancePropertyLaw.RangoDe(res, x.Include)))
         Next
         Return actual
     End Function

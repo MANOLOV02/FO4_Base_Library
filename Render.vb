@@ -4872,11 +4872,16 @@ Public Class PreviewControl
             UpdateProjection(True)                                  ' the camera stays: nothing to frame
             Return
         End If
-        Dim sinContestar = Model.UnansweredAlphas
+        Dim sinContestar As New HashSet(Of PreviewModel.RenderableMesh)(ReferenceEqualityComparer.Instance)
         camera = New OrbitCamera()
         ' the angles this view is left with: the framing of what turns to the camera is the one of the view it is drawn in (CenterCamera)
         Dim conservaAngulos = Not Config_App.Current.Settings_Camara.ResetAngles And Not Force
-        CenterCamera(If(conservaAngulos, oldcamera.angleX, 0F), If(conservaAngulos, oldcamera.angleY, 0F))
+        Model.Unanswered = sinContestar
+        Try
+            CenterCamera(If(conservaAngulos, oldcamera.angleX, 0F), If(conservaAngulos, oldcamera.angleY, 0F))
+        Finally
+            Model.Unanswered = Nothing
+        End Try
 
         If conservaAngulos Then
             camera.angleX = oldcamera.angleX
@@ -4889,7 +4894,7 @@ Public Class PreviewControl
                 camera.distance = Math.Clamp(camera.distance, camera.MinDistance, camera.MaxDistance)
             End If
         End If
-        If Model.UnansweredAlphas <> sinContestar Then _framingDue = New FramingDue(oldcamera, Force, camera)
+        If sinContestar.Count > 0 Then _framingDue = New FramingDue(oldcamera, Force, camera, sinContestar)
     End Sub
 
     ''' <summary>«Freeze camera» leaves <paramref name="desde"/> where it is instead of framing from it: not one that has framed nothing yet, nor when the framing is asked for by name (<paramref name="force"/>).</summary>
@@ -4901,9 +4906,11 @@ Public Class PreviewControl
     ''' started from, to make it again, and how it left the camera.</summary>
     Private NotInheritable Class FramingDue
         Friend ReadOnly From As OrbitCamera, Force As Boolean
+        ''' <summary>The shapes it gave room to without knowing whether they paint.</summary>
+        Friend ReadOnly Unanswered As IReadOnlyCollection(Of PreviewModel.RenderableMesh)
         Private ReadOnly _left As OrbitCamera, _focus As Vector3, _distance As Single, _angleX As Single, _angleY As Single
-        Friend Sub New(from As OrbitCamera, force As Boolean, left As OrbitCamera)
-            Me.From = from : Me.Force = force
+        Friend Sub New(from As OrbitCamera, force As Boolean, left As OrbitCamera, unanswered As IReadOnlyCollection(Of PreviewModel.RenderableMesh))
+            Me.From = from : Me.Force = force : Me.Unanswered = unanswered
             _left = left : _focus = left.FocusPosition : _distance = left.distance : _angleX = left.angleX : _angleY = left.angleY
         End Sub
         ''' <summary><paramref name="c"/> is still the camera it left: neither the user moved it nor a program put its own.</summary>
@@ -4933,6 +4940,14 @@ Public Class PreviewControl
         If vale AndAlso TextureAlphaProgram(fallo) Is Nothing AndAlso Not fallo Then Return True
         _framingDue = Nothing
         If Not vale OrElse fallo Then Return False
+        ' every shape it did not know about paints: the room it has is the right one, and this frame is shown
+        Dim preguntas = Model.UnansweredAlphas
+#If DEBUG Then
+        ' ShadowGate --palette-read directed mutants: whatever they answer, the framing stays ([palette-first-frame]), or it is made again ([palette-once])
+        If Fo4GBufferConstants.GateMutantOn("framing-never-again") Then Return False
+        If Fo4GBufferConstants.GateMutantOn("framing-again-anyway") Then preguntas = -1
+#End If
+        If d.Unanswered.All(Function(m) Model.OccupiesView(m)) AndAlso Model.UnansweredAlphas = preguntas Then Return False
         camera = d.From
         ResetCamera(d.Force)
         Return True
@@ -5417,17 +5432,6 @@ Public Class PreviewControl
         ' If BeginTeardown was already called, this is a no-op for those two lines.
         BeginTeardown()
 
-        ' ⛔⛔ ACÁ PUSE UN `EnsureContextCurrent()` Y LO SAQUÉ, porque no cerraba nada y no tenía
-        ' medición. El razonamiento era por analogía —`NpcRenderHost.Dispose` lo hace, y el comentario de
-        ' los ocho defaults (más abajo) dice que los borrados «irian con ids viejos contra el contexto de
-        ' OTRO PreviewControl vivo»— y `overlay.Clean()` sí corre antes del único `EnsureContextCurrent`
-        ' del teardown, que vive dentro de `Model.Clean`. Suena bien y es FALSO como arreglo:
-        ' `Tools\ViewportAjenoGate`, caso V-3, mide el daño en PÍXELES del cartel del preview hermano y da
-        ' **8432 píxeles idénticos con y sin esa línea**. O sea que el daño existe (es real y repetible)
-        ' pero NO lo causa el contexto que esté current, así que la línea era decoración.
-        ' ⛔ EL DEFECTO SIGUE ABIERTO y su sujeto NO está identificado: ver el encabezado de
-        ' `ViewportAjenoGate` (V-3, declarado como medición sin veredicto).
-
         ' The context's objects are deleted on it only while it exists; released without it (its handle went first), no GL call is
         ' issued and only what lives outside the context is released (ReleasedWithoutContext, ola 7g round 2e).
 #If DEBUG Then
@@ -5436,7 +5440,16 @@ Public Class PreviewControl
         Dim conContexto = Not ReleasedWithoutContext
 #End If
         If overlay IsNot Nothing Then
-            If conContexto Then overlay.Clean() Else overlay.ReleaseLabels()
+            ' ON ITS OWN CONTEXT, made current here (Model.Clean makes it current for what follows): the current one can be a sibling preview's, whose card has these same names - its rectangle, program and texture went with
+            ' this one's, and the next card it drew closed the application (ViewportAjenoGate V-3; ShadowGate --palette-read of Fallout 4, after its second view closes).
+            Dim enElSuyo = conContexto
+#If DEBUG Then
+            ' ViewportAjenoGate V-3's directed mutant: deleted on whatever context is current
+            If Not Fo4GBufferConstants.GateMutantOn("card-cleaned-on-any-context") Then enElSuyo = conContexto AndAlso EnsureContextCurrent()
+#Else
+            enElSuyo = conContexto AndAlso EnsureContextCurrent()
+#End If
+            If enElSuyo Then overlay.Clean() Else overlay.ReleaseLabels()
             overlay = Nothing
         End If
         DisposeRetry()
@@ -6624,7 +6637,7 @@ Public Class PreviewModel
         End Property
 
         ' True only while Texture_ID is the storage the DDS loader uploaded (DirectXDDSLoader marks it). A
-        ' composer that swaps Texture_ID (FaceTint, SSE fold, rollback) clears it through the setter: its
+        ' composer that swaps Texture_ID (FaceTint, SSE fold) clears it through the setter (RollBackComposed gives it back with the texture): its
         ' textures hold values in their own convention (e.g. linear values in RGBA8), never re-interpreted.
         Private _loaderStorage As Boolean
 
@@ -6690,6 +6703,59 @@ Public Class PreviewModel
         ''' huerfana para siempre (el fold se re-ejecuta en cada refresh de edicion en vivo: a 4096x4096 son
         ''' 268 MB de VRAM por tick). Se setea al instalar; el loader deja el default False.</summary>
         Public Property OwnedByComposer As Boolean = False
+
+        ' Fallout 4's face composition is drawn in the PLACE of the loader's texture (the material names that path). What the loader uploaded is kept here meanwhile, as it was: a live edit puts it back first
+        ' (RollBackComposed) and composes on it. It lives and goes with the entry (DeleteStorage).
+        Private _composed As Boolean
+        Private _kept As (Id As Integer, Size As Size, Srgb As Boolean, LoaderStorage As Boolean)
+
+        ''' <summary>A composition is in the place of the loader's texture, which is kept.</summary>
+        Public ReadOnly Property ComposedOverLoader As Boolean
+            Get
+                Return _composed AndAlso _kept.Id <> 0
+            End Get
+        End Property
+
+        ''' <summary>The loader's texture kept under the composition; 0 with none.</summary>
+        Public ReadOnly Property KeptTexture_ID As Integer
+            Get
+                Return If(_composed, _kept.Id, 0)
+            End Get
+        End Property
+
+        ''' <summary>Puts a composition (linear values, read raw) in the place of the texture: the loader's is kept, a composition before is deleted. <paramref name="newSize"/>: Nothing leaves the size as it is.
+        ''' The context must be current.</summary>
+        Public Sub PutComposed(newId As Integer, Optional newSize As Size? = Nothing)
+            If newId = 0 OrElse newId = _textureId Then Return
+            Dim before = _textureId, wasComposed = _composed
+            If Not wasComposed Then _kept = (_textureId, Size, IsSRGB, _loaderStorage)
+            Texture_ID = newId
+            If newSize.HasValue Then Size = newSize.Value
+            IsSRGB = False
+            _composed = True
+            If wasComposed AndAlso before <> 0 Then GL.DeleteTexture(before)
+        End Sub
+
+        ''' <summary>The loader's texture back in its place, the same storage it uploaded, and the composition deleted. With nothing of the loader under it (Fallout 4's face without a base) the composition stays: the next
+        ''' one does not read it. It uploads nothing, so it cannot fail half way. The context must be current.</summary>
+        Public Sub RollBackComposed()
+            If Not ComposedOverLoader Then Return
+            Dim composition = _textureId
+            Texture_ID = _kept.Id
+            _loaderStorage = _kept.LoaderStorage
+            Size = _kept.Size
+            IsSRGB = _kept.Srgb
+            _composed = False : _kept = Nothing
+            GL.DeleteTexture(composition)
+        End Sub
+
+        ''' <summary>Deletes every texture of the entry: its views, what is in its place and what is kept under it. The context must be current.</summary>
+        Friend Sub DeleteStorage()
+            ReleaseViews()
+            If _textureId > 0 Then GL.DeleteTexture(_textureId)
+            If _composed AndAlso _kept.Id > 0 Then GL.DeleteTexture(_kept.Id)
+            _composed = False : _kept = Nothing
+        End Sub
 
     End Class
     ''' <summary>The D3D depth bias of a draw (D3D11.3 15.10: DepthBias in codes of the depth format, SlopeScaledDepthBias,
@@ -17333,7 +17399,7 @@ Public Class PreviewModel
             If previa.Texture_ID <> 0 Then
                 Dim aId = previa.Texture_ID, aP = path
                 Logger.LogLazy(Function() $"[AUDIT-ORPHAN] subida fallida sobre una clave con textura viva del loader: se libera el handle {aId} de '{aP}'")
-                Try : previa.ReleaseViews() : GL.DeleteTexture(previa.Texture_ID) : Catch : End Try
+                Try : previa.DeleteStorage() : Catch : End Try
             End If
         End If
         Textures_Dictionary.Remove(path)
@@ -17505,8 +17571,7 @@ Public Class PreviewModel
                         Dim old As Texture_Loaded_Class = Nothing
                         If Textures_Dictionary.TryGetValue(path, old) AndAlso old IsNot Nothing AndAlso
                            old.Texture_ID > 0 AndAlso old.Texture_ID <> result.Texture_ID Then
-                            old.ReleaseViews()
-                            GL.DeleteTexture(old.Texture_ID)
+                            old.DeleteStorage()
                         End If
                         ' DIAGNOSTICO (Logger.Enabled): QUE ARCHIVO quedo detras de CADA nombre de textura GL.
                         ' Los nombres se RECICLAN: GenTexture devuelve el menor libre, y cualquier DeleteTexture
@@ -17640,23 +17705,27 @@ Public Class PreviewModel
         MarkRenderBucketsDirty()
     End Sub
 
+    ''' <summary>The GL textures of <paramref name="cuales"/> and their views, each once, deleted ON THIS CONTROL'S CONTEXT, made current here: the current one can be a sibling preview's, whose textures have these same
+    ''' names. Without its context (released, ola 7g round 2e) nothing is deleted: they went with it.</summary>
+    Private Sub DeleteTextures(cuales As IEnumerable(Of Texture_Loaded_Class))
+        Dim deEllas = cuales.Where(Function(t) t IsNot Nothing AndAlso t.Texture_ID > 0).ToList()
+        If deEllas.Count = 0 Then Return                              ' nothing to delete: the context is not taken from the view that has it
+        Dim enElSuyo = Not ParentControl.ReleasedWithoutContext
+#If DEBUG Then
+        ' ViewportAjenoGate V-6's directed mutant: deleted on whatever context is current
+        If Not Fo4GBufferConstants.GateMutantOn("textures-deleted-on-any-context") Then enElSuyo = ParentControl.EnsureContextCurrent()
+#Else
+        enElSuyo = ParentControl.EnsureContextCurrent()
+#End If
+        If Not enElSuyo Then Return
+        For Each t In deEllas.Distinct() : t.DeleteStorage() : Next
+    End Sub
+
     Public Sub CleanTextures()
         CancelPendingTextureUploads()
 
         ' — Eliminar texturas cargadas —
-        ' The textures and their views are the context's: deleted on it only while it exists (ola 7g round 2e).
-        If Not ParentControl.ReleasedWithoutContext Then
-            Dim seen As New HashSet(Of UInteger)
-            For Each t In Textures_Dictionary.Values
-                t?.ReleaseViews()
-            Next
-            For Each texID In Textures_Dictionary.Values.Select(Function(pf) pf.Texture_ID)
-                If texID > 0 AndAlso Not seen.Contains(texID) Then
-                    GL.DeleteTexture(texID)
-                    seen.Add(texID)
-                End If
-            Next
-        End If
+        DeleteTextures(Textures_Dictionary.Values)
         ' Limpia diccionario
         Textures_Dictionary.Clear()
         Last_Loaded_Textures.Clear()
@@ -17703,16 +17772,7 @@ Public Class PreviewModel
             ' hot-reload race); if the current set samples the path, the next Process_Textures_GL loads it again.
             _inFlightTextures.Remove(Cual)
             ' — Eliminar texturas cargadas —
-            Dim seen As New HashSet(Of UInteger)
-            For Each t In Textures_Dictionary.Values.Where(Function(pf) pf.Path.Equals(Cual, StringComparison.OrdinalIgnoreCase))
-                t.ReleaseViews()
-            Next
-            For Each texID In Textures_Dictionary.Values.Where(Function(pf) pf.Path.Equals(Cual, StringComparison.OrdinalIgnoreCase)).Select(Function(pf) pf.Texture_ID)
-                If texID > 0 AndAlso Not seen.Contains(texID) Then
-                    GL.DeleteTexture(texID)
-                    seen.Add(texID)
-                End If
-            Next
+            DeleteTextures(Textures_Dictionary.Values.Where(Function(pf) pf IsNot Nothing AndAlso pf.Path.Equals(Cual, StringComparison.OrdinalIgnoreCase)))
             ' Limpia diccionario
             Textures_Dictionary.Remove(Cual)
             Last_Loaded_Textures.Remove(Cual)
@@ -21542,12 +21602,17 @@ Public Class PreviewModel
         Dim mat = mesh.MeshData.Material
         Dim alfaUno = mat IsNot Nothing AndAlso mat.EngineAlphaSkipsPasses() AndAlso mat.PreviewAlpha() = 1.0F
         Dim nada = NifStaticState.De(s.NifContent).Material(s.NifShape, s.ShapeMaterial?.material).PaintsNothing(alfaUno, _alphaOfTexture)
-        If Not nada.HasValue Then UnansweredAlphas += 1
+        If Not nada.HasValue Then
+            UnansweredAlphas += 1
+            Unanswered?.Add(mesh)
+        End If
         Return Not nada.GetValueOrDefault()
     End Function
 
     ''' <summary>How many times OccupiesView counted a shape as painting for not knowing yet: who asks compares it before and after.</summary>
     Friend UnansweredAlphas As Integer
+    ''' <summary>While a framing is made, the shapes it counts as painting for not knowing yet (PreviewControl.ResetCamera); Nothing, nobody asks.</summary>
+    Friend Unanswered As HashSet(Of RenderableMesh)
     Private _unansweredBefore As Integer
     ''' <summary>A frame starts: what was asked before it (a framing, a wheel's or a resize's near) is not its own.</summary>
     Friend Sub StartFrameQuestions()

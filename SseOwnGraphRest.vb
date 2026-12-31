@@ -188,6 +188,8 @@ Friend Module SseOwnGraphLaw
         Friend Events As New HashSet(Of String)(StringComparer.Ordinal)
         ''' <summary>The hkVis slots of its rig; Nothing without any.</summary>
         Friend Slots As RanurasHkVis
+        ''' <summary>The sequences it can come to play, by name (PlayableOf).</summary>
+        Friend Playable As HashSet(Of String)
 
         ''' <summary>The event a text key sends: the one its whole text names or, when the graph has none by that name, the one named by the text before its first
         ''' point - what follows is the event's payload (Skyrim SE 0x14054CB5E..CBC2 and 0x14054CC72..CD1F; Fallout 4 0x14080B5AD..5FC and
@@ -223,12 +225,14 @@ Friend Module SseOwnGraphLaw
         Dim rig = BehaviorClipEnumerator.LoadFirstHkxCandidate(loader, p.Rig)
         Dim slots = If(rig Is Nothing, Nothing, RanurasHkVis.DelRig(HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(rig)).EsqueletoDeAnimacion()))
         Dim lector As New GraphReader(project, p.Behavior, p.ArchivoDelClip, loader, bg, slots, isFallout4)
-        Return New OwnGraph With {
+        Dim g As New OwnGraph With {
             .Root = lector.Read(bg.RootGenerator),
             .Events = New HashSet(Of String)(lector.EventNames, StringComparer.Ordinal),
             .Slots = slots,
             .Variables = If(lector.Initials, New List(Of Hk.HkObj_HkbVariableValue)).Select(Function(v) If(v Is Nothing, 0, v.Value)).ToArray(),
             .VariableNames = If(bg.DataObj?.StringDataObj?.VariableNames, New List(Of String)).ToArray()}
+        g.Playable = PlayableOf(g)
+        Return g
     End Function
 
     ''' <summary>The generators of one behavior file, each read once by its place in the file (a link back finds the one already there).</summary>
@@ -566,7 +570,7 @@ Friend Module SseOwnGraphLaw
             _variables = variables
         End Sub
 
-        Private Function ValueOf(variable As Integer, own As Integer) As Integer
+        Friend Function ValueOf(variable As Integer, own As Integer) As Integer
             Return If(variable >= 0 AndAlso variable < _variables.Length, _variables(variable), own)
         End Function
 
@@ -574,7 +578,7 @@ Friend Module SseOwnGraphLaw
         ''' (startStateMode 1), the value of its variable when it is the number of a state (0x140AF8EB7..F0E; 0x1414A887B..8D3); random (2), one of the enabled ones,
         ''' and here startStateId, which is one of them in every installed graph. When that state does not exist or is not enabled, the first enabled one, or the
         ''' first (0x140AF8F13..F46; 0x1414A88DB..891C, 0x1414A89C2..89FE).</summary>
-        Private Function StartOf(n As GraphNode) As Integer
+        Friend Function StartOf(n As GraphNode) As Integer
             Dim id = ValueOf(n.StartVariable, n.Start)
             If n.StartMode = StartSync AndAlso n.SyncVariable >= 0 AndAlso n.SyncVariable < _variables.Length Then
                 Dim v = _variables(n.SyncVariable), exists = n.States.ContainsKey(v)
@@ -840,6 +844,38 @@ Friend Module SseOwnGraphLaw
         End Sub
     End Class
 
+    ''' <summary>The sequences a graph can come to play whatever events come: the ones of the states it starts in, with its variables as its file has them, and of the states the transitions lead to from there. What nothing here
+    ''' says is ever passed does not count: a transition with a condition, a state that is not enabled, a choice a variable would have to change, a sequence of weight 0.</summary>
+    Private Function PlayableOf(g As OwnGraph) As HashSet(Of String)
+        Dim r As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase), vistos As New HashSet(Of GraphNode)(ReferenceEqualityComparer.Instance), faltan As New Stack(Of GraphNode), w As New Walker(g.Variables)
+        faltan.Push(g.Root)
+        While faltan.Count > 0
+            Dim n = faltan.Pop()
+            If n Is Nothing OrElse Not vistos.Add(n) Then Continue While
+            Select Case n.Kind
+                Case GraphNodeKind.Sequence
+                    If SequenceWeight(n, g.Variables) > 0.0F Then r.Add(If(n.Sequence, ""))
+                Case GraphNodeKind.Selector
+                    faltan.Push(n.Children.ElementAtOrDefault(w.ValueOf(n.StartVariable, n.Start)))
+                Case GraphNodeKind.StateMachine
+                    Dim ids As New List(Of Integer) From {w.StartOf(n)}, i = 0
+                    While i < ids.Count
+                        Dim s As GraphState = Nothing, d As GraphState = Nothing
+                        If n.States.TryGetValue(ids(i), s) Then
+                            faltan.Push(s.Generator)
+                            For Each t In s.Transitions.Concat(n.Wildcards)
+                                If Not t.Conditional AndAlso Not ids.Contains(t.ToState) AndAlso n.States.TryGetValue(t.ToState, d) AndAlso d.Enabled Then ids.Add(t.ToState)
+                            Next
+                        End If
+                        i += 1
+                    End While
+                Case Else
+                    For Each c In n.Children : faltan.Push(c) : Next
+            End Select
+        End While
+        Return r
+    End Function
+
     ''' <summary>THE STATE THE GRAPH SETTLES IN by itself (the module's doc). <paramref name="sequences"/>: the model's, by name - the game asks for them by a
     ''' BSFixedString, which ignores the case (0x140EB0FD0..FE2, 0x140EB2C20), and so do its events: the text key "end" IS the event "End".
     ''' <paramref name="variables"/>: initial values given by a gate (Nothing: the graph's).
@@ -1045,6 +1081,8 @@ Friend Module SseOwnGraphLaw
         Friend Graph As GraphRest
         ''' <summary>The active sequences of the model (weight, time), in activation order.</summary>
         Friend ReadOnly Active As New List(Of (Sequence As NiControllerSequence, Weight As Single, Time As Single))
+        ''' <summary>The sequences of the model its graph can come to play (OwnGraph.Playable).</summary>
+        Friend ReadOnly CanRun As New HashSet(Of NiControllerSequence)(ReferenceEqualityComparer.Instance)
         ''' <summary>The active sequences held at a part of their length (GraphLeaf.TimePercent): their time does not go on, whatever their cycle.</summary>
         Friend ReadOnly HeldByPercent As New HashSet(Of NiControllerSequence)(ReferenceEqualityComparer.Instance)
         Friend ReadOnly Items As New Dictionary(Of NiBlendInterpolator, List(Of ActiveItem))(ReferenceEqualityComparer.Instance)
@@ -1225,6 +1263,7 @@ Friend Module SseOwnGraphLaw
         End If
         m.Graph = RestOf(g, seqs.ToDictionary(Function(s) s.Key, Function(s) TimingOf(nif, s.Value), StringComparer.OrdinalIgnoreCase), variables?.Invoke(g))
         If Not m.Graph.Settled Then m.Reason = "its graph never settles" : Return m
+        If g.Playable IsNot Nothing Then m.CanRun.UnionWith(seqs.Where(Function(s) g.Playable.Contains(s.Key)).Select(Function(s) s.Value))
         ReadSlots(nif, g, m, isFallout4:=Not IsSseNif(nif))
         For Each h In m.Graph.Leaves
             Dim s As NiControllerSequence = Nothing

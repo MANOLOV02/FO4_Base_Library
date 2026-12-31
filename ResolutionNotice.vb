@@ -17,10 +17,17 @@ End Enum
 Public NotInheritable Class ResolutionNotice
     Public ReadOnly Text As String
     Public ReadOnly Severity As ResolutionSeverity
+    ''' <summary>The ARMO the notice is about, 0 when it is about no single garment (an outfit, a list, a slot). One that another garment took off says nothing (user decision of 31-dec-2026): who shows the notices asks what is worn.</summary>
+    Public ReadOnly Garment As UInteger
 
-    Private Sub New(text As String, severity As ResolutionSeverity)
-        Me.Text = text : Me.Severity = severity
+    Private Sub New(text As String, severity As ResolutionSeverity, Optional garment As UInteger = 0UI)
+        Me.Text = text : Me.Severity = severity : Me.Garment = garment
     End Sub
+
+    ''' <summary>This notice, about the garment <paramref name="armo"/>.</summary>
+    Public Function OfGarment(armo As UInteger) As ResolutionNotice
+        Return New ResolutionNotice(Text, Severity, armo)
+    End Function
 
     Public Shared Function Info(text As String) As ResolutionNotice
         Return New ResolutionNotice(text, ResolutionSeverity.Info)

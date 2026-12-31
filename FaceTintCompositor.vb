@@ -2670,7 +2670,7 @@ void main() {
     ''' channel) and a flag saying whether the ID is a fresh texture the caller now owns
     ''' (must be deleted) or just a passthrough of the input. The two consumers handle the
     ''' "fresh" flag differently: the live render swaps the new ID into Textures_Dictionary
-    ''' and deletes the old one; the offline bake reads the new ID, encodes to disk, and
+    ''' over the loader's (PutComposed); the offline bake reads the new ID, encodes to disk, and
     ''' deletes it itself.</summary>
     Public Class FaceTintPipelineChannelResult
         Public Property TextureId As Integer

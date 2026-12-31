@@ -403,104 +403,69 @@ Public Module EquipResolver
         ''' <summary>Secuencia de equipado: el orden del INAM del outfit. Ascendente = antes.</summary>
         Public Order As Integer
         Public EquipMask As UInteger
-        Public GeometryMask As UInteger
         Public OcclusionMask As UInteger
         Public Tag As Object
+        ''' <summary>None of its ARMA is this actor's (race), so it is worn and hangs nothing on the body (<see cref="PutOn"/>).</summary>
+        Public DrawsNothing As Boolean
+        ''' <summary>It is the actor's own skin (an outfit can bring it): nothing unhangs it (<see cref="PutOn"/>).</summary>
+        Public IsActorSkin As Boolean
 
-    End Class
-
-    ''' <summary>Reglas que NO son del motor y por eso se piden explícitamente.</summary>
-    Public Class EquipOptions
-        ''' <summary>Excepción "underarmor extendido" (caso Bridget/DCGuard, pedida por el usuario contra el
-        ''' clipping): una pieza que declara capa de abajo (BODY o [U]) Y ADEMÁS bits [A] reserva esos [A] y
-        ''' blinda su máscara, así que una pieza [A]-pura posterior que los pise se descarta entera.
-        ''' NO es ley del motor. Medido sobre 581 realizaciones vanilla FO4: se activa en 45, elimina a
-        ''' alguien que el any-bit puro no eliminaría en 30, y en 12 el veredicto final difiere del motor.
-        ''' Clasifica con <see cref="EquipItem.GeometryMask"/> porque su premisa es geométrica ("esta malla
-        ''' ya cubre el brazo"): moverla a EquipMask hace calificar a ~105 ARMO vanilla que hoy no y empeora
-        ''' 22 realizaciones, todas en contra. Inerte en Skyrim (no tiene capas [U]/[A]).</summary>
-        Public ExtendedUnderarmorException As Boolean = True
     End Class
 
     Public Class EquipResolution
         Public ReadOnly Winners As New List(Of EquipItem)
         Public ReadOnly Losers As New List(Of EquipItem)
+        ''' <summary>Of each of <see cref="Losers"/>, the piece whose putting on took it off.</summary>
+        Public ReadOnly TakenOffBy As New Dictionary(Of EquipItem, EquipItem)
     End Class
 
-    ''' <summary>Resuelve el mutex entre los ARMO de un loadout. Any-bit sobre <see cref="EquipItem.EquipMask"/>
-    ''' en los DOS juegos (ver el encabezado del módulo); la dirección la da <see cref="LastEquippedWins"/>.
-    ''' EquipMask = 0 ⇒ el ítem NUNCA conflictúa: el motor hace `test` con 0 y da 0. (Medido: 0 ARMO con
-    ''' BOD2=0 alcanzables desde un OTFT en Skyrim.esm y en Fallout4.esm; los que existen entran como piel,
-    ''' que ni siquiera participa del torneo.)</summary>
-    Public Function Resolve(items As IEnumerable(Of EquipItem), Optional options As EquipOptions = Nothing) As EquipResolution
+    ''' <summary>THE LAW OF PUTTING ON, both games. The 3D's load dresses the actor with every ARMO of its outfit, one by one in the inventory's order (the INAM's), and nothing filters them by race before. Slot by slot of the BOD2
+    ''' of the piece being put on, each piece that HANGS on the body with that slot makes the FIRST worn piece with it leave, and is itself unhung. Most of the time they are the same one; not when a piece with no ARMA for the
+    ''' race was put on before: that one is worn and does not hang, it leaves in the other's place, and the other stays worn. The actor's own skin is never unhung. At the end what is worn hangs again
+    ''' (NpcMeshCollector.TablaDeDuenosPorSlot decides each slot).
+    ''' <list type="bullet">
+    ''' <item>Fallout 4: 0x140658C50 -> 0x140505D90 -> 0x140CA8BE0 (everything off, then the outfit) -> 0x140CAE960 -> 0x140CBDF90 -> 0x140CE5E20; the slots 0x140CAECC4..EF5D: the skin 0x140CAED49, the first worn
+    ''' 0x140505B80, unhung 0x140CAEED0..EF02;</item>
+    ''' <item>Skyrim SE 1.7.104: 0x1403C2AE0 -> 0x1403C4440 -> 0x1402E8070 -> 0x1406DC310 -> 0x1406DE920 -> 0x1406B2570 -> 0x1406B3650: the skin 0x1406B3742, the first worn 0x140236BB0, unhung 0x1406B3830..385E; it is
+    ''' hung right after (0x1406B3BF0 -> 0x14027EAE0, whose race test is 0x14027CA80).</item>
+    ''' </list>
+    ''' Both run whole against it: RE-Tooling docs\art_object\vestir. Its one writing: <see cref="Resolve"/> and LeyDeServoarmadura.Puestas use it.</summary>
+    ''' <param name="worn">What is worn, in the inventory's order.</param>
+    ''' <param name="hung">The ones of <paramref name="worn"/> that hang now.</param>
+    ''' <param name="goesBefore">The worn pieces the inventory has before <paramref name="p"/>.</param>
+    Friend Sub PutOn(Of T As Class)(worn As List(Of T), hung As HashSet(Of T), p As T, maskOf As Func(Of T, UInteger), hangs As Boolean, isSkin As Func(Of T, Boolean), goesBefore As Func(Of T, Boolean))
+        Dim mask = maskOf(p)
+        For b = 0 To 31
+            Dim bit = 1UI << b
+            If (mask And bit) = 0UI Then Continue For
+            For Each r In hung.Where(Function(x) (maskOf(x) And bit) <> 0UI AndAlso Not isSkin(x)).ToList()
+                If Not hung.Contains(r) Then Continue For
+                Dim first = worn.First(Function(x) (maskOf(x) And bit) <> 0UI)
+                worn.Remove(first) : hung.Remove(first) : hung.Remove(r)
+            Next
+        Next
+        worn.Insert(worn.TakeWhile(goesBefore).Count(), p)
+        If hangs Then hung.Add(p)
+    End Sub
+
+    ''' <summary>Lo que queda puesto de un loadout: sus ARMO en el orden de equipado, uno por uno (<see cref="PutOn"/>), con la mascara de <see cref="MutexMaskOf"/>. Sin ninguna regla propia: la del «underarmor extendido»
+    ''' (Bridget, el guardia de Diamond City) se saco por decision del usuario del 31-dic-2026; esos dos salen bien con la del juego.
+    ''' <para>EquipMask = 0 ⇒ el ítem NUNCA conflictúa: el motor hace `test` con 0 y da 0. (Medido: 0 ARMO con BOD2=0 alcanzables desde un OTFT en Skyrim.esm y en Fallout4.esm.)</para></summary>
+    Public Function Resolve(items As IEnumerable(Of EquipItem)) As EquipResolution
         Dim res As New EquipResolution
         If items Is Nothing Then Return res
-        Dim opts = If(options, New EquipOptions())
-        Dim list = items.ToList()
-
-        ' Sin bits con los que chocar, no hay torneo: entran verbatim y aportan su ocupación.
-        For Each it In list.Where(Function(x) MutexMaskOf(x) = 0UI)
-            res.Winners.Add(it)
+        Dim list = items.OrderBy(Function(x) x.Order).ToList(), worn As New List(Of EquipItem), hung As New HashSet(Of EquipItem)
+        For Each it In list
+#If DEBUG Then
+            ' EstadoAbGate --vestir's directed mutant: a garment that is not seen is put on and takes nothing off
+            If it.DrawsNothing AndAlso Fo4GBufferConstants.GateMutantOn("unseen-takes-nothing") Then worn.Add(it) : Continue For
+#End If
+            Dim before = worn.ToList()
+            PutOn(worn, hung, it, AddressOf MutexMaskOf, Not it.DrawsNothing, Function(x) x.IsActorSkin, Function(x) True)
+            For Each x In before.Except(worn) : res.TakenOffBy(x) = it : Next
         Next
-        Dim contenders = list.Where(Function(x) MutexMaskOf(x) <> 0UI).ToList()
-
-        Dim occupied As UInteger = 0UI      ' bits de EQUIP ya reclamados
-        Dim reservedA As UInteger = 0UI
-        Dim shielded As UInteger = 0UI
-        Dim accepted As New List(Of EquipItem)
-
-        ' Pasada 1a — underarmor extendido (regla nuestra, no del motor). Ascendente por Order.
-        ' Clasifica y blinda con la GEOMETRÍA; reserva sobre los bits [A] geométricos.
-        Dim aMask As UInteger = BipedSlots.RegionMask(BipedSlots.BipedRegion.Over)
-        Dim uMask As UInteger = BipedSlots.RegionMask(BipedSlots.BipedRegion.Under)
-        Const BODY_MASK As UInteger = &H8UI     ' bit 3 = slot 33 (FO4). En Skyrim aMask=0 ⇒ toda la pasada es inerte.
-        Dim extendedSet As New HashSet(Of EquipItem)
-        If opts.ExtendedUnderarmorException AndAlso aMask <> 0UI Then
-            For Each it In contenders.OrderBy(Function(x) x.Order)
-                Dim g = it.GeometryMask
-                Dim hasUnderlayer = (g And BODY_MASK) <> 0UI OrElse (g And uMask) <> 0UI
-                If Not (hasUnderlayer AndAlso (g And aMask) <> 0UI) Then Continue For
-                extendedSet.Add(it)
-                Dim m = MutexMaskOf(it)
-                ' La MISMA máscara que acumula `occupied`. Mezclar las dos (EquipMask acá y MutexMaskOf
-                ' allá) deja el bit 60 fuera de `occupied` para siempre ⇒ `freeBits` nunca da 0 para un
-                ' ítem que lo declare y el guard de abajo queda decorativo: dos underarmor extendidos con
-                ' BOD2 idéntico {33,41,60} ganan LOS DOS (dos torsos dibujados uno sobre otro). Sin
-                ' alcance vanilla (0 de 79 extended-underarmor de FO4 declaran el 60), pero alcanzable con
-                ' mods y tildando el slot a mano en el editor de ARMO.
-                Dim freeBits = m And Not occupied
-                If freeBits = 0UI Then
-                    res.Losers.Add(it)
-                    Continue For
-                End If
-                occupied = occupied Or m
-                shielded = shielded Or g
-                reservedA = reservedA Or (g And aMask)
-                accepted.Add(it)
-            Next
-        End If
-
-        ' Pasada 1b — mutex atómico any-bit. Descendente por Order = gana el último equipado, que es la ley
-        ' verificada en LOS DOS motores (ver el bloque "LA LEY, VERIFICADA EN LOS DOS MOTORES", arriba en
-        ' este archivo). Que `Order` sea el orden del INAM del outfit es premisa NUESTRA: el RE estableció
-        ' la DIRECCIÓN, no en qué orden el motor equipa los ítems de un outfit.
-        Dim ordered = contenders.Where(Function(x) Not extendedSet.Contains(x)).
-                                 OrderByDescending(Function(x) x.Order).ToList()
-        Dim acceptedRest As New List(Of EquipItem)
-        For Each it In ordered
-            If (it.GeometryMask And reservedA) <> 0UI Then res.Losers.Add(it) : Continue For
-            If (it.GeometryMask And shielded) <> 0UI Then res.Losers.Add(it) : Continue For
-            Dim m = MutexMaskOf(it)
-            If (m And occupied) <> 0UI Then res.Losers.Add(it) : Continue For
-            occupied = occupied Or m
-            acceptedRest.Add(it)
-        Next
-        accepted.AddRange(acceptedRest)
-
-        res.Winners.AddRange(accepted)
-        Dim sorted = res.Winners.OrderBy(Function(x) x.Order).ToList()
-        res.Winners.Clear()
-        res.Winners.AddRange(sorted)
+        res.Winners.AddRange(worn)
+        res.Losers.AddRange(list.Where(Function(x) Not worn.Contains(x)))
         Return res
     End Function
 
