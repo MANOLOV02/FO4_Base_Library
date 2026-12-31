@@ -112,6 +112,10 @@ Public Interface IShapeGeometry
     ''' <summary>Per-vertex colors; empty when HasVertexColors = False.</summary>
     Function GetVertexColors() As List(Of Color4)
 
+    ''' <summary>Some vertex has an alpha above <paramref name="limit"/>, on the scale 0..255 of the block and of an alpha test's reference; False without colors. It reads the
+    ''' block in place and stops at the first one: asked every frame (ShapePaintLaw.VertexAlphaAbove).</summary>
+    Function HasVertexAlphaAbove(limit As Single) As Boolean
+
     ''' <summary>Per-vertex eye data scalar (the BSTriShape eye data; a Skyrim SE v83 skinned NiTriShape's NiAdditionalGeometryData,
     ''' V-2b); empty when HasEyeData = False.</summary>
     Function GetEyeData() As List(Of Single)

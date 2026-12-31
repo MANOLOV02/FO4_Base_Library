@@ -115,9 +115,7 @@ Friend NotInheritable Class LazyProgram(Of T As Shader_Base_Class)
             Return Nothing
         End If
 #If DEBUG Then
-        If ProgramCompiler.GateFailSlot IsNot Nothing AndAlso String.Equals(ProgramCompiler.GateFailSlot, Name, StringComparison.Ordinal) Then
-            Fail(New ProgramBuildException("build failed (gate --program-abort)"))
-        End If
+        If GateFails() Then Fail(New ProgramBuildException("build failed (gate --program-abort)"))
 #End If
         If _request Is Nothing Then
             Try
@@ -172,10 +170,23 @@ Friend NotInheritable Class LazyProgram(Of T As Shader_Base_Class)
         Return _request.State
     End Function
 
+#If DEBUG Then
+    ''' <summary>A gate has this slot fail (ProgramCompiler.GateFailSlot), however its program is asked for.</summary>
+    Private Function GateFails() As Boolean
+        Return ProgramCompiler.GateFailSlot IsNot Nothing AndAlso String.Equals(ProgramCompiler.GateFailSlot, Name, StringComparison.Ordinal)
+    End Function
+#End If
+
     ''' <summary>F9 (r3 rev-13, the card's background): the program when it is built (wrapped now if it just finished), else Nothing -
     ''' never waits, never throws; a slot not asked for yet is asked for when <paramref name="request"/>.</summary>
     Friend Function PeekProgram(request As Boolean) As T
         If _program IsNot Nothing OrElse _error IsNot Nothing OrElse _wrap Is Nothing Then Return _program
+#If DEBUG Then
+        If GateFails() Then
+            _error = $"{Name}: build failed (gate)"
+            Return Nothing
+        End If
+#End If
         If _request Is Nothing Then
             If Not request Then Return Nothing
             Try

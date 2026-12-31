@@ -73,6 +73,11 @@ Public NotInheritable Class NifStaticState
         Friend Materiales As MaterialState()
     End Class
 
+    ''' <summary>The host starts an operation that reads files without opening a NIF (Export Model): the behavior graphs kept look at their files again (SseOwnGraphLaw.FilesMayHaveChanged).</summary>
+    Public Shared Sub FilesMayHaveChanged()
+        SseOwnGraphLaw.FilesMayHaveChanged()
+    End Sub
+
     ''' <summary>The slot of a game and a reading the scope resolved (Always or Never, Resolver) among the four of a block or of the file.</summary>
     Private Shared Function Ranura(isSse As Boolean, r As SseOwnGraphLaw.GraphReading) As Integer
         Return If(isSse, 2, 0) + If(r = SseOwnGraphLaw.GraphReading.Always, 1, 0)
@@ -297,6 +302,39 @@ Public NotInheritable Class NifStaticState
                 Threading.Volatile.Write(_motorHecho, 1)                                           ' a thread that made it too wrote the same answer
             End If
             Return _motor
+        End Function
+
+        ''' <summary>PaintsNothing's two answers (the alpha at rest, and the 1 a view for editing draws): 0 = not asked yet, 1 = no, 2 = yes, 3 = what the first row of a palette holds (_renglon). They are the
+        ''' file's: the textures are the view's, and this memory is shared by the views.</summary>
+        Private _nada As Integer, _nadaConUno As Integer
+        Private _renglon As PaletteAlphaLaw.FirstRowLookup, _renglonConUno As PaletteAlphaLaw.FirstRowLookup
+
+        ''' <summary>The shape cannot paint a pixel with this material (ShapePaintLaw.PaintsNothing, as the law reads): <paramref name="alphaOne"/> True, drawn with alpha 1 by a view for
+        ''' editing (MaterialData.PreviewAlpha). Once per answer in the scope. No for a NIF of neither game. Nothing: <paramref name="alphaOf"/>, who has the textures, does not know one the answer needs yet.</summary>
+        Friend Function PaintsNothing(alphaOne As Boolean, alphaOf As PaletteAlphaLaw.AlphaReader) As Boolean?
+            Dim hecho = If(alphaOne, Threading.Volatile.Read(_nadaConUno), Threading.Volatile.Read(_nada))
+            If hecho = 0 Then
+                Dim nif = TryCast(_dueno?.Archivo, Nifcontent_Class_Manolo), si = False, renglon As PaletteAlphaLaw.FirstRowLookup = Nothing
+                Dim juego = If(nif Is Nothing, CType(Nothing, Boolean?), NifSceneVisibility.TracedEngine(nif))
+                If juego.HasValue AndAlso nif.GetShader(_shape) IsNot Nothing Then
+                    Using _dueno.Fijar()
+                        si = ShapePaintLaw.PaintsNothing(nif, _shape, NifSceneVisibility.ParentChain(nif, _shape), juego.Value, SseOwnGraphLaw.GraphReading.AsTheLaw, _material,
+                                                         If(alphaOne, 1.0F, CType(Nothing, Single?)), renglon)
+                    End Using
+                End If
+                hecho = If(si, 2, If(renglon Is Nothing, 1, 3))                                         ' a thread that made it too wrote the same answer; the row before the mark that says it is there
+                If alphaOne Then
+                    _renglonConUno = renglon
+                    Threading.Volatile.Write(_nadaConUno, hecho)
+                Else
+                    _renglon = renglon
+                    Threading.Volatile.Write(_nada, hecho)
+                End If
+            End If
+            If hecho <> 3 Then Return hecho = 2
+            Dim pinta = If(alphaOne, _renglonConUno, _renglon).Paints(alphaOf)
+            If Not pinta.HasValue Then Return Nothing
+            Return Not pinta.Value
         End Function
     End Class
 

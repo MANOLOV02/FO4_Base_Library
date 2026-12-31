@@ -313,15 +313,15 @@ Public NotInheritable Class ConnectPointTreeLaw
         ''' then each child in slot order, the first that answers -; the flattened tree's 0x1416C6FE0: its hash first (0x1416C6FFC), the bone
         ''' unflattened with the byte set (its first new node loose, 0x1416C6FF2, 0x1416C7005..0F), and only without it NiNode's (0x1416C7022).
         ''' It does not see a loose bone's subtree (nobody's child).</summary>
-        Private Function PorNombre(desde As Integer, nombre As String) As Integer
+        Private Function PorNombre(desde As Integer, nombre As String, Optional agregados As Dictionary(Of String, Integer) = Nothing) As Integer
             If Aplanado IsNot Nothing AndAlso desde = Aplanado.Nodo Then
                 Dim k = IndiceDelHueso(nombre)
-                If k >= 0 Then Return Desaplanar(k, True)
+                If k >= 0 Then Return If(agregados Is Nothing, Desaplanar(k, True), HuesoSinTocar(k, agregados))
             End If
             If String.Equals(Nodos(desde).Nombre, nombre, StringComparison.OrdinalIgnoreCase) Then Return desde
             For Each h In Nodos(desde).Hijos
                 If h < 0 Then Continue For
-                Dim x = PorNombre(h, nombre)
+                Dim x = PorNombre(h, nombre, agregados)
                 If x >= 0 Then Return x
             Next
             Return -1
@@ -338,6 +338,38 @@ Public NotInheritable Class ConnectPointTreeLaw
             Dim m As Integer
             If nodo = Raiz AndAlso Mapa.TryGetValue(nombre, m) Then Return m
             Return PorNombre(nodo, nombre)
+        End Function
+
+        ''' <summary>What <see cref="BuscarP"/> answers from the actor's root to each of <paramref name="nombres"/>, asked one after the other, WITHOUT changing the tree: how an art object looks for
+        ''' the nodes it hangs from (0x140327F49 -&gt; 0x1417A0F50), once the actor is built. The names a search would have put in the map (<see cref="Desaplanar"/>) answer the next ones; the bone it
+        ''' would have left loose is only ever reached by its name, which the flattened tree answers from its hash before its children.</summary>
+        Public Function ConsultarP(nombres As IEnumerable(Of String)) As List(Of Integer)
+            Dim r As New List(Of Integer), agregados As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
+            For Each nombre In nombres
+                Dim x As Integer
+                If String.IsNullOrEmpty(nombre) Then
+                    x = -1
+                ElseIf Not Mapa.TryGetValue(nombre, x) AndAlso Not agregados.TryGetValue(nombre, x) Then
+                    x = PorNombre(Raiz, nombre, agregados)
+                End If
+#If DEBUG Then
+                ' ParityGate cp-tree-law [cpt-consulta]'s directed mutant: the last source with the name instead of the first
+                If Fo4GBufferConstants.GateMutantOn("cpt-consulta-last") AndAlso x >= 0 Then x = Enumerable.Range(0, Nodos.Count).Last(Function(i) String.Equals(Nodos(i).Nombre, nombre, StringComparison.OrdinalIgnoreCase))
+#End If
+                r.Add(x)
+            Next
+            Return r
+        End Function
+
+        ''' <summary><see cref="Desaplanar"/> without touching the tree: the bone's object, and in <paramref name="agregados"/> the names it would have put in the map, the parents' first.</summary>
+        Private Function HuesoSinTocar(indice As Integer, agregados As Dictionary(Of String, Integer)) As Integer
+            If indice < 0 Then Return Aplanado.Nodo
+            Dim h = Aplanado.Huesos(indice)
+            If h.Real Then Return h.Nodo
+            HuesoSinTocar(h.Padre, agregados)
+            Dim nombre = Nodos(h.Nodo).Nombre
+            If Nodos(Aplanado.Nodo).Padre = Raiz AndAlso Not Mapa.ContainsKey(nombre) Then agregados.TryAdd(nombre, h.Nodo)
+            Return h.Nodo
         End Function
 
         ''' <summary>The map's snapshot (see <see cref="Mapa"/>): FO4 0x1417EE780 with the byte 0 over the actor's root, the real tree

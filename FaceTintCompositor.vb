@@ -548,6 +548,7 @@ Public Module FaceTintCompositor
             ("APP-SHADOW-GATE-DEPTH-PIXEL", AppShadowGlsl.GateDepthPixelLine),
             ("APP-AO-BLUR-FRAGMENT", AppAoBlurLaw.Fragment),
             ("APP-SHADOW-VISIBILITY-VIEW", AppShadowGlsl.Fragment_ShadowVisibilityView),
+            ("TEXTURE-ALPHA", TextureAlpha_Shader_Class.Source),
             ("SSE-IS-GATE-AO-PHASE", SseImageSpaceSource.GateAoPhaseGlsl),
             ("SSE-IS-GATE-AO-PHASE-READ", SseImageSpaceSource.GateAoPhaseReadGlsl),
             ("FO4-DEFERRED-APP-POSITIONCAPTURE", Fo4DeferredAppSource.Fragment_PositionCapture),

@@ -958,23 +958,53 @@ Friend Module SseOwnGraphLaw
 
     ' ---- the graphs read, and the model's rest ----
 
-    ''' <summary>A graph and the identity of every file it was read from (FilesDictionary's own rule of validity): a file that changes, appears or goes renews it.</summary>
+    ''' <summary>A graph and the identity of every file it was read from (FilesDictionary's own rule of validity): a file that changes, appears or goes renews it, the first time the graph is asked
+    ''' for in a later operation that reads files (<see cref="FilesMayHaveChanged"/>).</summary>
     Private NotInheritable Class GraphMemo
         Friend Graph As OwnGraph
         Friend Files As List(Of (Path As String, Id As FilesDictionary_class.IdentidadDeLectura))
+        ''' <summary>The operation its files were last looked at in.</summary>
+        Friend LookedAtIn As Long
         Friend Function Valid() As Boolean
+#If DEBUG Then
+            Threading.Interlocked.Increment(GateFilesLookedAt)
+#End If
             Return Files.All(Function(f) FilesDictionary_class.IdentidadDeLectura.Iguales(f.Id, FilesDictionary_class.IdentidadDeLecturaDe(f.Path)))
         End Function
     End Class
 
+    Private _operation As Long
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY (ParityGate own-graph-rest-fo4 [of-files]): how many times the files of a graph were looked at.</summary>
+    Friend GateFilesLookedAt As Integer
+#End If
+
+    ''' <summary>An operation that reads files starts - a NIF is opened (Nifcontent_Class_Manolo.Load_Manolo; the bake opens its own), the scene is exported (NifStaticState.FilesMayHaveChanged) -:
+    ''' the graphs kept look at their files again, each once. A frame reads none, and asks the disk nothing.</summary>
+    Friend Sub FilesMayHaveChanged()
+        Threading.Interlocked.Increment(_operation)
+    End Sub
+
     Private ReadOnly _graphs As New ConcurrentDictionary(Of String, GraphMemo)(StringComparer.OrdinalIgnoreCase)
 
     ''' <summary>The graph of a project file of the load order, for a NIF of that game, read once while its files stay the same (safe across threads: the worst case
-    ''' reads it twice).</summary>
+    ''' reads it twice; the operation is read before the files, so one that starts meanwhile makes the next call look again).</summary>
     Friend Function GraphOf(project As String, isFallout4 As Boolean) As OwnGraph
         Dim m As GraphMemo = Nothing
         Dim clave = If(isFallout4, "fo4|", "sse|") & project
-        If _graphs.TryGetValue(clave, m) AndAlso m.Valid() Then Return m.Graph
+        Dim operation = Threading.Interlocked.Read(_operation)
+        If _graphs.TryGetValue(clave, m) Then
+            Dim looked = Threading.Interlocked.Read(m.LookedAtIn) = operation
+#If DEBUG Then
+            ' ParityGate own-graph-rest-fo4 [of-files]'s directed mutant: the files looked at every time the graph is asked for
+            If Fo4GBufferConstants.GateMutantOn("og-files-each-time") Then looked = False
+#End If
+            If looked Then Return m.Graph
+            If m.Valid() Then
+                Threading.Interlocked.Exchange(m.LookedAtIn, operation)
+                Return m.Graph
+            End If
+        End If
         Dim files As New Dictionary(Of String, FilesDictionary_class.IdentidadDeLectura)(StringComparer.OrdinalIgnoreCase)
         Dim loader = Function(p As String) As Byte()
                          If Not files.ContainsKey(p) Then files(p) = FilesDictionary_class.IdentidadDeLecturaDe(p)
@@ -987,7 +1017,7 @@ Friend Module SseOwnGraphLaw
             Dim msg = ex.Message
             Logger.LogLazy(Function() $"[OWN-GRAPH] {project}: not readable ({msg}); the model stays as its file")
         End Try
-        _graphs(clave) = New GraphMemo With {.Graph = g, .Files = files.Select(Function(f) (f.Key, f.Value)).ToList()}
+        _graphs(clave) = New GraphMemo With {.Graph = g, .LookedAtIn = operation, .Files = files.Select(Function(f) (f.Key, f.Value)).ToList()}
         Return g
     End Function
 
@@ -1015,6 +1045,8 @@ Friend Module SseOwnGraphLaw
         Friend Graph As GraphRest
         ''' <summary>The active sequences of the model (weight, time), in activation order.</summary>
         Friend ReadOnly Active As New List(Of (Sequence As NiControllerSequence, Weight As Single, Time As Single))
+        ''' <summary>The active sequences held at a part of their length (GraphLeaf.TimePercent): their time does not go on, whatever their cycle.</summary>
+        Friend ReadOnly HeldByPercent As New HashSet(Of NiControllerSequence)(ReferenceEqualityComparer.Instance)
         Friend ReadOnly Items As New Dictionary(Of NiBlendInterpolator, List(Of ActiveItem))(ReferenceEqualityComparer.Instance)
         Friend ReadOnly Transforms As New Dictionary(Of NiAVObject, TransformWrite)(ReferenceEqualityComparer.Instance)
         ''' <summary>The node of each hkVis slot the graph writes, and whether it shows it.</summary>
@@ -1178,10 +1210,19 @@ Friend Module SseOwnGraphLaw
                                    Optional variables As Func(Of OwnGraph, Integer()) = Nothing) As ModelRest
         Dim m As New ModelRest()
         Dim g = GraphOfModel(nif, m, graphOfProject)
-        If g Is Nothing Then Return m
+        ' An art object without a graph runs one sequence, by its name; the others are stopped (Fallout 4 0x140B90CFC..D71)
+        Dim soloElImpacto = g Is Nothing AndAlso nif.IsActorEffect AndAlso nif.ExtraDataDeRaizCargada("BGED") Is Nothing
+        If g Is Nothing AndAlso Not soloElImpacto Then Return m
         Dim raiz = TryCast(GameAttachLaw.ModelRoot(nif), NiObjectNET)
         Dim manager = If(raiz Is Nothing, Nothing, nif.LoadedOwnChain(raiz).OfType(Of NiControllerManager)().FirstOrDefault())     ' 0x14054C8B5; Fallout 4 0x14080B9A0
         Dim seqs = SequencesOf(nif, manager)
+        If soloElImpacto Then
+            Dim impacto As NiControllerSequence = Nothing
+            If Not seqs.TryGetValue("SpecialIdle_HitEffect", impacto) Then Return m
+            m.Active.Add((impacto, 1.0F, SequenceTimeAtRest(impacto)))
+            AplicarActivas(nif, m)
+            Return m
+        End If
         m.Graph = RestOf(g, seqs.ToDictionary(Function(s) s.Key, Function(s) TimingOf(nif, s.Value), StringComparer.OrdinalIgnoreCase), variables?.Invoke(g))
         If Not m.Graph.Settled Then m.Reason = "its graph never settles" : Return m
         ReadSlots(nif, g, m, isFallout4:=Not IsSseNif(nif))
@@ -1194,8 +1235,15 @@ Friend Module SseOwnGraphLaw
                 m.Active(ya) = (s, h.Weight, m.Active(ya).Time)
             Else
                 m.Active.Add((s, h.Weight, If(h.TimePercent.HasValue, SequenceTimeAtPercent(s, h.TimePercent.Value), SequenceTimeAtRest(s))))
+                If h.TimePercent.HasValue Then m.HeldByPercent.Add(s)
             End If
         Next
+        AplicarActivas(nif, m)
+        Return m
+    End Function
+
+    ''' <summary>What the active sequences of <paramref name="m"/> put in the blend interpolators and in the targets of the model.</summary>
+    Private Sub AplicarActivas(nif As Nifcontent_Class_Manolo, m As ModelRest)
         Dim porDestino As New Dictionary(Of NiAVObject, (Controller As NiMultiTargetTransformController, Items As List(Of ActiveItem)))(ReferenceEqualityComparer.Instance)
         For Each a In m.Active
             For Each cb In If(a.Sequence.ControlledBlocks, New List(Of NiflySharp.Structs.ControlledBlock))
@@ -1228,8 +1276,7 @@ Friend Module SseOwnGraphLaw
         For Each d In porDestino
             m.Transforms(d.Key) = WriteOf(nif, d.Value.Controller, d.Value.Items)
         Next
-        Return m
-    End Function
+    End Sub
 
     ''' <summary>The manager's sequences by name, ignoring the case (a name given twice: the last one, as a map written in order).</summary>
     Private Function SequencesOf(nif As Nifcontent_Class_Manolo, manager As NiControllerManager) As Dictionary(Of String, NiControllerSequence)

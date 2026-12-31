@@ -284,6 +284,19 @@ Public Class NifRenderableShape
         _wholeMount = result
     End Sub
 
+    Private _artObjectHang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String))
+
+    ''' <summary>See IRuntimeSkinOverride.ArtObjectHang.</summary>
+    Public ReadOnly Property ArtObjectHang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String)) Implements IRuntimeSkinOverride.ArtObjectHang
+        Get
+            Return _artObjectHang
+        End Get
+    End Property
+
+    Public Sub RecordArtObjectHang(hang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String))) Implements IRuntimeSkinOverride.RecordArtObjectHang
+        _artObjectHang = hang
+    End Sub
+
     Private _connectPointNotHung As String
 
     ''' <summary>pre-S7 paso 4: see IRuntimeSkinOverride.ConnectPointNotHung.</summary>
@@ -382,7 +395,10 @@ Public Class NifRenderableShape
             If nif.TakesShape(shape) Then Continue For
             Dim block = -1
             nif.GetBlockIndex(shape, block)
-            If TypeOf shape Is NiParticles Then
+            If TypeOf shape Is NiParticles AndAlso nif.IsActorEffect Then
+                ' an actor's art object: said when the game shows them, Info - a thing the preview never draws (user decisions of 28-dec-2026 and 29-dec-2026)
+                If ParticleRestLaw.EmitsAtRest(nif, TryCast(shape, NiAVObject)) Then result.Add((shape.Name?.String, block, PreviewModel.FrameNoticeId.ArtObjectParticlesNotDrawn, $"particle system ({shape.GetType().Name})"))
+            ElseIf TypeOf shape Is NiParticles Then
                 result.Add((shape.Name?.String, block, PreviewModel.FrameNoticeId.ParticleSystemNotDrawn, $"particle system ({shape.GetType().Name})"))
             ElseIf nif.UnsupportedShaderOf(shape) = Nifcontent_Class_Manolo.UnsupportedShader.Water Then
                 result.Add((shape.Name?.String, block, PreviewModel.FrameNoticeId.WaterShaderNotSupported, PreviewModel.WaterShaderNotice))

@@ -5903,6 +5903,13 @@ Public Class FO4UnifiedMaterial_Class
         Return New NiflySharp.Structs.Color4(c.R, c.G, c.B, alpha)
     End Function
 
+    ''' <summary>The base colour of an effect as the floats of its <paramref name="block"/> say, while the material still has the block's (<see cref="NifColor4ForSave"/>'s rule); else the material's. The material's 8 bits cut a
+    ''' component below 0 to 0, and there is such a file: ashexp01.nif of Skyrim SE, -0.51.</summary>
+    Friend Function BaseColorOfTheBlock(block As NiflySharp.Blocks.BSEffectShaderProperty) As OpenTK.Mathematics.Vector3
+        Dim c = NifColor4ForSave(block.BaseColor, DirectCast(Underlying_Material, BGEM).BaseColor, 1.0F)
+        Return New OpenTK.Mathematics.Vector3(c.R, c.G, c.B)
+    End Function
+
     ' Dominio representable del par Smoothness (FO4) <-> Glossiness (SSE) = exp2(Smoothness*10+1) y su
     ' inversa. OJO: aca NO hay oraculo de motor -- Skyrim no tiene campo Smoothness ni FO4 tiene
     ' Glossiness, o sea esta conversion es transporte NUESTRO entre juegos, no una ley de ninguno.

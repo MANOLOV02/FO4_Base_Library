@@ -131,6 +131,9 @@ Public Class FilesDictionary_class
                                          gen0 As Integer) As Byte()
             If IsNothing(pack) OrElse IsLosseFile Then Return Array.Empty(Of Byte)
             If Me.ArchiveGen <> gen0 Then Return Array.Empty(Of Byte)
+#If DEBUG Then
+            GateReadLog?.Enqueue(FullPath)
+#End If
             Try
                 Return ExtraerEntrada(pack, Index)
             Catch
@@ -185,6 +188,9 @@ Public Class FilesDictionary_class
 
             Dim result As Byte() = Nothing
             Dim selloPublicable As SelloSuelto? = Nothing
+#If DEBUG Then
+            GateReadLog?.Enqueue(FullPath)
+#End If
 
             If IsLosseFile Then
                 If Not sello0.HasValue Then Return Array.Empty(Of Byte)
@@ -1168,6 +1174,10 @@ Public Class FilesDictionary_class
         Task.WaitAll(workers)
         Return Volatile.Read(emitted)
     End Function
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY (ShadowGate --palette-read): the path of every file whose bytes are read from its archive or from the disk, not from the cache, while a gate holds the list.</summary>
+    Friend Shared GateReadLog As Concurrent.ConcurrentQueue(Of String) = Nothing
+#End If
     Public Shared Function GetMultipleFilesBytes(files As String()) As Byte()()
         If IsNothing(files) OrElse files.Length = 0 Then Return Array.Empty(Of Byte())()
 

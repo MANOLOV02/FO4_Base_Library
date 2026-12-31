@@ -337,6 +337,7 @@ Public Class PreviewControl
     Private _shadowVisibility As LazyProgram(Of ShadowVisibility_Shader_Class)
     Private _appAoBlur As LazyProgram(Of AppAoBlur_Shader_Class)
     Private _shadowVisibilityView As LazyProgram(Of ShadowVisibilityView_Shader_Class)
+    Private _textureAlpha As LazyProgram(Of TextureAlpha_Shader_Class)
     ''' <summary>Fallout 4's edit views (Shader_Class_EditView, SpecFo4): the wireframe and the shader debug views - the game's shapes are drawn by its transcribed programs (SharedFo4Deferred).</summary>
     Public Property SharedEditViewFo4 As Shader_Class_EditView
         Get
@@ -408,6 +409,17 @@ Public Class PreviewControl
             Return _shadowVisibilityView?.GetProgram()
         End Get
     End Property
+
+    ''' <summary>The program that asks the card for a texture's alpha (TextureAlpha_Shader_Class), asked for by the first question that needs it. Never waited for nor thrown for, in a frame or out of it: it draws
+    ''' nothing. Nothing while it is being built, or when it could not be (<paramref name="failed"/>, said in the log): then a texture counts as one that cannot be read.</summary>
+    Friend Function TextureAlphaProgram(ByRef failed As Boolean) As TextureAlpha_Shader_Class
+        Dim p = _textureAlpha?.PeekProgram(request:=True)
+        failed = p Is Nothing AndAlso _textureAlpha IsNot Nothing AndAlso _textureAlpha.Failed
+        If failed AndAlso Not _textureAlphaFailureTold Then Logger.LogLazy(Function() "[TEXTURE-ALPHA] its program did not build: an effect that looks its alpha up in a palette counts as painting")
+        _textureAlphaFailureTold = failed
+        Return p
+    End Function
+    Private _textureAlphaFailureTold As Boolean
     ''' <summary>Fallout 4's post app passes (ImageSpaceAppPrograms), each built on its first use.</summary>
     Friend SharedFo4PostApp As ImageSpaceAppPrograms
     ''' <summary>The six passes of the Skyrim SE SAO: their records in SharedSseEngine's image-space family (S4 F4.3).</summary>
@@ -617,6 +629,7 @@ Public Class PreviewControl
     Private Shared ReadOnly RowShadowVisibility As New SlotRow(Of ShadowVisibility_Shader_Class)("SharedShadowVisibilityShader", ShadowVisibility_Shader_Class.Spec, Function(id) New ShadowVisibility_Shader_Class(id))
     Private Shared ReadOnly RowAppAoBlur As New SlotRow(Of AppAoBlur_Shader_Class)("SharedAppAoBlurShader", AppAoBlur_Shader_Class.Spec, Function(id) New AppAoBlur_Shader_Class(id))
     Private Shared ReadOnly RowShadowVisibilityView As New SlotRow(Of ShadowVisibilityView_Shader_Class)("SharedShadowVisibilityViewShader", ShadowVisibilityView_Shader_Class.Spec, Function(id) New ShadowVisibilityView_Shader_Class(id))
+    Private Shared ReadOnly RowTextureAlpha As New SlotRow(Of TextureAlpha_Shader_Class)("TextureAlphaProgram", TextureAlpha_Shader_Class.Spec, Function(id) New TextureAlpha_Shader_Class(id))
 
     ''' <summary>The control's own slots, (name, spec) in slot order (ProgramCatalog's app-sets).</summary>
     Friend Shared Function ControlSlotSpecs() As (Name As String, Spec As ProgramSpec)()
@@ -624,7 +637,8 @@ Public Class PreviewControl
                 (RowBackground.Name, RowBackground.Spec),
                 (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
                 (RowShadowVisibility.Name, RowShadowVisibility.Spec),
-                (RowAppAoBlur.Name, RowAppAoBlur.Spec), (RowShadowVisibilityView.Name, RowShadowVisibilityView.Spec)}
+                (RowAppAoBlur.Name, RowAppAoBlur.Spec), (RowShadowVisibilityView.Name, RowShadowVisibilityView.Spec),
+                (RowTextureAlpha.Name, RowTextureAlpha.Spec)}
     End Function
 
     ''' <summary>F9: the GLControlSettings this control's context was made with (the one origin of the builder's hidden context).</summary>
@@ -850,6 +864,7 @@ Public Class PreviewControl
         _shadowVisibility = ProgramSlot(RowShadowVisibility)
         _appAoBlur = ProgramSlot(RowAppAoBlur)
         _shadowVisibilityView = ProgramSlot(RowShadowVisibilityView)
+        _textureAlpha = ProgramSlot(RowTextureAlpha)
         SharedSseEngine = New SseEnginePrograms(_builder)
 #If DEBUG Then
         GateSets.Add(SharedSseEngine)
@@ -883,7 +898,7 @@ Public Class PreviewControl
     ''' their holder's (Fo4DeferredPrograms) and Skyrim SE's engine programs, the SAO's records included, SseEnginePrograms'.</summary>
     Private Iterator Function ProgramSlots() As IEnumerable(Of IProgramSlot)
         For Each s As IProgramSlot In {_editViewFo4, _editViewSse, _floor, _background, _sseDecalBaseMark, _groundShadow, _shadowVisibility,
-                                       _appAoBlur, _shadowVisibilityView}
+                                       _appAoBlur, _shadowVisibilityView, _textureAlpha}
             If s IsNot Nothing Then Yield s
         Next
         If SharedFo4PostApp IsNot Nothing Then
@@ -914,6 +929,7 @@ Public Class PreviewControl
         _shadowVisibility = Nothing
         _appAoBlur = Nothing
         _shadowVisibilityView = Nothing
+        _textureAlpha = Nothing
         SharedSseSao = Nothing : SharedFo4PostApp = Nothing : SharedFo4Deferred = Nothing : SharedSseEngine = Nothing
     End Sub
 
@@ -3762,6 +3778,7 @@ Public Class PreviewControl
         _programCardInFrame = False
         _framePending = False
         _lastFramePending = False
+        _Model.StartFrameQuestions()
 #If DEBUG Then
         ' [unit-binds]: where this frame's checks start, so a frame that comes out pending gives them back (PendingFrame)
         _gateUnitUnboundMark = PreviewModel.GateUnitUnbound.Count
@@ -4850,10 +4867,12 @@ Public Class PreviewControl
         If Me.IsInDesignMode Then Return
 
         Dim oldcamera = camera
-        If Config_App.Current.Settings_Camara.FreezeCamera And oldcamera.Optimaldistance <> 0 And Not Force Then
+        ForgetFramingDue()                                          ' this one is the last asked for, also when it leaves the camera as it is
+        If StaysFrozen(oldcamera, Force) Then
             UpdateProjection(True)                                  ' the camera stays: nothing to frame
             Return
         End If
+        Dim sinContestar = Model.UnansweredAlphas
         camera = New OrbitCamera()
         ' the angles this view is left with: the framing of what turns to the camera is the one of the view it is drawn in (CenterCamera)
         Dim conservaAngulos = Not Config_App.Current.Settings_Camara.ResetAngles And Not Force
@@ -4870,8 +4889,54 @@ Public Class PreviewControl
                 camera.distance = Math.Clamp(camera.distance, camera.MinDistance, camera.MaxDistance)
             End If
         End If
-
+        If Model.UnansweredAlphas <> sinContestar Then _framingDue = New FramingDue(oldcamera, Force, camera)
     End Sub
+
+    ''' <summary>«Freeze camera» leaves <paramref name="desde"/> where it is instead of framing from it: not one that has framed nothing yet, nor when the framing is asked for by name (<paramref name="force"/>).</summary>
+    Private Shared Function StaysFrozen(desde As OrbitCamera, force As Boolean) As Boolean
+        Return Config_App.Current.Settings_Camara.FreezeCamera AndAlso desde.Optimaldistance <> 0 AndAlso Not force
+    End Function
+
+    ''' <summary>A framing made without knowing whether a shape paints (PreviewModel.OccupiesView: a texture on its way, or the program that asks it being built), so with room for it: the camera and the Force it
+    ''' started from, to make it again, and how it left the camera.</summary>
+    Private NotInheritable Class FramingDue
+        Friend ReadOnly From As OrbitCamera, Force As Boolean
+        Private ReadOnly _left As OrbitCamera, _focus As Vector3, _distance As Single, _angleX As Single, _angleY As Single
+        Friend Sub New(from As OrbitCamera, force As Boolean, left As OrbitCamera)
+            Me.From = from : Me.Force = force
+            _left = left : _focus = left.FocusPosition : _distance = left.distance : _angleX = left.angleX : _angleY = left.angleY
+        End Sub
+        ''' <summary><paramref name="c"/> is still the camera it left: neither the user moved it nor a program put its own.</summary>
+        Friend Function Stands(c As OrbitCamera) As Boolean
+            Return c Is _left AndAlso c.FocusPosition = _focus AndAlso c.distance = _distance AndAlso c.angleX = _angleX AndAlso c.angleY = _angleY
+        End Function
+    End Class
+    Private _framingDue As FramingDue
+
+    ''' <summary>No framing waits: another one is asked for (ResetCamera), or the scene it was of goes (PreviewModel.Clean).</summary>
+    Friend Sub ForgetFramingDue()
+        _framingDue = Nothing
+    End Sub
+
+    ''' <summary>The framing that waited (<see cref="FramingDue"/>), looked at in every frame that has its textures. True: this frame is not to be shown - it was made again just now, or it waits for its program.
+    ''' It is let go before the frame is marked, so that who draws until a complete frame (DrawCompleteFrame) ends. A camera somebody moved or put stays, and so does one frozen meanwhile; without the program,
+    ''' the one it has is its framing: a texture that cannot be read counts as painting.</summary>
+    Friend Function SettleFraming() As Boolean
+        Dim d = _framingDue, fallo = False
+        If d Is Nothing Then Return False
+        Dim suya = d.Stands(camera)
+#If DEBUG Then
+        ' ShadowGate --palette-read [palette-camera] directed mutant: made again over the camera somebody moved.
+        If Fo4GBufferConstants.GateMutantOn("framing-over-the-moved-camera") Then suya = True
+#End If
+        Dim vale = suya AndAlso Model.meshes.Count > 0 AndAlso Not StaysFrozen(d.From, d.Force)
+        If vale AndAlso TextureAlphaProgram(fallo) Is Nothing AndAlso Not fallo Then Return True
+        _framingDue = Nothing
+        If Not vale OrElse fallo Then Return False
+        camera = d.From
+        ResetCamera(d.Force)
+        Return True
+    End Function
 
     Public Sub GetSceneBounds(ByRef min As Vector3, ByRef max As Vector3)
 #If DEBUG Then
@@ -4888,9 +4953,9 @@ Public Class PreviewControl
         Next
     End Sub
 
-    ''' <summary>The meshes the camera frames: those drawn; all of them when none is.</summary>
+    ''' <summary>The meshes the camera frames: of those drawn, the ones that can paint a pixel (PreviewModel.OccupiesView); those drawn when none can; all of them when none is drawn.</summary>
     Private Function MallasDelEncuadre() As List(Of PreviewModel.RenderableMesh)
-        Dim mallas As New List(Of PreviewModel.RenderableMesh)
+        Dim mallas As New List(Of PreviewModel.RenderableMesh), dibujadas As New List(Of PreviewModel.RenderableMesh)
         ' propuesta_rendimiento_nif (the scope per operation): the framing asks every mesh whether it is drawn - one operation, one scope
         Using PreviewModel.ScopeOf(Model)
         For Each mesh In Model.meshes
@@ -4902,12 +4967,14 @@ Public Class PreviewControl
             ' camara: el VirtualGround de KS Hairdos SMP es un quad de radio 113 centrado en el origen,
             ' o sea que la escena entera se aleja por una malla que ni siquiera se dibuja.
             ' A Fallout 4 shape the preview cannot draw yet (preview Gap) leaves every pass (rev-55 a): it is not drawn, so it is
-            ' not framed either (PreviewModel.DrawsShape, also the editor's near).
-            If Model.DrawsShape(mesh) Then mallas.Add(mesh)
+            ' not framed either (PreviewModel.DrawsShape, also the editor's near). Of those drawn, the ones that can paint (OccupiesView).
+            If Not Model.DrawsShape(mesh) Then Continue For
+            dibujadas.Add(mesh)
+            If Model.OccupiesView(mesh) Then mallas.Add(mesh)
         Next
         End Using
-        ' Fallback: if every shape is hidden, frame all meshes so the camera math doesn't degenerate.
-        Return If(mallas.Count > 0, mallas, Model.meshes.ToList())
+        ' Fallback: if no drawn shape can paint, frame those drawn; if every shape is hidden, all of them, so the camera math doesn't degenerate.
+        Return If(mallas.Count > 0, mallas, If(dibujadas.Count > 0, dibujadas, Model.meshes.ToList()))
     End Function
 
     ''' <summary>The box of <paramref name="mesh"/> in the scene's (<see cref="GetSceneBounds"/>), added to <paramref name="min"/> / <paramref name="max"/>: its
@@ -6565,7 +6632,26 @@ Public Class PreviewModel
             If _viewSrgb > 0 Then GL.DeleteTexture(_viewSrgb)
             If _viewRaw > 0 Then GL.DeleteTexture(_viewRaw)
             _viewSrgb = -1 : _viewRaw = -1
+            _alpha = Nothing : _alphaKnown = False
         End Sub
+
+        Private _alpha As TextureAlpha, _alphaKnown As Boolean
+        ''' <summary>Its alpha was asked of the card (<see cref="AlphaBy"/>) and the storage is the same.</summary>
+        Friend ReadOnly Property AlphaKnown As Boolean
+            Get
+                Return _alphaKnown
+            End Get
+        End Property
+
+        ''' <summary>The alpha of the storage's level 0, asked of the card the first time (TextureAlpha_Shader_Class.AlphaOf; the context must be current) and kept until the storage goes (<see cref="ReleaseViews"/>).
+        ''' Nothing: it cannot be read - a cube, integers, a read that failed.</summary>
+        Friend Function AlphaBy(reader As TextureAlpha_Shader_Class) As TextureAlpha
+            If Not _alphaKnown Then
+                _alpha = If(_textureId = 0 OrElse Cubemap, Nothing, reader.AlphaOf(_textureId, Path))
+                _alphaKnown = True
+            End If
+            Return _alpha
+        End Function
 
         ''' <summary>True si se subió como SRV sRGB (color/diffuse): la GPU gamma-decodea al samplear ⇒ el
         ''' sample devuelve LINEAL. False = cruda. Se setea AL CARGAR con la decisión de rol (SRGBTexturePaths
@@ -6770,7 +6856,7 @@ Public Class PreviewModel
         Private _zapFilteredActive As Boolean = False
         Private _lastApplyZaps As Boolean = False
         ' Per-segment worn-slot occlusion (Fase 2): last observed Shape.CoveredSlotsMask + cached
-        ' hidden-triangle set. The dirty gate also rebuilds when the mask changes; _occlHidden is
+        ' hidden-triangle set. The dirty gate also rebuilds when the mask changes; HiddenTriangles is
         ' indexed by the shape's triangle index (same order as geom.Indices, see EnsureZapIndexBuffer).
         ' Initialized to a sentinel no real mask equals so the FIRST draw always computes occlusion —
         ' an N+100 occupied-variant segment is HIDDEN at mask 0 (the "no item" default), so a shape
@@ -6795,7 +6881,6 @@ Public Class PreviewModel
         ' dispositivo, y sin esto un toggle deja el antebrazo con el estado viejo. Centinela True porque el
         ' default de la librería es False.
         Private _lastOccluderConDispositivo As Boolean = True
-        Private _occlHidden As Boolean() = Nothing
         Private _occlEvaluated As Boolean = False
         ' rev-101: what EnsureZapIndexBuffer left when it last built the element buffer: some triangle in it, and some triangle the zaps alone would leave
         ' (what "Render hidden segments" would bring back). Read by Paints.
@@ -6804,24 +6889,21 @@ Public Class PreviewModel
         Private _drawnTriangles As Boolean() = Nothing
 
         ''' <summary>
-        ''' El set de triángulos que la oclusión por segmento/partición dejó FUERA del draw, indexado
-        ''' por índice de triángulo del shape (mismo orden que <c>Meshgeometry.Indices</c>).
-        ''' <c>Nothing</c> = no hay nada oculto por esta vía.
-        ''' <para>Es el mismo array que <see cref="EnsureZapIndexBuffer"/> usó para filtrar el element
-        ''' buffer del último frame, expuesto para que un consumidor (el export a NIF) LEA lo que se
-        ''' dibujó en vez de recalcularlo. Recalcularlo es reproducir el criterio, y dos copias del
-        ''' criterio se desincronizan; esto no puede.</para>
-        ''' <para>Sólo es significativo si <see cref="OcclusionEvaluated"/> es True: lo calcula <see cref="EnsureZapIndexBuffer"/>, que el cuadro
-        ''' llama antes de sus avisos (PreviewModel.ReportUndrawnShapes) y en cada pase que dibuja; un shape que ningún cuadro tuvo a la vista,
-        ''' o con <c>RenderHide</c>, no tiene valor válido acá.</para></summary>
+        ''' The triangles the segments / partitions law leaves out of the draw, by DATA triangle index (the order of <c>Meshgeometry.Indices</c> / 3); <c>Nothing</c> = none.
+        ''' <para>THE law's answer (<see cref="SegmentLaw"/>) for the masks, the checkbox and the geometry of this moment, the one <see cref="EnsureZapIndexBuffer"/> filters the element buffer with: whoever
+        ''' needs it (Export Model) asks the law and does not make the decision again. It does not wait for a frame nor depend on what the camera has in view, and needs no GL.</para></summary>
         Public ReadOnly Property HiddenTriangles As Boolean()
             Get
-                Return _occlHidden
+#If DEBUG Then
+                ' CierreEnLoteNpcGate --mode export-scene [export-out-of-view]'s directed mutant: what the last frame that had the shape in view left (before 30-dec-2026)
+                If Fo4GBufferConstants.GateMutantOn("hidden-of-the-last-frame") Then Return _segLaw.Hidden
+#End If
+                Return SegmentLaw(force:=MeshData.Meshgeometry.ZapTopologyDirty).Hidden
             End Get
         End Property
 
-        ''' <summary>True una vez que este mesh pasó por el cómputo de oclusión al dibujar. False =
-        ''' <see cref="HiddenTriangles"/> no significa "nada oculto", significa "no se sabe".</summary>
+        ''' <summary>True once a frame filtered this mesh's element buffer (<see cref="EnsureZapIndexBuffer"/>, which the frame calls before its notices and in every pass that draws). False:
+        ''' <see cref="DrawnTriangles"/> does not mean "every triangle", it means "not known": no frame had the shape in view, it has <c>RenderHide</c>, or its file holds no triangle.</summary>
         Public ReadOnly Property OcclusionEvaluated As Boolean
             Get
                 Return _occlEvaluated
@@ -10545,7 +10627,7 @@ Public Class PreviewModel
             ' it draws the shape whole only for a pass whose byte +0x4C is 0x15 (0x142222E6E; written by 0x14217B8F0 for a property with bit 52,
             ' 0x14217BAA5..BAAB) or for the VATS state (0x142222E78..E9B; Fo4DrawsWholeShape). An effect's refraction pass is group 5
             ' (BSEffectShaderProperty::GetRenderPasses 0x1421777A0, 0x1421779F0): it draws by ranges as every pass - so the same filtered element
-            ' buffer (EnsureZapIndexBuffer: SegmentVisibilityLaw, the VATS whole shape included) and the same OcclusionEvaluated the export reads.
+            ' buffer (EnsureZapIndexBuffer: SegmentVisibilityLaw, the VATS whole shape included), the law the export asks (HiddenTriangles).
             ' re\export_refraccion\re_refraccion_segmentos_fo4.md
 #If DEBUG Then
             ' WmMismaEscenaGate / CierreEnLoteNpcGate --mode export-scene's directed mutant: the refraction drawn with the unfiltered buffer (the app before 22-dec)
@@ -11534,11 +11616,10 @@ Public Class PreviewModel
             ' phase 1 hidden), which is why a worn item enters with mask 0; NpcRenderHost sets CoveredSlotsMask on EVERY non-head-part SSE shape
             ' (skin and outfits), as the engine's phase 1 - and a loose piece by its file's PartFlag. Nothing = nothing hidden.
             Dim occl As Boolean() = SegmentLaw(force:=True).Hidden
-            _occlHidden = occl
             ' Marcado acá y no en los returns de abajo: el early-return del dirty gate sólo puede
             ' darse si ya hubo una pasada previa por este punto (los centinelas de _lastCoveredSlotsMask
             ' y _lastDrawHidden fuerzan que la PRIMERA siempre llegue), así que el flag no puede
-            ' quedar en False con un _occlHidden ya válido.
+            ' quedar en False con el element buffer ya filtrado.
             _occlEvaluated = True
 
             Dim shouldFilter As Boolean = applyZaps
@@ -12658,6 +12739,22 @@ Public Class PreviewModel
             nif.SacarControladores(alfa, pisan)
             Return ReposoDistinto(New NifRenderableShape(nif, forma, 0)).Select(Function(v) MaterialRest.DisplayName(v, MeshData.Material.RestGame().GetValueOrDefault())).ToList()
         End Function
+
+        ''' <summary>Export Model, the border of the textures, Fallout 4 (user decision of 30-dec-2026): the written block names no material file - the export copies the material into it -, so the game takes the border from the
+        ''' block (lighting 0x1421CE8A1, effect 0x142176FEB); with the file's path it was the file's, which replaces it (0x14216B5FA, 0x14216BC76). Written: the one this mesh is drawn with (MaterialData.SamplerInputs).
+        ''' A block that has it already, or that still names its file, is not touched. Skyrim SE has no material files: the block's is the game's.</summary>
+        Public Sub EscribirElBorde(nif As Nifcontent_Class_Manolo, forma As NiflySharp.INiShape)
+            If Config_App.Current.Game = Config_App.Game_Enum.Skyrim OrElse MeshData.Material?.MaterialBase Is Nothing Then Return
+#If DEBUG Then
+            ' CierreEnLoteNpcGate --mode export-scene [export-clamp]'s directed mutant: the source block's border, the export before 30-dec-2026
+            If Fo4GBufferConstants.GateMutantOn("export-border-of-the-nif") Then Return
+#End If
+            Dim shader = nif.GetShader(forma), luz = TryCast(shader, NiflySharp.Blocks.BSLightingShaderProperty), efecto = TryCast(shader, NiflySharp.Blocks.BSEffectShaderProperty)
+            If Not String.IsNullOrEmpty(TryCast(shader, NiflySharp.Blocks.NiObjectNET)?.Name?.String) Then Return
+            Dim borde = MeshData.Material.SamplerInputs(isSse:=False).Clamp
+            If luz IsNot Nothing AndAlso (CInt(luz.TextureClampMode) And 3) <> borde Then luz.TextureClampMode = CType(borde, NiflySharp.Enums.TexClampMode)
+            If efecto IsNot Nothing AndAlso (CInt(efecto.TextureClampMode) And 3) <> borde Then efecto.TextureClampMode = CByte(borde)
+        End Sub
 
         ''' <summary>The rest variables <paramref name="forma"/> (a shape of the written file) has at another value than this mesh is drawn with.</summary>
         Friend Function ReposoDistinto(forma As IRenderableShape) As List(Of RestVariable)
@@ -16880,7 +16977,7 @@ Public Class PreviewModel
             ' Ola 7e tester (ShadowGate --notice-classes c13): the failure ignored - the shape left out with no line (HEAD).
             If Fo4GBufferConstants.GateMutantOn("shape-load-failed-ignored") Then Continue For
 #End If
-            If fallas(i) IsNot Nothing Then _untakenNotices.Add((RenderableMesh.ShapeNoticeName(lista(i)), $"Shape could not be loaded: {fallas(i)}", FrameNoticeId.ShapeLoadFailed))
+            If fallas(i) IsNot Nothing Then _untakenNotices.Add((RenderableMesh.ShapeNoticeName(lista(i)), $"Shape could not be loaded: {fallas(i)}", FrameNoticeId.ShapeLoadFailed, Nothing))
         Next
         For i = 0 To porIndice.Length - 1
             If porIndice(i) IsNot Nothing Then meshes.Add(porIndice(i))
@@ -16896,7 +16993,7 @@ Public Class PreviewModel
         For Each nif In nifs.Where(Function(n) n IsNot Nothing)
             If Not _untakenNifs.Add(nif) Then Continue For
             For Each u In NifRenderableShape.UntakenShapesOf(nif)
-                _untakenNotices.Add(($"{u.Name} (block {u.Block})", u.Reason, u.Id))
+                _untakenNotices.Add(($"{u.Name} (block {u.Block})", u.Reason, u.Id, nif))
             Next
         Next
         MarkRenderBucketsDirty()
@@ -16906,7 +17003,7 @@ Public Class PreviewModel
     ''' NifRenderableShape.UntakenShapesOf). Filled by LoadShapesParallel (the one place shapes enter `meshes`), emptied by Clean (the
     ''' one place they leave).</summary>
     Private ReadOnly _untakenNifs As New HashSet(Of Nifcontent_Class_Manolo)(ReferenceEqualityComparer.Instance)
-    Private ReadOnly _untakenNotices As New List(Of (Shape As String, Reason As String, Id As FrameNoticeId))
+    Private ReadOnly _untakenNotices As New List(Of (Shape As String, Reason As String, Id As FrameNoticeId, Nif As Nifcontent_Class_Manolo))
     ''' <summary>S6 (P-I2-1): the file each loaded NIF came from (NifRenderableShape.SourcePath of its shapes), filled with _untakenNifs and emptied
     ''' with it; the NIF-level notice names the NIF by it (ReportControllersOutsideShapes).</summary>
     Private ReadOnly _nifPaths As New Dictionary(Of Nifcontent_Class_Manolo, String)(ReferenceEqualityComparer.Instance)
@@ -17605,6 +17702,7 @@ Public Class PreviewModel
         If Fo4GBufferConstants.GateMutantOn("empty-frame-notices-kept") Then descartarAviso = False
 #End If
         If descartarAviso Then DiscardFrameNotices()
+        ParentControl.ForgetFramingDue()                            ' the framing that waits is of the scene that goes
         ' The meshes go, and with them the current texture set (derived from them, CurrentTextureSet). A load in flight is NOT
         ' cancelled here: the same scene reloaded waits for it (Process_Textures_GL), and a host that swaps the scene cancels it
         ' (CancelPendingTextureUploads).
@@ -18274,7 +18372,7 @@ Public Class PreviewModel
         ' Both games draw their maps with the engine's emitter (RenderDepthIntoFo4, its b07 technique; RenderDepthIntoSse, its g7 technique of mode 0xE): the law of
         ' the material decides what casts (v3 §2.3); the framing, the format and the depth are the app's (AppShadowLaw, v3 §4).
 
-        ' WHAT IS FRAMED (v3 §4.2): the box of the shapes the frame draws (DrawsShape: RenderHide and the helper shapes not shown are out, HelperShapeGate) united with
+        ' WHAT IS FRAMED (v3 §4.2): the box of the shapes the frame draws and that can paint (OccupiesView: RenderHide, the helper shapes not shown and what paints nothing are out) united with
         ' the casters' (ShadowCasterCut), their final positions (recomputed every frame with shadows on: the skinning's exact bounds, RenderAll); not the engine's
         ' sphere. The casters' box alone gives the depth extent on each light (§4.3).
         Dim dMin = New Vector3(Single.MaxValue), dMax = New Vector3(Single.MinValue)
@@ -18285,7 +18383,11 @@ Public Class PreviewModel
         dMin = cMin : dMax = cMax
         For Each mesh In meshes
             If Not DrawsShape(mesh) Then Continue For
-            dMin = Vector3.ComponentMin(dMin, mesh.MeshData.Meshgeometry.Minv) : dMax = Vector3.ComponentMax(dMax, mesh.MeshData.Meshgeometry.Maxv)
+            ' whether it can paint is asked only of a shape that would make the box larger: inside it, either answer gives the same box, and this runs in every frame
+            Dim mn = mesh.MeshData.Meshgeometry.Minv, mx = mesh.MeshData.Meshgeometry.Maxv
+            If mn.X >= dMin.X AndAlso mn.Y >= dMin.Y AndAlso mn.Z >= dMin.Z AndAlso mx.X <= dMax.X AndAlso mx.Y <= dMax.Y AndAlso mx.Z <= dMax.Z Then Continue For
+            If Not OccupiesView(mesh) Then Continue For
+            dMin = Vector3.ComponentMin(dMin, mn) : dMax = Vector3.ComponentMax(dMax, mx)
         Next
         ' THE FRAME'S EYE (E-F0-2): the emitter skins with the same eye as the frame - the camera's, the one FrameEngineRows takes in RenderAll - so the drawn mesh
         ' of the map and the receiver's are the same one.
@@ -19216,6 +19318,9 @@ Public Class PreviewModel
         HiddenByAnimationShown
         ''' <summary>S8 (user decision of 7-dec-2026): a node whose hkVis slot Fallout 4 leaves without a value (NifSceneVisibility.NoticeFo4UnwrittenSlot). Last of the enum.</summary>
         Fo4UnwrittenVisSlot
+        ''' <summary>A particle system of an actor's art object that gives birth to particles at rest (ParticleRestLaw, Fallout 4): the preview draws none (user decisions of 28-dec-2026, only when
+        ''' the game shows them, and 29-dec-2026, Info). Last of the enum.</summary>
+        ArtObjectParticlesNotDrawn
     End Enum
 
     ''' <summary>THE classification of the frame's notices (ola 7e, the one owner): the kind (map and line label) and the class of
@@ -19249,6 +19354,7 @@ Public Class PreviewModel
                  FrameNoticeId.ParticleSystemNotDrawn, FrameNoticeId.WaterShaderNotSupported, FrameNoticeId.SkyShaderNotSupported,
                  FrameNoticeId.PipboyScreenNotDrawn, FrameNoticeId.ShapeLoadFailed
                 Return (FrameNoticeKind.PreviewGap, E)                              ' what the preview cannot draw
+            Case FrameNoticeId.ArtObjectParticlesNotDrawn : Return (FrameNoticeKind.PreviewGap, I)
             Case FrameNoticeId.ShadowMapWithoutEngineProgram, FrameNoticeId.RefractionNormalsWithoutEngineProgram, FrameNoticeId.EngineDrawsNoPass,
                  FrameNoticeId.Fo4UnregisteredClassNotDrawn, FrameNoticeId.SseLoaderRemovedNotDrawn
                 Return (FrameNoticeKind.EngineUndrawn, E)                           ' no program, no pass, no technique for its class; S6 3.5b
@@ -19550,6 +19656,9 @@ Public Class PreviewModel
             Exit Sub
         End If
 
+        ' The textures are here: the framing that waited for them.
+        If FrameWaits(ParentControl.SettleFraming()) Then Exit Sub
+
         ' The floor stands for the world around the subject: it is not part of the engine scene, so it is drawn after the opaque
         ' finish and its composite (outside the SAO, user decision B) in both games and every mode (user decision A).
         If meshes.Count = 0 Then
@@ -19587,6 +19696,7 @@ Public Class PreviewModel
         GpuStageClock.Mark("maps", True)
         RenderShadowPass()
         GpuStageClock.Mark("maps", False)
+        If FrameWaits(False) Then Exit Sub                          ' the box of the maps asked too
 
         ' Note: ShapeDataLoaded is intentionally NOT checked here. Each mesh.Render() guards
         ' against null RelatedNifShape internally. Checking ShapeDataLoaded at this level would
@@ -21337,6 +21447,8 @@ Public Class PreviewModel
     ''' and by the frame of no mesh (RenderAll, S5 X16: a scene whose source NIFs give no shape - a Skyrim SE sky NIF - says why).</summary>
     Private Sub ReportUntakenShapes()
         For Each u In _untakenNotices
+            ' an art object none of the ARMA in view brings: the actor does not have it (NpcRenderHost, with the toggles)
+            If u.Nif IsNot Nothing AndAlso u.Nif.IsActorEffect AndAlso Not u.Nif.ActorEffectHung Then Continue For
             ReportUndrawn(u.Shape, u.Reason, u.Id)
         Next
     End Sub
@@ -21381,7 +21493,69 @@ Public Class PreviewModel
         Return True
     End Function
 
-    ''' <summary>ONE OWNER of the editor's near (ola 1, revisor-10): the shapes the frame draws (DrawsShape) inside the four side
+    ''' <summary>The frame draws this shape and it can paint a pixel: what the camera's framing, the editor's near and the box of the shadow maps make room for (user decision of
+    ''' 29-dec-2026, "En todas las piezas": no room for what is not seen). The material is the one it is drawn with (its record's swap included), and the alpha the one the view draws: a
+    ''' lighting shape of alpha 0 that a view for editing shows (MaterialData.PreviewAlpha) occupies. A shape with overlay layers occupies: they paint with their own material.
+    ''' One answer per shape, material and scope (NifStaticState.Material). One that needs a texture this view does not have yet (<see cref="AlphaOfTexture"/>) counts as painting and is counted
+    ''' (<see cref="UnansweredAlphas"/>).</summary>
+    Friend Function OccupiesView(mesh As RenderableMesh) As Boolean
+        If Not DrawsShape(mesh) Then Return False
+#If DEBUG Then
+        ' WmMismaEscenaGate --mode edits [no-room] directed mutant: room for what paints nothing, as before.
+        If Fo4GBufferConstants.GateMutantOn("room-for-nothing") Then Return True
+#End If
+        Dim s = mesh.MeshData.Shape
+        If s Is Nothing OrElse s.NifContent Is Nothing OrElse (s.OverlayLayers IsNot Nothing AndAlso s.OverlayLayers.Count > 0) Then Return True
+        Dim mat = mesh.MeshData.Material
+        Dim alfaUno = mat IsNot Nothing AndAlso mat.EngineAlphaSkipsPasses() AndAlso mat.PreviewAlpha() = 1.0F
+        Dim nada = NifStaticState.De(s.NifContent).Material(s.NifShape, s.ShapeMaterial?.material).PaintsNothing(alfaUno, _alphaOfTexture)
+        If Not nada.HasValue Then UnansweredAlphas += 1
+        Return Not nada.GetValueOrDefault()
+    End Function
+
+    ''' <summary>How many times OccupiesView counted a shape as painting for not knowing yet: who asks compares it before and after.</summary>
+    Friend UnansweredAlphas As Integer
+    Private _unansweredBefore As Integer
+    ''' <summary>A frame starts: what was asked before it (a framing, a wheel's or a resize's near) is not its own.</summary>
+    Friend Sub StartFrameQuestions()
+        _unansweredBefore = UnansweredAlphas
+    End Sub
+    ''' <summary>With the textures of the frame here: it is not shown (PreviewControl.MarkFramePending: the window keeps its picture, the captures draw the next one) when something of it - its near, its framing, the
+    ''' box of its shadow maps - was made without knowing whether a shape paints, or when its framing was made just now or waits for its program (<paramref name="framing"/>).</summary>
+    Private Function FrameWaits(framing As Boolean) As Boolean
+#If DEBUG Then
+        ' ShadowGate --palette-read [palette-first-frame] directed mutant: shown as it is.
+        If Fo4GBufferConstants.GateMutantOn("unanswered-frame-shown") Then Return False
+#End If
+        If Not framing AndAlso UnansweredAlphas = _unansweredBefore Then Return False
+        ParentControl.MarkFramePending()
+        Return True
+    End Function
+
+    ''' <summary>PaletteAlphaLaw.AlphaReader: the alpha of a texture of the scene, from the one this view draws with - its file is not read again. False while it is on its way, or while the program that asks the
+    ''' card is being built (asked for already, so that it is built while the textures load). True with Nothing: the view cannot read it. Render thread.</summary>
+    Private ReadOnly _alphaOfTexture As PaletteAlphaLaw.AlphaReader = AddressOf AlphaOfTexture
+    Friend Function AlphaOfTexture(key As String, ByRef alpha As TextureAlpha) As Boolean
+        alpha = Nothing
+        Dim fallo = False
+        If Not PathReady(key) Then
+            If TexturesReady Then Return True                                   ' nothing brings it
+            ParentControl.TextureAlphaProgram(fallo)
+            Return False
+        End If
+        Dim t As Texture_Loaded_Class = Nothing
+        If Not Textures_Dictionary.TryGetValue(key, t) OrElse t Is Nothing OrElse Not t.Loaded Then Return True
+        Dim p As TextureAlpha_Shader_Class = Nothing
+        If Not t.AlphaKnown Then
+            p = ParentControl.TextureAlphaProgram(fallo)
+            If p Is Nothing Then Return fallo
+            If Not ParentControl.EnsureContextCurrent() Then Return False
+        End If
+        alpha = t.AlphaBy(p)
+        Return True
+    End Function
+
+    ''' <summary>ONE OWNER of the editor's near (ola 1, revisor-10): the shapes the frame draws that can paint (OccupiesView) inside the four side
     ''' planes of the frustum whose nearest view depth (RenderableMesh.NearestViewDepth) is below fNearDistance, kept in
     ''' FrameCloserThanNear for the frame's notice, and the smallest of those depths (+infinity when none). PreviewControl.UpdateProjection.</summary>
     Friend Function NearShapes(view As Matrix4, sidePlanes As Vector4()) As (Depth As Single, Shapes As List(Of RenderableMesh))
@@ -21393,7 +21567,8 @@ Public Class PreviewModel
                 If Not DrawsShape(mesh) Then Continue For
                 If Not RenderableMesh.IsAABBInFrustum(mesh.BoundsMin, mesh.BoundsMax, sidePlanes) Then Continue For
                 Dim m = RenderableMesh.NearestViewDepth(mesh.BoundsMin, mesh.BoundsMax, view)
-                If m >= EngineCameraLaw.NearDistance Then Continue For
+                ' last, what costs: whether it can paint is asked only of a shape that is that near - no other needs the answer, and this runs in every frame
+                If m >= EngineCameraLaw.NearDistance OrElse Not OccupiesView(mesh) Then Continue For
                 FrameCloserThanNear.Add(mesh)
                 If m < d Then d = m
             Next

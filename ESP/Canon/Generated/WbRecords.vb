@@ -66,6 +66,27 @@ Namespace Canon
             Return New ArmoSSE(raiz, ctx, res)
         End Function
 
+        ''' <summary>Abre un record ARTO ya existente.</summary>
+        Public Function Arto(rec As PluginRecord, plugins As PluginManager) As IArto
+            Dim ctx As WbContext = Nothing
+            Dim raiz = CanonBridge.Tree(rec, plugins, ctx)
+            If raiz Is Nothing Then Return Nothing
+            Dim res As New CanonResolver(rec, plugins)
+            If ctx.Game = WbGame.Fallout4 Then Return New ArtoFO4(raiz, ctx, res)
+            Return New ArtoSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Crea un record ARTO nuevo, vacio.</summary>
+        Public Function ArtoNuevo(game As WbGame) As IArto
+            Dim def = WbSchema.Get(game, "ARTO")
+            If def Is Nothing Then Return Nothing
+            Dim ctx As New WbContext(game) With {.RecordSignature = "ARTO"}
+            Dim raiz = WbReader.CreateNew(def, ctx)
+            Dim res As CanonResolver = Nothing
+            If ctx.Game = WbGame.Fallout4 Then Return New ArtoFO4(raiz, ctx, res)
+            Return New ArtoSSE(raiz, ctx, res)
+        End Function
+
         ''' <summary>Abre un record BPTD ya existente.</summary>
         Public Function Bptd(rec As PluginRecord, plugins As PluginManager) As IBptd
             Dim ctx As WbContext = Nothing
@@ -125,6 +146,27 @@ Namespace Canon
             Dim raiz = WbReader.CreateNew(def, ctx)
             Dim res As CanonResolver = Nothing
             Return New DfobFO4(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Abre un record EFSH ya existente.</summary>
+        Public Function Efsh(rec As PluginRecord, plugins As PluginManager) As IEfsh
+            Dim ctx As WbContext = Nothing
+            Dim raiz = CanonBridge.Tree(rec, plugins, ctx)
+            If raiz Is Nothing Then Return Nothing
+            Dim res As New CanonResolver(rec, plugins)
+            If ctx.Game = WbGame.Fallout4 Then Return New EfshFO4(raiz, ctx, res)
+            Return New EfshSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Crea un record EFSH nuevo, vacio.</summary>
+        Public Function EfshNuevo(game As WbGame) As IEfsh
+            Dim def = WbSchema.Get(game, "EFSH")
+            If def Is Nothing Then Return Nothing
+            Dim ctx As New WbContext(game) With {.RecordSignature = "EFSH"}
+            Dim raiz = WbReader.CreateNew(def, ctx)
+            Dim res As CanonResolver = Nothing
+            If ctx.Game = WbGame.Fallout4 Then Return New EfshFO4(raiz, ctx, res)
+            Return New EfshSSE(raiz, ctx, res)
         End Function
 
         ''' <summary>Abre un record FLST ya existente.</summary>
@@ -232,6 +274,48 @@ Namespace Canon
             Return New LvlnSSE(raiz, ctx, res)
         End Function
 
+        ''' <summary>Abre un record LVSP ya existente.</summary>
+        Public Function Lvsp(rec As PluginRecord, plugins As PluginManager) As ILvsp
+            Dim ctx As WbContext = Nothing
+            Dim raiz = CanonBridge.Tree(rec, plugins, ctx)
+            If raiz Is Nothing Then Return Nothing
+            Dim res As New CanonResolver(rec, plugins)
+            If ctx.Game = WbGame.Fallout4 Then Return New LvspFO4(raiz, ctx, res)
+            Return New LvspSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Crea un record LVSP nuevo, vacio.</summary>
+        Public Function LvspNuevo(game As WbGame) As ILvsp
+            Dim def = WbSchema.Get(game, "LVSP")
+            If def Is Nothing Then Return Nothing
+            Dim ctx As New WbContext(game) With {.RecordSignature = "LVSP"}
+            Dim raiz = WbReader.CreateNew(def, ctx)
+            Dim res As CanonResolver = Nothing
+            If ctx.Game = WbGame.Fallout4 Then Return New LvspFO4(raiz, ctx, res)
+            Return New LvspSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Abre un record MGEF ya existente.</summary>
+        Public Function Mgef(rec As PluginRecord, plugins As PluginManager) As IMgef
+            Dim ctx As WbContext = Nothing
+            Dim raiz = CanonBridge.Tree(rec, plugins, ctx)
+            If raiz Is Nothing Then Return Nothing
+            Dim res As New CanonResolver(rec, plugins)
+            If ctx.Game = WbGame.Fallout4 Then Return New MgefFO4(raiz, ctx, res)
+            Return New MgefSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Crea un record MGEF nuevo, vacio.</summary>
+        Public Function MgefNuevo(game As WbGame) As IMgef
+            Dim def = WbSchema.Get(game, "MGEF")
+            If def Is Nothing Then Return Nothing
+            Dim ctx As New WbContext(game) With {.RecordSignature = "MGEF"}
+            Dim raiz = WbReader.CreateNew(def, ctx)
+            Dim res As CanonResolver = Nothing
+            If ctx.Game = WbGame.Fallout4 Then Return New MgefFO4(raiz, ctx, res)
+            Return New MgefSSE(raiz, ctx, res)
+        End Function
+
         ''' <summary>Abre un record MSWP ya existente.</summary>
         Public Function Mswp(rec As PluginRecord, plugins As PluginManager) As IMswp
             Dim ctx As WbContext = Nothing
@@ -312,6 +396,27 @@ Namespace Canon
             Return New OtftSSE(raiz, ctx, res)
         End Function
 
+        ''' <summary>Abre un record PERK ya existente.</summary>
+        Public Function Perk(rec As PluginRecord, plugins As PluginManager) As IPerk
+            Dim ctx As WbContext = Nothing
+            Dim raiz = CanonBridge.Tree(rec, plugins, ctx)
+            If raiz Is Nothing Then Return Nothing
+            Dim res As New CanonResolver(rec, plugins)
+            If ctx.Game = WbGame.Fallout4 Then Return New PerkFO4(raiz, ctx, res)
+            Return New PerkSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Crea un record PERK nuevo, vacio.</summary>
+        Public Function PerkNuevo(game As WbGame) As IPerk
+            Dim def = WbSchema.Get(game, "PERK")
+            If def Is Nothing Then Return Nothing
+            Dim ctx As New WbContext(game) With {.RecordSignature = "PERK"}
+            Dim raiz = WbReader.CreateNew(def, ctx)
+            Dim res As CanonResolver = Nothing
+            If ctx.Game = WbGame.Fallout4 Then Return New PerkFO4(raiz, ctx, res)
+            Return New PerkSSE(raiz, ctx, res)
+        End Function
+
         ''' <summary>Abre un record QUST ya existente.</summary>
         Public Function Qust(rec As PluginRecord, plugins As PluginManager) As IQust
             Dim ctx As WbContext = Nothing
@@ -354,6 +459,48 @@ Namespace Canon
             Return New RaceSSE(raiz, ctx, res)
         End Function
 
+        ''' <summary>Abre un record RFCT ya existente.</summary>
+        Public Function Rfct(rec As PluginRecord, plugins As PluginManager) As IRfct
+            Dim ctx As WbContext = Nothing
+            Dim raiz = CanonBridge.Tree(rec, plugins, ctx)
+            If raiz Is Nothing Then Return Nothing
+            Dim res As New CanonResolver(rec, plugins)
+            If ctx.Game = WbGame.Fallout4 Then Return New RfctFO4(raiz, ctx, res)
+            Return New RfctSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Crea un record RFCT nuevo, vacio.</summary>
+        Public Function RfctNuevo(game As WbGame) As IRfct
+            Dim def = WbSchema.Get(game, "RFCT")
+            If def Is Nothing Then Return Nothing
+            Dim ctx As New WbContext(game) With {.RecordSignature = "RFCT"}
+            Dim raiz = WbReader.CreateNew(def, ctx)
+            Dim res As CanonResolver = Nothing
+            If ctx.Game = WbGame.Fallout4 Then Return New RfctFO4(raiz, ctx, res)
+            Return New RfctSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Abre un record SPEL ya existente.</summary>
+        Public Function Spel(rec As PluginRecord, plugins As PluginManager) As ISpel
+            Dim ctx As WbContext = Nothing
+            Dim raiz = CanonBridge.Tree(rec, plugins, ctx)
+            If raiz Is Nothing Then Return Nothing
+            Dim res As New CanonResolver(rec, plugins)
+            If ctx.Game = WbGame.Fallout4 Then Return New SpelFO4(raiz, ctx, res)
+            Return New SpelSSE(raiz, ctx, res)
+        End Function
+
+        ''' <summary>Crea un record SPEL nuevo, vacio.</summary>
+        Public Function SpelNuevo(game As WbGame) As ISpel
+            Dim def = WbSchema.Get(game, "SPEL")
+            If def Is Nothing Then Return Nothing
+            Dim ctx As New WbContext(game) With {.RecordSignature = "SPEL"}
+            Dim raiz = WbReader.CreateNew(def, ctx)
+            Dim res As CanonResolver = Nothing
+            If ctx.Game = WbGame.Fallout4 Then Return New SpelFO4(raiz, ctx, res)
+            Return New SpelSSE(raiz, ctx, res)
+        End Function
+
         ''' <summary>Abre un record TXST ya existente.</summary>
         Public Function Txst(rec As PluginRecord, plugins As PluginManager) As ITxst
             Dim ctx As WbContext = Nothing
@@ -391,6 +538,9 @@ Namespace Canon
                 Case "ARMO"
             If ctx.Game = WbGame.Fallout4 Then Return New ArmoFO4(raiz, ctx, res)
             Return New ArmoSSE(raiz, ctx, res)
+                Case "ARTO"
+            If ctx.Game = WbGame.Fallout4 Then Return New ArtoFO4(raiz, ctx, res)
+            Return New ArtoSSE(raiz, ctx, res)
                 Case "BPTD"
             If ctx.Game = WbGame.Fallout4 Then Return New BptdFO4(raiz, ctx, res)
             Return New BptdSSE(raiz, ctx, res)
@@ -399,6 +549,9 @@ Namespace Canon
             Return New ClfmSSE(raiz, ctx, res)
                 Case "DFOB"
             Return New DfobFO4(raiz, ctx, res)
+                Case "EFSH"
+            If ctx.Game = WbGame.Fallout4 Then Return New EfshFO4(raiz, ctx, res)
+            Return New EfshSSE(raiz, ctx, res)
                 Case "FLST"
             If ctx.Game = WbGame.Fallout4 Then Return New FlstFO4(raiz, ctx, res)
             Return New FlstSSE(raiz, ctx, res)
@@ -414,6 +567,12 @@ Namespace Canon
                 Case "LVLN"
             If ctx.Game = WbGame.Fallout4 Then Return New LvlnFO4(raiz, ctx, res)
             Return New LvlnSSE(raiz, ctx, res)
+                Case "LVSP"
+            If ctx.Game = WbGame.Fallout4 Then Return New LvspFO4(raiz, ctx, res)
+            Return New LvspSSE(raiz, ctx, res)
+                Case "MGEF"
+            If ctx.Game = WbGame.Fallout4 Then Return New MgefFO4(raiz, ctx, res)
+            Return New MgefSSE(raiz, ctx, res)
                 Case "MSWP"
             Return New MswpFO4(raiz, ctx, res)
                 Case "NPC_"
@@ -424,12 +583,21 @@ Namespace Canon
                 Case "OTFT"
             If ctx.Game = WbGame.Fallout4 Then Return New OtftFO4(raiz, ctx, res)
             Return New OtftSSE(raiz, ctx, res)
+                Case "PERK"
+            If ctx.Game = WbGame.Fallout4 Then Return New PerkFO4(raiz, ctx, res)
+            Return New PerkSSE(raiz, ctx, res)
                 Case "QUST"
             If ctx.Game = WbGame.Fallout4 Then Return New QustFO4(raiz, ctx, res)
             Return New QustSSE(raiz, ctx, res)
                 Case "RACE"
             If ctx.Game = WbGame.Fallout4 Then Return New RaceFO4(raiz, ctx, res)
             Return New RaceSSE(raiz, ctx, res)
+                Case "RFCT"
+            If ctx.Game = WbGame.Fallout4 Then Return New RfctFO4(raiz, ctx, res)
+            Return New RfctSSE(raiz, ctx, res)
+                Case "SPEL"
+            If ctx.Game = WbGame.Fallout4 Then Return New SpelFO4(raiz, ctx, res)
+            Return New SpelSSE(raiz, ctx, res)
                 Case "TXST"
             If ctx.Game = WbGame.Fallout4 Then Return New TxstFO4(raiz, ctx, res)
             Return New TxstSSE(raiz, ctx, res)

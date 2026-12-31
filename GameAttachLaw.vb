@@ -21,6 +21,9 @@ Public Enum GameAttachKind
     ''' 0x14045F780 / 0x14061C960 / 0x1406870D0) and only reads it as face input (biped: 0x14035EA12..EB1C, released at 0x14035EB0A, never
     ''' attached; head parts: the FaceGen bake). No record of the 8 masters names a *_faceBones.nif as a model (census ola 7b).</summary>
     FaceBonesInput = 4
+    ''' <summary>The model of an ARTO an ARMA names (ArtObjectLaw): a ModelReferenceEffect 0x140B8F2C0 the biped creates (0x14035FF10), loaded apart (0x140429E20 -&gt; 0x14042A180) and hung from
+    ''' the actor's nodes its "AttachT" names (0x140326000), not by the biped.</summary>
+    ArtObject = 5
 End Enum
 
 ''' <summary>Ola 7b ronda 3 (r19i-01): which rest-layer law of a skinned shape mounted on the skeleton the trace covers
@@ -36,6 +39,8 @@ Friend Enum RestLawTrace
     Biped = 1
     ''' <summary>Fallout 4's connect point (ConnectPoint): nothing (the clone hangs whole at the connect point, re.md 9.6).</summary>
     ConnectPoint = 2
+    ''' <summary>An art object (ArtObject): nothing - its whole model rests by its own controllers and its own graph (re.md 1.6), its skin on its own bones.</summary>
+    ArtObject = 4
     ''' <summary>rev-99 of the S5 closing (coordinator 25-nov, applying D-S5-19): a loose piece - no actor put it on, so no rest law of the
     ''' game's dressing applies by the user's decision (D-S5-19: drawn as its file), not for want of a trace. Its mounted chains are noted
     ''' apart (NodeRestLayer.NoteMounted -&gt; ChainReport.LooseExcluded) under the Info notice LooseMountedAtRest, which says nothing of the
@@ -533,6 +538,8 @@ Public Module GameAttachLaw
         ''' <summary>The kept shape hung from the mount's parent (BipedAttachFate.Kept): world = SkinningHelper.MountParentWorld x its own
         ''' drawn local, none of its NIF's nodes (Fallout 4 0x14035EEA3, Skyrim SE 0x14021D851).</summary>
         Remounted
+        ''' <summary>An art object (ArtObjectLaw): each hung node of its NIF with the identity local, under the actor's node it hangs from; its other nodes with their file local.</summary>
+        ArtObject
     End Enum
 
     ''' <summary>S5 F2 P1: where the drawn chain of <paramref name="shape"/> starts (NifChainOrigin), from BipedAttachFateOf: Whole -&gt;
@@ -541,6 +548,7 @@ Public Module GameAttachLaw
     ''' locals of its chain as today - and the Skyrim SE Prn anchor, which P2's WholeMountOf replaces) keeps File: the host placed it. It
     ''' reads only what a load fixes: a mesh fixes it once, when it is built (RenderableMesh, SkinningHelper.ExtractSkinnedGeometry).</summary>
     Friend Function ChainOriginOf(shape As IRenderableShape) As NifChainOrigin
+        If IsArtObject(shape) Then Return NifChainOrigin.ArtObject
         Dim a = BipedAttachFateOf(shape)
         Select Case a.Fate
             Case BipedAttachFate.Whole
@@ -571,6 +579,11 @@ Public Module GameAttachLaw
 #End If
                 Return NifChainOrigin.File
         End Select
+    End Function
+
+    ''' <summary>A shape of an actor's art object (ArtObjectLaw).</summary>
+    Friend Function IsArtObject(shape As IRenderableShape) As Boolean
+        Return shape IsNot Nothing AndAlso shape.GameAttach = GameAttachKind.ArtObject AndAlso IsActorPiece(shape)
     End Function
 
     ''' <summary>The origin of a whole model's chain (BipedAttachFate.Whole): MountedRoot, or MountedFadeRoot with S6e.</summary>
@@ -895,6 +908,25 @@ Public Module GameAttachLaw
         host.RecordConnectPointNotHung($"{piece}: {cause}")
     End Sub
 
+    ''' <summary>THE host's one call to hang a shape of an art object (ArtObjectLaw), after its actor's tree is built: <paramref name="hang"/> = each hung node of its NIF with the actor's bone it goes
+    ''' under. A shape with a skin keeps its own bones; one without is drawn from its parent node of the NIF, or from the bone itself when it is the shape that hangs, with its drawn local. Where those
+    ''' nodes are is MovedBoneWorlds'. Once per shape.</summary>
+    Public Sub HangArtObject(shape As IRenderableShape, hang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String)))
+        Dim host = TryCast(shape, IRuntimeSkinOverride)
+        If host Is Nothing OrElse hang Is Nothing OrElse host.ArtObjectHang IsNot Nothing Then Return
+        host.RecordArtObjectHang(hang)
+        If shape.IsSkinned Then Return
+        Dim o = TryCast(shape.NifShape, NiAVObject)
+        Using NifStaticState.Ambito(shape.NifContent)
+            Dim own = hang.FirstOrDefault(Function(h) h.Node Is o)
+            Dim bone = If(own.Node Is Nothing, Padre(shape.NifContent, o), New NiNode() With {.Name = New NiStringRef(own.Anchor)})
+            Dim driven = False
+            Dim hole As String = Nothing
+            Dim local = NodeRestLayer.DrawnLocal(o, shape.NifContent, NifChainOrigin.ArtObject, driven, hole)
+            If bone IsNot Nothing AndAlso local IsNot Nothing Then host.ApplySyntheticAnchorSkin(bone, local)
+        End Using
+    End Sub
+
     ''' <summary>L2: THE host's one call to hang a whole model (NPC Manager, NpcMountingResolver.ApplyWholeMount, for the actor it builds;
     ''' Wardrobe Manager and the loose-piece hosts do not mount: propuesta_raiz.md 8 P2, "WM: nada"). <paramref name="hasNode"/> = the
     ''' actor's live tree has a node of that name - the skeleton's names, folding case like both games' pools
@@ -1100,6 +1132,7 @@ Public Module GameAttachLaw
         Select Case kind
             Case GameAttachKind.BipedWorn : Return RestLawTrace.Biped
             Case GameAttachKind.ConnectPoint : Return RestLawTrace.ConnectPoint
+            Case GameAttachKind.ArtObject : Return RestLawTrace.ArtObject
             Case Else : Return RestLawTrace.Untraced
         End Select
     End Function
@@ -1229,12 +1262,18 @@ Public Module GameAttachLaw
         Friend ReadOnly PhysicsXmlNotice As String
         ''' <summary>BipedRootMissingNotice, Nothing otherwise (FrameNoticeId.BipedRootMissing).</summary>
         Friend ReadOnly BipedRootNotice As String
-        Friend Sub New(bones As IReadOnlyDictionary(Of NiNode, MovedBone), physicsXmlNotice As String, Optional bipedRootNotice As String = Nothing)
-            Me.Bones = bones : Me.PhysicsXmlNotice = physicsXmlNotice : Me.BipedRootNotice = bipedRootNotice
+        ''' <summary>An art object's (ArtObjectLaw): <see cref="Bones"/> are all its bones, its own, and none is looked for in the skeleton by name (0x14035F890 does not run on it).</summary>
+        Friend ReadOnly OwnBones As Boolean
+        ''' <summary>An art object's geometry with a skin: the place of the geometry itself, which its world bound needs besides its bones' and its skin root's (0x1416D54A0); Nothing otherwise.</summary>
+        Friend ReadOnly Geometry As MovedBone
+        Friend Sub New(bones As IReadOnlyDictionary(Of NiNode, MovedBone), physicsXmlNotice As String, Optional bipedRootNotice As String = Nothing,
+                       Optional ownBones As Boolean = False, Optional geometry As MovedBone = Nothing)
+            Me.Bones = bones : Me.PhysicsXmlNotice = physicsXmlNotice : Me.BipedRootNotice = bipedRootNotice : Me.OwnBones = ownBones : Me.Geometry = geometry
         End Sub
         Friend Function SameAs(o As ShapeMovedBones) As Boolean
             If o Is Nothing OrElse Not String.Equals(o.PhysicsXmlNotice, PhysicsXmlNotice, StringComparison.Ordinal) OrElse o.Bones.Count <> Bones.Count Then Return False
             If Not String.Equals(o.BipedRootNotice, BipedRootNotice, StringComparison.Ordinal) Then Return False
+            If o.OwnBones <> OwnBones OrElse (o.Geometry Is Nothing) <> (Geometry Is Nothing) OrElse (Geometry IsNot Nothing AndAlso Not Geometry.SameAs(o.Geometry)) Then Return False
             For Each kv In Bones
                 Dim other As MovedBone = Nothing
                 If Not o.Bones.TryGetValue(kv.Key, other) OrElse Not kv.Value.SameAs(other) Then Return False
@@ -1632,8 +1671,38 @@ Public Module GameAttachLaw
                 seq += 1
             End If
         Next
+        PlaceArtObjects(shapes, result)
         Return result
     End Function
+
+    ''' <summary>The shapes of an actor's art objects (ArtObjectLaw), which the biped does not walk: each bone of the shape's palette - a skin's own, or the node a shape without one is drawn from -, its
+    ''' skin root and its geometry, from the nearest hung node above it in its NIF (IRuntimeSkinOverride.ArtObjectHang), under the actor's bone that node hangs from. A bone that is the actor's itself
+    ''' (the shape is the hung node) has none above: the skeleton's, by its name.</summary>
+    Private Sub PlaceArtObjects(shapes As IReadOnlyList(Of IRenderableShape), result As Dictionary(Of IRenderableShape, ShapeMovedBones))
+        For Each s In shapes
+            Dim hang = TryCast(s, IRuntimeSkinOverride)?.ArtObjectHang
+            If hang Is Nothing Then Continue For
+            Dim piece As New LivePiece With {.Nif = s.NifContent, .Origin = NifChainOrigin.ArtObject}
+            Dim place = Function(o As NiAVObject) As MovedBone
+                            Dim cur = o
+                            While cur IsNot Nothing
+                                For Each h In hang
+                                    If h.Node Is cur Then Return PlaceOf(New LiveRoot With {.Node = cur, .Piece = piece, .AnchorName = h.Anchor}, o)
+                                Next
+                                cur = Padre(piece.Nif, cur)
+                            End While
+                            Return Nothing
+                        End Function
+            Dim skinned = EngineSkinLaw.HasSkin(s.NifContent, s.NifShape)
+            Dim bones As New Dictionary(Of NiNode, MovedBone)(ReferenceEqualityComparer.Instance)
+            For Each b In s.ShapeBones.Append(If(skinned, SkinningHelper.FileSkinRootOf(s), Nothing))
+                If b Is Nothing OrElse bones.ContainsKey(b) Then Continue For
+                Dim mb = place(b)
+                If mb IsNot Nothing Then bones(b) = mb
+            Next
+            result(s) = New ShapeMovedBones(bones, Nothing, ownBones:=bones.Count > 0, geometry:=If(skinned, place(TryCast(s.NifShape, NiAVObject)), Nothing))
+        Next
+    End Sub
 
     ''' <summary>The bones of <paramref name="g"/>'s skin instance in the array's order (NiSkinInstance / BSDismemberSkinInstance /
     ''' BSSkin_Instance Bones; a reference that is not a node skipped, as NifRenderableShape's palette).</summary>
@@ -1796,9 +1865,9 @@ Public Module GameAttachLaw
     End Function
 
     ''' <summary>S5 F7c: THE ONE TABLE of the load flag 0x10 for the way a host declares the game brings a shape's NIF in (IRenderableShape.GameAttach).
-    ''' No shape the app draws comes from a load with 0x10: the only ones are the actor's skeleton (TESNPC Clone3D, slot 46 = 1,
+    ''' The shapes the app draws from a load with 0x10 are an art object's (ArtObject). The other loads with it are the actor's skeleton (TESNPC Clone3D, slot 46 = 1,
     ''' 0x1404570BE..E4: the actor's root, the preview's identity root, re.md H6, with no shape of its own) and a placed reference of any form
-    ''' but ARMA / TESObject (Clone3D), which no view of the app loads. LoaderFlag10 stays the engine's law of the conversion (rule 8),
+    ''' but ARMA / TESObject (Clone3D), which no view of the app loads. LoaderFlag10 is the engine's law of the conversion (rule 8),
     ''' reached by the explicit rootLoad of NifSceneVisibility's Friend overloads.</summary>
     Friend Function RootLoadOf(kind As GameAttachKind) As NifSceneVisibility.RootLoad
 #If DEBUG Then
@@ -1823,6 +1892,9 @@ Public Module GameAttachLaw
             Case GameAttachKind.FaceBonesInput
                 ' Read only as face input, never hung (0x14035EA12..EB1C, released at 0x14035EB0A): no root in any chain the preview draws.
                 Return NifSceneVisibility.RootLoad.AsLoaded
+            Case GameAttachKind.ArtObject
+                ' The ARTO's Clone3D (0x140456C10): its slot 46 answers 1 (0x140262650), so 0x10 is set (0x1404570BE..E4).
+                Return NifSceneVisibility.RootLoad.LoaderFlag10
             Case GameAttachKind.Unknown
                 ' A loose piece in any host (Nif Explorer, Item Sorter, SafeScrap, FabricRender, Wardrobe Manager, a gate's scene): the root
                 ' of its file at the top of the walk, neither converted nor nested under an actor (user decision D-S5-19 of 23-nov-2026).

@@ -312,7 +312,7 @@ Public Module DirectXDDSLoader
 
     ''' <summary>Drain any pending GL error so subsequent CheckGlOk calls only report errors
     ''' attributable to this upload. Caller MUST hold the GL context current.</summary>
-    Private Sub DrainGlErrors()
+    Friend Sub DrainGlErrors()
         Dim guard As Integer = 0
         Do While GL.GetError() <> ErrorCode.NoError
             guard += 1

@@ -536,6 +536,11 @@ Friend Module NodeRestLayer
             If n Is Nothing Then Return Nothing
             local = New Transform_Class(n)
         End If
+        If origin = GameAttachLaw.NifChainOrigin.ArtObject Then
+            If Not ArtObjectLaw.IsHungNode(nif, o) Then Return local
+            changed = Not IsIdentityBits(local)
+            Return New Transform_Class()
+        End If
         If origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot Then Return local
         Dim root = GameAttachLaw.ModelRoot(nif)
         If o Is root Then
@@ -879,8 +884,8 @@ Friend Module NodeRestLayer
         If Fo4GBufferConstants.GateMutantOn("biped-as-untraced") AndAlso trace = RestLawTrace.Biped Then trace = RestLawTrace.Untraced
 #End If
         Select Case trace
-            Case RestLawTrace.Biped, RestLawTrace.ConnectPoint
-                ' traced: the biped and the connect point note nothing
+            Case RestLawTrace.Biped, RestLawTrace.ConnectPoint, RestLawTrace.ArtObject
+                ' traced: the biped, the connect point and the art object note nothing
             Case Else
                 ' Untraced: the V1 notice ("the game NOT TRACED"); Loose (rev-99): the same blocks, apart, for the Info notice
                 NoteExcluded(o, nif, report, loose:=trace = RestLawTrace.Loose)
@@ -1035,7 +1040,8 @@ Friend Module NodeRestLayer
     Friend Function DrawnScale(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As Single
         If o Is Nothing Then Return 1.0F
         Dim noCtrl = Not nif.HasLoadedOwnChain(o) AndAlso SseOwnGraphLaw.TransformWriteOf(nif, o) Is Nothing      ' the loaded scene's chain (au-01)
-        If noCtrl AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot Then Return o.Scale
+        If noCtrl AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot AndAlso
+           origin <> GameAttachLaw.NifChainOrigin.ArtObject Then Return o.Scale
 #If DEBUG Then
         ' ParityGate worn-root-law [raiz-escala] directed mutant: the mounted root's scale read from the file
         If Fo4GBufferConstants.GateMutantOn("wr-root-scale-file") AndAlso o Is GameAttachLaw.ModelRoot(nif) Then Return o.Scale

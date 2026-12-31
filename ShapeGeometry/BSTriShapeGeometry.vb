@@ -287,6 +287,21 @@ Public Class BSTriShapeGeometry
         Return If(_tri.VertexColors?.ToList(), New List(Of Color4)())
     End Function
 
+    Public Function HasVertexAlphaAbove(limit As Single) As Boolean Implements IShapeGeometry.HasVertexAlphaAbove
+        If Not _tri.HasVertexColors Then Return False
+        Dim sse = _tri.VertexDataSSE, fo4 = _tri.VertexData
+        If sse IsNot Nothing Then
+            For i = 0 To sse.Count - 1
+                If CSng(sse(i).VertexColors.A) > limit Then Return True
+            Next
+        ElseIf fo4 IsNot Nothing Then
+            For i = 0 To fo4.Count - 1
+                If CSng(fo4(i).VertexColors.A) > limit Then Return True
+            Next
+        End If
+        Return False
+    End Function
+
     Public Function GetEyeData() As List(Of Single) Implements IShapeGeometry.GetEyeData
         If Not _tri.HasEyeData Then Return New List(Of Single)()
         Return If(_tri.EyeData?.ToList(), New List(Of Single)())

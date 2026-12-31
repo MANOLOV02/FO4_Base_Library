@@ -618,6 +618,17 @@ Friend Module ControllerRestLaw
         Return True
     End Function
 
+    ''' <summary>The one item of a blend a reader that takes only one reads (FO4 0x141749A90, the particle emitter's): the single one, or the first of the highest normalized weight above 0; Nothing
+    ''' without any.</summary>
+    Friend Function HighestItem(s As BlendState) As BlendItem
+        If s.Count = 1 Then Return If(s.SingleIndex < s.Items.Length, s.Items(s.SingleIndex), Nothing)
+        Dim best As BlendItem = Nothing
+        For Each it In s.Items
+            If it.Interpolator IsNot Nothing AndAlso it.NormalizedWeight > If(best Is Nothing, 0.0F, best.NormalizedWeight) Then best = it
+        Next
+        Return best
+    End Function
+
     ''' <summary>ComputeNormalizedWeightsFor2 (SSE 0x140F5CF10, FO4 0x14174A090): the first two items with an interpolator (SSE 0x140F5CF40..F67);
     ''' w = ease spinner * weight; both 0 (or unordered) =&gt; both 0; else by priority (compared signed, SSE 0x140F5CFBC jle / 0x140F5D00E jge): the
     ''' higher's ease spinner 1 =&gt; it 1, the other 0; else the eased pair normalized (SSE 0x140F5CFDF..D06D); equal priorities =&gt; w / (w1 + w2);
@@ -916,7 +927,7 @@ Friend Module ControllerRestLaw
     ''' without callers (V1) - also past the last key; type 5 (SSE 0x140F920C0 / FO4 0x14176F640) a step: ratio &gt;= 1.0 (comiss / jae) =&gt; key j,
     ''' else key i. Types 1 to 4: null entries, no writer (V2) - not applied, no notice (user decision P-v2-4, 2-dic-2026). Any other type
     ''' reads past the six entries: not determinable.</summary>
-    Private Function BoolQuery(kg As KeyGroup(Of Byte), t As Single, ByRef lastIdx As Integer, ByRef hole As String) As Byte?
+    Friend Function BoolQuery(kg As KeyGroup(Of Byte), t As Single, ByRef lastIdx As Integer, ByRef hole As String) As Byte?
         Dim k = kg.Keys, n = k.Count
         If n = 1 OrElse SameOrUnordered(t, NegMax) Then Return k(0).Value
         If lastIdx >= n Then hole = "a bool key query from an index past its keys: not determinable" : Return Nothing

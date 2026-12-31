@@ -37,10 +37,10 @@ Public Module EditorMarkerLaw
         End Using
     End Function
 
-    ''' <summary>The notice of a marker shown alone (LoadState.MarkerShown): drawn, or - when the marker itself paints nothing (ShapePaintLaw.PaintsNothing) - that the file has nothing to show.</summary>
+    ''' <summary>The notice of a marker shown alone (LoadState.MarkerShown): drawn, or - when the marker itself is turned off (ShapePaintLaw.IsTurnedOff) - that the file has nothing to show.</summary>
     Friend Function MarkerShownNotice(nif As Nifcontent_Class_Manolo, shape As INiShape, chain As List(Of NiNode), isSse As Boolean) As (Text As String, Id As PreviewModel.FrameNoticeId)
         Dim juego = If(isSse, "Skyrim SE", "Fallout 4")
-        If ShapePaintLaw.PaintsNothing(nif, shape, chain, isSse) Then
+        If ShapePaintLaw.IsTurnedOff(nif, shape, chain, isSse) Then
             Return ($"{juego}: editor's marker whose material paints nothing, and this file has nothing else to show", PreviewModel.FrameNoticeId.OnlyMarkersPaintNothing)
         End If
         Return ($"{juego}: editor's marker, shown because the preview has nothing else of this file to show", PreviewModel.FrameNoticeId.OnlyMarkersShown)

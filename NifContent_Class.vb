@@ -20,6 +20,16 @@ Public Class Nifcontent_Class_Manolo
     ''' Manager (NpcRenderHost); False, the default, a loose piece. Read by the laws that see only the NIF (SseOwnGraphLaw: what a piece's own graph leaves empty).</summary>
     Public Property PutOnAnActor As Boolean
 
+    ''' <summary>The NIF is an art object of an actor (ArtObjectLaw), written when it is loaded. Read by its own graph's law (SseOwnGraphLaw: what it runs without one) and by the notice of its
+    ''' particles (NifRenderableShape.UntakenShapesOf).</summary>
+    Public Property IsActorEffect As Boolean
+
+    ''' <summary>For an art object: one of the ARMA that bring it loads its model in the view of this moment, so the game has it hung; written with the toggles (NpcRenderHost).</summary>
+    Public Property ActorEffectHung As Boolean
+
+    ''' <summary>For an art object: where it hangs from, read once (ArtObjectLaw.HangsOf, which writes it).</summary>
+    Friend Property ArtObjectHangs As ArtObjectLaw.Hangs
+
     ''' <summary>The game hangs the NIF by a connect point (GameAttachKind.ConnectPoint): the graph its root names is not read (SseOwnGraphLaw.BuildModelRestOf). Written when
     ''' the piece is loaded, with its shapes' GameAttach, by NPC Manager's collector; False, the default, any other piece - the same file opened alone included.</summary>
     Public Property HungByConnectPoint As Boolean
@@ -96,6 +106,7 @@ Public Class Nifcontent_Class_Manolo
     End Sub
 
     Private Sub Load_Manolo(input As Stream)
+        SseOwnGraphLaw.FilesMayHaveChanged()
         Try
             input.Position = 0
             MyBase.Load(input)

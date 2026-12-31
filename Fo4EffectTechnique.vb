@@ -21,6 +21,7 @@ Friend Module Fo4EffectTechnique
     Friend Const TechGrayscaleToColor As UInteger = 1UI << 13
     Friend Const TechGrayscaleToAlpha As UInteger = 1UI << 14
     Friend Const TechEnvmap As UInteger = 1UI << 19
+    Friend Const TechPipboy As UInteger = 1UI << 20
     Friend Const TechLighting As UInteger = 1UI << 10
     Friend Const TechFalloff As UInteger = 1UI << 4
     Friend Const TechRgbFalloff As UInteger = 1UI << 21
@@ -156,7 +157,7 @@ Friend Module Fo4EffectTechnique
         If bit(5) AndAlso palette Then t = t Or TechGrayscaleToAlpha                                     ' 0x1421782A4..2C3 / 4ED..4F8
         If bit(45) Then t = t Or (1UI << 18)                                                             ' SKY_OBJECT 0x1421782C8..2DC / 4FB..507
         If bit(7) Then t = t Or TechEnvmap                                                               ' 0x142178184 / 50A..513
-        If (bit(60) AndAlso Not bit(61)) OrElse bit(55) Then t = t Or (1UI << 20)                         ' PIPBOY 0x1421782E1..313 / 516..521
+        If (bit(60) AndAlso Not bit(61)) OrElse bit(55) Then t = t Or TechPipboy                         ' PIPBOY 0x1421782E1..313 / 516..521
         If e.Particle AndAlso e.DistortionTextures Then t = t Or (1UI << 22)                              ' 0x142178318..34A / 524..52F
         ' NORMALS: FALLOFF / RGB_FALLOFF (as set above), PROJECTED_UV or ENVMAP, without a precipitation emitter (0x142178532..587).
         Dim normalsEnv = bit(7)

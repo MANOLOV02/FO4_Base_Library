@@ -49,6 +49,13 @@ Public Interface IRuntimeSkinOverride
     ''' <summary>S5 F2 P2: keeps the host's whole mount (GameAttachLaw.MountWhole, its one writer).</summary>
     Sub RecordWholeMount(result As GameAttachLaw.WholeMountResult)
 
+    ''' <summary>For a shape of an art object (ArtObjectLaw): each hung node of its NIF with the actor's bone it hangs from, as the host found them in the actor's tree
+    ''' (GameAttachLaw.HangArtObject, its one writer); Nothing for any other shape. Read by the seat of the bones the skeleton does not have (GameAttachLaw.MovedBoneWorlds).</summary>
+    ReadOnly Property ArtObjectHang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String))
+
+    ''' <summary>Keeps it.</summary>
+    Sub RecordArtObjectHang(hang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String)))
+
     ''' <summary>pre-S7 paso 4: the OMOD and the cause of an Object Template piece the actor's tree does not hang (the game does not draw
     ''' it); Nothing when hung or not a piece. Read by GameAttachLaw.AttachNoticeOf.</summary>
     ReadOnly Property ConnectPointNotHung As String
