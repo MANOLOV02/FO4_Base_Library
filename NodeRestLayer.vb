@@ -96,9 +96,45 @@ Friend Module NodeRestLayer
 
     ''' <summary>pre-S7 paso 9 (unidad 5): the drawn NIF's camera (Nifcontent_Class_Manolo.CamaraDeDibujo), Nothing outside a preview; the asked one inside
     ''' <see cref="DrawnGlobalDesde"/>.</summary>
-    Private Function CamaraDe(nif As Nifcontent_Class_Manolo) As Havok.Physics.NiTransformDelMotor?
-        Dim f = If(_camaraPreguntada, nif.CamaraDeDibujo)
+    Friend Function CamaraDe(nif As Nifcontent_Class_Manolo) As Havok.Physics.NiTransformDelMotor?
+        Dim f = If(_camaraPreguntada, nif?.CamaraDeDibujo)
         Return If(f Is Nothing, CType(Nothing, Havok.Physics.NiTransformDelMotor?), f())
+    End Function
+
+    ''' <summary>A CHAIN THE ACTOR DRAWS, ready to turn: what it starts from, already in the world, and each node below it with the local it is drawn with (a piece's bones, with their mount, morph
+    ''' and pose; the S6f seat's steps). A step without a node is a bone of the app with none (HierarchiBone_class.NodoDelMotor).</summary>
+    Friend Structure CadenaColgada
+        Friend Arranque As Havok.Physics.NiTransformDelMotor?
+        Friend Pasos As IReadOnlyList(Of (Nodo As NiAVObject, Local As Transform_Class))
+        Friend Sse As Boolean?
+    End Structure
+
+    ''' <summary>The world of the last step of <paramref name="c"/> with its NiBillboardNodes turned to <paramref name="camara"/> (Nothing: none turns): level by level, the law of every drawn chain
+    ''' (<see cref="NivelDibujado"/>); a bone without a node, by operator* (HierarchiBone_class.MundoDeNivel). <paramref name="cada"/>: each step with its world.</summary>
+    Friend Function MundoDeCadena(c As CadenaColgada, camara As Havok.Physics.NiTransformDelMotor?, Optional cada As Action(Of NiAVObject, Havok.Physics.NiTransformDelMotor) = Nothing) As Havok.Physics.NiTransformDelMotor
+        Dim w = c.Arranque
+        For Each p In c.Pasos
+            If p.Nodo Is Nothing Then
+                w = EngineCompositor.UpdateWorld(w, EngineCompositor.ToEngine(p.Local), False, c.Sse)
+            Else
+                w = NivelDibujado(p.Nodo, p.Local, w, c.Sse, camara)
+            End If
+            If cada IsNot Nothing Then cada(p.Nodo, w.Value)
+        Next
+        Return w.Value
+    End Function
+
+    ''' <summary>The mode &amp; 7 of <paramref name="o"/> when it is a NiBillboardNode that turns (0 to 5; 6 and 7 do not); Nothing for any other.</summary>
+    Friend Function ModoQueGira(o As NiAVObject) As UShort?
+        Dim bb = TryCast(o, NiBillboardNode)
+        If bb Is Nothing Then Return Nothing
+        Dim modo = CUShort(bb.BillboardMode) And 7US
+        Return If(modo < 6US, modo, CType(Nothing, UShort?))
+    End Function
+
+    ''' <summary>A step of <paramref name="c"/> turns to the camera (a chain of no traced game does not: NivelDibujado).</summary>
+    Friend Function Gira(c As CadenaColgada) As Boolean
+        Return c.Sse.HasValue AndAlso c.Pasos.Any(Function(p) ModoQueGira(p.Nodo).HasValue)
     End Function
 
     ''' <summary>pre-S7 paso 9 (unidad 5): a block of <paramref name="o"/>'s engine chain (the block and its parents) is a NiBillboardNode.</summary>
@@ -962,11 +998,8 @@ Friend Module NodeRestLayer
             Dim vistos As New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
             Dim cur As NiAVObject = o
             While cur IsNot Nothing AndAlso vistos.Add(cur)
-                Dim bb = TryCast(cur, NiBillboardNode)
-                If bb IsNot Nothing Then
-                    Dim modo = CUShort(bb.BillboardMode) And 7US
-                    If modo < 6US Then nodos.Add((modo, bb))
-                End If
+                Dim modo = ModoQueGira(cur)
+                If modo.HasValue Then nodos.Add((modo.Value, DirectCast(cur, NiBillboardNode)))
                 cur = Padre(nif, cur)
             End While
             Return nodos
@@ -980,6 +1013,17 @@ Friend Module NodeRestLayer
         Using NifStaticState.Ambito(nif)
             Return New TodoGiro(nodos.Select(Function(n) (n.Modo, DrawnGlobalSinGiro(n.Nodo, nif, origin))).ToList())
         End Using
+    End Function
+
+    ''' <summary>The turns that move the last step of <paramref name="c"/>, from the nearest up; Nothing: none does.</summary>
+    Friend Function TodoGiroDe(c As CadenaColgada) As TodoGiro
+        If Not Gira(c) Then Return Nothing
+        Dim nodos As New List(Of (Modo As UShort, Mundo As Transform_Class))
+        MundoDeCadena(c, Nothing, Sub(o, w)
+                                      Dim modo = ModoQueGira(o)
+                                      If modo.HasValue Then nodos.Insert(0, (modo.Value, EngineCompositor.FromEngine(w)))
+                                  End Sub)
+        Return New TodoGiro(nodos)
     End Function
 
     ''' <summary>DrawnGlobalOrNothing, or the file's world when it gives Nothing (the file's bits).</summary>

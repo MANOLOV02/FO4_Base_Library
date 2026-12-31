@@ -4982,14 +4982,14 @@ Public Class PreviewControl
     ''' vertices' box is the one of the last camera's turn, or of no turn before the first frame, so the framing would follow what was seen before; the framing
     ''' then comes closer, to the turn of its own view (<see cref="EncuadreDeLosQueGiran"/>). Every other reader of Minv / Maxv (the culling, the alpha list,
     ''' the shadow) asks where the mesh is in this frame and keeps them.</summary>
-    Private Shared Sub SumarAlEncuadre(mesh As PreviewModel.RenderableMesh, ByRef min As Vector3, ByRef max As Vector3)
+    Private Sub SumarAlEncuadre(mesh As PreviewModel.RenderableMesh, ByRef min As Vector3, ByRef max As Vector3)
         Dim mn = mesh.MeshData.Meshgeometry.Minv, mx = mesh.MeshData.Meshgeometry.Maxv
-        Dim conGiro = mesh.NifConBillboard
+        Dim conGiro = Model.PuedeGirar(mesh)
 #If DEBUG Then
         ' WmMismaEscenaGate --mode edits [billboard-framing] directed mutant: the framing with the box of the turn the mesh holds.
         If Fo4GBufferConstants.GateMutantOn("billboard-framing-one-turn") Then conGiro = False
 #End If
-        If conGiro Then SkinningHelper.CajaDeTodoGiro(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, mn, mx)
+        If conGiro Then SkinningHelper.CajaDeTodoGiro(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, mn, mx, Model.EsqueletoDe(mesh))
         min = Vector3.ComponentMin(min, CType(mn, Vector3))
         max = Vector3.ComponentMax(max, CType(mx, Vector3))
     End Sub
@@ -5038,7 +5038,7 @@ Public Class PreviewControl
         If Fo4GBufferConstants.GateMutantOn("billboard-framing-front-only") Then anguloX = 0F : anguloY = 0F
         GatePreguntasDelEncuadre = 0
 #End If
-        If Not Model.meshes.Any(Function(m) m?.MeshData?.Shape IsNot Nothing AndAlso m.NifConBillboard) Then Return Nothing
+        If Not Model.meshes.Any(Function(m) Model.PuedeGirar(m)) Then Return Nothing
         Dim vista As New OrbitCamera() With {.angleX = anguloX, .angleY = anguloY}
         vista.UpdateDirectionFromAngles()
         Dim derecha As New Vector3d(vista.right), adelante As New Vector3d(vista.Forward), arriba As New Vector3d(vista.upPlane)
@@ -5080,7 +5080,7 @@ Public Class PreviewControl
         Dim sumar = Function(a As (Mn As Vector3d, Mx As Vector3d), lo As Vector3d, hi As Vector3d) (Mn:=Vector3d.ComponentMin(a.Mn, lo), Mx:=Vector3d.ComponentMax(a.Mx, hi))
         For Each m In MallasDelEncuadre()
             Dim g = m.MeshData.Meshgeometry
-            If m.NifConBillboard AndAlso SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camaraT, derecha, adelante, arriba, mn, mx) Then
+            If Model.PuedeGirar(m) AndAlso SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camaraT, derecha, adelante, arriba, mn, mx, Model.EsqueletoDe(m)) Then
                 giran.Add(m)
                 primera = sumar(primera, mn, mx)
             ElseIf Not PreviewModel.RenderableMesh.NoVertexBox(CType(g.Minv, Vector3), CType(g.Maxv, Vector3)) Then
@@ -5094,7 +5094,7 @@ Public Class PreviewControl
         Dim dibujada = Function() As (Mn As Vector3d, Mx As Vector3d)
                            Dim r = quietas, camara = desdeLaVista(), lo, hi As Vector3d
                            For Each m In giran
-                               If SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camara, derecha, adelante, arriba, lo, hi) Then r = sumar(r, lo, hi)
+                               If SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camara, derecha, adelante, arriba, lo, hi, Model.EsqueletoDe(m)) Then r = sumar(r, lo, hi)
                            Next
                            Return r
                        End Function
@@ -6380,7 +6380,7 @@ Public Class PreviewModel
 #End If
 
     ''' <summary>pre-S7 paso 9 (unidad 5): the camera of <paramref name="camera"/>'s view for this frame; when it changed in bits, the bone
-    ''' matrices of every mesh of a NIF with a NiBillboardNode are recomputed (RecomputeMovedBones_GL: the drawn worlds read the camera, as the
+    ''' matrices of every mesh a NiBillboardNode can turn (<see cref="PuedeGirar"/>) are recomputed (RecomputeMovedBones_GL: the drawn worlds read the camera, as the
     ''' engine turns the node every frame - FO4 in UpdateWorldData with a camera, SSE in OnVisible).
     ''' <para>The comparison holds only while the meshes are the ones that camera turned: the engine has none (SSE OnVisible 0x140F041D0 and FO4
     ''' UpdateWorldData 0x1416DBAE0 turn the node every time they visit it), so a load starts without a camera (<see cref="EntregarCamara"/>) and its
@@ -6397,7 +6397,8 @@ Public Class PreviewModel
         If RecuperarCamara() Then igual = False
         If igual Then Return
         Dim resolver = ParentControl.Intent.SkeletonResolver
-        Dim conGiro = meshes.Where(Function(m) m?.MeshData?.Shape IsNot Nothing AndAlso m.NifConBillboard).ToList()
+        Dim yaMirados As New Dictionary(Of SkeletonInstance, Boolean)(ReferenceEqualityComparer.Instance)      ' the meshes of an actor share its skeleton: asked once
+        Dim conGiro = meshes.Where(Function(m) PuedeGirar(m, yaMirados)).ToList()
         Using NifStaticState.AmbitoDeVariosHilos(conGiro.Select(Function(m) CType(m.MeshData.Shape.NifContent, NiflySharp.NifFile)))   ' rev9-01: one Link per NIF
             For Each m In conGiro
                 RecomputeMovedBones_GL(m, resolver?.ResolveFor(m.MeshData.Shape))
@@ -6433,6 +6434,29 @@ Public Class PreviewModel
         Return _camaraDelCuadro
     End Function
 
+    ''' <summary>The skeleton <paramref name="mesh"/> is drawn on (the view's resolver); Nothing without one.</summary>
+    Friend Function EsqueletoDe(mesh As RenderableMesh) As SkeletonInstance
+        Return ParentControl.Intent.SkeletonResolver?.ResolveFor(mesh.MeshData.Shape)
+    End Function
+
+    ''' <summary>A NiBillboardNode can turn <paramref name="mesh"/>: one of its own NIF, or one a piece brings to its actor's skeleton, above a bone THIS shape is drawn with (SkinningHelper.LoGiraElActor: the
+    ''' laser turret's beam turns, its other pieces do not). <paramref name="yaMirados"/>: the skeletons already asked for a bone that turns.</summary>
+    Friend Function PuedeGirar(mesh As RenderableMesh, Optional yaMirados As Dictionary(Of SkeletonInstance, Boolean) = Nothing) As Boolean
+        If mesh?.MeshData?.Shape Is Nothing Then Return False
+        If mesh.NifConBillboard Then Return True
+        Dim skel = If(EsqueletoDe(mesh), SkeletonInstance.Default), gira = False           ' without a resolver, the default one, as the passes
+        If skel Is Nothing Then Return False
+        If yaMirados Is Nothing OrElse Not yaMirados.TryGetValue(skel, gira) Then
+            gira = skel.TieneHuesosQueGiran
+            If yaMirados IsNot Nothing Then yaMirados(skel) = gira
+        End If
+#If DEBUG Then
+        ' CierreEnLoteNpcGate --mode export-scene [export-out-of-view]'s directed mutant (--lib-mutant): every shape of an actor with a bone that turns
+        If gira AndAlso Fo4GBufferConstants.GateMutantOn("billboard-any-bone-of-the-actor") Then Return True
+#End If
+        Return gira AndAlso SkinningHelper.LoGiraElActor(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, skel)
+    End Function
+
     ''' <summary>This preview's camera given back to the NIFs of its turning meshes that read another view's (the last one to load a NIF is the one it
     ''' reads); True when there was one.</summary>
     Private Function RecuperarCamara() As Boolean
@@ -6443,7 +6467,7 @@ Public Class PreviewModel
         Dim habia = False
         For Each m In meshes
             Dim nif = m?.MeshData?.Shape?.NifContent
-            If nif Is Nothing OrElse Not m.NifConBillboard OrElse nif.CamaraDeDibujo?.Target Is Me Then Continue For
+            If nif Is Nothing OrElse nif.CamaraDeDibujo?.Target Is Me OrElse Not PuedeGirar(m) Then Continue For
             nif.CamaraDeDibujo = AddressOf CamaraDelCuadro
             habia = True
         Next
@@ -12557,6 +12581,15 @@ Public Class PreviewModel
         Public ReadOnly Property SeDibuja As Boolean
             Get
                 Return SeDibujaCon(Config_App.ShowHelperShapesEfectivo())
+            End Get
+        End Property
+
+        ''' <summary>A NiBillboardNode turns this shape to the view's camera (the framing's question, SkinningHelper.CajaDeTodoGiro), and it can paint (PreviewModel.OccupiesView: not the eye of a workshop turret,
+        ''' which starts off): Export Model skinned writes it still, and says it.</summary>
+        Public ReadOnly Property TurnsToTheCamera As Boolean
+            Get
+                Dim mn, mx As Vector3d
+                Return ParentModel IsNot Nothing AndAlso ParentModel.PuedeGirar(Me) AndAlso ParentModel.OccupiesView(Me) AndAlso SkinningHelper.CajaDeTodoGiro(MeshData.Shape, MeshData.Meshgeometry, mn, mx, ParentModel.EsqueletoDe(Me))
             End Get
         End Property
 

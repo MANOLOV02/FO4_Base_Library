@@ -127,6 +127,23 @@ Public Class HierarchiBone_class
     ''' UpdateWorldData wrote (<see cref="EngineCompositor.UpdateWorldOf"/>: its class and its file flags). Nothing: a bone with no node (the
     ''' animation skeleton's pass B, an injected bone), whose entry the pass composes with operator* (<see cref="MundoDeNivel"/>).</summary>
     Public NodoDelMotor As NiflySharp.Blocks.NiAVObject
+    ''' <summary>This bone, or one above it, is a NiBillboardNode that turns: an Object Template piece brings it into the actor's tree (Fallout 4, the laser turret's beam; no race's skeleton has
+    ''' one). Its drawn world follows the camera (SkinningHelper.MundoHaciaLaCamara). Written by <see cref="MarcarGiro"/>, where <see cref="NodoDelMotor"/> is and after the bone's parent's.</summary>
+    Public ReadOnly Property TurnsToCamera As Boolean
+        Get
+            Return _turnsToCamera
+        End Get
+    End Property
+    Private _turnsToCamera As Boolean
+
+    ''' <summary>See <see cref="TurnsToCamera"/>.</summary>
+    Public Sub MarcarGiro()
+#If DEBUG Then
+        ' CierreEnLoteNpcGate --mode export-scene [export-turning-notice]'s directed mutant (--lib-mutant): the bone a piece brings to the actor's tree, not marked
+        If Fo4GBufferConstants.GateMutantOn("billboard-bone-not-marked") Then _turnsToCamera = False : Return
+#End If
+        _turnsToCamera = NodeRestLayer.ModoQueGira(NodoDelMotor).HasValue OrElse (Parent IsNot Nothing AndAlso Parent.TurnsToCamera)
+    End Sub
     ''' <summary>pre-S7 paso 10 (F1-3): the game whose operator* composes this bone's chain - <c>NifSceneVisibility.TracedEngine</c> of the
     ''' skeleton .nif of its <see cref="SkeletonInstance"/> (<see cref="SkeletonInstance.JuegoDelEsqueleto"/>), the one SkinningHelper.
     ''' MovedBoneWorld composes the actor's bones with. Read on the chain's ROOT (a bone without <see cref="Parent"/>); the skeleton writes it on
@@ -297,6 +314,12 @@ Public Class SkeletonInstance
     ''' for a skeleton that is no actor's (Wardrobe Manager, FaceTint, the harnesses). Whether the actor's 3D has that node is
     ''' GameAttachLaw.AnclaDelBiped's question.</summary>
     Public Property NodoDelBiped As String
+    ''' <summary>Some bone turns to the camera (<see cref="HierarchiBone_class.TurnsToCamera"/>).</summary>
+    Friend ReadOnly Property TieneHuesosQueGiran As Boolean
+        Get
+            Return SkeletonDictionary.Values.Any(Function(b) b.TurnsToCamera)
+        End Get
+    End Property
     ''' <summary>pre-S7 paso 8 (F1-H5): the name of the bone built from the skeleton file's root node - the actor's 3D root, where the engine
     ''' writes the actor's scale (ActorHeightLaw.Pose); Nothing before a skeleton is loaded.</summary>
     Public ReadOnly Property NombreDeLaRaiz As String
@@ -793,6 +816,7 @@ Public Class SkeletonInstance
                                    .JuegoDelMotor = juego
                                }
                                currentBone.LocalDelNif = currentBone.OriginalLocaLTransform
+                               currentBone.MarcarGiro()
                                If parentBone IsNot Nothing Then
                                    parentBone.Childrens.Add(currentBone)
                                Else
@@ -936,6 +960,7 @@ Public Class SkeletonInstance
                 nbone.LocalDelNif = nbone.OriginalLocaLTransform
                 If parentBone IsNot Nothing Then parentBone.Childrens.Add(nbone) Else SkeletonStructure.Add(nbone)
                 SkeletonDictionary(nm) = nbone
+                nbone.MarcarGiro()
                 agregados.Add(nbone)
                 agregadosPadre.Add(parentBone)
                 agregadosNombre.Add(nm)
@@ -1135,6 +1160,7 @@ Public Class SkeletonInstance
         nuevo.LocalDelNif = nuevo.OriginalLocaLTransform
         nuevo.BanderasDelNif = bone.Flags_ui
         nuevo.NodoDelMotor = bone
+        nuevo.MarcarGiro()
         nuevo.JuegoDelMotor = juego
         If parent Is Nothing AndAlso bone Is Skeleton.GetRootNode() Then _raizDelArchivo = nuevo
         ' pre-S7 paso 5 (rev-22): a name repeated in the 3D binds to the FIRST node of the preorder - the engine's law for everything that
