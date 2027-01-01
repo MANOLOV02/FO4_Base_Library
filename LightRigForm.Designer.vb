@@ -755,7 +755,7 @@ Partial Class LightRigForm
         btnReset.TabIndex = 2
         btnReset.Text = "Reset Lighting to default"
         btnReset.TextImageRelation = TextImageRelation.ImageBeforeText
-        ToolTip1.SetToolTip(btnReset, "Reset the whole lighting tab: Studio preset, default background color, shadow settings back to their defaults (which turns shadows ON), and the light anchoring back to its default.")
+        ToolTip1.SetToolTip(btnReset, "Reset the whole lighting tab: Portrait preset, default background (color, fade and directional), shadow settings back to their defaults (which turns shadows ON), and the light anchoring back to its default.")
         btnReset.UseVisualStyleBackColor = True
         ' 
         ' chkLightsFollowCamera

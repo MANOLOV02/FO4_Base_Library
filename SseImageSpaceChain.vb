@@ -101,7 +101,7 @@ Friend NotInheritable Class SseImageSpaceChain
     ''' <summary>RT 1 (kMAIN) and RT 2 (W x H, SseImageSpaceLaw.HdrFormat); the actor's coverage in D3D rows (Fragment_Unpremultiply's o2);
     ''' the two pyramid inputs (actorInputs of the source); the refraction normals turned back to D3D rows (RT 0xD, RGBA8); the presentation
     ''' target (RGBA8).</summary>
-    Private _rt1, _rt2, _cov, _actor, _weight, _normalsD3d, _present As Integer
+    Private _drawn, _rt1, _rt2, _cov, _actor, _weight, _normalsD3d, _present As Integer
     ''' <summary>The pyramid's targets as the Setup creates them (SseImageSpaceLaw.PyramidTargets, by RT id), one set per pyramid (actor
     ''' radiance, actor coverage): RT 0x1A first; the bloom's input is RT 0x1A of the source (_rt1A).</summary>
     Private ReadOnly _pyrActor As New Dictionary(Of Integer, (Tex As Integer, W As Integer, H As Integer))
@@ -117,6 +117,13 @@ Friend NotInheritable Class SseImageSpaceChain
     ''' <summary>DEBUG ONLY, mutant post-sse-mean-whole-frame: a coverage of 1 everywhere (the mean of the whole frame); mutant
     ''' post-sse-adapt-run: the 16LightAdapt pass's 1 x 1 output.</summary>
     Private _gateOnes, _gateAdapt As Integer
+    ''' <summary>DEBUG ONLY: what the last frame's first HDRDownSample4 read, and what it had to: the scene as drawn, or that one through the refraction.</summary>
+    Private _gateBloomInput As Integer
+    Friend ReadOnly Property GateBloomInput As (Read As Integer, Drawn As Integer, Refracted As Integer)
+        Get
+            Return (_gateBloomInput, _drawn, GateRefractedDrawn)
+        End Get
+    End Property
 #End If
 
     ''' <param name="samplers">The control's sampler seat (ImageSpaceChainBase: every pass binds its inputs' pairs through it).</param>
@@ -154,6 +161,7 @@ Friend NotInheritable Class SseImageSpaceChain
         Dim rt1 = SseImageSpaceLaw.TargetSize(&H1, w, h), rt2 = SseImageSpaceLaw.TargetSize(&H2, w, h)
         _rt1 = NewTarget(rt1.Format, rt1.W, rt1.H)
         _rt2 = NewTarget(rt2.Format, rt2.W, rt2.H)
+        _drawn = NewTarget(rt1.Format, rt1.W, rt1.H)
         _cov = NewTarget(hdr, w, h)
         _actor = NewTarget(hdr, w, h)
         _weight = NewTarget(hdr, w, h)
@@ -251,7 +259,8 @@ Friend NotInheritable Class SseImageSpaceChain
             ' 1. RT 1 and the actor's coverage (Fragment_Unpremultiply's o0 / o2; its o1 is Fallout 4's pyramid input, not attached here).
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment0, _rt1, 0)
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment2, _cov, 0)
-            Gl43.DrawBuffers(_fbo, 3, {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.None, DrawBuffersEnum.ColorAttachment2})
+            Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment3, _drawn, 0)
+            Gl43.DrawBuffers(_fbo, 4, {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.None, DrawBuffersEnum.ColorAttachment2, DrawBuffersEnum.ColorAttachment3})
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
             GL.Viewport(0, 0, _w, _h)
             unpremultiply.Use()
@@ -259,6 +268,8 @@ Friend NotInheritable Class SseImageSpaceChain
             Gl43.BindTextureUnit(0, TextureTarget.Texture2D, sceneTex) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, coverageTex)
             FullscreenPass.Draw(unpremultiply, emptyVao, 2)
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment2, 0, 0)
+            Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment3, 0, 0)
+            Dim drawn = _drawn
             ' 2. ISRefraction (effect id 1; IsActive = the frame's refraction normals): t0 RT 1 FILT 1, t1 RT 0xD FILT 0 -> RT 2.
             Dim source = _rt1
             If normals = 0 Then FreeRefraction()
@@ -276,6 +287,7 @@ Friend NotInheritable Class SseImageSpaceChain
                 source = _rt2
                 RefractCoverage(app, refr, _rt1, _rt2, SseImageSpaceLaw.TargetSize(&H2, _w, _h).Format, coverageTex, normals, _w, _h, rows, turn, True)
                 RefractWeight(refr, _cov, normals, _w, _h)
+                drawn = RefractDrawn(refr, _drawn, normals, _w, _h, True)
                 refraccion = refr
             End If
             ' 3. The HDR over its source. The actor's pyramid inputs from the source (decision P3: the mean of the image the bloom and the
@@ -295,8 +307,13 @@ Friend NotInheritable Class SseImageSpaceChain
             Gl43.BindTextureUnit(0, TextureTarget.Texture2D, pyrSource) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, pyrCoverage)
             FullscreenPass.Draw(actorInputs, emptyVao, 2)
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment1, 0, 0)
-            ' HDRDownSample4 of the source -> RT 0x1A (the bloom's input), and of the two pyramid inputs -> their RT 0x1A.
-            DownSample4(engine, source, _w, _h, _rt1A)
+            ' HDRDownSample4 of the scene as drawn -> RT 0x1A (the bloom's input), and of the two pyramid inputs -> their RT 0x1A.
+#If DEBUG Then
+            ' ShadowGate --sse-post-law [sse-post-inputs] and --background-composition [bgc-bloom]'s mutant: the bloom of the scene divided by its weight
+            If Fo4GBufferConstants.GateMutantOn("post-bloom-of-divided") Then drawn = source
+            _gateBloomInput = drawn
+#End If
+            DownSample4(engine, drawn, _w, _h, _rt1A)
             DownSample4(engine, _actor, _w, _h, _pyrActor(&H1A).Tex)
             DownSample4(engine, _weight, _w, _h, _pyrWeight(&H1A).Tex)
             Dim lastActor = RunPyramid(engine, _pyrActor)
@@ -411,7 +428,7 @@ Friend NotInheritable Class SseImageSpaceChain
 
     Public Sub Free()
         FreeRefraction()
-        For Each t In {_rt1, _rt2, _cov, _actor, _weight, _normalsD3d, _present, _rt1A, _mean, _rt16, _rt18}
+        For Each t In {_drawn, _rt1, _rt2, _cov, _actor, _weight, _normalsD3d, _present, _rt1A, _mean, _rt16, _rt18}
             If t <> 0 Then GL.DeleteTexture(t)
         Next
         For Each pyr In {_pyrActor, _pyrWeight}
@@ -422,7 +439,7 @@ Friend NotInheritable Class SseImageSpaceChain
         If _gateOnes <> 0 Then GL.DeleteTexture(_gateOnes) : _gateOnes = 0
         If _gateAdapt <> 0 Then GL.DeleteTexture(_gateAdapt) : _gateAdapt = 0
 #End If
-        _rt1 = 0 : _rt2 = 0 : _cov = 0 : _actor = 0 : _weight = 0 : _normalsD3d = 0 : _present = 0 : _rt1A = 0 : _mean = 0 : _rt16 = 0 : _rt18 = 0
+        _drawn = 0 : _rt1 = 0 : _rt2 = 0 : _cov = 0 : _actor = 0 : _weight = 0 : _normalsD3d = 0 : _present = 0 : _rt1A = 0 : _mean = 0 : _rt16 = 0 : _rt18 = 0
         _levels = Nothing
         If _fbo <> 0 Then GL.DeleteFramebuffer(_fbo) : _fbo = 0
         _w = 0 : _h = 0

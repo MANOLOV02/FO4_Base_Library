@@ -9,7 +9,8 @@ Friend Module ImageSpaceAppSource
     ''' rev-19); the engine's RT 1 is the radiance itself. o0 = RT 1 = radiance / coverage (0 where nothing was drawn: the background
     ''' is UI, composited after the post); o1 = RT 1 x the actor's coverage and o2 = the actor's coverage (actorInputs): the two inputs of
     ''' the luminance pyramids the mean of the actor's pixels is the ratio of (decision P3: "only the actor, with the engine's box
-    ''' pyramid"). Every pixel of the target is written (texelFetch at gl_FragCoord: the same texel whatever the clip origin).
+    ''' pyramid"); o3 = THE SCENE AS DRAWN, its light without the division: the bloom reads it, as the game's first pass reads its scene (HDRDownSample4: Fallout 4
+    ''' 0x142209F93..A045, Skyrim SE 0x14153D25D..303) - the edge of a flame that weighs 0.02 gives the light it has, not a full one. Every pixel of the target is written (texelFetch at gl_FragCoord: the same texel whatever the clip origin).
     ''' <para>turnRows (S4 F4.5, D-S4-5 / D-S4-5b and the SSE chain): the scene and the coverage reach the post in GL rows (EndD3dRowsStage)
     ''' and the engine's programs read and write their targets in D3D rows (row 0 = top, s4_re 7): output row y reads input row H - 1 - y,
     ''' so the chain's targets hold D3D rows. False = the rows as they come (ImageSpaceChainBase.GateNoRowTurn, the A/B of S4 F4.1).</para></summary>
@@ -20,13 +21,15 @@ uniform bool turnRows;
 layout(location = 0) out vec4 oScene;
 layout(location = 1) out vec4 oActor;
 layout(location = 2) out vec4 oWeight;
+layout(location = 3) out vec4 oDrawn;
 " & ActorInputs_Helper & "
 void main()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
     if (turnRows) p.y = textureSize(texScene, 0).y - 1 - p.y;
     vec4 cov = texelFetch(texCoverage, p, 0);
-    vec3 c = cov.r > 0.0 ? texelFetch(texScene, p, 0).rgb / cov.r : vec3(0.0);
+    oDrawn = vec4(texelFetch(texScene, p, 0).rgb, 1.0);
+    vec3 c = cov.r > 0.0 ? oDrawn.rgb / cov.r : vec3(0.0);
     oScene = vec4(c, 1.0);
     actorInputs(c, cov.ga, oActor, oWeight);
 }
@@ -319,6 +322,22 @@ Friend MustInherit Class ImageSpaceChainBase
         Pass(peso, _refFixed, w, h, {New ChainInput(0, _refMoved, 0, 0), New ChainInput(1, _refCovMoved, 0, 0), New ChainInput(2, refracted, 0, 0), New ChainInput(3, normals, 0, 0)}, "composition-refraction", observed:=False)
         GL.CopyImageSubData(_refFixed, ImageTarget.Texture2D, 0, 0, 0, 0, refracted, ImageTarget.Texture2D, 0, 0, 0, 0, w, h, 1)
     End Sub
+
+    ''' <summary>The scene as drawn (<paramref name="drawn"/>, Fragment_Unpremultiply's o3) through the game's own refraction pass, tint included: what its bloom reads in a frame that
+    ''' refracts. After <see cref="RefractCoverage"/> and <see cref="RefractWeight"/>; the texture is this frame's until the next one.</summary>
+    Protected Function RefractDrawn(refraction As Shader_Base_Class, drawn As Integer, normals As Integer, w As Integer, h As Integer, isSse As Boolean) As Integer
+        Displace(refraction, RefractionLaw.ImageSpaceConstants(isSse).W, drawn, _refFixed, normals, w, h)
+        Return _refFixed
+    End Function
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY: RefractDrawn's target.</summary>
+    Protected ReadOnly Property GateRefractedDrawn As Integer
+        Get
+            Return _refFixed
+        End Get
+    End Property
+#End If
 
     ''' <summary>The weight of the luminance pyramids (<paramref name="weight"/>, the chain's rows, the format of the image) displaced with the image they weigh.</summary>
     Protected Sub RefractWeight(refraction As Shader_Base_Class, weight As Integer, normals As Integer, w As Integer, h As Integer)

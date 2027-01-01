@@ -56,7 +56,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
     End Sub
     ''' <summary>RT 1 (W x H R11G11B10, 0x142233F0A), the actor's radiance and coverage (the pyramids' inputs), the tonemap's output, the
     ''' refraction's output, the presentation target (RGBA8).</summary>
-    Private _rt1, _actor, _weight, _tone, _refracted, _present As Integer
+    Private _drawn, _rt1, _actor, _weight, _tone, _refracted, _present As Integer
     ''' <summary>RT 0x46 (ceil(W / 4) x ceil(H / 4) R11G11B10, 0x142234CD5..D5E): HDRDownSample4 of the scene, the bloom's input.</summary>
     Private _rt46 As Integer, _rt46Size As (W As Integer, H As Integer)
     ''' <summary>The two pyramids (actor radiance, actor coverage): level 0 = their HDRDownSample4 (RT 0x46's size), then ceil(/ 4) to
@@ -122,6 +122,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
         If _fbo <> 0 AndAlso w = _w AndAlso h = _h Then Return
         Free()
         _rt1 = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
+        _drawn = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
         _actor = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
         _weight = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
         _tone = Tex(ToneFormat, w, h)
@@ -245,7 +246,8 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment0, _rt1, 0)
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment1, _actor, 0)
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment2, _weight, 0)
-            Gl43.DrawBuffers(_fbo, 3, {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.ColorAttachment1, DrawBuffersEnum.ColorAttachment2})
+            Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment3, _drawn, 0)
+            Gl43.DrawBuffers(_fbo, 4, {DrawBuffersEnum.ColorAttachment0, DrawBuffersEnum.ColorAttachment1, DrawBuffersEnum.ColorAttachment2, DrawBuffersEnum.ColorAttachment3})
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
             GL.Viewport(0, 0, _w, _h)
             unpremultiply.Use()
@@ -254,8 +256,14 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             FullscreenPass.Draw(unpremultiply, emptyVao, 2)
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment1, 0, 0)
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment2, 0, 0)
-            ' 2. HDR: RT 0x46, the actor's pyramids and their ratio.
-            DownSample4(progs, _rt1, _rt46)
+            Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment3, 0, 0)
+            ' 2. HDR: RT 0x46 (the bloom's input, of the scene as drawn), the actor's pyramids and their ratio.
+            Dim drawn = _drawn
+#If DEBUG Then
+            ' ShadowGate --background-composition [bgc-bloom]'s mutant: the bloom of the scene divided by its weight
+            If Fo4GBufferConstants.GateMutantOn("post-bloom-of-divided") Then drawn = _rt1
+#End If
+            DownSample4(progs, drawn, _rt46)
             DownSample4(progs, _actor, _pyrActor(0).Tex)
             DownSample4(progs, _weight, _pyrWeight(0).Tex)
             RunPyramid(progs, _pyrActor)
@@ -422,7 +430,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
 
     Public Sub Free()
         FreeRefraction()
-        For Each t In {_rt1, _actor, _weight, _tone, _refracted, _present, _rt46, _avg, _rt44, _rt45, _glossCleared, _normalsD3d}
+        For Each t In {_drawn, _rt1, _actor, _weight, _tone, _refracted, _present, _rt46, _avg, _rt44, _rt45, _glossCleared, _normalsD3d}
             If t <> 0 Then GL.DeleteTexture(t)
         Next
 #If DEBUG Then
@@ -432,7 +440,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             For Each l In pyr : GL.DeleteTexture(l.Tex) : Next
             pyr.Clear()
         Next
-        _rt1 = 0 : _actor = 0 : _weight = 0 : _tone = 0 : _refracted = 0 : _present = 0 : _rt46 = 0 : _avg = 0 : _rt44 = 0 : _rt45 = 0 : _glossCleared = 0 : _normalsD3d = 0
+        _drawn = 0 : _rt1 = 0 : _actor = 0 : _weight = 0 : _tone = 0 : _refracted = 0 : _present = 0 : _rt46 = 0 : _avg = 0 : _rt44 = 0 : _rt45 = 0 : _glossCleared = 0 : _normalsD3d = 0
         If _fbo <> 0 Then GL.DeleteFramebuffer(_fbo) : _fbo = 0
         _w = 0 : _h = 0
     End Sub

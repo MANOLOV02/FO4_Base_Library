@@ -1200,17 +1200,10 @@ Partial Public Class LightRigForm
 
     Private Sub BtnReset_Click(sender As Object, e As EventArgs) Handles btnReset.Click
         ' Reset = PreviewLightRig.Defaults() (hoy el preset "Portrait" — se busca por nombre alla, no se
-        ' nombra aca) + background al default del config (DarkGray). CargarValoresIniciales recarga el combo
-        ' de background desde Setting_BackColor; el VolcarUIenModelo final refresca el preview.
-        Config_App.Current.Setting_BackColorName = Color.DarkGray.Name
-        ' El fondo vuelve con el color: dejarlo afuera haria que Reset devolviera el color pero no el
-        ' degradado, que es lo que el usuario ve.
-        ' ⛔ DE LOS DEFAULTS DECLARADOS EN Config_App, NO DE LITERALES — misma ley que el anclaje de abajo.
-        ' Escribir 0 y False aca haria que Reset contradiga al default; ya paso: el fade nacio en 0 y hoy
-        ' su default es 50, y un literal habria dejado a Reset devolviendo el fondo plano para siempre.
-        Dim defaults As New Config_App()
-        Config_App.Current.Setting_BackFade = defaults.Setting_BackFade
-        Config_App.Current.Setting_BackFadeDirectional = defaults.Setting_BackFadeDirectional
+        ' nombra aca) + el fondo de fabrica entero: color, degradado y direccion (Config_App.Default_Background, el unico lugar que
+        ' los dice: un literal aca contradiria al default el dia que cambie). CargarValoresIniciales recarga los controles del fondo
+        ' desde el config; el VolcarUIenModelo final refresca el preview.
+        Config_App.Current.ResetBackground()
         ' Los controles NO se tocan aca: `AplicarRig` de abajo llama a `CargarValoresIniciales` con
         ' `_preventchanges` puesto, y esa recarga los pinta desde el config sin disparar el handler ni un
         ' repintado de mas. Es el mismo camino que ya usa el combo de background.
