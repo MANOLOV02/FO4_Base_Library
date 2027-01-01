@@ -18465,9 +18465,9 @@ Public Class PreviewModel
         ' Both games draw their maps with the engine's emitter (RenderDepthIntoFo4, its b07 technique; RenderDepthIntoSse, its g7 technique of mode 0xE): the law of
         ' the material decides what casts (v3 §2.3); the framing, the format and the depth are the app's (AppShadowLaw, v3 §4).
 
-        ' WHAT IS FRAMED (v3 §4.2): the box of the shapes the frame draws and that can paint (OccupiesView: RenderHide, the helper shapes not shown and what paints nothing are out) united with
-        ' the casters' (ShadowCasterCut), their final positions (recomputed every frame with shadows on: the skinning's exact bounds, RenderAll); not the engine's
-        ' sphere. The casters' box alone gives the depth extent on each light (§4.3).
+        ' WHAT IS FRAMED (v3 §4.2; user decision of 31-dec-2026: only what casts or receives): the casters' box (ShadowCasterCut) united with the one of the drawn shapes that receive (ReceivesShadow) and leave a pixel
+        ' (OccupiesView), their final positions (recomputed every frame with shadows on: the skinning's exact bounds, RenderAll); not the engine's sphere. A glow neither casts nor receives: its box made every texel of the
+        ' map larger. What sticks out of the window reads lit, as nothing there is behind a caster. The casters' box alone gives the depth extent on each light (§4.3).
         Dim dMin = New Vector3(Single.MaxValue), dMax = New Vector3(Single.MinValue)
         Dim cMin = New Vector3(Single.MaxValue), cMax = New Vector3(Single.MinValue)
         For Each mesh In casters
@@ -18476,10 +18476,16 @@ Public Class PreviewModel
         dMin = cMin : dMax = cMax
         For Each mesh In meshes
             If Not DrawsShape(mesh) Then Continue For
-            ' whether it can paint is asked only of a shape that would make the box larger: inside it, either answer gives the same box, and this runs in every frame
+            ' asked only of a shape that would make the box larger: inside it, either answer gives the same box, and this runs in every frame
             Dim mn = mesh.MeshData.Meshgeometry.Minv, mx = mesh.MeshData.Meshgeometry.Maxv
             If mn.X >= dMin.X AndAlso mn.Y >= dMin.Y AndAlso mn.Z >= dMin.Z AndAlso mx.X <= dMax.X AndAlso mx.Y <= dMax.Y AndAlso mx.Z <= dMax.Z Then Continue For
-            If Not OccupiesView(mesh) Then Continue For
+            Dim soloLoQueRecibe = True, soloLoQuePinta = True
+#If DEBUG Then
+            ' ShadowGate --palette-read [shadow-box]'s directed mutants: the box of everything drawn (before 31-dec-2026), and of what receives and leaves no pixel
+            If Fo4GBufferConstants.GateMutantOn("shadow-box-of-the-drawn") Then soloLoQueRecibe = False
+            If Fo4GBufferConstants.GateMutantOn("shadow-box-of-what-paints-nothing") Then soloLoQuePinta = False
+#End If
+            If (soloLoQueRecibe AndAlso Not ReceivesShadow(mesh)) OrElse (soloLoQuePinta AndAlso Not OccupiesView(mesh)) Then Continue For
             dMin = Vector3.ComponentMin(dMin, mn) : dMax = Vector3.ComponentMax(dMax, mx)
         Next
         ' THE FRAME'S EYE (E-F0-2): the emitter skins with the same eye as the frame - the camera's, the one FrameEngineRows takes in RenderAll - so the drawn mesh
@@ -20824,6 +20830,45 @@ Public Class PreviewModel
                   md.Fo4Pass().InPrepass AndAlso Not md.Fo4PreviewGap(ParentControl.SharedFo4Deferred))
     End Function
 
+    ''' <summary>THE SHAPE RECEIVES SHADOW: it leaves the depth the frame's visibility is computed on (DrawShadowVisibility rebuilds each point from it; a pixel without depth has no receiver), by its own material or a layer's.
+    ''' What is drawn after that pass, blended hair or glass, reads the visibility of the pixel: the one of what is behind it, never its own place. Asked of the material, never of what came into the frame.</summary>
+    Friend Function ReceivesShadow(mesh As RenderableMesh) As Boolean
+        If mesh?.MeshData?.Shape Is Nothing OrElse mesh.MeshData.Shape.Wireframe Then Return False
+#If DEBUG Then
+        ' ShadowGate --palette-read [shadow-box]'s directed mutant: nothing receives, the box is the casters' alone
+        If Fo4GBufferConstants.GateMutantOn("shadow-box-casters-only") Then Return False
+#End If
+        If LeavesReceiverDepth(New OverlayItem With {.Mesh = mesh}) Then Return True
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("shadow-box-no-layers") Then Return False    ' [shadow-box-layer]'s directed mutant: the layers are not asked
+#End If
+        Dim capas = mesh.MeshData.Shape.OverlayLayers
+        Return capas IsNot Nothing AndAlso capas.Any(Function(c) mesh.LayerIsWired(c) AndAlso LeavesReceiverDepth(New OverlayItem With {.Mesh = mesh, .Layer = c}))
+    End Function
+
+    ''' <summary>ReceivesShadow, of a shape or one of its layers. Skyrim SE: the z-prepass (its depth is the one copied, CopySceneDepth). Fallout 4: the G-buffer stage - its prepass, a draw of that stage that writes depth (one
+    ''' of the forward stage may write it too, after the visibility), and a translucent decal, whose base lays its depth where nothing is behind (not the one that only adds light: it has no base).</summary>
+    Private Function LeavesReceiverDepth(it As OverlayItem) As Boolean
+        Dim md = If(it.Layer Is Nothing, it.Mesh.MeshData.Material, it.Mesh.OverlayMaterialData(it.Layer))
+        If md?.MaterialBase Is Nothing Then Return False
+        If FrameIsSse Then Return DrawnByPrepass(md)
+        If md.Fo4PreviewGap(ParentControl.SharedFo4Deferred) Then Return False
+        Dim p = md.Fo4Pass()                                                       ' made once: DrawnByPrepass in Fallout 4 is its InPrepass and no preview gap
+        If p.InPrepass Then Return True
+#If DEBUG Then
+        ' ShadowGate --palette-read [shadow-box]'s directed mutants: any draw that writes depth, whatever its stage; and one per list, left out
+        If Fo4GBufferConstants.GateMutantOn("shadow-box-any-depth") AndAlso p.DepthWrite Then Return True
+        If Fo4GBufferConstants.GateMutantOn("shadow-box-no-gbuffer") AndAlso (p.List = Fo4RenderPassLaw.Fo4List.GBufferOpaque OrElse p.List = Fo4RenderPassLaw.Fo4List.GBufferLodLandscape) Then Return False
+        If Fo4GBufferConstants.GateMutantOn("shadow-box-no-opaque-decal") AndAlso p.List = Fo4RenderPassLaw.Fo4List.DecalOpaque Then Return False
+        If Fo4GBufferConstants.GateMutantOn("shadow-box-no-translucent-decal") AndAlso p.List = Fo4RenderPassLaw.Fo4List.DecalTranslucent Then Return False
+#End If
+        Select Case p.List
+            Case Fo4RenderPassLaw.Fo4List.GBufferOpaque, Fo4RenderPassLaw.Fo4List.GBufferLodLandscape, Fo4RenderPassLaw.Fo4List.DecalOpaque : Return p.DepthWrite
+            Case Fo4RenderPassLaw.Fo4List.DecalTranslucent : Return Not RenderableMesh.DecalOnlyAddsLight(md, md.Fo4GBufferPass(ParentControl.SharedFo4Deferred, peek:=True), False)    ' as its base's draw asks it (DrawMaterial)
+            Case Else : Return False
+        End Select
+    End Function
+
     ''' <summary>The z-prepass and the opaque lists of a frame, in the engine's order (RenderAll). Fallout 4's deferred frame draws
     ''' them inside its G-buffer stage (FrameGBufferStage).</summary>
     Private Sub DrawOpaqueStage(projection As Matrix4, camera As OrbitCamera)
@@ -21059,6 +21104,24 @@ Public Class PreviewModel
         GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, AppShadowGlsl.GateTexelProbeBinding, _gateTexelProbeBuffer)
         GL.Uniform2(GL.GetUniformLocation(p.ProgramId, "uGateProbePixel"), AppShadowGlsl.GateTexelProbePixel.X, AppShadowGlsl.GateTexelProbePixel.Y)
     End Sub
+
+    ''' <summary>GATE ONLY: the points in the world the visibility pass of the frame last drawn was computed on, one per pixel with depth, rebuilt from the depth it read and its own camera uniforms as its shader does
+    ''' (AppShadowGlsl.Fragment_ShadowVisibility). Nothing when the frame had no visibility pass. Render thread.</summary>
+    Friend Function GateReceiverPoints() As List(Of Vector3d)
+        Dim pc = ParentControl
+        If Not _visibilityDrawn OrElse pc Is Nothing OrElse _gateVisibilityInputs.Depth = 0 Then Return Nothing
+        pc.EnsureContextCurrent()
+        Dim w = pc.Width, h = pc.Height, d(w * h - 1) As Single, r As New List(Of Vector3d)
+        Gl43.GetTexImage(_gateVisibilityInputs.Depth, TextureTarget.Texture2D, 0, OpenTK.Graphics.OpenGL4.PixelFormat.DepthComponent, PixelType.Float, d.Length * 4, d)
+        Dim u = RenderableMesh.GateReadUniforms(_gateVisibilityProgram), eje = Function(n As String) New Vector3d(u(n)(0), u(n)(1), u(n)(2))
+        Dim cx = eje("uCamX"), cy = eje("uCamY"), cz = eje("uCamZ"), ojo As New Vector3d(_shadowEye.X, _shadowEye.Y, _shadowEye.Z)
+        For i = 0 To d.Length - 1
+            If d(i) = 1.0F Then Continue For
+            Dim zv = u("uDepthLin")(0) / (u("uDepthLin")(1) + (1.0 - d(i))), nx = (i Mod w + 0.5) * 2.0 / w - 1.0, ny = 1.0 - (i \ w + 0.5) * 2.0 / h
+            r.Add(ojo + (-cz + cx * (nx * u("uTan")(0)) + cy * (ny * u("uTan")(1))) * zv)
+        Next
+        Return r
+    End Function
 
     ''' <summary>PROBE ONLY (shadows v3 F1 step M; Debug, judges nothing): THE SHADOW TRACE of the frame last drawn - every input and the output of the
     ''' visibility pass (<see cref="DrawShadowVisibility"/>, AppShadowGlsl.Fragment_ShadowVisibility) as the GL holds them after the frame, so that a measurement

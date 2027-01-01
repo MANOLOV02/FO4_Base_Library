@@ -879,7 +879,7 @@ Partial Public Class LightRigForm
         ToolTip1.SetToolTip(tShadowStrength, "How much of the light the shadow takes away: 1.00 = all of it; 0 = none, and no shadow map is drawn.")
         ToolTip1.SetToolTip(tShadowBias, "0 keeps the shadow attached to what casts it; 1.00 detaches it as far as Skyrim's own sun shadow does " &
                             $"({AppShadowLaw.BiasSeparationMax.ToString("0.##", Globalization.CultureInfo.InvariantCulture)} units along the light); no value adds self-shadowing specks.")
-        ToolTip1.SetToolTip(cmbShadowQuality, "The side of each light's shadow map, framed on what is drawn. A larger map draws a finer edge; at a low Softness every " &
+        ToolTip1.SetToolTip(cmbShadowQuality, "The side of each light's shadow map, framed on what casts or receives shadow. A larger map draws a finer edge; at a low Softness every " &
                             "quality draws a stepped edge.")
         ToolTip1.SetToolTip(chkDepth16, "16-bit depth (on) or 32-bit float depth (off) for the shadow maps. 32-bit float holds the depth far more finely and takes twice the video memory.")
     End Sub
