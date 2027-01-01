@@ -1248,7 +1248,7 @@ Friend Module SseOwnGraphLaw
                                    Optional variables As Func(Of OwnGraph, Integer()) = Nothing) As ModelRest
         Dim m As New ModelRest()
         Dim g = GraphOfModel(nif, m, graphOfProject)
-        ' An art object without a graph runs one sequence, by its name; the others are stopped (Fallout 4 0x140B90CFC..D71)
+        ' An art object without a graph runs one sequence, by its name; the others are stopped (Fallout 4 0x140B90CFC..D71; Skyrim SE 0x1405D7DCB..E6D)
         Dim soloElImpacto = g Is Nothing AndAlso nif.IsActorEffect AndAlso nif.ExtraDataDeRaizCargada("BGED") Is Nothing
         If g Is Nothing AndAlso Not soloElImpacto Then Return m
         Dim raiz = TryCast(GameAttachLaw.ModelRoot(nif), NiObjectNET)

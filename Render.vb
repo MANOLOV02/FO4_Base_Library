@@ -6648,6 +6648,10 @@ Public Class PreviewModel
     ''' (RenderableMesh.RenderRefractionNormalsSse) adds its technique, its fade, its program's uniforms and the units 0 / 1 right after the bind.</summary>
     Friend Shared GateSseRefractionDraws As List(Of (Mesh As RenderableMesh, Technique As UInteger, Fade As Single, Values As Dictionary(Of String, Single()), Units As Dictionary(Of Integer, GateUnitState))) = Nothing
 
+    ''' <summary>DEBUG (ShadowGate --actor-shader): when not Nothing, every pass an actor's effect shader adds (RenderableMesh.DrawActorShader) adds its mesh, its shader, its technique, whether it draws the two
+    ''' faces, its blend, its program's uniforms and the units 0, 1, 2 and 4 right after the bind, and how many draws GateDrawLog had before it (-1 without that log).</summary>
+    Friend Shared GateActorShaderDraws As List(Of (Mesh As RenderableMesh, Shader As ActorEffectShader, Technique As UInteger, BothFaces As Boolean, Blend As (Source As BlendingFactor, Destination As BlendingFactor)?, Values As Dictionary(Of String, Single()), Units As Dictionary(Of Integer, GateUnitState), Before As Integer)) = Nothing
+
     ''' <summary>DEBUG: one texture unit as the GL holds it (GateSseEffectTextures).</summary>
     Friend Structure GateUnitState
         Public Tex As Integer, Sampler As Integer, WrapS As Integer, WrapT As Integer, Mag As Integer
@@ -14661,26 +14665,50 @@ Public Class PreviewModel
                 Exit Sub
             End If
 
+            Dim blend As (Source As BlendingFactor, Destination As BlendingFactor)? = Nothing
+            If material.HasAlphaBlend Then
+                Dim b = material.Calculate_Blending()
+                blend = (CType(b(0), BlendingFactor), CType(b(1), BlendingFactor))
+            End If
+            DrawSseEffectColour(p, vao, New SseEffectDraw With {.Inputs = s, .Pass = pass, .Bias = ResolveDepthBias(material), .Faces = ResolveDrawFaceMode(material),
+                                                                .Depth = ResolveColourDepthState(material), .Blend = blend, .Material = material})
+        End Sub
+
+        ''' <summary>What a colour draw of BSEffectShader brings besides its program, constants and textures: an effect shape's, by its material (DrawSseEngineEffect), or the pass an actor's effect shader adds
+        ''' to a lighting shape (DrawActorShader).</summary>
+        Private Structure SseEffectDraw
+            Public Inputs As SseRenderPassLaw.SseShapeInputs
+            Public Pass As SseRenderPassLaw.SsePass
+            Public Bias As DepthBiasState
+            Public Faces As EffectiveFaceMode
+            Public Depth As (Test As Boolean, Func As DepthFunction, Write As Boolean)
+            ''' <summary>The factors on RGB; Nothing = no blend.</summary>
+            Public Blend As (Source As BlendingFactor, Destination As BlendingFactor)?
+            ''' <summary>An effect shape's own material, for the gates' raster notes; Nothing for the added pass.</summary>
+            Public Material As MaterialData
+        End Structure
+
+        ''' <summary>The one colour draw of BSEffectShader with program <paramref name="p"/> (in use, its constants and textures bound) over <paramref name="vao"/>: the raster state, the depth, the write of the
+        ''' ambient occlusion's normals, the composition over the background, the faces, and the state the next draw expects.</summary>
+        Private Sub DrawSseEffectColour(p As Shader_Base_Class, vao As Integer, d As SseEffectDraw)
+            Dim pm = Me.ParentModel
             ' The raster state of the draw (the bias of the pass law) and its depth.
             GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill)
-            Dim bias = ResolveDepthBias(material)
-            Dim biasMissing = ApplyRasterBias(bias)
+            Dim biasMissing = ApplyRasterBias(d.Bias)
             If biasMissing IsNot Nothing Then ReportUndrawn(Nothing, biasMissing, FrameNoticeId.DepthBiasNotMeasured)
-            Dim faceMode = ResolveDrawFaceMode(material)
             BeginSseVertices(vao, False)
 
-            Dim depthState = ResolveColourDepthState(material)
-            If depthState.Test Then
+            If d.Depth.Test Then
                 GL.Enable(EnableCap.DepthTest)
-                GL.DepthFunc(depthState.Func)
+                GL.DepthFunc(d.Depth.Func)
             Else
                 GL.Disable(EnableCap.DepthTest)
             End If
-            If depthState.Write Then pm.FrameDepthDirty = True
+            If d.Depth.Write Then pm.FrameDepthDirty = True
             ' The attachments (s1_re.md 13.2, the opaque finish's MRT): o0 -> 0, the coverage -> 1, o2 -> 3 under the list's AO write state
             ' (SseRenderPassLaw.AoNormalWrite, one read per draw), no o3: buffer 4 masked.
             Dim listAfter As Boolean
-            Dim aoWrite = SseRenderPassLaw.AoNormalWrite(pm.FrameAoListOn, s, pass, listAfter)
+            Dim aoWrite = SseRenderPassLaw.AoNormalWrite(pm.FrameAoListOn, d.Inputs, d.Pass, listAfter)
             pm.FrameAoListOn = listAfter
             GL.ColorMask(0, True, True, True, True)
             GL.ColorMask(1, True, True, True, True)
@@ -14688,10 +14716,10 @@ Public Class PreviewModel
             GL.ColorMask(4, False, False, False, False)
             ' The blend: its factors on RGB, ZERO / ONE on alpha (the target's alpha stays, review rev-01); the coverage of the HDR target by its
             ' pair of factors (SceneComposition).
-            Dim blendOn = material.HasAlphaBlend
+            Dim blendOn = d.Blend.HasValue
             Dim coverageMode = 0
             If blendOn Then
-                Dim b = material.Calculate_Blending()
+                Dim b = {CInt(d.Blend.Value.Source), CInt(d.Blend.Value.Destination)}
                 GL.Enable(EnableCap.Blend)
                 GL.BlendFunc(CType(b(0), BlendingFactor), CType(b(1), BlendingFactor))
                 GL.BlendFuncSeparate(0, CType(b(0), BlendingFactorSrc), CType(b(1), BlendingFactorDest), BlendingFactorSrc.Zero, BlendingFactorDest.One)
@@ -14704,26 +14732,26 @@ Public Class PreviewModel
             p.SetInt("uDecalBaseMode", 0)
 #If DEBUG Then
             ' the colour draws below (one, or the two-sided pair) change neither the polygon offset nor the depth range
-            GateNoteDecalRaster(GateDecalDraw.Colour, material)
+            If d.Material IsNot Nothing Then GateNoteDecalRaster(GateDecalDraw.Colour, d.Material)
 #End If
             ' The two-sided blended pair (front faces without writing, then back faces with the draw's write), as every colour draw.
-            If blendOn AndAlso faceMode = EffectiveFaceMode.DrawBoth AndAlso Not pm.ReachDepthStep Then
+            If blendOn AndAlso d.Faces = EffectiveFaceMode.DrawBoth AndAlso Not pm.ReachDepthStep Then
                 GL.Enable(EnableCap.CullFace)
                 GL.CullFace(TriangleFace.Front)
                 GL.DepthMask(False)
                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
                 GL.CullFace(TriangleFace.Back)
-                GL.DepthMask(depthState.Write)
+                GL.DepthMask(d.Depth.Write)
                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
             Else
-                ApplyFaceMode(faceMode)
-                GL.DepthMask(depthState.Write)
+                ApplyFaceMode(d.Faces)
+                GL.DepthMask(d.Depth.Write)
                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0)
             End If
             EndComposition()
             GL.BindVertexArray(0)
             ' SSE billboard list: every effect pass leaves mode 4 for the next (RestoreGeometry 0x141557FF1..8019).
-            If pass.List = SseRenderPassLaw.SseList.Billboard Then pm.FrameBillboardEffectDrawn = True
+            If d.Pass.List = SseRenderPassLaw.SseList.Billboard Then pm.FrameBillboardEffectDrawn = True
             UnbindMaterialSamplers()
             GL.ColorMask(0, True, True, True, True)
             GL.ColorMask(1, True, True, True, True)
@@ -14740,8 +14768,8 @@ Public Class PreviewModel
         ''' program without the name ignores it), read from the LIVE material (rev-17), and the app's part of the entry. The frame's rows (FrameEngineRows),
         ''' the geometry's world (EngineNiWorld), the palette (BindEnginePalette). The light of the effects (D-8, user decision 13-oct-2026): one light,
         ''' PreviewImagingRow.EffectLightForKey, the product [ISM +0xE0] x dimmer x colour (factor and dimmer 1). PreviousWorld and the previous rows
-        ''' are read only under ENGINE_MOTION_VECTORS, which the app never defines; MEMBRANE, PROJECTED_UV and the particles have no draw here
-        ''' (U1 / U2 / the particles' notice): their laws are written and gated with synthetic inputs (SseEffectConstants).</summary>
+        ''' are read only under ENGINE_MOTION_VECTORS, which the app never defines; PROJECTED_UV and the particles have no draw here
+        ''' (U1 / the particles' notice): their laws are written and gated with synthetic inputs (SseEffectConstants). MEMBRANE's is DrawActorShader.</summary>
         Private Sub BindSseEffectStage(p As Shader_Base_Class, material As MaterialData, s As SseRenderPassLaw.SseShapeInputs, t As UInteger, cpu As Boolean, layer As OverlayMaterialLayer)
             Dim pm = Me.ParentModel
             Dim pc = pm.ParentControl
@@ -14772,22 +14800,13 @@ Public Class PreviewModel
             ' ---- VS ----
             Dim w = SseEffectConstants.World(t, world, Nothing, eye, route)
             If w IsNot Nothing Then p.SetVector4Array("World", w)
-            Dim fog = SseEffectConstants.Fog()
-            If fog.HasValue Then
-                p.SetVector4("FogParam", fog.Value.Param)
-                p.SetVector4("FogNearColor", fog.Value.NearColor)
-                p.SetVector4("FogFarColor", fog.Value.FarColor)
-            End If
             Dim fd = SseEffectConstants.FalloffData(t, falloff.StartAngle, falloff.StopAngle, falloff.StartOpacity, falloff.StopOpacity)
             If fd.HasValue Then p.SetVector4("FalloffData", fd.Value)
             Dim sv = SseEffectConstants.SoftMaterialVSParams(t, softDepth)
             If sv.HasValue Then p.SetVector4("SoftMaterialVSParams", sv.Value)
             Dim tco = SseEffectConstants.TexcoordOffset(t, uv.Offset, uv.Scale, SseLightingConstants.TexcoordOffsetFrameIndex)
             If tco.HasValue Then p.SetVector4("TexcoordOffset", tco.Value)
-            p.SetVector4Array("scb12_view", SseLightingConstants.Cb12View(fr))
-            p.SetVector4Array("scb12_viewproj", SseLightingConstants.Cb12ViewProj(fr))
-            p.SetVector4("scb12_eye", SseLightingConstants.Cb12Eye(fr))
-            BindEnginePalette(cpu, layer)
+            BindSseEffectFrame(p, fr, cpu, layer)
 
             ' ---- PS, SetupGeometry ----
             p.SetVector4("PropertyColor", SseEffectConstants.PropertyColor(Nothing, alpha, False, 1.0F))
@@ -14843,8 +14862,26 @@ Public Class PreviewModel
                 GL.BindSampler(3, 0)
             End If
             BindEngineSlotSamplers(SamplerLaw.Slots(material.SamplerInputs(True)))
+            BindSseEffectApp(p)
+        End Sub
 
-            ' ---- the app (the entry's foot: AppEditViewsSource) ----
+        ''' <summary>What every draw of BSEffectShader takes from the frame: the fog, the camera's rows and the bones (BindSseEffectStage, DrawActorShader).</summary>
+        Private Sub BindSseEffectFrame(p As Shader_Base_Class, fr As Fo4FrameRows, cpu As Boolean, layer As OverlayMaterialLayer)
+            Dim fog = SseEffectConstants.Fog()
+            If fog.HasValue Then
+                p.SetVector4("FogParam", fog.Value.Param)
+                p.SetVector4("FogNearColor", fog.Value.NearColor)
+                p.SetVector4("FogFarColor", fog.Value.FarColor)
+            End If
+            p.SetVector4Array("scb12_view", SseLightingConstants.Cb12View(fr))
+            p.SetVector4Array("scb12_viewproj", SseLightingConstants.Cb12ViewProj(fr))
+            p.SetVector4("scb12_eye", SseLightingConstants.Cb12Eye(fr))
+            BindEnginePalette(cpu, layer)
+        End Sub
+
+        ''' <summary>The app's part of the entry of every draw of BSEffectShader (its foot: AppEditViewsSource).</summary>
+        Private Sub BindSseEffectApp(p As Shader_Base_Class)
+            Dim pm = Me.ParentModel
             Dim shape = MeshData.Shape
             p.SetBool("bShowMask", shape.ShowMask)
             p.SetBool("bShowWeight", shape.ShowWeight)
@@ -14855,6 +14892,103 @@ Public Class PreviewModel
             p.SetVector3("color", Shader_Base_Class.Color_to_Vector(shape.Wirecolor))
             p.SetVector3("subColor", Shader_Base_Class.Color_to_Vector(shape.TintColor))
             p.SetBool("bLegacyDisplay", Not pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage)
+        End Sub
+
+        ''' <summary>THE SHADER AN ABILITY OF ITS ACTOR KEEPS ON THIS SHAPE, Skyrim SE (ActorEffectShader, Nifcontent_Class_Manolo.ActorShader): Nothing without one, with the box «Render effects» off, or on a
+        ''' shape the frame does not draw or the law leaves out.</summary>
+        Friend Function ActorShaderOf() As ActorEffectShader
+            Dim shp = MeshData?.Shape, nif = shp?.NifContent
+            If nif Is Nothing OrElse Not nif.ShowsActorShader Then Return Nothing
+            Dim shader = nif.ActorShader
+            If shp.Wireframe OrElse shp.IsHelperShape OrElse MeshData.Material?.MaterialBase Is Nothing OrElse Not IsDrawable() Then Return Nothing
+            Return If(MeshData.Material.SsePass().Drawn AndAlso shader.Touches(MeshData.Material.SseInputs()) AndAlso Not shader.PrunedByNode(shp), shader, Nothing)
+        End Function
+
+        ''' <summary>The pass <paramref name="shader"/> adds to this shape (0x14151AFB2..B0C2): BSEffectShader's MEMBRANE over the shape's own draw - its program (Technique), the constants of 0x141558160
+        ''' (SseEffectConstants.Membrane), and its state: list 4's depth and bias (SseRenderPassLaw.List4DepthState), one face whatever the shape's (0x14155852F..545), an alpha reference of 0
+        ''' (0x14155854B) and no normals for the ambient occlusion (0x141557DC1..DE7). «Lighting» (bit 9) reads lights nobody writes: the pass leaves before them (0x1415573CA..411) and its buffer is mapped with WRITE_DISCARD (0x1415570B0, 0x141557160), undefined: none here.</summary>
+        Friend Sub DrawActorShader(shader As ActorEffectShader)
+            If Not HasEngineStage() Then Exit Sub
+            Dim pm = Me.ParentModel
+            Dim material = MeshData.Material
+            Dim s = material.SseInputs(), t = shader.Technique(s), cpu = EngineCpuRoute()
+            Dim withPalette = (t And &H180000UI) <> 0UI, ownNormal = (t And &H10UI) = 0UI, cut = (t And &H800000UI) <> 0UI
+            Dim fill = ActorShaderTextureId(material, shader.FillTexture, False), palette = If(withPalette, ActorShaderTextureId(material, shader.PaletteTexture, True), 0)
+            If fill = 0 OrElse withPalette AndAlso palette = 0 Then Exit Sub                      ' not loaded by the preview: the frame's notice says it (ReportActorShader)
+            Dim errorText As String = Nothing, st As ProgramState
+            Dim p = pm.ParentControl.SharedSseEngine.EffectProgram(t, cpu, errorText, st)
+            If p Is Nothing Then
+                If st = ProgramState.Failed AndAlso SseEffectTechnique.MissingEnginePrograms(t) Is Nothing Then ReportUndrawn(Nothing, $"Effect technique 0x{t:X8}: {errorText}", FrameNoticeId.PassGap)
+                Exit Sub
+            End If
+            p.Use()
+            Dim fr = pm.FrameEngineRows, route = SseD3dx9.MachineRoute(), world = EngineNiWorld(Nothing), eye = SseLightingConstants.Cb12Eye(fr).Xyz
+            Dim placed = SseWorldMatrix.WorldRelativeMatrix(world, eye), bound = pm.ActorShaderBound(shader)
+            Dim m = SseEffectConstants.Membrane(t, shader.DataAt(ActorEffectShader.Settled, 0.0F, Vector2.Zero), placed, placed, world, eye, eye, 0, 0.0F, bound.Center.Z, bound.Radius, s.TestRef, route)
+            BindSseEffectFrame(p, fr, cpu, Nothing)
+            p.SetVector4Array("World", m.World)
+            p.SetVector4("EyePosition", m.EyePosition)
+            p.SetVector4("TexcoordOffsetMembrane", m.TexcoordOffsetMembrane)
+            p.SetVector4("PosAdjust", m.PosAdjust)
+            p.SetVector4("PropertyColor", m.PropertyColor)
+            p.SetVector4("MembraneRimColor", m.MembraneRimColor)
+            p.SetVector4("MembraneVars", m.MembraneVars)
+            If m.AlphaTestRef.HasValue Then p.SetVector4("AlphaTestRef", m.AlphaTestRef.Value)
+            If (t And &H10000UI) <> 0UI Then
+                p.SetVector4("DLightColor", Vector4.Zero)
+                p.SetVector4("PLightColorR", Vector4.Zero)
+                p.SetVector4("PLightColorG", Vector4.Zero)
+                p.SetVector4("PLightColorB", Vector4.Zero)
+            End If
+            p.SetVector4("cb11_AlphaTestRef", Vector4.Zero)
+            Gl43.BindTextureUnit(0, TextureTarget.Texture2D, fill)
+            If withPalette Then Gl43.BindTextureUnit(4, TextureTarget.Texture2D, palette)
+            If ownNormal OrElse cut Then
+                Dim ids = SseLitTextures(material)
+                If ownNormal Then Gl43.BindTextureUnit(1, TextureTarget.Texture2D, CInt(ids.Normal))
+                If cut Then Gl43.BindTextureUnit(2, TextureTarget.Texture2D, CInt(ids.Diffuse))
+            End If
+            BindEngineSlotSamplers(SamplerLaw.MembraneSlots(t))
+            BindSseEffectApp(p)
+            Dim list4 = SseRenderPassLaw.List4DepthState(SseRenderPassLaw.WorldOpaqueFinishFlags, SseRenderPassLaw.PreviewB51)
+            Dim d As New SseEffectDraw With {
+                .Inputs = New SseRenderPassLaw.SseShapeInputs With {.IsEffect = True}, .Pass = New SseRenderPassLaw.SsePass With {.List = SseRenderPassLaw.SseList.DecalTranslucent},
+                .Bias = SseRasterBiasState(SseRenderPassLaw.ColourBiasIndex(SseRenderPassLaw.SseList.DecalTranslucent, SseRenderPassLaw.PreviewB51)), .Faces = EffectiveFaceMode.DrawCCW,
+                .Depth = (True, DepthFunction.Lequal, list4.DepthMode = 3), .Blend = ActorEffectShader.BlendFactors(m.BlendMode)}
+#If DEBUG Then
+            ' ShadowGate --actor-shader [as-state]'s directed mutant: the faces of the shape
+            If Fo4GBufferConstants.GateMutantOn("actor-shader-own-faces") Then d.Faces = ResolveDrawFaceMode(material)
+            If PreviewModel.GateActorShaderDraws IsNot Nothing Then PreviewModel.GateActorShaderDraws.Add((Me, shader, t, d.Faces = EffectiveFaceMode.DrawBoth, d.Blend, GateReadUniforms(p), GateReadUnits({0, 1, 2, 4}), If(PreviewModel.GateDrawLog Is Nothing, -1, PreviewModel.GateDrawLog.Count)))
+#End If
+            DrawSseEffectColour(p, SseEffectVaoFor(cpu, SseEffectTechnique.VertexShaderKey(t)), d)
+        End Sub
+
+        ''' <summary>The texture of an actor's effect shader (EngineDefaultTextureLaw.SseMembrane); 0 = it is in the data and the preview did not load it.</summary>
+        Private Function ActorShaderTextureId(material As MaterialData, path As String, palette As Boolean) As Integer
+            Dim id = material.SlotTextureInColorSpace(path, material.Texture2DId(path), False)
+            Dim d = EngineDefaultTextureLaw.SseMembrane(palette, EngineDefaultTextureLaw.StateOf(path, id <> 0UI, MaterialData.TextureFileExists(path)))
+            Return If(d = EngineDefaultTextureLaw.EngineTexture.Own, CInt(id), Me.ParentModel.ParentControl.EngineDefaultTextureId(d))
+        End Function
+
+        ''' <summary>What <paramref name="shader"/> cannot show on this shape, into the frame's notice: a technique without programs in the game's cache, a texture the data lacks or the preview did not load; and what the
+        ''' game keeps moving of it (ActorEffectShader.Moving), with the notice of the controllers, which the preview leaves at rest as well (MaterialData.RestDrivenNotice; user decision of 1-jan-2027).</summary>
+        Friend Sub ReportActorShader(shader As ActorEffectShader)
+            Dim t = shader.Technique(MeshData.Material.SseInputs()), missing = SseEffectTechnique.MissingEnginePrograms(t)
+            If missing IsNot Nothing Then ReportUndrawn(Nothing, $"No {missing} in Skyrim SE for the ability's shader, technique 0x{t:X8}: Skyrim SE does not draw it", FrameNoticeId.EngineDrawsNoPass)
+            Dim paths = {shader.FillTexture, If((t And &H180000UI) <> 0UI, shader.PaletteTexture, "")}
+            For Each path In paths.Where(Function(x) x <> "" AndAlso MeshData.Material.Texture2DId(x) = 0UI)
+                If MaterialData.TextureFileExists(path) Then
+                    ReportUndrawn(Nothing, "Texture not loaded by the preview: " & path, FrameNoticeId.TextureNotLoaded)
+                Else
+                    ReportUndrawn(Nothing, path, FrameNoticeId.MissingTexture)
+                End If
+            Next
+            Dim moving = shader.Moving
+#If DEBUG Then
+            ' ShadowGate --actor-shader [as-notice]'s directed mutant: said of one that stands still too
+            If moving Is Nothing AndAlso Fo4GBufferConstants.GateMutantOn("actor-shader-still-told") Then moving = "edge alpha of the ability effect"
+#End If
+            If missing Is Nothing AndAlso moving IsNot Nothing Then ReportUndrawn(Nothing, moving, FrameNoticeId.ValueDrivenAtRest)
         End Sub
 
 #If DEBUG Then
@@ -17685,7 +17819,7 @@ Public Class PreviewModel
 
     ''' <summary>THE walk of the current texture set (THE TEXTURE-LOAD STATE): every texture slot path
     ''' (MaterialData.TexturePathOfSlot, the slot list of Textures_Path_List) of every current mesh's material and of each of its
-    ''' overlay layers' materials (LooksMenu/tattoos: a layer's textures MUST also be uploaded or the overlay renders untextured/white),
+    ''' overlay layers' materials (LooksMenu/tattoos: a layer's textures MUST also be uploaded or the overlay renders untextured/white), and its actor's effect shader's (with its box off too: turning it on loads nothing),
     ''' empty paths skipped, a mesh or layer without a material skipped (MaterialBase's stand-in for it has every slot empty).
     ''' Allocation free: indexed loops over the lists, the materials read through MaterialOrNothing, the visitor a Structure called
     ''' through a constrained generic (no boxing). Returns False when the visitor stopped it. GL thread.</summary>
@@ -17693,6 +17827,11 @@ Public Class PreviewModel
         For mi = 0 To meshes.Count - 1
             Dim md = meshes(mi).MeshData
             If Not VisitMaterialTexturePaths(md.Material.MaterialOrNothing, visitor) Then Return False
+            Dim shader = md.Shape?.NifContent?.ActorShader
+            If shader IsNot Nothing Then
+                If shader.FillTexture <> "" AndAlso Not visitor.Visit(shader.FillTexture) Then Return False
+                If shader.PaletteTexture <> "" AndAlso Not visitor.Visit(shader.PaletteTexture) Then Return False
+            End If
             ' No-overlay path (every WM render, every untattooed NPC): OverlayLayers is Nothing -> nothing visited
             Dim layers = md.Shape?.OverlayLayers
             If layers Is Nothing Then Continue For
@@ -20273,6 +20412,7 @@ Public Class PreviewModel
 
         ' The overlay layers' buckets (they are shapes of their own: same routing as the meshes).
         CollectOverlayItems()
+        CollectActorShaderItems()
         ' Item 2b r19b-07: Fallout 4's technique buckets with their overlay layers, in the engine's order.
         BuildListSequences()
         ' The frame's notice: every visible shape and layer this frame does not draw, with its reason.
@@ -21005,6 +21145,8 @@ Public Class PreviewModel
         ''' <summary>The layer's position in its shape's OverlayLayers (F4EE's attach order, r19b-07; Skyrim SE: skee's draw order,
         ''' SseOverlayCompositor.OrderForDraw; CollectOverlayItems).</summary>
         Public Attach As Integer
+        ''' <summary>The pass the shape's actor adds to it (RenderableMesh.ActorShaderOf), not the shape's own; Nothing in every other item. Only in list 4 of Skyrim SE's own frame.</summary>
+        Public Shader As ActorEffectShader
     End Structure
 
     ''' <summary>Item 2b r19b-07 and S5 F2.2: an overlay layer's place in its list (BuildListSequences, both games): its key
@@ -21072,7 +21214,7 @@ Public Class PreviewModel
         If isSse Then
             EngineMergeList(OpaqueMeshes, _ovlOpaque, _seqOpaque, grupos, orders, True, Function(md) SseOpaqueOrderOf(md))
             EngineMergeList(DecalMeshes, _ovlDecal, _seqDecal, grupos, orders, True, Function(md) SseDecalOrderOf(md))
-            EngineMergeList(DecalBlendedMeshes, _ovlDecalBlended, _seqDecalBlended, grupos, orders, True, Function(md) SseDecalOrderOf(md))
+            EngineMergeList(DecalBlendedMeshes, _ovlDecalBlended, _seqDecalBlended, grupos, orders, True, Function(md) SseDecalOrderOf(md), _actorShaderItems)
             EngineLinkedList(BillboardMeshes, _ovlBillboard, _seqBillboard, SseRenderPassLaw.ListWalk(SseRenderPassLaw.SseList.Billboard, SseRenderPassLaw.SseOpaqueSlot.Batch), grupos, orders, True)
             _seqForwardEffect.Clear() : _seqLodLandscape.Clear()
         Else
@@ -21109,11 +21251,12 @@ Public Class PreviewModel
     End Function
 
     ''' <summary>S5 F2.2: the shapes and the layers of one list in registration order (shapes: RenderableMesh.RegistrationKey; layers:
-    ''' LayerRegistration), with their registrations.</summary>
+    ''' LayerRegistration), with their registrations. The pass of an actor's effect shader (<paramref name="actorShaders"/>) is registered by its own shape, with the shape's (0x14151E4E0).</summary>
     Private Shared Function ItemsInRegistration(shapes As List(Of RenderableMesh), layers As List(Of OverlayItem), grupos As Dictionary(Of RenderableMesh, Integer),
-                                                isSse As Boolean) As (Items As List(Of OverlayItem), Regs As List(Of RegistrationOrder))
+                                                isSse As Boolean, Optional actorShaders As List(Of OverlayItem) = Nothing) As (Items As List(Of OverlayItem), Regs As List(Of RegistrationOrder))
         Dim todos = shapes.Select(Function(m) (It:=New OverlayItem With {.Mesh = m}, Reg:=m.RegistrationKey)).
                     Concat(layers.Select(Function(it) (It:=it, Reg:=LayerRegistration(it, grupos, isSse)))).
+                    Concat(If(actorShaders, New List(Of OverlayItem)).Select(Function(it) (It:=it, Reg:=it.Mesh.RegistrationKey))).
                     OrderBy(Function(x) x.Reg).ToList()
         Return (todos.Select(Function(x) x.It).ToList(), todos.Select(Function(x) x.Reg).ToList())
     End Function
@@ -21124,12 +21267,13 @@ Public Class PreviewModel
     ''' wrote, a layer never registers before a shape there); Skyrim SE: its own pass's batch key (<paramref name="sseKey"/>:
     ''' SseOpaqueOrderOf / SseDecalOrderOf on its material: slot, pass ID, sub-list, prepend), a pass the cull does not register after every
     ''' registered one (WalkOrder's rule, rev-07) - and the sequence sorted by CompareOpaqueOrder. A list without layers keeps the order
-    ''' RebuildRenderBuckets gave it. Each layer's OverlayOrder goes to <paramref name="orders"/> for the coverage.</summary>
+    ''' RebuildRenderBuckets gave it. Each layer's OverlayOrder goes to <paramref name="orders"/> for the coverage. <paramref name="actorShaders"/>: the passes of an actor's effect shader in Skyrim SE's list 4,
+    ''' with their own key (ActorEffectShader.OrderKey).</summary>
     Private Shared Sub EngineMergeList(shapes As List(Of RenderableMesh), layers As List(Of OverlayItem), seq As List(Of OverlayItem),
                                        grupos As Dictionary(Of RenderableMesh, Integer), orders As Dictionary(Of RenderableMesh.MaterialData, OverlayOrder),
-                                       isSse As Boolean, sseKey As Func(Of RenderableMesh.MaterialData, OpaqueOrder))
+                                       isSse As Boolean, sseKey As Func(Of RenderableMesh.MaterialData, OpaqueOrder), Optional actorShaders As List(Of OverlayItem) = Nothing)
         seq.Clear()
-        If layers.Count = 0 Then
+        If layers.Count = 0 AndAlso (actorShaders Is Nothing OrElse actorShaders.Count = 0) Then
             For Each m In shapes : seq.Add(New OverlayItem With {.Mesh = m}) : Next
             Return
         End If
@@ -21142,7 +21286,7 @@ Public Class PreviewModel
             Return
         End If
 #End If
-        Dim r = ItemsInRegistration(shapes, layers, grupos, isSse)
+        Dim r = ItemsInRegistration(shapes, layers, grupos, isSse, actorShaders)
         Dim items = r.Items
         Dim regs = r.Regs
         Dim keys(items.Count - 1) As OpaqueOrder
@@ -21152,6 +21296,12 @@ Public Class PreviewModel
                 Dim it = items(i)
                 If Not ItemRegisters(it) Then
                     keys(i) = New OpaqueOrder With {.Slot = Integer.MaxValue, .Pass = UInteger.MaxValue}
+                ElseIf it.Shader IsNot Nothing Then
+                    keys(i) = it.Shader.OrderKey(it.Mesh.MeshData.Material.SseInputs())
+#If DEBUG Then
+                    ' ShadowGate --actor-shader [as-order]'s directed mutant: after every decal of the list
+                    If Fo4GBufferConstants.GateMutantOn("actor-shader-last") Then keys(i) = New OpaqueOrder With {.Slot = Integer.MaxValue}
+#End If
                 ElseIf it.Layer Is Nothing Then
                     keys(i) = it.Mesh.OpaqueOrderKey
                 Else
@@ -21224,12 +21374,13 @@ Public Class PreviewModel
     Private Sub DrawSequence(seq As List(Of OverlayItem), projection As Matrix4, camera As OrbitCamera,
                              Optional decalBase As DecalBaseStep = DecalBaseStep.None)
         For Each it In seq
+            If it.Shader IsNot Nothing AndAlso (decalBase <> DecalBaseStep.None OrElse _drawOnlyLightDecals) Then Continue For      ' a pass over a surface that is there: no base
             If _drawOnlyLightDecals AndAlso Not DecalLayerOnlyAddsLight(it) Then Continue For
 #If DEBUG Then
             PreviewControl.GateDrawingPoint?.Invoke("colour")
 #End If
             If it.Layer Is Nothing AndAlso Not InFrameView(it.Mesh, Nothing, it.Mesh.BoundsMin, it.Mesh.BoundsMax) Then Continue For
-            DrawColourItem(it.Mesh, it.Layer, projection, camera, decalBase)
+            If it.Shader IsNot Nothing Then it.Mesh.DrawActorShader(it.Shader) Else DrawColourItem(it.Mesh, it.Layer, projection, camera, decalBase)
         Next
     End Sub
 
@@ -22053,6 +22204,9 @@ Public Class PreviewModel
         For Each it In AllOverlayItems()
             it.Mesh.ReportUndrawn(it.Layer)
         Next
+        For Each it In _actorShaderItems.Where(Function(x) InFrameView(x.Mesh, Nothing, x.Mesh.BoundsMin, x.Mesh.BoundsMax))
+            it.Mesh.ReportActorShader(it.Shader)
+        Next
         ReportUntakenShapes()
         ReportControllersOutsideShapes()
         ' Ola 1, editor rule: exactly the shapes that lowered this frame's near (NearShapes, one owner).
@@ -22202,6 +22356,41 @@ Public Class PreviewModel
 
     ''' <summary>The shapes that lowered this frame's near (NearShapes): the frame's notice lists exactly them.</summary>
     Friend ReadOnly FrameCloserThanNear As New List(Of RenderableMesh)
+
+    ''' <summary>Skyrim SE: the passes the actor's effect shaders add in this frame (RenderableMesh.ActorShaderOf), one per shape. None in the debug views, which draw no list of the game's.</summary>
+    Private ReadOnly _actorShaderItems As New List(Of OverlayItem)
+    Private Sub CollectActorShaderItems()
+        _actorShaderItems.Clear()
+        If Not FrameSseEngineLit Then Return
+        For Each mesh In meshes
+            Dim shader = mesh?.ActorShaderOf()
+            If shader IsNot Nothing Then _actorShaderItems.Add(New OverlayItem With {.Mesh = mesh, .Shader = shader})
+        Next
+    End Sub
+
+    Private _actorShaderBoundFrame As Integer = -1, _actorShaderBoundOf As ActorEffectShader, _actorShaderBound As EngineWorldBound.Sphere
+    ''' <summary>The world bound «Project UVs» lays the texture over (0x1415582E6..324: the bound of [property+0x60], the actor's root): ActorNodeBound of what the actor hangs with every box of the view on, so a
+    ''' box does not move it. Radius 0 at the origin with nothing hung. Once per frame.</summary>
+    Friend Function ActorShaderBound(shader As ActorEffectShader) As EngineWorldBound.Sphere
+        If _actorShaderBoundFrame <> FrameSerial OrElse _actorShaderBoundOf IsNot shader Then
+            Dim deLaVista = False
+#If DEBUG Then
+            ' ShadowGate --actor-shader [as-bound]'s directed mutant: only what the boxes show
+            deLaVista = Fo4GBufferConstants.GateMutantOn("actor-shader-bound-of-view")
+#End If
+            Dim suyas = meshes.Where(Function(m)
+                                         Dim shp = m?.MeshData?.Shape
+                                         If shp?.NifContent Is Nothing Then Return False
+                                         If shp.NifContent.IsActorEffect Then Return shp.NifContent.ActorEffectHung      ' what an ability hangs is under the actor's root too; it takes no shader (a view has one actor)
+                                         If shp.NifContent.ActorShader IsNot shader Then Return False
+                                         Return If(deLaVista, Not shp.RenderHide, shp.NifContent.InTheActorsBound)
+                                     End Function).OrderBy(Function(m) m.RegistrationKey)
+            Dim b = ActorNodeBound(suyas)
+            _actorShaderBound = If(b.HasValue, b.Value, New EngineWorldBound.Sphere(Vector3.Zero, 0.0F))
+            _actorShaderBoundFrame = FrameSerial : _actorShaderBoundOf = shader
+        End If
+        Return _actorShaderBound
+    End Function
 
     ''' <summary>Routes every overlay layer of the visible shapes to its group with the SAME rule as
     ''' RebuildRenderBuckets (decal before blend before test), from the layer's own material. List order is kept

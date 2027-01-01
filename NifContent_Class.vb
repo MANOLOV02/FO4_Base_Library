@@ -24,8 +24,29 @@ Public Class Nifcontent_Class_Manolo
     ''' particles (NifRenderableShape.UntakenShapesOf).</summary>
     Public Property IsActorEffect As Boolean
 
-    ''' <summary>For an art object: one of the ARMA that bring it loads its model in the view of this moment, so the game has it hung; written with the toggles (NpcRenderHost).</summary>
+    ''' <summary>For an art object of Skyrim SE: the editor IDs of the keywords of its actor's race, in their order (ArtObjectLaw: one can change what it hangs from); Nothing for any other NIF.</summary>
+    Public Property RaceAttachKeywords As IReadOnlyList(Of String)
+
+    ''' <summary>For an art object: the view of this moment has it hung - one of the ARMA that bring it loads its model; an ability's, «Render effects» is on. Written with the toggles (NpcRenderHost).</summary>
     Public Property ActorEffectHung As Boolean
+
+    ''' <summary>Skyrim SE: the shader one of its actor's abilities keeps on the body (AbilityVisualsLaw), Nothing without one. Written when the piece is loaded, by NPC Manager's collector; which of the
+    ''' shapes take it is the law's (ActorEffectShader.Touches).</summary>
+    Public Property ActorShader As ActorEffectShader
+
+    ''' <summary>The box «Render effects» of the view is on: <see cref="ActorShader"/> is drawn. Written with the toggles (NpcRenderHost).</summary>
+    Public Property ActorShaderShown As Boolean
+
+    ''' <summary>The view shows <see cref="ActorShader"/> on the shapes of this NIF that take it: its box is on, and it puts something on the body - one with bit 0 has only particles.</summary>
+    Public ReadOnly Property ShowsActorShader As Boolean
+        Get
+            Return ActorShader IsNot Nothing AndAlso ActorShaderShown AndAlso ActorShader.OnTheBody
+        End Get
+    End Property
+
+    ''' <summary>The actor hangs this model with every box of the view on: it counts in the actor's bound, which <see cref="ActorShader"/> projects its texture over, whatever the boxes hide
+    ''' (NpcRenderHost.EscribirEnsamblajeAntesDeCargar; PreviewModel.ActorShaderBound).</summary>
+    Public Property InTheActorsBound As Boolean
 
     ''' <summary>For an art object: where it hangs from, read once (ArtObjectLaw.HangsOf, which writes it).</summary>
     Friend Property ArtObjectHangs As ArtObjectLaw.Hangs

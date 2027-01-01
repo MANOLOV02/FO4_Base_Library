@@ -19,14 +19,21 @@ Public NotInheritable Class ResolutionNotice
     Public ReadOnly Severity As ResolutionSeverity
     ''' <summary>The ARMO the notice is about, 0 when it is about no single garment (an outfit, a list, a slot). One that another garment took off says nothing (user decision of 31-dec-2026): who shows the notices asks what is worn.</summary>
     Public ReadOnly Garment As UInteger
+    ''' <summary>The notice is about what an ability shows on the actor (Skyrim SE): a view that shows no effects does not say it (user decision of 1-jan-2027).</summary>
+    Public ReadOnly AboutEffects As Boolean
 
-    Private Sub New(text As String, severity As ResolutionSeverity, Optional garment As UInteger = 0UI)
-        Me.Text = text : Me.Severity = severity : Me.Garment = garment
+    Private Sub New(text As String, severity As ResolutionSeverity, Optional garment As UInteger = 0UI, Optional aboutEffects As Boolean = False)
+        Me.Text = text : Me.Severity = severity : Me.Garment = garment : Me.AboutEffects = aboutEffects
     End Sub
 
     ''' <summary>This notice, about the garment <paramref name="armo"/>.</summary>
     Public Function OfGarment(armo As UInteger) As ResolutionNotice
-        Return New ResolutionNotice(Text, Severity, armo)
+        Return New ResolutionNotice(Text, Severity, armo, AboutEffects)
+    End Function
+
+    ''' <summary>This notice, about the effects of the actor's abilities.</summary>
+    Public Function OfEffects() As ResolutionNotice
+        Return New ResolutionNotice(Text, Severity, Garment, aboutEffects:=True)
     End Function
 
     Public Shared Function Info(text As String) As ResolutionNotice

@@ -6,7 +6,9 @@ Imports NiflySharp.Blocks
 
 ''' <summary>THE ART OBJECT OF AN ARMA (ARMA\ONAM -&gt; ARTO), FALLOUT 4 (RE-Tooling docs\art_object\re.md 1): when the biped has put on the model of an ARMA that names one, the game hangs that
 ''' ARTO's model from the actor - the blood bug's abdomen, the radioactive rat's tail, the eye of a turret (Fallout4.exe 0x140359BA0: 0x14035A5C2..671, 0x140359D73..E13). Skyrim SE keeps the field and
-''' nothing found reads it (re.md 2): no effect.
+''' nothing found reads it (re.md 2): no effect. Skyrim SE's are the ones a permanent ability shows (AbilityVisualsLaw; docs\efectos_habilidad_sse\re.md 3): one for each effect, hung by the same law
+''' (0x1401F6170 -&gt; 0x1401F6390) with three differences - a root without children is not hung, with or without a NiControllerManager (0x1401F61DB..205); the hung root keeps its file's local (0x1401F8540
+''' writes none), a child MultiTechnique hangs does not (0x1401F8198..DE); and a keyword of the actor's race can put another string in the place of one (0x1401F6535..743).
 ''' <list type="bullet">
 ''' <item>Which (<see cref="ArtObjectOf"/>, <see cref="EffectsOf"/>): the slot has the ARMA and its model loaded (0x14035A18E..1CF, 0x14035A2A2), even one without geometry; one effect per ARTO and actor
 ''' (0x140DBAC90), whoever names it.</item>
@@ -15,7 +17,8 @@ Imports NiflySharp.Blocks
 ''' (0x140327F67).</item>
 ''' <item>How (<see cref="IsHungNode"/>): the hung node with its local at the identity - the clone's root (0x140459630..691), each child of MultiTechnique (0x1403280A3..F1).</item>
 ''' </list>
-''' Its skin is its own: no bone is looked for in the actor by name (0x14035F890 does not run on it). Gate: ParityGate art-object-attach; mutants (Debug) ao-file-local, ao-bone-by-name.</summary>
+''' Its skin is its own: no bone is looked for in the actor by name (0x14035F890 does not run on it). Gates: ParityGate art-object-attach, mutants (Debug) ao-file-local, ao-bone-by-name; Skyrim SE's,
+''' ability-art-attach, mutant ao-sse-root-reset.</summary>
 Public Module ArtObjectLaw
 
     ''' <summary>The ARTO <paramref name="arma"/> names (load-order FormID); 0 without one, and in Skyrim SE.</summary>
@@ -91,14 +94,18 @@ Public Module ArtObjectLaw
             Next
             If rootTarget IsNot Nothing Then
                 r.Nodes.Add((root, rootTarget))
-            ElseIf children.Count > moved OrElse nif.LoadedOwnChain(root).OfType(Of NiControllerManager)().Any() Then
+            ElseIf children.Count > moved OrElse Not IsSse(nif) AndAlso nif.LoadedOwnChain(root).OfType(Of NiControllerManager)().Any() Then
                 r.Nodes.Add((root, ""))
             End If
         End Using
         Return r
     End Function
 
-    ''' <summary>The game leaves <paramref name="o"/>'s local at the identity when it hangs the art object <paramref name="nif"/>: its root, and each child MultiTechnique hangs by itself.</summary>
+    Private Function IsSse(nif As Nifcontent_Class_Manolo) As Boolean
+        Return NifSceneVisibility.TracedEngine(nif).GetValueOrDefault()
+    End Function
+
+    ''' <summary>The game leaves <paramref name="o"/>'s local at the identity when it hangs the art object <paramref name="nif"/>: each child MultiTechnique hangs by itself and, in Fallout 4, its root.</summary>
     Friend Function IsHungNode(nif As Nifcontent_Class_Manolo, o As NiAVObject) As Boolean
 #If DEBUG Then
         ' ParityGate art-object-attach [ao-attach]'s directed mutant: the hung node keeps its file local
@@ -106,7 +113,13 @@ Public Module ArtObjectLaw
 #End If
         Dim root = GameAttachLaw.ModelRoot(nif)
         If root Is Nothing OrElse o Is Nothing Then Return False
-        If o Is root Then Return True
+        If o Is root Then
+#If DEBUG Then
+            ' ParityGate ability-art-attach [aa-hang]'s directed mutant: Skyrim SE's root as Fallout 4's
+            If Fo4GBufferConstants.GateMutantOn("ao-sse-root-reset") Then Return True
+#End If
+            Return Not IsSse(nif)
+        End If
         If NifLinkLaw.EngineParentNode(nif, NifLinkLaw.Arbol(nif), o) IsNot root Then Return False
         For Each h In HangsOf(nif).Nodes
             If h.Node Is o Then Return True
@@ -131,11 +144,20 @@ Public Module ArtObjectLaw
         If data Is Nothing Then Return r
         Dim target = ""
         For Each s In data
-            Dim t = If(s?.Content, ""), k = t.IndexOf("&"c)
+            Dim t = ByTheRace(nif, If(s?.Content, "")), k = t.IndexOf("&"c)
             If k >= 0 AndAlso k < t.Length - 1 Then target = t.Substring(k + 1) : t = t.Substring(0, k)
             r.Add((t, target))
         Next
         Return r
+    End Function
+
+    ''' <summary>Skyrim SE: the string the actor's race puts in the place of <paramref name="text"/> (0x1401F6535..743): the first of its keywords (Nifcontent_Class_Manolo.RaceAttachKeywords) that begins, case
+    ''' folded, with «AtT_» and the string - its spaces, [ and ] written %SPC%, %LBR% and %RBR% -; what follows the next character is the new one. The fox and the wolves have one, for the node of the spells.</summary>
+    Private Function ByTheRace(nif As Nifcontent_Class_Manolo, text As String) As String
+        If nif.RaceAttachKeywords Is Nothing Then Return text
+        Dim begins = "AtT_" & text.Replace(" ", "%SPC%").Replace("[", "%LBR%").Replace("]", "%RBR%")
+        Dim k = nif.RaceAttachKeywords.FirstOrDefault(Function(x) x.StartsWith(begins, StringComparison.OrdinalIgnoreCase))
+        Return If(k Is Nothing OrElse k.Length = begins.Length, text, k.Substring(begins.Length + 1))
     End Function
 
 End Module

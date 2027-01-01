@@ -311,7 +311,7 @@ Friend Module SseEffectConstants
     End Function
 
     ' =============================================================================================================================
-    ' MEMBRANE 0x141558160 (technique bit 15: the effectData pass of a BSLightingShaderProperty; U2, no caller in the preview)
+    ' MEMBRANE 0x141558160 (technique bit 15: the effectData pass of a BSLightingShaderProperty: RenderableMesh.DrawActorShader)
     ' =============================================================================================================================
 
     ''' <summary>The BSEffectShaderData fields 0x141558160 reads ([prop + 0x68], 0x141558186): +0x2C..+0x38 the fill colour, +0x3C..+0x48

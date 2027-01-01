@@ -22,7 +22,7 @@ Public Enum GameAttachKind
     ''' attached; head parts: the FaceGen bake). No record of the 8 masters names a *_faceBones.nif as a model (census ola 7b).</summary>
     FaceBonesInput = 4
     ''' <summary>The model of an ARTO an ARMA names (ArtObjectLaw): a ModelReferenceEffect 0x140B8F2C0 the biped creates (0x14035FF10), loaded apart (0x140429E20 -&gt; 0x14042A180) and hung from
-    ''' the actor's nodes its "AttachT" names (0x140326000), not by the biped.</summary>
+    ''' the actor's nodes its "AttachT" names (0x140326000), not by the biped. Skyrim SE: the one a permanent ability shows (0x1405DB287, hung by 0x1405D78F0 -&gt; 0x1401F6170).</summary>
     ArtObject = 5
 End Enum
 
@@ -1893,7 +1893,7 @@ Public Module GameAttachLaw
                 ' Read only as face input, never hung (0x14035EA12..EB1C, released at 0x14035EB0A): no root in any chain the preview draws.
                 Return NifSceneVisibility.RootLoad.AsLoaded
             Case GameAttachKind.ArtObject
-                ' The ARTO's Clone3D (0x140456C10): its slot 46 answers 1 (0x140262650), so 0x10 is set (0x1404570BE..E4).
+                ' The ARTO's Clone3D (0x140456C10): its slot 46 answers 1 (0x140262650), so 0x10 is set (0x1404570BE..E4). Skyrim SE's loader has no such conversion: nothing of its walk reads this.
                 Return NifSceneVisibility.RootLoad.LoaderFlag10
             Case GameAttachKind.Unknown
                 ' A loose piece in any host (Nif Explorer, Item Sorter, SafeScrap, FabricRender, Wardrobe Manager, a gate's scene): the root
@@ -1927,6 +1927,7 @@ Public Module GameAttachLaw
     ''' <item>the FaceGen head and a head part (HeadPart): 1 - dword +8 = &amp;H01000100 at 0x1403C2F9A / 0x1403C2FE7 (preload QueuedHead
     ''' 0x1401981EE); a head part's static args .data 0x1420B07D0 (00000000 03000000 00 01 01 01, no writer);</item>
     ''' <item>a piece worn on the actor (BipedWorn, 0x140218E50): the host's IRenderableShape.EngineDynamicLoad (SseWornDynamicLoad);</item>
+    ''' <item>an art object (ArtObject): 0 - its request is the world's, dword +8 = &amp;H01010001 (0x14025D340: 0x14025D364..36F);</item>
     ''' <item>a loose NIF: the app loads it as the world's (TESBoundObject slot 71 0x140276430, dword +8 = &amp;H01010001 at 0x140276853): 0.</item>
     ''' </list>
     ''' Nothing: a worn piece whose host did not give it, or a path Skyrim SE does not have (ConnectPoint, FaceBonesInput are Fallout 4's).</summary>
@@ -1935,6 +1936,7 @@ Public Module GameAttachLaw
         Select Case shape.GameAttach
             Case GameAttachKind.HeadPart : Return True
             Case GameAttachKind.BipedWorn : Return shape.EngineDynamicLoad
+            Case GameAttachKind.ArtObject : Return False
             Case Else : Return Nothing
         End Select
     End Function
