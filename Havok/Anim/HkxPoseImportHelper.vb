@@ -479,10 +479,10 @@ Public NotInheritable Class HkxPoseImportSession
     Public Function BuildPoseAtTime(t As Single, poseName As String,
                                     Optional collectDiagnostics As Boolean = False) As HkxPoseImportHelper.ImportResult
         Dim m = If(_animation Is Nothing, Nothing, _animation.Muestreador)
-        If m Is Nothing Then Throw New InvalidOperationException("BuildPoseAtTime: el clip no es hkaSplineCompressedAnimation (no hay muestreador del .exe).")
+        If m Is Nothing Then Throw New InvalidOperationException("BuildPoseAtTime: the clip is not hkaSplineCompressedAnimation (there is no sampler of the .exe).")
         Dim s = m.PoseAtTime(t)
         Dim tr = s.Transforms
-        Dim result = ArmarPose(poseName, collectDiagnostics, $"t={t:R} bloque={s.Bloque}",
+        Dim result = ArmarPose(poseName, collectDiagnostics, $"t={t:R} block={s.Bloque}",
                          Function(track)
                              If s.Bloque < 0 OrElse track < 0 OrElse track >= m.TransformTracks Then Return Nothing
                              Dim q(11) As Single

@@ -135,7 +135,7 @@ Namespace Canon
 
                 ' (5) Reemplazar.
                 If Not Escribir(nodoInfo, derivado, vista.Context) Then
-                    Agregar(avisos, $"{vista.Context.RecordSignature} {vista.Context.FormID:X8}: el bloque de " &
+                    Agregar(avisos, $"{vista.Context.RecordSignature} {vista.Context.FormID:X8}: the " &
                                     $"Model Information block for '{malla}' is in a shape this routine does not write " &
                                     "— kept as it was.")
                 End If

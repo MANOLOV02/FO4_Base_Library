@@ -408,7 +408,7 @@ Public Module FastGeom
             StoreMatrix(mats(k), a, 0)
             StoreMatrix(back, b, 0)
             Dim bad0 = FirstBitDiff(a, b)
-            If bad0 >= 0 Then Return $"[geom-roundtrip] matriz {k}: elemento {bad0} no sobrevive Store/Load"
+            If bad0 >= 0 Then Return $"[geom-roundtrip] matrix {k}: element {bad0} does not survive Store/Load"
         Next
 
         Dim idxBuf(3) As Integer
@@ -426,7 +426,7 @@ Public Module FastGeom
             BlendInto(pal, idxBuf, wBuf, nUsed, accV)
             BlendIntoScalar(pal, idxBuf, wBuf, nUsed, accS)
             Dim bad = FirstBitDiff(accV, accS)
-            If bad >= 0 Then Return $"[geom-blend] iter {iter} nUsed={nUsed}: elemento {bad} difiere ({WidthInfo})"
+            If bad >= 0 Then Return $"[geom-blend] iter {iter} nUsed={nUsed}: element {bad} differs ({WidthInfo})"
 
             ' Cadena completa: blend + normalizacion, que es lo que hace BlendBoneMatrices.
             Dim sumW As Double = 0
@@ -437,7 +437,7 @@ Public Module FastGeom
                 ScaleAcc(accV, 1.0 / sumW)
                 ScaleAccScalar(accS, 1.0 / sumW)
                 bad = FirstBitDiff(accV, accS)
-                If bad >= 0 Then Return $"[geom-blendchain] iter {iter}: elemento {bad} difiere ({WidthInfo})"
+                If bad >= 0 Then Return $"[geom-blendchain] iter {iter}: element {bad} differs ({WidthInfo})"
             End If
         Next
 
@@ -466,7 +466,7 @@ Public Module FastGeom
             BlendInto(palEsp, idxBuf, wBuf, nUsed, accV)
             BlendIntoScalar(palEsp, idxBuf, wBuf, nUsed, accS)
             Dim bad = FirstBitDiff(accV, accS)
-            If bad >= 0 Then Return $"[geom-blend-especiales] iter {iter} nUsed={nUsed}: elemento {bad} difiere ({WidthInfo})"
+            If bad >= 0 Then Return $"[geom-blend-especiales] iter {iter} nUsed={nUsed}: element {bad} differs ({WidthInfo})"
         Next
 
         ' ===========================================================================================
@@ -510,8 +510,8 @@ Public Module FastGeom
             BlendIntoScalarS(palEspS, idxBufS, wBufS, nUsed, accSS)
             For e As Integer = 0 To MatSingles - 1
                 If BitConverter.SingleToInt32Bits(accVS(e)) <> BitConverter.SingleToInt32Bits(accSS(e)) Then
-                    Return $"[geom-blendS-especiales] iter {iter} nUsed={nUsed}: elemento {e} difiere " &
-                           $"(vectorial {accVS(e)} contra escalar {accSS(e)}) ({WidthInfo})"
+                    Return $"[geom-blendS-especiales] iter {iter} nUsed={nUsed}: element {e} differs " &
+                           $"(vector {accVS(e)} against scalar {accSS(e)}) ({WidthInfo})"
                 End If
             Next
         Next
@@ -533,10 +533,10 @@ Public Module FastGeom
             ScaleAccS(accSS, escala)
             For e As Integer = 0 To MatSingles - 1
                 If BitConverter.SingleToInt32Bits(accVS(e)) <> BitConverter.SingleToInt32Bits(accSS(e)) Then
-                    Return $"[geom-blendS-escala] iter {iter} nUsed={nUsed}: elemento {e} difiere " &
-                           $"(fusionado {accVS(e)} contra escalar+ScaleAccS {accSS(e)}) ({WidthInfo}). " &
-                           "La escala fusionada en BlendIntoS tiene que dar EXACTAMENTE lo mismo que " &
-                           "escalar despues: la suma se completa y recien ahi se multiplica."
+                    Return $"[geom-blendS-escala] iter {iter} nUsed={nUsed}: element {e} differs " &
+                           $"(fused {accVS(e)} against scalar+ScaleAccS {accSS(e)}) ({WidthInfo}). " &
+                           "The scale fused in BlendIntoS must give EXACTLY the same as " &
+                           "scaling afterwards: the sum is completed and only then multiplied."
                 End If
             Next
         Next

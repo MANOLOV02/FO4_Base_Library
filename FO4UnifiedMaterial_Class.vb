@@ -6124,8 +6124,8 @@ Public Class FO4UnifiedMaterial_Class
         ' cable-trampa para el colapso total (p.ej. si alguien cambia el tipo sobre el que se reflexiona).
         If props.Count = 0 Then
             Throw New InvalidOperationException(
-                "FO4UnifiedMaterial_Class no expone propiedades públicas de instancia: el diff por reflexión " &
-                "no puede comparar nada. Si alguien las demotó a Friend, este comparador quedó ciego.")
+                "FO4UnifiedMaterial_Class exposes no public instance properties: the reflection diff " &
+                "cannot compare anything. If someone demoted them to Friend, this comparer went blind.")
         End If
 
         For Each prop In props

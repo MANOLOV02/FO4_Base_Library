@@ -221,7 +221,7 @@ Public NotInheritable Class ConjuntoDeSucios
                 If _i < _n Then Return True
                 If _duenio._version <> _version Then
                     Throw New InvalidOperationException(
-                        "El conjunto de vertices sucios se modifico mientras se lo enumeraba.")
+                        "The set of dirty vertices was modified while it was being enumerated.")
                 End If
                 Return False
             End If

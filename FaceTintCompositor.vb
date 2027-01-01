@@ -2247,9 +2247,9 @@ void main() {
     Private Sub NoteUniformsMissing(names As String)
         SyncLock _uniWarnLock
             If _uniformsMissingWarning IsNot Nothing Then Return
-            _uniformsMissingWarning = "uniforms sin location (-1) en el link del compositor: " & names &
-                ". Escribir en -1 es un no-op MUDO: si alguno de estos lo escribe el codigo esperando efecto, " &
-                "el shader corre con el default. Un -1 es legitimo solo si NINGUN camino del GLSL lo lee."
+            _uniformsMissingWarning = "uniforms with no location (-1) in the compositor's link: " & names &
+                ". Writing to -1 is a SILENT no-op: if the code writes one of these expecting an effect, " &
+                "the shader runs with the default. A -1 is legitimate only if NO path of the GLSL reads it."
         End SyncLock
     End Sub
 

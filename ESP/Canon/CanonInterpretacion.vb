@@ -1952,14 +1952,14 @@ Namespace Canon
             ' estado que el motor nunca produce. Se tira, como hace `LeyDelMotor` con lo suyo.
             Dim def = WbSchema.Get(vd.Context.Game, vd.Context.RecordSignature)
             If def Is Nothing Then Throw New InvalidOperationException(
-                "CopiarGrupo: no hay def para " & vd.Context.RecordSignature)
+                "CopiarGrupo: there is no def for " & vd.Context.RecordSignature)
             Dim hueco = WbEdit.EnsureGroup(vd.Node, def, nombreDelGrupo, vd.Context)
             If hueco Is Nothing Then Throw New InvalidOperationException(
-                "CopiarGrupo: el grupo '" & nombreDelGrupo & "' no existe en la def de " &
+                "CopiarGrupo: the group '" & nombreDelGrupo & "' does not exist in the def of " &
                 vd.Context.RecordSignature)
             Dim donde = vd.Node.IndiceDeHijo(hueco)
             If donde < 0 Then Throw New InvalidOperationException(
-                "CopiarGrupo: el grupo '" & nombreDelGrupo & "' no quedo como hijo de la raiz")
+                "CopiarGrupo: the group '" & nombreDelGrupo & "' did not end up as a child of the root")
 
             ' Igual que CopiarSubrecord: se sacan los que ya estaban DESPUES de ubicar el hueco, asi la
             ' posicion sale de la declaracion tanto si el destino ya lo traia como si no.
@@ -2068,8 +2068,8 @@ Namespace Canon
             ' arman contexto. Si mañana deja de serlo, que se vea.
             If va.Context Is Nothing OrElse vb.Context Is Nothing Then
                 Throw New InvalidOperationException(
-                    "MismoContenido sin contexto: las banderas de cabecera y la Form Version viven ahí, " &
-                    "así que sin contexto la comparación no puede ser correcta.")
+                    "MismoContenido without a context: the header flags and the Form Version live there, " &
+                    "so without a context the comparison cannot be right.")
             End If
             If va.Context.RecordFlags <> vb.Context.RecordFlags Then Return False
             If va.Context.FormVersion <> vb.Context.FormVersion Then Return False
@@ -2112,8 +2112,8 @@ Namespace Canon
                 Dim nuevo = mswp.AgregarMaterialSubstitutions()
                 If nuevo Is Nothing Then
                     Throw New InvalidOperationException(
-                        "ReemplazarSustituciones: el agregador generado no pudo crear la sustitución " &
-                        "(el record no tiene contexto o el esquema no declara 'Material Substitutions').")
+                        "ReemplazarSustituciones: the generated adder could not create the substitution " &
+                        "(the record has no context or the schema does not declare 'Material Substitutions').")
                 End If
                 x.Aplicar(nuevo)
             Next

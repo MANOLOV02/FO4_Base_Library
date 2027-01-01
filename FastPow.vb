@@ -202,9 +202,9 @@ Public Module FastPow
         Dim v128 = PowV128(Vector128.Create(x), k).GetElement(0)
         Dim v256 = PowV256(Vector256.Create(x), k).GetElement(0)
         Dim vv = PowV(New Vector(Of Single)(x), k)(0)
-        If Bits(v128) <> Bits(s) Then Return $"WidthParity Pow({name}) x={x} [0x{Bits(x):X8}]: escalar=0x{Bits(s):X8} V128=0x{Bits(v128):X8}"
-        If Bits(v256) <> Bits(s) Then Return $"WidthParity Pow({name}) x={x} [0x{Bits(x):X8}]: escalar=0x{Bits(s):X8} V256=0x{Bits(v256):X8}"
-        If Bits(vv) <> Bits(s) Then Return $"WidthParity Pow({name}) x={x} [0x{Bits(x):X8}]: escalar=0x{Bits(s):X8} Vector(Of T)=0x{Bits(vv):X8}"
+        If Bits(v128) <> Bits(s) Then Return $"WidthParity Pow({name}) x={x} [0x{Bits(x):X8}]: scalar=0x{Bits(s):X8} V128=0x{Bits(v128):X8}"
+        If Bits(v256) <> Bits(s) Then Return $"WidthParity Pow({name}) x={x} [0x{Bits(x):X8}]: scalar=0x{Bits(s):X8} V256=0x{Bits(v256):X8}"
+        If Bits(vv) <> Bits(s) Then Return $"WidthParity Pow({name}) x={x} [0x{Bits(x):X8}]: scalar=0x{Bits(s):X8} Vector(Of T)=0x{Bits(vv):X8}"
         Return ""
     End Function
 
@@ -212,8 +212,8 @@ Public Module FastPow
         Dim s = Exp2_1(y)
         Dim v256 = Exp2V256(Vector256.Create(y)).GetElement(0)
         Dim vv = Exp2V(New Vector(Of Single)(y))(0)
-        If Bits(v256) <> Bits(s) Then Return $"WidthParity Exp2 y={y} [0x{Bits(y):X8}]: escalar=0x{Bits(s):X8} V256=0x{Bits(v256):X8}"
-        If Bits(vv) <> Bits(s) Then Return $"WidthParity Exp2 y={y} [0x{Bits(y):X8}]: escalar=0x{Bits(s):X8} Vector(Of T)=0x{Bits(vv):X8}"
+        If Bits(v256) <> Bits(s) Then Return $"WidthParity Exp2 y={y} [0x{Bits(y):X8}]: scalar=0x{Bits(s):X8} V256=0x{Bits(v256):X8}"
+        If Bits(vv) <> Bits(s) Then Return $"WidthParity Exp2 y={y} [0x{Bits(y):X8}]: scalar=0x{Bits(s):X8} Vector(Of T)=0x{Bits(vv):X8}"
         Return ""
     End Function
 
@@ -226,8 +226,8 @@ Public Module FastPow
         End Try
         Dim v256 = PowVarV256(Vector256.Create(x), Vector256.Create(y)).GetElement(0)
         Dim vv = PowVarV(New Vector(Of Single)(x), New Vector(Of Single)(y))(0)
-        If Bits(v256) <> Bits(s) Then Return $"WidthParity PowVar x={x} y={y}: escalar=0x{Bits(s):X8} V256=0x{Bits(v256):X8}"
-        If Bits(vv) <> Bits(s) Then Return $"WidthParity PowVar x={x} y={y}: escalar=0x{Bits(s):X8} Vector(Of T)=0x{Bits(vv):X8}"
+        If Bits(v256) <> Bits(s) Then Return $"WidthParity PowVar x={x} y={y}: scalar=0x{Bits(s):X8} V256=0x{Bits(v256):X8}"
+        If Bits(vv) <> Bits(s) Then Return $"WidthParity PowVar x={x} y={y}: scalar=0x{Bits(s):X8} Vector(Of T)=0x{Bits(vv):X8}"
         Return ""
     End Function
 

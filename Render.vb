@@ -16959,7 +16959,7 @@ Public Class PreviewModel
             Using msObj As New MemoryStream()
                 Using sw As New StreamWriter(msObj, New UTF8Encoding(False), 1024, leaveOpen:=True)
 
-                    sw.WriteLine("# Exportado por ExportMeshToOBJ")
+                    sw.WriteLine("# Exported by ExportMeshToOBJ")
                     sw.WriteLine("# Shape: " & MeshData.ShapeName)
 
                     ' GPU Skinning: export world-space vertices (Vertices are now local-space)

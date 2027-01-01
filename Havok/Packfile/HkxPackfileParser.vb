@@ -138,8 +138,8 @@ Public NotInheritable Class HkxPackfileParser_Class
                 Dim b = Havok.Canon.HavokLayout.SSE.RequireOffset(clase, campo)
                 If a <> b Then
                     Throw New InvalidDataException(
-                        $"Las dos tablas declaran {k} en offsets distintos (FO4 0x{a:X}, SSE 0x{b:X}); " &
-                        "el arranque del packfile asume que coinciden.")
+                        $"The two tables declare {k} at different offsets (FO4 0x{a:X}, SSE 0x{b:X}); " &
+                        "the packfile bootstrap assumes they match.")
                 End If
                 Return a
             End Function)
@@ -227,8 +227,8 @@ Public NotInheritable Class HkxPackfileParser_Class
         If h.NumSections <= 0 OrElse
            CLng(h.NumSections) * shSize > CLng(fileLength) - packfile.SectionHeadersAbsoluteOffset Then
             Throw New InvalidDataException(
-                $"Invalid HKX section count: {h.NumSections} encabezados de {shSize} bytes no entran desde " &
-                $"0x{packfile.SectionHeadersAbsoluteOffset:X} en un archivo de {fileLength} bytes.")
+                $"Invalid HKX section count: {h.NumSections} headers of {shSize} bytes do not fit from " &
+                $"0x{packfile.SectionHeadersAbsoluteOffset:X} in a file of {fileLength} bytes.")
         End If
     End Sub
 
@@ -662,7 +662,7 @@ Public Class HkxSinTablaCanonicaException
     Public ReadOnly Property Formato As HkxPackfileFormat_Enum
 
     Public Sub New(formato As HkxPackfileFormat_Enum)
-        MyBase.New($"HKX sin tabla canonica: el archivo declara el formato {formato} y la reflexion de los .exe de 64 bits no lo describe.")
+        MyBase.New($"HKX without a canonical table: the file declares the format {formato} and the reflection of the 64-bit .exe does not describe it.")
         _Formato = formato
     End Sub
 End Class

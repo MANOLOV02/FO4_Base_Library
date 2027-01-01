@@ -21,13 +21,14 @@ Public NotInheritable Class BehaviorClipEnumerator
 
     ''' <summary>Enumera los clips que el actor de <paramref name="rb"/> puede reproducir. loadBehaviorHkx recibe un path lógico
     ''' ("Actors\…\X.hkx") y devuelve los bytes (o Nothing) — el caller resuelve vía FilesDictionary. Devuelve los clips deduplicados por
-    ''' variante (archivo, crop, velocidad, modo, generador sincronizado), con Roles/behaviors de origen.
+    ''' lo que cambia al verlos (<see cref="ClaveDedup"/>: archivo, sentido, ida y vuelta, generador sincronizado, espejos), con Roles/behaviors de origen.
     ''' <para>pre-S7 paso 5 (5.3), Fallout 4 (re\paso5\afd\re_afd.md; adenda poses por raza §1):</para>
     ''' <list type="bullet">
     ''' <item>Behavior raíz del proyecto: cada hkbClipGenerator liga por <see cref="ArchivoDeLaRaiz"/> (0x14139E930).</item>
     ''' <item>Subgrafos alcanzables (rb.Subgraphs, ya elegidos por la ley de cubetas): cada clip de sus behaviors liga por su lista de
     ''' AnimationFileData (<see cref="ListaDelSubgrafo"/>), o sin lista por sus carpetas SAPT (0x1413A25E0).</item>
-    ''' <item>IDLE de la ley (P-PR1 «A + B de sus grafos»): DNAM entre los behaviors del actor, evento declarado por el grafo, GNAM expandido.</item>
+    ''' <item>IDLE de la ley (P-PR1 «A + B de sus grafos»): DNAM entre los behaviors del actor, evento declarado por el grafo, GNAM expandido;
+    ''' y sólo si el archivo es de un actor cuyos archivos reproducen los grafos de éste (decisión del usuario del 31-dic).</item>
     ''' </list>
     ''' Un clip que no encuentra archivo recibe en el juego la pose de referencia del esqueleto (0x1414B2BE0): no se ofrece.
     ''' Skyrim SE: el archivo de cada clip lo da el personaje del proyecto (adenda § rv-22); un clip de un BSSynchronizedClipGenerator se
@@ -47,7 +48,8 @@ Public NotInheritable Class BehaviorClipEnumerator
         ' The mirror (approved 16-dec, re\espejo\re_espejo.md): every clip generator of the actor's graph plays under the actor's character
         ' setup, so a FLAG_MIRROR generator mirrors with THIS character's mirroredSkeletonInfo (Skyrim SE [[setup+0x40]+0xA0], 0x140AFFED6;
         ' Fallout 4 [[setup+0x40]+0xB8], 0x141489E70), whichever behavior (root, subgraph, reference) holds it.
-        Dim rec As New Recorrido With {.Rb = rb, .Loader = loadBehaviorHkx, .Espejo = If(personaje Is Nothing, Nothing, personaje.Espejo), .Result = result}
+        Dim rec As New Recorrido With {.Rb = rb, .Loader = loadBehaviorHkx, .Espejo = If(personaje Is Nothing, Nothing, personaje.Espejo), .Result = result,
+                                     .Origen = (rootBeh, DirName(CanonHkx(rb.Project)))}
         Dim carpetaDelProyecto = DirName(CanonHkx(rb.Project))
 
         If Config_App.Current.Game <> Config_App.Game_Enum.Fallout4 Then
@@ -128,11 +130,21 @@ Public NotInheritable Class BehaviorClipEnumerator
             l.Add(f)
         Next
         Dim archivosVistos As New HashSet(Of String)(result.Select(Function(c) c.AnimationFile), StringComparer.OrdinalIgnoreCase)
+        ' An IDLE can name by hand a file made for another actor (user decision of 31-dec, over P-PR1's of 4-dec: not offered; what the app shows, not a law of
+        ' the game): it is offered only when its file belongs to an actor whose files the graphs of this one play.
+        Dim actores As New HashSet(Of String)(archivosVistos.Select(AddressOf ActorDelArchivo), StringComparer.OrdinalIgnoreCase)
+        Dim deOtroActor = Function(f As String) Not actores.Contains(ActorDelArchivo(f))
+#If DEBUG Then
+        ' ParityGate animation-list-law's mutant (dies in [lista-idle]): the gestures of another actor offered, as before
+        If Fo4GBufferConstants.GateMutantOn("lista-idle-de-otro") Then deOtroActor = Function(f As String) False
+        ' and the one that dies in [lista-robots]: only the folder of the project's own actor counts, so a robot loses the ones it shares with another
+        If Fo4GBufferConstants.GateMutantOn("lista-idle-solo-del-proyecto") Then actores = New HashSet(Of String)({actorRoot.Substring(actorRoot.LastIndexOf("\"c) + 1)}, StringComparer.OrdinalIgnoreCase)
+#End If
         For Each ia In rb.IdleAnimations
             If Not claves.Contains(CanonHkx(NormHkx(ia.Dnam))) Then Continue For
             If Not eventos.Contains(ia.Category) Then Continue For
             For Each f In ExpandirGnam(ia.GnamPattern, carpetas3, rb.ActorKeywords, animSet, porCarpeta)
-                If Not archivosVistos.Contains(f) Then AddIdleClip(f, ia.Category, ia.Camino, archivosVistos, result)
+                If Not archivosVistos.Contains(f) AndAlso Not deOtroActor(f) Then AddIdleClip(f, ia.Category, ia.Camino, archivosVistos, result)
             Next
         Next
         UnificarPorArchivo(result)
@@ -384,6 +396,7 @@ Public NotInheritable Class BehaviorClipEnumerator
     Private Shared ReadOnly _pareadosPorBehavior As New Concurrent.ConcurrentDictionary(Of String, List(Of PareadoDelGrafo))(StringComparer.OrdinalIgnoreCase)
     Private Shared ReadOnly _clipsPareadosPorBehavior As New Concurrent.ConcurrentDictionary(Of String, HashSet(Of Integer))(StringComparer.OrdinalIgnoreCase)
     Private Shared ReadOnly _bajoPareadoPorRaiz As New Concurrent.ConcurrentDictionary(Of String, HashSet(Of String))(StringComparer.OrdinalIgnoreCase)
+    Private Shared ReadOnly _espejadasPorPersonaje As New Concurrent.ConcurrentDictionary(Of String, EspejadasOfrecidas)(StringComparer.OrdinalIgnoreCase)
     Private Shared ReadOnly _pareadosPorProyecto As New Concurrent.ConcurrentDictionary(Of String, PareadosDeUnProyecto)(StringComparer.OrdinalIgnoreCase)
 
     ''' <summary>Skyrim SE: the root behavior of a project's character (<see cref="CanonHkx"/>) and every event that reaches a synchronized generator of its graphs.
@@ -530,8 +543,8 @@ Public NotInheritable Class BehaviorClipEnumerator
 ''' <para>(1) Propaga a todas las variantes del mismo archivo la metadata que el walk acumula POR OBJETO.
 ''' `Roles`/`StateAxes`/`SourceBehaviorFiles`/`RequiresFemale` se acumulan sobre la
 ''' entrada que devuelve el TryGetValue, asi que desde que el dedup separa variantes cada una solo
-''' recibiria los subgraphs que la alcanzan. Un archivo alcanzado por un subgraph female-gated con crop A
-''' y por uno neutro con crop B dejaria la variante A con RequiresFemale = True, y el filtro por defecto
+''' recibiria los subgraphs que la alcanzan. Un archivo alcanzado por un subgraph female-gated al derecho
+''' y por uno neutro al reves dejaria la variante al derecho con RequiresFemale = True, y el filtro por defecto
 ''' del picker (AnimationPicker_Form.vb:158) la ESCONDERIA para un NPC varon. El cambio que existe para
 ''' EXPONER variantes no puede esconder una. Estos cuatro campos describen como el GRAFO alcanza el
 ''' ARCHIVO, no como se reproduce, asi que el archivo es su granularidad correcta.</para>
@@ -541,14 +554,13 @@ Public NotInheritable Class BehaviorClipEnumerator
 ''' en el filtro (Rebuild corre en cada TextChanged).</para></summary>
     Private Shared Sub UnificarPorArchivo(clips As List(Of ResolvedAnimationClip))
         If clips Is Nothing Then Return
-        Dim ci = Globalization.CultureInfo.InvariantCulture
         For Each grupo In clips.Where(Function(c) c IsNot Nothing).GroupBy(Function(c) c.AnimationFile, StringComparer.OrdinalIgnoreCase)
             Dim lista = grupo.ToList()
             ' the mirror (approved 16-dec, user decision: the mirrored entry offered labelled «(mirrored)»): every entry its clip generator plays
             ' mirrored says so, alone in its file too (15 files are played only mirrored: re\paso13\re_paso13.md 5)
             If lista.Count <= 1 Then
-                Dim r0 = RotuloDeEspejos(lista(0).Generador.CuantosEspejos)
-                lista(0).VarianteSufijo = If(r0 = "", "", " · " & r0)
+                ' the speed alone has nothing to tell apart; playing backwards or to and fro is said, because it is what is seen
+                lista(0).VarianteSufijo = Sufijo(lista(0), conVelocidad:=False, papel:="")
                 Continue For
             End If
 
@@ -572,89 +584,46 @@ Public NotInheritable Class BehaviorClipEnumerator
             Dim deAtaque = inician.Any(Function(c) c.Generador.DeAtaque)
 
             ' (2) sufijo desambiguante
-            Dim vistos As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
             For Each c In lista
-                Dim partes As New List(Of String)
-                Dim cs = If(Single.IsFinite(c.CropStartLocalTime), c.CropStartLocalTime, 0.0F)
-                Dim ce = If(Single.IsFinite(c.CropEndLocalTime), c.CropEndLocalTime, 0.0F)
-                ' ⛔ <> 0, no > 0: un crop NEGATIVO tambien distingue, y con `> 0` quedaba fuera del sufijo pero
-                ' DENTRO de la clave, o sea dos entradas visualmente identicas. Medido 0 en vanilla; pasa con mods.
-                If cs <> 0.0F OrElse ce <> 0.0F Then partes.Add($"crop {cs.ToString("0.###", ci)}–{ce.ToString("0.###", ci)} s")
-                Dim vel = c.VelocidadReproduccion
-                ' ⛔ El signo se muestra como flecha, no como "x-1": el guion no se lee como "al reves", y en los
-                ' 51 archivos donde el signo es lo UNICO que separa dos variantes la etiqueta TIENE que decirlo.
-                If vel < 0.0F Then
-                    partes.Add(If(Math.Abs(Math.Abs(vel) - 1.0F) > 0.0005F, $"◀ ×{Math.Abs(vel).ToString("0.###", ci)}", "◀ reversa"))
-                ElseIf Math.Abs(vel - 1.0F) > 0.0005F Then
-                    partes.Add($"×{vel.ToString("0.###", ci)}")
-                End If
-                If c.IsPingPong Then partes.Add("↔ rebota")
-                Dim rotulo = String.Join(" ", {If(losDosPapeles, RotuloDelPapel(c.Generador.Papel, deAtaque), ""), RotuloDeEspejos(c.Generador.CuantosEspejos)}.Where(Function(x) x <> ""))
-                If rotulo <> "" Then partes.Add(rotulo)
-                Dim su = If(partes.Count = 0, "", " · " & String.Join(" ", partes))
-                Dim n = 0
-                If vistos.TryGetValue(su, n) Then
-                    vistos(su) = n + 1
-                    ' Empate del sufijo FORMATEADO (x1,0001 vs x1,0002, que el "0.###" iguala). NO se desempata con
-                    ' un ordinal: "GetUp" y "GetUp #2" no le dicen NADA al usuario, que es lo que este sufijo vino
-                    ' a evitar. Se emite el valor crudo.
-                    su = $" · crop {cs.ToString("R", ci)}–{ce.ToString("R", ci)} s ×{vel.ToString("R", ci)}" & If(rotulo = "", "", " " & rotulo)
-                Else
-                    vistos(su) = 1
-                End If
-                c.VarianteSufijo = su
+                c.VarianteSufijo = Sufijo(c, conVelocidad:=True, papel:=If(losDosPapeles, RotuloDelPapel(c.Generador.Papel, deAtaque), ""))
             Next
         Next
     End Sub
 
-    ''' <summary>Datos del clip que SOLO salen de abrir el .hkx: si es aditivo y si su crop se puede
-    ''' honrar. Pasada LAZY — el llamador la corre en segundo plano y la UI lee los flags cuando estan.
-    ''' <para>⛔ Lo que se cachea es del ARCHIVO (blendHint, frames, duracion); lo que se DERIVA es del
-    ''' CLIP. Desde el dedup por variante, N clips comparten un .hkx pero cada uno tiene su crop, asi que
-    ''' `CropIgnorado` NO se puede memoizar por archivo — se recalcula por clip con los datos cacheados.
-    ''' Memoizarlo por archivo le daria a todas las variantes el veredicto de la primera.</para>
-    ''' <para>El memo evita N descompresiones BA2 + N BuildGraph del MISMO archivo: el guard
-    ''' <see cref="ResolvedAnimationClip.HkxFlagsKnown"/> es por OBJETO y no alcanza.</para>
-    ''' <para>Idempotente. Cara igual (1 archivo por archivo distinto) ⇒ el caller la corre en background,
-    ''' UNA vez por lista cacheada. loadHkx = el mismo Func(path→bytes) del caller (BA2 + loose).</para></summary>
+    ''' <summary>Lo que el rótulo de una entrada dice de cómo se reproduce: el sentido, la velocidad (<paramref name="conVelocidad"/>), la ida y vuelta, el papel y los espejos.</summary>
+    Private Shared Function Sufijo(c As ResolvedAnimationClip, conVelocidad As Boolean, papel As String) As String
+        Dim vel = c.VelocidadReproduccion
+        Dim magnitud = If(conVelocidad AndAlso Math.Abs(Math.Abs(vel) - 1.0F) > 0.0005F, "×" & Math.Abs(vel).ToString("0.###", Globalization.CultureInfo.InvariantCulture), "")
+        ' ⛔ El signo se muestra como flecha, no como "x-1": el guion no se lee como "al reves".
+        Dim partes = {If(vel < 0.0F, "◀ " & If(magnitud = "", "reversed", magnitud), magnitud), If(c.IsPingPong, "↔ ping-pong", ""), papel, RotuloDeEspejos(c.Generador.CuantosEspejos)}.
+                     Where(Function(x) x <> "").ToList()
+        Return If(partes.Count = 0, "", " · " & String.Join(" ", partes))
+    End Function
+
+    ''' <summary>Lo que SOLO sale de abrir el .hkx: si el clip es aditivo (el blendHint del binding del archivo). Pasada LAZY: el llamador la corre en segundo plano,
+    ''' una vez por lista cacheada, y la UI lee el dato cuando está. Cada archivo distinto se abre una vez por orden de carga: el memo es compartido entre razas
+    ''' (las que comparten behavior declaran la MISMA lista; medido en Skyrim: ~217.000 lecturas de unos 6.100 archivos sin él) y muere con el orden de carga
+    ''' (<see cref="LimpiarMemoDeArchivos"/>). loadHkx = el mismo Func(path→bytes) del caller (BA2 + loose).</summary>
     Public Shared Sub DetectHkxFlags(clips As IEnumerable(Of ResolvedAnimationClip), loadHkx As Func(Of String, Byte()))
         If clips Is Nothing OrElse loadHkx Is Nothing Then Return
         For Each c In clips
             If c Is Nothing OrElse c.HkxFlagsKnown Then Continue For
-            ' ⛔ EL MEMO ES COMPARTIDO ENTRE RAZAS, no local a esta llamada.
-            '
-            ' `DatosDeArchivo` es funcion PURA del archivo de animacion: mismo archivo, mismos frames,
-            ' misma duracion, mismo blendHint. Pero el memo era `Dim memo As New Dictionary` DENTRO de
-            ' esta funcion, o sea uno por raza — y el preload de fondo enumera TODAS las razas del load
-            ' order. Medido en el log del usuario (Skyrim): 114 razas, 86.331 clips, y las razas que
-            ' comparten behavior declaran la MISMA lista de 1.904 clips. Cada raza volvia a abrir y a
-            ' parsear los mismos archivos: ~217.000 lecturas de unos 6.100 archivos distintos.
-            '
-            ' Con el memo compartido, la primera raza paga y las otras 113 salen del diccionario.
-            ' Acotado: ~6.100 entradas de 5 campos, y muere con el load order (`LimpiarMemoDeArchivos`,
-            ' que llama `InvalidateParseCaches` junto con las demas caches con clave de FormID/ruta).
-            Dim d As DatosDeArchivo = Nothing
-            If Not _memoArchivos.TryGetValue(c.AnimationFile, d) Then
-                d = LeerDatosDeArchivo(loadHkx, c.AnimationFile)
-                _memoArchivos(c.AnimationFile) = d
+            Dim blendHint As Integer
+            If Not _memoArchivos.TryGetValue(c.AnimationFile, blendHint) Then
+                blendHint = LeerBlendHint(loadHkx, c.AnimationFile)
+                _memoArchivos(c.AnimationFile) = blendHint
             End If
-            c.IsAdditive = c.Generador.EsAditivo(d.BlendHint)
-            ' ⛔ Se pregunta por el crop de ESTE clip, no del archivo. Y con la MISMA funcion que el player
-            ' usa despues para aplicarlo: si el picker avisara con una ley propia, las dos divergirian.
-            If d.Leido AndAlso (c.CropStartLocalTime <> 0.0F OrElse c.CropEndLocalTime <> 0.0F) Then
-                c.CropIgnorado = Not HkxAnimationPlayer.RangoDeCrop(d.Frames, d.DuracionDeFrame, d.Duracion,
-                                                                    c.CropStartLocalTime, c.CropEndLocalTime).honrable
-            End If
+            c.IsAdditive = c.Generador.EsAditivo(blendHint)
             c.HkxFlagsKnown = True
         Next
     End Sub
 
-    ''' <summary>Memo COMPARTIDO de <see cref="DatosDeArchivo"/> por archivo de animacion. Ver el
+    ''' <summary>Memo COMPARTIDO del blendHint por archivo de animacion. Ver el
     ''' porque en <see cref="DetectHkxFlags"/>. Concurrente porque el preload de razas corre en el
     ''' pool y varias razas pueden pedir el mismo archivo a la vez; el peor caso es leerlo dos veces,
     ''' nunca devolver algo distinto (el valor es funcion pura del archivo).</summary>
     Private Shared ReadOnly _memoArchivos As _
-        New System.Collections.Concurrent.ConcurrentDictionary(Of String, DatosDeArchivo)(StringComparer.OrdinalIgnoreCase)
+        New System.Collections.Concurrent.ConcurrentDictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
 
     ''' <summary>Suelta el memo de archivos. Va con el resto de las caches con clave de ruta/FormID:
     ''' un cambio de load order puede hacer que la misma ruta resuelva a OTROS bytes.</summary>
@@ -664,67 +633,20 @@ Public NotInheritable Class BehaviorClipEnumerator
         _pareadosPorBehavior.Clear()
         _clipsPareadosPorBehavior.Clear()
         _bajoPareadoPorRaiz.Clear()
+        _espejadasPorPersonaje.Clear()
         Threading.Volatile.Write(_listasAfd, Nothing)
         Threading.Volatile.Write(_eventosDeSync, Nothing)
     End Sub
 
-    ''' <summary>Lo que se lee UNA vez por archivo. <c>Leido = False</c> si no se pudo abrir o parsear:
-    ''' ahi no se afirma nada del crop, en vez de asumir que esta bien.</summary>
-    Private Structure DatosDeArchivo
-        Public Leido As Boolean
-        Public BlendHint As Integer
-        Public Frames As Integer
-        Public DuracionDeFrame As Double
-        Public Duracion As Double
-    End Structure
-
-    Private Shared Function LeerDatosDeArchivo(loadHkx As Func(Of String, Byte()), animFile As String) As DatosDeArchivo
-        Dim d As New DatosDeArchivo()
+    ''' <summary>El blendHint del binding del archivo (<c>hkaAnimationContainer.bindings</c>, no el primer bloque serializado); 0 si no se puede leer.</summary>
+    Private Shared Function LeerBlendHint(loadHkx As Func(Of String, Byte()), animFile As String) As Integer
         Dim bytes = LoadFirstHkxCandidate(loadHkx, animFile)
-        If bytes Is Nothing OrElse bytes.Length = 0 Then Return d
+        If bytes Is Nothing OrElse bytes.Length = 0 Then Return 0
         Try
-            Dim g = HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(bytes))
-            ' ⛔ El binding sale de `hkaAnimationContainer.bindings`, no del primer bloque serializado.
-            Dim ab = g.BindingPrincipal()
-            If ab IsNot Nothing Then d.BlendHint = ab.BlendHint
-            ' ⛔⛔ TRES ESCALARES SE LEEN COMO TRES ESCALARES. NO se llama a `ParseAnimations`.
-            '
-            ' Aca decia "el grafo YA esta construido: leer frames y duracion no cuesta ni un archivo ni
-            ' un parseo mas". ERA FALSO Y ESTA MEDIDO: `ParseAnimations` no lee campos, DESCOMPRIME EL
-            ' SPLINE — materializa un transform por (frame x track), 6.262 objetos de promedio por
-            ' animacion en Skyrim y 7.313 en Fallout, a 4.039 / 5.491 us por archivo
-            ' (`HkxLoadOrderAudit --hkxperf`). Y esto corre UNA VEZ POR ARCHIVO DE ANIMACION DISTINTO
-            ' de cada raza, desde el preload de fondo que enumera TODAS las razas del load order.
-            '
-            ' Lo que costaba, del log del usuario (Skyrim, una sola seleccion de NPC): ManakinRace sola
-            ' declara 1.904 clips; el preload de razas corria durante los 14,9 s que la UI tardo en
-            ' subir la geometria a GL, y la seleccion entera tardo 28,8 s. En Fallout no se notaba
-            ' porque tiene muchas menos razas con behavior graph y muchos menos clips por raza.
-            '
-            ' Los tres campos son escalares del encabezado del objeto y el lector generado los da
-            ' directo, game-aware, sin tocar el blob: `duration` sale de `hkaAnimation` (+0x14),
-            ' `numFrames` (+0x38) y `frameDuration` (+0x50) de `hkaSplineCompressedAnimation`. Las
-            ' propiedades de array del objeto (`Data`, `BlockOffsets`) son PEREZOSAS: no se tocan aca,
-            ' asi que el blob no se materializa.
-            '
-            ' ⚠ Se mira SOLO `hkaSplineCompressedAnimation`, igual que antes: `ParseAnimations`
-            ' tampoco miraba `hkaLosslessCompressedAnimation`, y para esos archivos `Leido` quedaba en
-            ' False. Se conserva tal cual para no cambiar en silencio que clips reportan crop ignorado.
-            ' ⛔ La animacion sale de `hkaAnimationContainer.animations`, no del primer bloque serializado.
-            ' ⛔ LA CLASE LA RESUELVE `Leer(Of T)`, que deriva el nombre del tipo generado. Aca estaba
-            ' escrito a mano: el literal en el filtro mas el `.Read` al lado.
-            Dim an = g.AnimacionesDeclaradas({Havok.Canon.Objects.HkObj_HkaSplineCompressedAnimation.NombreDeClase}).
-                         Select(Function(x) Havok.Canon.Objects.HkObj_HkaSplineCompressedAnimation.Leer(g, x)).
-                         FirstOrDefault(Function(x) x IsNot Nothing)
-            If an IsNot Nothing Then
-                d.Frames = an.NumFrames
-                d.DuracionDeFrame = CDbl(an.FrameDuration)
-                d.Duracion = CDbl(an.Duration)
-                d.Leido = True
-            End If
+            Return If(HkxObjectGraphParser_Class.BuildGraph(HkxPackfileParser_Class.Parse(bytes)).BindingPrincipal()?.BlendHint, 0)
         Catch
+            Return 0
         End Try
-        Return d
     End Function
 
     ''' <summary>El grafo de un behavior, cargado una vez por enumeración.</summary>
@@ -743,6 +665,23 @@ Public NotInheritable Class BehaviorClipEnumerator
         Return graph
     End Function
 
+    ''' <summary>The graphs of some behaviors and of every one they cite, each once.</summary>
+    Private Shared Function ArbolDe(raices As IEnumerable(Of (Ruta As String, Carpeta As String)), loader As Func(Of String, Byte()),
+                                    graphCache As Dictionary(Of String, HkxObjectGraph_Class)) As List(Of HkxObjectGraph_Class)
+        Dim r As New List(Of HkxObjectGraph_Class), visto As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim pila As New Stack(Of (Ruta As String, Carpeta As String))(raices)
+        While pila.Count > 0
+            Dim b = pila.Pop()
+            ' the folder is part of the key: the same behavior reached with and without the project's names other files (RutaDeLaCita)
+            If b.Ruta = "" OrElse Not visto.Add(b.Ruta & "|" & b.Carpeta) Then Continue While
+            Dim g = GrafoDe(b.Ruta, loader, graphCache)
+            If g Is Nothing Then Continue While
+            If Not r.Contains(g) Then r.Add(g)
+            For Each c In CitasDe(g, b.Ruta, b.Carpeta) : pila.Push((c.Ruta, b.Carpeta)) : Next
+        End While
+        Return r
+    End Function
+
     ''' <summary>What one enumeration carries through every behavior of the actor.</summary>
     Private NotInheritable Class Recorrido
         Public Rb As ResolvedRaceBehavior
@@ -750,6 +689,8 @@ Public NotInheritable Class BehaviorClipEnumerator
         ''' <summary>The character's mirroredSkeletonInfo.</summary>
         Public Espejo As EspejoDelPersonaje
         Public ReadOnly ByClip As New Dictionary(Of String, ResolvedAnimationClip)(StringComparer.OrdinalIgnoreCase)
+        ''' <summary>The entries whose name and speed come from a generator that crops the file (<see cref="HablaMejor"/>).</summary>
+        Public ReadOnly Recortados As New HashSet(Of ResolvedAnimationClip)
         Public Result As List(Of ResolvedAnimationClip)
         Public ReadOnly GraphCache As New Dictionary(Of String, HkxObjectGraph_Class)(StringComparer.OrdinalIgnoreCase)
         ''' <summary>Skyrim SE: the root behavior of the character, and the file of its animationNames[i] ("" if it is not there).</summary>
@@ -757,6 +698,26 @@ Public NotInheritable Class BehaviorClipEnumerator
         Public ArchivoPorIndice As Func(Of Integer, String)
         ''' <summary>Fallout 4: the events of SyncAnimData.</summary>
         Public EventosDePareados As HashSet(Of String)
+        ''' <summary>The character's root behavior and its project's folder (<see cref="RutaDeLaCita"/>).</summary>
+        Public Origen As (Raiz As String, Carpeta As String)
+        Private _espejadas As EspejadasOfrecidas
+
+        ''' <summary>Which mirrored entries the bar offers (<see cref="EspejadasOfrecidas"/>), over every behavior of the character: the trees of its root one and, in
+        ''' Fallout 4, of each of its subgraphs, the graphs this enumeration opens anyway (<see cref="GrafoDe"/> keeps them). Once per load order for each
+        ''' project and set of subgraphs: every human race of Skyrim SE plays the same ones.</summary>
+        Public ReadOnly Property Espejadas As EspejadasOfrecidas
+            Get
+                If _espejadas Is Nothing Then
+                    Dim deSubgrafos = Rb.Subgraphs.Select(Function(s) NormHkx(s.Behavior)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(Function(x) x, StringComparer.OrdinalIgnoreCase).ToList()
+                    _espejadas = _espejadasPorPersonaje.GetOrAdd(CanonHkx(Rb.Project) & "|" & String.Join("|", deSubgrafos),
+                        Function(k As String)
+                            Dim raices = {(Ruta:=Origen.Raiz, Carpeta:=Origen.Carpeta)}.Concat(deSubgrafos.Select(Function(x) (Ruta:=x, Carpeta:=DirectCast(Nothing, String))))
+                            Return New EspejadasOfrecidas(Espejo, If(Origen.Raiz = "", Nothing, GrafoDe(Origen.Raiz, Loader, GraphCache)), Function() ArbolDe(raices, Loader, GraphCache))
+                        End Function)
+                End If
+                Return _espejadas
+            End Get
+        End Property
 
         ''' <summary>Fallout 4: the hkbClipGenerators and hkbBehaviorReferenceGenerators of the graph that an event of SyncAnimData reaches; Skyrim SE: none.</summary>
         Public Function AlcanzadosPorPareado(behFile As String, graph As HkxObjectGraph_Class) As HashSet(Of Integer)
@@ -794,7 +755,8 @@ Public NotInheritable Class BehaviorClipEnumerator
     ''' archivo) y el mismo Role/eje. <paramref name="carpetaDelProyecto"/>: <see cref="RutaDeLaCita"/>. visited (por subgrafo) evita ciclos.
     ''' <para>Skyrim SE: un hkbClipGenerator que un BSSynchronizedClipGenerator reproduce (su pClipGenerator) se ofrece una vez por cada generador que la raza
     ''' puede reproducir, con su prefijo, su índice y su papel (<see cref="LeyDePareadosSse"/>). Fallout 4: el que alcanza un evento de SyncAnimData, o está en un
-    ''' behavior citado desde ahí (<paramref name="bajoPareado"/>), es pareado.</para></summary>
+    ''' behavior citado desde ahí (<paramref name="bajoPareado"/>), es pareado.</para>
+    ''' <para>Una entrada espejada (con FLAG_MIRROR, bajo hkbMirrorModifier o las dos cosas) se agrega sólo si <see cref="Recorrido.Espejadas"/> la ofrece.</para></summary>
     Private Shared Sub EnumBehaviorClips(behFile As String, carpetaDelProyecto As String, archivoDelClip As Func(Of String, String), role As String, stateAxis As String, reqFemale As Boolean,
                                          bajoPareado As HashSet(Of String), rec As Recorrido, visited As HashSet(Of String), depth As Integer)
         If depth > 12 OrElse String.IsNullOrWhiteSpace(behFile) OrElse Not visited.Add(behFile) Then Return
@@ -849,24 +811,33 @@ Public NotInheritable Class BehaviorClipEnumerator
             For Each entrada In generadores
                 Dim gen = entrada.Generador
                 If String.IsNullOrEmpty(entrada.Archivo) Then Continue For
-                Dim claveClip = ClaveDedup(entrada.Archivo, cg.CropStartAmountLocalTime, cg.CropEndAmountLocalTime, velEfectiva, esPP, gen)
+                If gen.CuantosEspejos > 0 AndAlso Not rec.Espejadas.SeOfrece(behFile, graph, obj) Then Continue For
+                Dim claveClip = ClaveDedup(entrada.Archivo, velEfectiva, esPP, gen)
+                Dim recortado = cg.CropStartAmountLocalTime <> 0.0F OrElse cg.CropEndAmountLocalTime <> 0.0F
                 Dim clip As ResolvedAnimationClip = Nothing
                 If Not rec.ByClip.TryGetValue(claveClip, clip) Then
                     clip = New ResolvedAnimationClip With {
                         .AnimationFile = entrada.Archivo,
                         .ClipName = If(cg.Name, ""),
                         .PlaybackSpeed = cg.PlaybackSpeed,
-                        .CropStartLocalTime = cg.CropStartAmountLocalTime,
-                        .CropEndLocalTime = cg.CropEndAmountLocalTime,
                         .PlaybackMode = cg.Mode,
                         .IsPingPong = esPP,
                         .VelocidadReproduccion = velEfectiva,
                         .Generador = gen
                     }
                     rec.ByClip(claveClip) = clip
+                    If recortado Then rec.Recortados.Add(clip)
                     rec.Result.Add(clip)
                 Else
                     clip.Generador = clip.Generador.UnidoA(gen)
+                    If HablaMejor(velEfectiva, recortado, clip.VelocidadReproduccion, rec.Recortados.Contains(clip)) Then
+                        ' this generator speaks for the file better than the first one: its name, speed and mode are the entry's
+                        If Not recortado Then rec.Recortados.Remove(clip) Else rec.Recortados.Add(clip)
+                        clip.ClipName = If(cg.Name, "")
+                        clip.PlaybackSpeed = cg.PlaybackSpeed
+                        clip.PlaybackMode = cg.Mode
+                        clip.VelocidadReproduccion = velEfectiva
+                    End If
                 End If
                 If Not clip.SourceBehaviorFiles.Contains(behFile, StringComparer.OrdinalIgnoreCase) Then clip.SourceBehaviorFiles.Add(behFile)
                 If Not clip.Roles.Contains(role) Then clip.Roles.Add(role)
@@ -1261,32 +1232,32 @@ Public NotInheritable Class BehaviorClipEnumerator
         Return speed
     End Function
 
-    ''' <summary>Clave de deduplicación de clips. ⛔ NO es sólo el archivo: dos hkbClipGenerator pueden apuntar
-    ''' al MISMO .hkx y reproducirlo distinto. Medido: 161 archivos de FO4 y 796 de SSE tienen clips con
-    ''' crop/speed distintos entre sí; con la clave vieja sobrevivía UNO ARBITRARIO (el primero del walk) y su
-    ''' crop decída por todos — es lo que hacía que RudderLeft/RudderStraight/RudderRight (mismo
-    ''' RudderAndFlaps.hkx, crops 0,0333/0,0333/0) colapsaran en una sola entrada y el timón volara.
-    ''' <para>⛔ Sólo la usa el WALK. El pase IDLE NO deduplica por esta clave sino por ARCHIVO: es un pase de
-    ''' COBERTURA y el record IDLE declara el archivo (GNAM) y el evento (ENAM), NO parámetros de
-    ''' reproducción. Deduplicar el pase IDLE por variante fabricaba una entrada "×1, sin crop" que ningún dato
-    ''' respalda — justo la over-inclusion que prohíbe la ley 100 % DATA-DRIVEN de más arriba.</para>
-    ''' <para>`InvariantCulture` a propósito: `"R"` usa CurrentCulture y acá daría "0,0333" con coma —
-    ''' consistente dentro del proceso, pero rompe cualquier golden comparado entre máquinas. `+ 0.0F`
-    ''' normaliza el −0 (`(-0.0F):R` = "-0" ≠ "0" pero −0,0F = 0,0F ⇒ no deduplicarían). El crop no finito se
-    ''' mapea a 0 porque es lo que el player va a hacer con él; medido 0 casos en vanilla (28.954 valores), es
-    ''' seguro para mods.</para></summary>
-    Private Shared Function ClaveDedup(animFile As String, crop0 As Single, crop1 As Single,
-                                       velocidadEfectiva As Single, esPingPong As Boolean, generador As GeneradorSincronizado) As String
+    ''' <summary>Si un generador da el nombre y la velocidad de una entrada mejor que el que ya los da: el de velocidad más cercana a ×1; a la misma velocidad, el que
+    ''' toma el archivo entero antes que uno que lo recorta; en lo demás queda el primero del grafo. Decisión del usuario del 31-dic: la lista no ofrece recortes ni
+    ''' la misma animación a varias velocidades. El primero a secas dejaba la caminata del perro de Skyrim SE a ×0,067 (la misma animación está a ×1,4).</summary>
+    Private Shared Function HablaMejor(velocidad As Single, recortado As Boolean, velocidadActual As Single, recortadoActual As Boolean) As Boolean
+        Dim lejos = Function(v As Single) Math.Abs(Math.Abs(CDbl(v)) - 1.0R)
+#If DEBUG Then
+        ' ParityGate animation-list-law's mutant (dies in [lista-normales]): without a generator at x1, the first of the graph
+        If Fo4GBufferConstants.GateMutantOn("lista-velocidad-primera") Then lejos = Function(v As Single) If(Math.Abs(v) = 1.0F, 0.0R, 1.0R)
+#End If
+        If lejos(velocidad) <> lejos(velocidadActual) Then Return lejos(velocidad) < lejos(velocidadActual)
+        Return velocidad = velocidadActual AndAlso recortadoActual AndAlso Not recortado
+    End Function
+
+    ''' <summary>Clave de deduplicación: dos generadores del MISMO archivo son una entrada salvo que cambie lo que se ve: el sentido (velocidad negativa: Bethesda
+    ''' autora la animación hacia atrás reproduciendo la de adelante), la ida y vuelta, el generador sincronizado y cuántos espejos (el del generador de clip y el de un
+    ''' hkbMirrorModifier se rotulan igual y muestran la misma animación espejada: una entrada). El recorte y la magnitud de la
+    ''' velocidad no separan (decisión del usuario del 31-dic): el archivo se ofrece entero y una vez (<see cref="HablaMejor"/>).
+    ''' <para>⛔ Sólo la usa el WALK. El pase IDLE NO deduplica por esta clave sino por ARCHIVO: es un pase de COBERTURA y el record IDLE declara el archivo (GNAM)
+    ''' y el evento (ENAM), no parámetros de reproducción.</para></summary>
+    Private Shared Function ClaveDedup(animFile As String, velocidadEfectiva As Single, esPingPong As Boolean, generador As GeneradorSincronizado) As String
         Dim ci = Globalization.CultureInfo.InvariantCulture
-        Dim c0 = If(Single.IsFinite(crop0), crop0, 0.0F) + 0.0F
-        Dim c1 = If(Single.IsFinite(crop1), crop1, 0.0F) + 0.0F
-        Return String.Concat(animFile, "|", c0.ToString("R", ci),
-                             "|", c1.ToString("R", ci),
-                             "|", (velocidadEfectiva + 0.0F).ToString("R", ci),
+        Return String.Concat(animFile, "|", If(velocidadEfectiva < 0.0F, "rev", "fwd"),
                              "|", If(esPingPong, "pp", "lp"),
                              "|", If(generador.Prefijo Is Nothing, "-", "s:" & generador.Prefijo & "#" & generador.AnimationBindingIndex.ToString(ci)),
-                             If(generador.Espejo Is Nothing, "", "|m"),
-                             If(generador.EspejosDelGrafo Is Nothing, "", "|g" & String.Concat(generador.EspejosDelGrafo.Aditivos.Select(Function(a) If(a, "1", "0")))))
+                             If(generador.CuantosEspejos = 0, "", "|m" & generador.CuantosEspejos.ToString(ci)),
+                             If(generador.EspejosDelGrafo IsNot Nothing AndAlso generador.EspejosDelGrafo.Aditivos.Any(Function(a) a), "|a", ""))
     End Function
 
     ' dirname con separador backslash (los paths de FO4 usan "\").
@@ -1355,6 +1326,15 @@ Public NotInheritable Class BehaviorClipEnumerator
         Return p
     End Function
 
+    ''' <summary>The actor an animation file belongs to, by its path: the folder that holds «Animations» («Actors\DLC04\FeralGhoul\Animations\…» is
+    ''' FeralGhoul's, as the base game's: a DLC's own folder does not make another actor); without that folder, the one above the file's.</summary>
+    Private Shared Function ActorDelArchivo(archivo As String) As String
+        Dim partes = archivo.Split("\"c)
+        Dim i = Array.FindIndex(partes, Function(x) String.Equals(x, "Animations", StringComparison.OrdinalIgnoreCase))
+        If i < 0 Then i = partes.Length - 2
+        Return If(i > 0, partes(i - 1), "")
+    End Function
+
     ''' <summary>Agrega una entrada de COBERTURA para un archivo que el walk no alcanzó.
     ''' <para>⛔ Recibe `archivosVistos` (por ARCHIVO) y no `byClip` (por VARIANTE): después de este pase nadie
     ''' vuelve a leer byClip — su único lector es el walk, que ya corrió entero — así que escribirlo acá era
@@ -1407,12 +1387,6 @@ Public Class ResolvedAnimationClip
     Public AnimationFile As String = ""        ' path Data-relativo YA RESUELTO por existencia (.hkt→.hkx)
     Public ClipName As String = ""             ' nombre del hkbClipGenerator
     Public PlaybackSpeed As Single = 1.0F
-    ''' <summary>Segundos recortados del ARRANQUE por el hkbClipGenerator (cropStartAmountLocalTime).
-    ''' El motor NO reproduce ese tramo. Medido: 212 de 4.504 clips de FO4 y 95 de 9.973 de SSE tienen
-    ''' crop; peor cropStart 6,667 s (FO4) / 9,644 s (SSE).</summary>
-    Public CropStartLocalTime As Single = 0.0F
-    ''' <summary>Segundos recortados del FINAL (cropEndAmountLocalTime).</summary>
-    Public CropEndLocalTime As Single = 0.0F
     ''' <summary>hkbClipGenerator::m_mode. Censado sobre 14.477 generators de los dos juegos:
     ''' 0=SINGLE_PLAY (7.298), 1=LOOPING (6.459), 2=USER_CONTROLLED (719), 3=PING_PONG (<b>1</b>:
     ''' tailbehavior.hkx :: 1HM_WalkForward, sólo SSE). ⛔ Los NOMBRES del enum salen del SDK de Havok,
@@ -1420,10 +1394,9 @@ Public Class ResolvedAnimationClip
     ''' <para>Decisión del usuario: 0/1/2 se reproducen TODOS en loop en la app (que un SINGLE_PLAY
     ''' loopee es deliberado, no un bug). El 3 sí cambia la reproducción — ver <see cref="EsPingPong"/>.</para></summary>
     Public PlaybackMode As Integer = 0
-    ''' <summary>Sufijo que DISTINGUE esta variante de las otras del MISMO archivo (" · crop 0,033–0 s",
-    ''' " · ×−1"). Vacío si el archivo tiene una sola variante ⇒ el 100 % de lo que había antes se ve igual.
-    ''' Lo estampa <see cref="EnumerateClips"/> AL FINAL (no al final del walk: el pase IDLE agrega
-    ''' después). Medido: 40 etiquetas ambiguas en 17 archivos de FO4 y 58 en 20 de SSE sin esto.
+    ''' <summary>Sufijo que DISTINGUE esta variante de las otras del MISMO archivo (" · ◀ reversed", " · ×1.5"). Vacío si
+    ''' el archivo tiene una sola variante, al derecho, sin ida y vuelta y sin espejo. Lo estampa <see cref="EnumerateClips"/> AL FINAL (no al final del
+    ''' walk: el pase IDLE agrega después).
     ''' <para>The mirror (approved 16-dec): an entry its clip generator plays mirrored carries «(mirrored)» here, alone in its file too.</para></summary>
     Public VarianteSufijo As String = ""
     ''' <summary>El clip rebota (ida y vuelta) en vez de loopear: <see cref="PlaybackMode"/> = 3.
@@ -1449,16 +1422,7 @@ Public Class ResolvedAnimationClip
     ''' <summary>Aditivo (overlay, no pose standalone): lo que contesta el dueño único, <see cref="GeneradorSincronizado.EsAditivo"/>, con el blendHint del
     ''' archivo. Lo puebla DetectHkxFlags (lazy, carga el archivo). El selector lo muestra con insignia ⊕.</summary>
     Public IsAdditive As Boolean = False
-    ''' <summary>El crop que declara el hkbClipGenerator NO se puede honrar y el clip se va a reproducir
-    ''' ENTERO. Lo decide <c>HkxAnimationPlayer.RangoDeCrop</c>, la MISMA funcion que despues aplica el
-    ''' rango: si se calculara aparte, el picker podria decir una cosa y el player hacer otra.
-    ''' <para>Solo tiene sentido con <see cref="HkxFlagsKnown"/> = True: hasta que la pasada lazy lea el
-    ''' archivo no se sabe (hace falta la Duration del .hkx, que no esta en el behavior graph).
-    ''' Medido: 38 clips de FO4 con crop que deja el rango vacio.</para></summary>
-    Public CropIgnorado As Boolean = False
-    ''' <summary>True cuando la pasada lazy ya leyo el .hkx y lleno lo que SOLO sale del archivo:
-    ''' <see cref="IsAdditive"/> y <see cref="CropIgnorado"/>. Guard de <c>DetectHkxFlags</c> para no
-    ''' recargar. (Se llamaba AdditiveKnown, cuando el additive era lo unico que la pasada leia.)</summary>
+    ''' <summary>True cuando la pasada lazy ya leyo el .hkx y lleno <see cref="IsAdditive"/>. Guard de <c>DetectHkxFlags</c> para no recargar.</summary>
     Public HkxFlagsKnown As Boolean = False
     ''' <summary>pre-S7 paso 5 (5.3): how the actor reaches the clip (adenda §1.3), set by <see cref="BehaviorClipEnumerator.EnumerateClips"/>,
     ''' the only one that knows it: <see cref="CaminoDelClip.Grafo"/> = a hkbClipGenerator of the actor's graph (root behavior or a

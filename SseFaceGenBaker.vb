@@ -677,7 +677,7 @@ Public Module SseFaceGenBaker
             For i = 0 To n - 1
                 If BitConverter.SingleToInt32Bits(fv(i)) <> BitConverter.SingleToInt32Bits(fs(i)) Then
                     Return $"Fold model={model} spaces=({sp.Src},{sp.Working},{sp.Output},{sp.Tint}) vector MISMATCH i={i} " &
-                           $"escalar=0x{BitConverter.SingleToInt32Bits(fs(i)):X8} vector=0x{BitConverter.SingleToInt32Bits(fv(i)):X8}"
+                           $"scalar=0x{BitConverter.SingleToInt32Bits(fs(i)):X8} vector=0x{BitConverter.SingleToInt32Bits(fv(i)):X8}"
                 End If
             Next
 
@@ -690,7 +690,7 @@ Public Module SseFaceGenBaker
             For i = 0 To n - 1
                 If BitConverter.SingleToInt32Bits(uv(i)) <> BitConverter.SingleToInt32Bits(us(i)) Then
                     Return $"Unfold model={model} spaces=({sp.Src},{sp.Working},{sp.Output},{sp.Tint}) vector MISMATCH i={i} " &
-                           $"escalar=0x{BitConverter.SingleToInt32Bits(us(i)):X8} vector=0x{BitConverter.SingleToInt32Bits(uv(i)):X8}"
+                           $"scalar=0x{BitConverter.SingleToInt32Bits(us(i)):X8} vector=0x{BitConverter.SingleToInt32Bits(uv(i)):X8}"
                 End If
             Next
         Next
@@ -786,7 +786,7 @@ Public Module SseFaceGenBaker
                 For i = 0 To n - 1
                     If BitConverter.SingleToInt32Bits(got(i)) <> BitConverter.SingleToInt32Bits(want(i)) Then
                         Return $"Fold vector MISMATCH: npix={npix} detail={withDetail} i={i} " &
-                               $"escalar=0x{BitConverter.SingleToInt32Bits(want(i)):X8} vector=0x{BitConverter.SingleToInt32Bits(got(i)):X8}"
+                               $"scalar=0x{BitConverter.SingleToInt32Bits(want(i)):X8} vector=0x{BitConverter.SingleToInt32Bits(got(i)):X8}"
                     End If
                 Next
             Next
@@ -812,7 +812,7 @@ Public Module SseFaceGenBaker
                 For i = 0 To n - 1
                     If BitConverter.SingleToInt32Bits(got2(i)) <> BitConverter.SingleToInt32Bits(want2(i)) Then
                         Return $"PreComp vector MISMATCH: npix={npix} detail={withDetail} i={i} " &
-                               $"escalar=0x{BitConverter.SingleToInt32Bits(want2(i)):X8} vector=0x{BitConverter.SingleToInt32Bits(got2(i)):X8}"
+                               $"scalar=0x{BitConverter.SingleToInt32Bits(want2(i)):X8} vector=0x{BitConverter.SingleToInt32Bits(got2(i)):X8}"
                     End If
                 Next
             Next
@@ -832,7 +832,7 @@ Public Module SseFaceGenBaker
                 Dim wB = ClampByte(acc(i * 4 + 2)), wG = ClampByte(acc(i * 4 + 1)), wR = ClampByte(acc(i * 4))
                 If gotB(i * 4) <> wB OrElse gotB(i * 4 + 1) <> wG OrElse gotB(i * 4 + 2) <> wR OrElse gotB(i * 4 + 3) <> 255 Then
                     Return $"RgbaFloatToBgraBytes MISMATCH: npix={npix} px={i} " &
-                           $"escalar=({wB},{wG},{wR},255) vector=({gotB(i * 4)},{gotB(i * 4 + 1)},{gotB(i * 4 + 2)},{gotB(i * 4 + 3)})"
+                           $"scalar=({wB},{wG},{wR},255) vector=({gotB(i * 4)},{gotB(i * 4 + 1)},{gotB(i * 4 + 2)},{gotB(i * 4 + 3)})"
                 End If
             Next
         Next

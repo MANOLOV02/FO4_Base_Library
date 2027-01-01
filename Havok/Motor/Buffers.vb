@@ -328,25 +328,25 @@ Namespace Havok.Motor
         ''' </summary>
         Friend Function Real(buffers As Buffer(), idx As Integer) As Buffer
             If buffers Is Nothing Then
-                Throw New InvalidOperationException("Buffers.Real: no hay arreglo de buffers.")
+                Throw New InvalidOperationException("Buffers.Real: there is no buffer array.")
             End If
             If idx < 0 OrElse idx >= buffers.Length Then
                 Throw New InvalidOperationException(
-                    $"Buffers.Real: índice {idx} fuera de [0, {buffers.Length - 1}].")
+                    $"Buffers.Real: index {idx} outside [0, {buffers.Length - 1}].")
             End If
             Dim b = buffers(idx)
             If b Is Nothing Then
-                Throw New InvalidOperationException($"Buffers.Real: la ranura {idx} está vacía.")
+                Throw New InvalidOperationException($"Buffers.Real: slot {idx} is empty.")
             End If
             Dim r = b.Ranura
             If r < 0 OrElse r >= buffers.Length Then
                 Throw New InvalidOperationException(
-                    $"Buffers.Real: el buffer {idx} declara la ranura {r}, fuera de " &
-                    $"[0, {buffers.Length - 1}]. Se creó sin pasar por `PonerBuffer`.")
+                    $"Buffers.Real: buffer {idx} declares slot {r}, outside " &
+                    $"[0, {buffers.Length - 1}]. It was created without going through `PonerBuffer`.")
             End If
             Dim destino = buffers(r)
             If destino Is Nothing Then
-                Throw New InvalidOperationException($"Buffers.Real: la ranura {r} está vacía.")
+                Throw New InvalidOperationException($"Buffers.Real: slot {r} is empty.")
             End If
             Return destino
         End Function

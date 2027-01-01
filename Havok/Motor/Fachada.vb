@@ -1248,7 +1248,7 @@ Namespace Havok.Motor
                     Case 3
                         ' ⛔ el motor ASSERTEA aca. No se inventa un buffer vacio para seguir.
                         Throw New InvalidOperationException(
-                            $"BuffersDe: `hclBufferDefinition.type` = 3 en la ranura {i}. El motor assertea " &
+                            $"BuffersDe: `hclBufferDefinition.type` = 3 in slot {i}. The engine asserts " &
                             "(«Unknown buffer type. Can't instantiate cloth.», hclinstantiationutil.cpp:342).")
                     Case Else
                         Dim nv = CInt(If(scratch IsNot Nothing, scratch.NumVertices, If(bd Is Nothing, 0UI, bd.NumVertices)))

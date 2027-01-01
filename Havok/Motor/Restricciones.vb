@@ -995,11 +995,11 @@ Namespace Havok.Motor
             Dim inst = ctx.Instancia
             If ctx.TransformSets Is Nothing Then
                 Throw New InvalidOperationException(
-                    "PlanosDeHueso: el contexto no trae `TransformSets` (hclClothInstance+0x40).")
+                    "PlanosDeHueso: the context has no `TransformSets` (hclClothInstance+0x40).")
             End If
             If _transformSetIndex < 0 OrElse _transformSetIndex >= ctx.TransformSets.Length Then
                 Throw New InvalidOperationException(
-                    $"PlanosDeHueso: transformSetIndex {_transformSetIndex} fuera de " &
+                    $"PlanosDeHueso: transformSetIndex {_transformSetIndex} outside " &
                     $"[0, {ctx.TransformSets.Length - 1}].")
             End If
             Dim ts = ctx.TransformSets(_transformSetIndex)
@@ -1356,7 +1356,7 @@ Namespace Havok.Motor
                 If e.Id = id Then Return e
             Next
             Throw New InvalidOperationException(
-                $"Transicion: no hay bloque de estado con id {id} en `inst[+0xB0]`.")
+                $"Transicion: there is no state block with id {id} in `inst[+0xB0]`.")
         End Function
 
     End Class

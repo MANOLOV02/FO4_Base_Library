@@ -90,11 +90,11 @@ Namespace Canon
         ''' 30 µs. Si algún día el número duele, el canje está escrito acá y la decisión es del usuario.</para></summary>
         Private Shared Sub ExigirVersionUnica(node As WbNode, ctx As WbContext)
             If node.ParsedFormVersion >= 0 AndAlso CInt(ctx.FormVersion) <> node.ParsedFormVersion Then
-                Dim quien = If(node.Parent Is Nothing, "el árbol", $"el miembro '{node.Path}'")
+                Dim quien = If(node.Parent Is Nothing, "the tree", $"member '{node.Path}'")
                 Throw New InvalidOperationException(
-                    $"EmitBody: {quien} se parseó con Form Version {node.ParsedFormVersion} y se está " &
-                    $"emitiendo con {CInt(ctx.FormVersion)}. Las ramas de unión ya quedaron fijadas por la " &
-                    "versión de origen; cambiarla al emitir produce bytes que el header contradice.")
+                    $"EmitBody: {quien} was parsed with Form Version {node.ParsedFormVersion} and is being " &
+                    $"emitted with {CInt(ctx.FormVersion)}. The union branches were already fixed by the " &
+                    "source version; changing it on emit produces bytes the header contradicts.")
             End If
             For Each c In node.Children
                 ExigirVersionUnica(c, ctx)
@@ -147,7 +147,7 @@ Namespace Canon
 
         Private Shared Sub WriteHeader(bw As BinaryWriter, sig As String, size As Integer)
             If sig Is Nothing OrElse sig.Length <> 4 Then
-                Throw New InvalidOperationException($"firma de subrecord inválida: '{sig}'")
+                Throw New InvalidOperationException($"invalid subrecord signature: '{sig}'")
             End If
             For i = 0 To 3
                 bw.Write(CByte(Microsoft.VisualBasic.Strings.AscW(sig(i)) And &HFF))

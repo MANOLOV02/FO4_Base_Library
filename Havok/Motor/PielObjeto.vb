@@ -139,7 +139,7 @@ Namespace Havok.Motor
             For k = 0 To n - 1
                 If k >= p.BoneDesdeMalla.Length Then
                     ' el motor lee `bfm[k]` sin cota (`[r11 + ...]` en 0x141A10D1F)
-                    Throw New InvalidOperationException($"PielObjeto: boneFromSkinMeshTransforms tiene {p.BoneDesdeMalla.Length} y el envoltorio pide {n}.")
+                    Throw New InvalidOperationException($"PielObjeto: boneFromSkinMeshTransforms has {p.BoneDesdeMalla.Length} and the wrapper asks for {n}.")
                 End If
                 Dim t = If(usaSub, ts(p.Subconjunto(k)), ts(k))                        ' 0x141A12D12-0x141A12D43
                 r(k) = Operadores.Componer(Operadores.Componer(p.BoneDesdeMalla(k), t), cInv)
@@ -224,7 +224,7 @@ Namespace Havok.Motor
                 canal(c) = Buffers.FloatsDeCanal(salida, c)
                 stride(c) = Buffers.StrideDeCanal(salida, c) And &HFF                  ' movzx byte [rdi+0x1C] (0x14193DA60)
                 If (stride(c) And 3) <> 0 Then
-                    Throw New InvalidOperationException($"PielObjeto: stride {stride(c)} del canal {c} no es múltiplo de 4; este buffer de floats no lo representa.")
+                    Throw New InvalidOperationException($"PielObjeto: stride {stride(c)} of channel {c} is not a multiple of 4; this float buffer cannot represent it.")
                 End If
             Next
 

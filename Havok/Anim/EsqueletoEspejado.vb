@@ -37,6 +37,17 @@ Public NotInheritable Class EspejoDelPersonaje
         Me.MapaDeParticiones = If(mapaDeParticiones, New List(Of Integer))
     End Sub
 
+    ''' <summary>Whether the map pairs some bone with another one (False: empty or the identity, over which a mirror swaps no sides). Only the list of the
+    ''' animation bar asks it (EspejadasOfrecidas); the mirror itself runs with any map, as the game's.</summary>
+    Public ReadOnly Property TieneAlgunPar As Boolean
+        Get
+            For i = 0 To MapaDePares.Count - 1
+                If MapaDePares(i) <> i Then Return True
+            Next
+            Return False
+        End Get
+    End Property
+
     ''' <summary>The character's info from its file (the generated reader picks the game's offsets); Nothing when there is none.</summary>
     Public Shared Function Leer(info As Havok.Canon.Objects.HkObj_HkbMirroredSkeletonInfo) As EspejoDelPersonaje
         If info Is Nothing Then Return Nothing

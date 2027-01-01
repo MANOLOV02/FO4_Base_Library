@@ -133,7 +133,7 @@ Namespace Canon
             ' Los campos declarados tienen que cubrir los bytes EXACTOS del subrecord.
             If child.SourceLength <> data.Length Then
                 ctx.Report(WbFindingKind.Tessellation, n.Path,
-                           $"{sr.Signature}: la declaración consume {child.SourceLength} de {data.Length} bytes")
+                           $"{sr.Signature}: the declaration consumes {child.SourceLength} of {data.Length} bytes")
                 If child.SourceLength < data.Length Then
                     ' Los bytes que ningun campo describe entran al arbol como un nodo PROPIO, con
                     ' nombre y ruta. No hay ninguna via por la que el escritor copie bytes que no
@@ -148,7 +148,7 @@ Namespace Canon
                 End If
             End If
             If IsPending Then
-                ctx.Report(WbFindingKind.Pending, n.Path, $"{sr.Signature}: {data.Length} bytes sin declarar")
+                ctx.Report(WbFindingKind.Pending, n.Path, $"{sr.Signature}: {data.Length} undeclared bytes")
             End If
             ' Fidelidad de texto: se cuenta cada hoja de TEXTO que no vuelve a los mismos bytes.
             ' El recorrido corre SÓLO si el parseo de este subrecord conservó algún crudo. Correrlo
@@ -173,9 +173,9 @@ Namespace Canon
             ' habilitarlo.
             If IsPending AndAlso Not ctx.AllowPendingSubrecords Then
                 Throw New InvalidOperationException(
-                    $"{ctx.RecordSignature}\{Signature}: subrecord PENDIENTE (sin declarar). " &
-                    "Emitirlo copiaría sus bytes y sus FormID no pasarían por el remapper de masters. " &
-                    "Declaralo antes de migrar, o poné WbContext.AllowPendingSubrecords sólo en un arnés de medición.")
+                    $"{ctx.RecordSignature}\{Signature}: PENDING subrecord (undeclared). " &
+                    "Emitting it would copy its bytes and its FormIDs would not go through the masters remapper. " &
+                    "Declare it before migrating, or set WbContext.AllowPendingSubrecords only in a measurement harness.")
             End If
             Dim body As Byte()
             Using ms As New MemoryStream()
@@ -541,7 +541,7 @@ Namespace Canon
             For Each m In Members
                 If m.CanHandle(ctx, sig, dataLen) Then Return m.Parse(ctx, subs, pos, parent)
             Next
-            Throw New WbLayoutException(Name, $"ningún miembro de la unión puede con {sig}")
+            Throw New WbLayoutException(Name, $"no member of the union can take {sig}")
         End Function
 
         Public Overrides Sub Emit(node As WbNode, bw As BinaryWriter, ctx As WbContext)

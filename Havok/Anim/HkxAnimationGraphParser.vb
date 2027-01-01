@@ -683,7 +683,7 @@ Partial Public Class HkxObjectGraph_Class
         Dim b = Havok.Canon.HavokLayout.SSE.EnumValues(C, E)
         If a Is Nothing Then
             Throw New InvalidOperationException(
-                $"La tabla de FO4 no declara {C}.{E}. Regenerar con Tools/HavokLayoutGen/gen.py.")
+                $"The FO4 table does not declare {C}.{E}. Regenerate with Tools/HavokLayoutGen/gen.py.")
         End If
         ' El codec es UNO SOLO para los dos juegos: si las tablas discrepan, el formato
         ' cambio entre builds y hay que mirarlo, no elegir una.
@@ -692,7 +692,7 @@ Partial Public Class HkxObjectGraph_Class
                 Dim v As Integer
                 If Not b.TryGetValue(kv.Key, v) OrElse v <> kv.Value Then
                     Throw New InvalidOperationException(
-                        $"FO4 y SSE declaran {C}.{E}.{kv.Key} distinto: el codec asume que coinciden.")
+                        $"FO4 and SSE declare {C}.{E}.{kv.Key} differently: the codec assumes they match.")
                 End If
             Next
         End If
@@ -762,8 +762,8 @@ Partial Public Class HkxObjectGraph_Class
         Dim nombre = RotQ.FirstOrDefault(Function(kv) kv.Value = format).Key
         consumed = 0
         Throw New InvalidDataException(
-            $"RotationQuantization {format} ({If(nombre, "no declarado por el enum")}) no tiene lector: " &
-            "el motor sale sin consumir nada (`cmp r15d, 5 / ja`, 0x1419B1A22) y este bloque no se puede seguir leyendo.")
+            $"RotationQuantization {format} ({If(nombre, "not declared by the enum")}) has no reader: " &
+            "the engine returns without consuming anything (`cmp r15d, 5 / ja`, 0x1419B1A22) and this block cannot be read any further.")
     End Function
 
     ''' <summary>

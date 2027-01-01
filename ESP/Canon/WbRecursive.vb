@@ -59,7 +59,7 @@ Namespace Canon
                 Dim n = NewNode()
                 n.Parent = parent
                 Throw New WbLayoutException(n.Path,
-                    $"wbRecursive('{Name}', {LevelsUp}): no hay def a {LevelsUp} niveles de distancia")
+                    $"wbRecursive('{Name}', {LevelsUp}): there is no def {LevelsUp} levels up")
             End If
             Dim node = tgt.Parse(ctx, data, offset, avail, parent)
             Return node

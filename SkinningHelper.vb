@@ -849,8 +849,8 @@ Public Class SkinningHelper
             FastGeom.StoreMatrix(mVec, b2, 0)
             For e = 0 To FastGeom.MatDoubles - 1
                 If BitConverter.DoubleToInt64Bits(a(e)) <> BitConverter.DoubleToInt64Bits(b2(e)) Then
-                    Return $"[skin-blend] iter {iter} wpv={wpv} base={baseIdx}: elemento {e} difiere " &
-                           $"(escalar={a(e):R} vectorial={b2(e):R}, {FastGeom.WidthInfo})"
+                    Return $"[skin-blend] iter {iter} wpv={wpv} base={baseIdx}: element {e} differs " &
+                           $"(scalar={a(e):R} vector={b2(e):R}, {FastGeom.WidthInfo})"
                 End If
             Next
         Next
@@ -867,10 +867,10 @@ Public Class SkinningHelper
             End If
         Next
         If BlendBoneMatrices(Nothing, idx, 0, 4, precomputed, juego, flatPal) <> precomputed(0) Then
-            Return "[skin-blend-nulo] pesos Nothing no devolvio precomputed(0)"
+            Return "[skin-blend-nulo] Nothing weights did not return precomputed(0)"
         End If
         If BlendBoneMatrices(wgt, idx, 0, 0, precomputed, juego, flatPal) <> precomputed(0) Then
-            Return "[skin-blend-wpv0] wpv=0 no devolvio precomputed(0)"
+            Return "[skin-blend-wpv0] wpv=0 did not return precomputed(0)"
         End If
 
         ' LA RAMA DE LA LEY DEL MOTOR (EngineSkin.UsesEngineLaw: Fallout 4 o Skyrim SE, 4 slots), con la fila del juego activo; NO se
@@ -897,8 +897,8 @@ Public Class SkinningHelper
                 FastGeom.StoreMatrix(gEsc, a, 0) : FastGeom.StoreMatrix(gVec, b2, 0)
                 For e = 0 To FastGeom.MatDoubles - 1
                     If BitConverter.DoubleToInt64Bits(a(e)) <> BitConverter.DoubleToInt64Bits(b2(e)) Then
-                        Return $"[skin-blend-enginenorm] iter {iter} base={baseIdx}: elemento {e} difiere " &
-                               $"(escalar={a(e):R} vectorial={b2(e):R}, {FastGeom.WidthInfo})"
+                        Return $"[skin-blend-enginenorm] iter {iter} base={baseIdx}: element {e} differs " &
+                               $"(scalar={a(e):R} vector={b2(e):R}, {FastGeom.WidthInfo})"
                     End If
                 Next
             Next

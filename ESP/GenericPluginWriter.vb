@@ -37,7 +37,7 @@ Public NotInheritable Class GenericRecordEntry
 
     Public Sub New(record As Canon.CanonView, formID As UInteger, vcs1 As UInteger, vcs2 As UShort)
         If record Is Nothing Then
-            Throw New ArgumentNullException(NameOf(record), "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+            Throw New ArgumentNullException(NameOf(record), "The record's body comes from its tree: without it there is nothing to write.")
         End If
         _Record = record
         _FormID = formID
@@ -288,7 +288,7 @@ Public Module GenericPluginWriter
 
         ''' <summary>El proximo object id libre.</summary>
         Public Function Dispense() As UInteger
-            If Not _seeded Then Throw New InvalidOperationException("ObjectIdAllocator.Dispense antes de CheckWidthAndSeed.")
+            If Not _seeded Then Throw New InvalidOperationException("ObjectIdAllocator.Dispense before CheckWidthAndSeed.")
             Dim span As Long = CLng(_Mask) - CLng(_Floor) + 1L
             For attempt As Long = 0 To span - 1
                 If _next > _Mask OrElse _next < _Floor Then _next = _Floor

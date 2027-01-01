@@ -791,12 +791,12 @@ Friend Module FastSkin
             BloqueEscalar(sc, 0, MBlq, msn, 0, pE, nE, tE, bE)
             Dim hechos = BloqueVectorial(sc, MBlq, msn, 0, pV, nV, tV, bV)
             If hechos = 0 AndAlso Acelerado Then
-                Return $"el camino vectorial no proceso ni un vertice con {AnchoInfo}: el gate estaria " &
-                       "comparando el escalar consigo mismo."
+                Return $"the vector path did not process a single vertex with {AnchoInfo}: the gate would be " &
+                       "comparing the scalar path with itself."
             End If
             If hechos >= MBlq Then
-                Return $"la cola escalar no se ejercito: el camino vectorial resolvio {hechos} de {MBlq} con " &
-                       $"{AnchoInfo}. MBlq tiene que NO ser multiplo del ancho."
+                Return $"the scalar tail was not exercised: the vector path did {hechos} of {MBlq} with " &
+                       $"{AnchoInfo}. MBlq must NOT be a multiple of the width."
             End If
             BloqueEscalar(sc, hechos, MBlq, msn, 0, pV, nV, tV, bV)
             ' Y el camino de PRODUCCION, que es el directo sin staging. Los tres tienen que coincidir: si
@@ -821,8 +821,8 @@ Friend Module FastSkin
                 If dd Is Nothing Then dd = PrimeraDiferencia(tE(i), tD(i))
                 If dd Is Nothing Then dd = PrimeraDiferencia(bE(i), bD(i))
                 If dd IsNot Nothing Then
-                    Return $"msn={msn} vertice {i}: el camino DIRECTO (el de produccion) no da lo mismo que " &
-                           $"la referencia por bloques ({dd})."
+                    Return $"msn={msn} vertex {i}: the DIRECT path (the production one) does not match " &
+                           $"the block reference ({dd})."
                 End If
                 ' Y la ley de UN vertice, que es la que usa el camino sparse del upload.
                 Dim p1 As Vector3, n1 As Vector3, t1 As Vector3, b1 As Vector3
@@ -832,8 +832,8 @@ Friend Module FastSkin
                 If du Is Nothing Then du = PrimeraDiferencia(tE(i), t1)
                 If du Is Nothing Then du = PrimeraDiferencia(bE(i), b1)
                 If du IsNot Nothing Then
-                    Return $"msn={msn} vertice {i}: UnVertice (camino sparse del upload) no da lo mismo que " &
-                           $"la referencia ({du})."
+                    Return $"msn={msn} vertex {i}: UnVertice (the upload's sparse path) does not match " &
+                           $"the reference ({du})."
                 End If
             Next
 
@@ -857,8 +857,8 @@ Friend Module FastSkin
                 If Not (FinitaM(mats(i)) AndAlso Finito3d(lv(i)) AndAlso Finito3(ln(i)) AndAlso
                         Finito3(lt(i)) AndAlso Finito3(lb(i))) Then Continue For
                 If Finito3(pD(i)) AndAlso Finito3(nD(i)) AndAlso Finito3(tD(i)) AndAlso Finito3(bD(i)) Then Continue For
-                Return $"msn={msn} vertice {i}: con matriz y vectores de ENTRADA finitos, la salida NO es " &
-                       $"finita (p={pD(i)} n={nD(i)} t={tD(i)} b={bD(i)}). La matriz era " &
+                Return $"msn={msn} vertex {i}: with a finite INPUT matrix and vectors, the output is NOT " &
+                       $"finite (p={pD(i)} n={nD(i)} t={tD(i)} b={bD(i)}). The matrix was " &
                        $"[{mats(i).M11};{mats(i).M12};{mats(i).M13} | {mats(i).M21};{mats(i).M22};{mats(i).M23} | " &
                        $"{mats(i).M31};{mats(i).M32};{mats(i).M33} | T {mats(i).M41};{mats(i).M42};{mats(i).M43}], det={DetPorPrimeraFila(mats(i).M11, mats(i).M12, mats(i).M13, mats(i).M21, mats(i).M22, mats(i).M23, mats(i).M31, mats(i).M32, mats(i).M33)}."
             Next
@@ -872,8 +872,8 @@ Friend Module FastSkin
                 If dt Is Nothing Then dt = PrimeraDiferencia(tD(i), tT(i))
                 If dt Is Nothing Then dt = PrimeraDiferencia(bD(i), bT(i))
                 If dt IsNot Nothing Then
-                    Return $"msn={msn} vertice {i} de {N}: Transformar (bloques + cola + Parallel.For) no da " &
-                           $"lo mismo que TransformarDirecto ({dt}). Revisar la aritmetica de offsets."
+                    Return $"msn={msn} vertex {i} of {N}: Transformar (blocks + tail + Parallel.For) does not " &
+                           $"match TransformarDirecto ({dt}). Check the offset arithmetic."
                 End If
                 ' Un vertice que ninguno de los dos escribio queda en (0,0,0) en LOS DOS y la comparacion de
                 ' arriba pasa. Contra UnVertice, que no tiene bloques ni cola, eso no se puede esconder.
@@ -882,8 +882,8 @@ Friend Module FastSkin
                 Dim dv = PrimeraDiferencia(p2, pD(i))
                 If dv Is Nothing Then dv = PrimeraDiferencia(n2, nD(i))
                 If dv IsNot Nothing Then
-                    Return $"msn={msn} vertice {i} de {N}: TransformarDirecto (PRODUCCION) no escribio lo que " &
-                           $"corresponde ({dv}). Si el vertice quedo en cero, el bucle se lo salteo."
+                    Return $"msn={msn} vertex {i} of {N}: TransformarDirecto (PRODUCTION) did not write the " &
+                           $"right value ({dv}). If the vertex was left at zero, the loop skipped it."
                 End If
             Next
             ' HASTA MBlq, no hasta N: `pE` y `pV` salen de llamar a los bloques DIRECTO con MBlq vertices,
@@ -896,9 +896,9 @@ Friend Module FastSkin
                 If d Is Nothing Then d = PrimeraDiferencia(tE(i), tV(i))
                 If d Is Nothing Then d = PrimeraDiferencia(bE(i), bV(i))
                 If d IsNot Nothing Then
-                    Return $"msn={msn} vertice {i}: el camino vectorial y el escalar NO dan lo mismo ({d}). " &
-                           "Los dos tienen que ser la MISMA ley operacion por operacion; si divergen, el " &
-                           "render depende del ancho de vector de la maquina del usuario."
+                    Return $"msn={msn} vertex {i}: the vector path and the scalar one do NOT match ({d}). " &
+                           "Both must be the SAME law, operation by operation; if they diverge, the " &
+                           "render depends on the vector width of the user's machine."
                 End If
             Next
 
@@ -926,16 +926,16 @@ Friend Module FastSkin
                     If dc Is Nothing Then dc = PrimeraDiferencia(tu, tc(i))
                     If dc Is Nothing Then dc = PrimeraDiferencia(bu, bc(i))
                     If dc IsNot Nothing Then
-                        Return $"msn={msn} n={nChico} vertice {i}: TransformarDirecto (rama " &
-                               $"{If(nChico < 500, "SECUENCIAL", "paralela")}) no da lo mismo que UnVertice ({dc})."
+                        Return $"msn={msn} n={nChico} vertex {i}: TransformarDirecto (branch " &
+                               $"{If(nChico < 500, "SEQUENTIAL", "parallel")}) does not match UnVertice ({dc})."
                     End If
                     Dim dq = PrimeraDiferencia(pu, pq(i))
                     If dq Is Nothing Then dq = PrimeraDiferencia(nu, nq(i))
                     If dq Is Nothing Then dq = PrimeraDiferencia(tu, tq(i))
                     If dq Is Nothing Then dq = PrimeraDiferencia(bu, bq(i))
                     If dq IsNot Nothing Then
-                        Return $"msn={msn} n={nChico} vertice {i}: Transformar (rama nBloques=" &
-                               $"{(nChico + Bloque - 1) \ Bloque}) no da lo mismo que UnVertice ({dq})."
+                        Return $"msn={msn} n={nChico} vertex {i}: Transformar (branch nBloques=" &
+                               $"{(nChico + Bloque - 1) \ Bloque}) does not match UnVertice ({dq})."
                     End If
                 Next
                 ' Y que NO haya escrito de mas: el vertice nChico es de otro, y pisarlo en produccion
@@ -943,7 +943,7 @@ Friend Module FastSkin
                 If nChico < N Then
                     If PrimeraDiferencia(pc(nChico), Vector3.Zero) IsNot Nothing OrElse
                        PrimeraDiferencia(pq(nChico), Vector3.Zero) IsNot Nothing Then
-                        Return $"msn={msn} n={nChico}: se escribio el vertice {nChico}, que esta FUERA del rango pedido."
+                        Return $"msn={msn} n={nChico}: vertex {nChico} was written, and it is OUTSIDE the requested range."
                     End If
                 End If
             Next
@@ -1090,8 +1090,8 @@ Friend Module FastSkin
             Dim pK As Vector3, nK As Vector3, tK As Vector3, bK As Vector3
             UnVertice(m, lv(i), nLocal, lt(i), lb(i), False, pK, nK, tK, bK)
             If Not (Single.IsFinite(nK.X) AndAlso Single.IsFinite(nK.Y) AndAlso Single.IsFinite(nK.Z)) Then
-                Return $"vertice {i}: el kernel devolvio una normal no finita ({nK}) con una matriz bien " &
-                       $"condicionada (det={det}, ||M||={fro})."
+                Return $"vertex {i}: the kernel returned a non-finite normal ({nK}) with a well " &
+                       $"conditioned matrix (det={det}, ||M||={fro})."
             End If
 
             ' (1) FORMA. Dos tangentes independientes, las dos perpendiculares a n por construccion
@@ -1135,8 +1135,8 @@ Friend Module FastSkin
         ' Sin esto el oraculo pasa en vacio: si el filtro de condicionamiento se comiera todo el corpus,
         ' los dos "peor caso" quedarian en su inicializacion y el chequeo daria verde sin haber mirado nada.
         If evaluadas < N \ 4 Then
-            Return $"el oraculo evaluo solo {evaluadas} de {N} matrices ({salteadas} salteadas por " &
-                   "condicionamiento): el corpus no alcanza para dar veredicto."
+            Return $"the oracle evaluated only {evaluadas} of {N} matrices ({salteadas} skipped for " &
+                   "conditioning): the corpus is not enough for a verdict."
         End If
 
         ' Umbrales. Medidos sobre este corpus: peor perpendicularidad ~1e-3, peor orientacion ~+1.
@@ -1144,23 +1144,23 @@ Friend Module FastSkin
         ' los valores que producen los defectos reales (perpendicularidad 1,0 con la ley mal escrita;
         ' orientacion -1,0 con el signo negado).
         If peorPerp > 0.02F Then
-            Return $"INVARIANTE DE FORMA ROTO (vertice {iPeorPerp}): la normal que devuelve el kernel NO es " &
-                   $"perpendicular a la superficie transformada — |cos| = {peorPerp} donde tendria que ser ~0. " &
-                   "La matriz de normales esta mal calculada, o EpsDet manda a Identidad matrices sanas. " &
-                   "⛔ Esto NO lo ve la comparacion entre las cuatro transcripciones: si las cuatro dicen lo " &
-                   "mismo y estan las cuatro mal, aquel gate pasa y este no."
+            Return $"SHAPE INVARIANT BROKEN (vertex {iPeorPerp}): the normal the kernel returns is NOT " &
+                   $"perpendicular to the transformed surface — |cos| = {peorPerp} where it should be ~0. " &
+                   "The normal matrix is wrong, or EpsDet sends sound matrices to Identity. " &
+                   "⛔ The comparison between the four transcriptions does NOT see this: if all four say the " &
+                   "same and all four are wrong, that gate passes and this one does not."
         End If
         If peorOrient <= 0.1F Then
-            Return $"INVARIANTE DE ORIENTACION ROTO (vertice {iPeorOrient}): (G·n)·(M·n) = {peorOrient}, " &
-                   "y tiene que ser estrictamente positivo para cualquier matriz. Si dio ~-1, la matriz de " &
-                   "normales esta NEGADA y el modelo se ilumina del lado equivocado."
+            Return $"ORIENTATION INVARIANT BROKEN (vertex {iPeorOrient}): (G·n)·(M·n) = {peorOrient}, " &
+                   "and it must be strictly positive for any matrix. If it gave ~-1, the normal " &
+                   "matrix is NEGATED and the model is lit from the wrong side."
         End If
         If peorTan < 0.999F Then
-            Return $"INVARIANTE DE LA TANGENTE ROTO (vertice {iPeorTan}): la tangente que devuelve el kernel " &
-                   $"no es paralela a la de la superficie transformada — cos = {peorTan}, tendria que ser 1. " &
-                   "T y B son direcciones SOBRE la superficie y van con la matriz CRUDA; si se les aplica la " &
-                   "matriz de normales, la base tangente sale girada en cuanto hay shear y el bake deja de " &
-                   "coincidir con el render."
+            Return $"TANGENT INVARIANT BROKEN (vertex {iPeorTan}): the tangent the kernel returns " &
+                   $"is not parallel to the transformed surface's — cos = {peorTan}, it should be 1. " &
+                   "T and B are directions ON the surface and go with the RAW matrix; with the " &
+                   "normal matrix applied, the tangent basis comes out rotated as soon as there is shear and the bake no longer " &
+                   "matches the render."
         End If
         Return Nothing
     End Function
