@@ -299,7 +299,7 @@ Public Class DictionaryPicker_Control
             ' WmMismaEscenaGate --create-from-nif --picker [pk-same]'s directed mutant
             If Fo4GBufferConstants.GateMutantOn("picker-keeps-the-index") Then vacia = False
 #End If
-            If vacia Then lvFiles.VirtualListSize = 0
+            If vacia Then lvFiles.NoRows()
             _filas = filas
             _carpeta = currentPath
             lvFiles.VirtualListSize = filas.Count

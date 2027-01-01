@@ -1,19 +1,28 @@
 Imports System.Windows.Forms
 
-''' <summary>The file list of <see cref="DictionaryPicker_Control"/>: virtual, with one row chosen at most. A virtual list keeps which row is chosen in its window: when the window is made again (a handle recreated) the row is
-''' chosen in the new one, and told, as a list with items does. Before the first window none is: the file a form opens with is chosen when the form is shown (DictionaryPicker_Control.Preselect).</summary>
+''' <summary>The file list of <see cref="DictionaryPicker_Control"/>: virtual, with one row chosen at most. A virtual list keeps which row is chosen in its window; a list with items keeps it itself, so it still
+''' answers once its window is gone - and Form.ShowDialog ends the window before it returns: who opens a picker reads the chosen file after that. This list answers as that one does: the row its last window had,
+''' whatever ended it, until the rows change (<see cref="NoRows"/>) or there is another window. A window made again (RecreateHandle) has the row chosen, and told; the one of a form shown another time has none. Before
+''' the first window none is: the file a form opens with is chosen when the form is shown (DictionaryPicker_Control.Preselect).</summary>
 Friend Class PickerFileList
     Inherits ListView
 
-    ''' <summary>The row that was chosen in the window being made again; -1 = none.</summary>
+    ''' <summary>The row chosen in the window that ended; -1 = none. Without a window it is the answer.</summary>
     Private _ofTheOldWindow As Integer = -1
 
-    ''' <summary>THE ONE ANSWER to which row is chosen; -1 = none, or no window yet.</summary>
+    ''' <summary>THE ONE ANSWER to which row is chosen; -1 = none.</summary>
     Friend ReadOnly Property ChosenRow As Integer
         Get
-            Return If(IsHandleCreated AndAlso SelectedIndices.Count = 1, SelectedIndices(0), -1)
+            If Not IsHandleCreated Then Return _ofTheOldWindow
+            Return If(SelectedIndices.Count = 1, SelectedIndices(0), -1)
         End Get
     End Property
+
+    ''' <summary>No row at all, so none chosen, with the focus nor scrolled, with a window or without one.</summary>
+    Friend Sub NoRows()
+        _ofTheOldWindow = -1
+        VirtualListSize = 0
+    End Sub
 
     ''' <summary>Chooses row <paramref name="i"/>, with the focus and in sight.</summary>
     Friend Sub ChooseRow(i As Integer)
@@ -32,11 +41,15 @@ Friend Class PickerFileList
         ' WmMismaEscenaGate --create-from-nif --picker [pk-same]'s directed mutant
         If Fo4GBufferConstants.GateMutantOn("picker-loses-the-row") Then i = -1
 #End If
-        If i >= 0 Then SelectedIndices.Add(i)
+        If RecreatingHandle AndAlso i >= 0 Then SelectedIndices.Add(i)
     End Sub
 
     Protected Overrides Sub OnHandleDestroyed(e As EventArgs)
-        If RecreatingHandle Then _ofTheOldWindow = ChosenRow
+        _ofTheOldWindow = ChosenRow
+#If DEBUG Then
+        ' the directed mutant of WmMismaEscenaGate --create-from-nif --picker [pk-same] and --mode editor-errors «picker ...», and of CierreEnLoteNpcGate --mode pickers: the list of the deliveries 9 to 11
+        If Fo4GBufferConstants.GateMutantOn("picker-loses-the-closed-row") AndAlso Not RecreatingHandle Then _ofTheOldWindow = -1
+#End If
         MyBase.OnHandleDestroyed(e)
     End Sub
 

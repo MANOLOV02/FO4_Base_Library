@@ -490,17 +490,6 @@ Friend Module EngineVertexPacker
         Friend Args As EnginePackerArgs
     End Class
 
-    ''' <summary>P3 over the shape's NIF data, as the converter feeds the packer (the file's floats, not the app's normalised live arrays -
-    ''' SkinningHelper normalises N/T/B, P3 packs the NIF's own, s1_re.md 12.6): positions [data+0x28], normals [data+0x30], tangents /
-    ''' bitangents at normals + 12 n / + 24 n with the tangent flags (0x14101AB8A..BB4), colours [data+0x38], UV set 0 [data+0x40]; with a
-    ''' skin, the converter's weights and indices (NiTriShapeGeometry.EngineV83Skin) and the eye (V-2b, NiTriShapeGeometry.GetEyeData; only
-    ''' the skinned converter passes it). <paramref name="dynamic"/> = the model loader's dynamic geometry argument (+9 of its arguments,
-    ''' SkyrimSE.exe 0x140FC89D7, through 0x1410194E0 and 0x14101B9E0 to 0x14101B070's dl): POSITION goes to slot 1 (slot bit 0: with a
-    ''' skin 0x14101ADA7..ADEA, without 0x141017F5B / 0x1410180CC) and the slot-1 buffer is the dynamic one (16 bytes per vertex,
-    ''' 0x14101B26E / 0x141018082): x, y, z copied by 0x140EFD7C0 (three dword copies, 0x14101B352 / 0x14101B52C) and w = bitangent.x
-    ''' through the +0x90 destination (0x14101ADCE / 0x1410180AC). Nothing when the converter does not take the shape
-    ''' (NiTriShapeGeometry.EngineConvertsToBSTriShape) or its partitions cannot be read the converter's way (EngineV83Skin).</summary>
-
     ''' <summary>The packer's layout (0x141015D16..FF8 and 0x141016001..022; see EnginePackVertices): attribute k is in the desc when it is present
     ''' or its slot bit is set, at bit 44 + 10 * slot + k with its slot's running offset in nibble k + 1; then the slot sizes / 4 in nibbles 0
     ''' and 1. The one copy: EnginePackVertices and V83BindDesc read it.</summary>
@@ -536,6 +525,16 @@ Friend Module EngineVertexPacker
         Return PackerLayout(present, 0).Desc
     End Function
 
+    ''' <summary>P3 over the shape's NIF data, as the converter feeds the packer (the file's floats, not the app's normalised live arrays -
+    ''' SkinningHelper normalises N/T/B, P3 packs the NIF's own, s1_re.md 12.6): positions [data+0x28], normals [data+0x30], tangents /
+    ''' bitangents at normals + 12 n / + 24 n with the tangent flags (0x14101AB8A..BB4), colours [data+0x38], UV set 0 [data+0x40]; with a
+    ''' skin, the converter's weights and indices (NiTriShapeGeometry.EngineV83Skin) and the eye (V-2b, NiTriShapeGeometry.GetEyeData; only
+    ''' the skinned converter passes it). <paramref name="dynamic"/> = the model loader's dynamic geometry argument (+9 of its arguments,
+    ''' SkyrimSE.exe 0x140FC89D7, through 0x1410194E0 and 0x14101B9E0 to 0x14101B070's dl): POSITION goes to slot 1 (slot bit 0: with a
+    ''' skin 0x14101ADA7..ADEA, without 0x141017F5B / 0x1410180CC) and the slot-1 buffer is the dynamic one (16 bytes per vertex,
+    ''' 0x14101B26E / 0x141018082): x, y, z copied by 0x140EFD7C0 (three dword copies, 0x14101B352 / 0x14101B52C) and w = bitangent.x
+    ''' through the +0x90 destination (0x14101ADCE / 0x1410180AC). Nothing when the converter does not take the shape
+    ''' (NiTriShapeGeometry.EngineConvertsToBSTriShape) or its partitions cannot be read the converter's way (EngineV83Skin).</summary>
     Friend Function PackV83(geom As NiTriShapeGeometry, dynamic As Boolean) As V83Packed
         If Not geom.EngineConvertsToBSTriShape() Then Return Nothing
         Dim n = geom.VertexCount

@@ -5381,12 +5381,6 @@ Public Class FO4UnifiedMaterial_Class
     Private Const textset_FlowTexture As Integer = 5
     Private Const textset_LightingTexture As Integer = 6
     Private Const textset_SmoothSpecTextureAs As Integer = 7
-    ''' <summary>⛔ El parámetro NO es `isSSE`, y el nombre importa: lo que decide NO es
-    ''' "¿el archivo es SSE?" sino "¿este shader habla el vocabulario de SKYRIM?" — verdadero para
-    ''' Oldrim (stream 83) Y para SSE (stream 100). El llamador (único) pasa `IsSkShader(shad)`.
-    ''' Con el eje equivocado, una malla de Oldrim se rutea con slots de Fallout 4: el `_sk` cae en
-    ''' GlowTexture, el detail en GreyscaleTexture y el slot 6 (facetint) no se leía nunca. MEDIDO
-    ''' con `Tools\SkFlagAxisProbe`. Ver [[31-sse-nif-le-stream83-eje-equivocado]].</summary>
     ''' <summary>SKYRIM SE'S SLOT 2 OF THE TEXTURE SET, ONE RULE for every reader and writer (dis-02): the light mask of the soft / rim light (the _sk of a skin, LightingTexture) on every material
     ''' but a glow map's, whose own texture it is (GlowTexture). SkyrimSE.exe: BSLightingShaderMaterialBase::OnLoadTextureSet <c>0x141523D20</c> loads slot 2 into [material+0x60], the light mask, for
     ''' every class (slots 0, 1, 2 and 7: <c>0x141523DC7..E0F</c>), without reading a flag; the Facegen class also into its subsurface [+0xB0] (<c>0x141526BAE</c>); only the Glowmap class keeps a
@@ -5438,6 +5432,13 @@ Public Class FO4UnifiedMaterial_Class
         _slot2OfSkyrim = True
     End Sub
 
+    ''' <summary>⛔ El parámetro NO es `isSSE`, y el nombre importa: lo que decide NO es
+    ''' "¿el archivo es SSE?" sino "¿este shader habla el vocabulario de SKYRIM?" — verdadero para
+    ''' Oldrim (stream 83) Y para SSE (stream 100). `Create_From_Shader` pasa
+    ''' `IsSkShader(shad)`; `ReplaceSkyrimTextureSet`, que es de Skyrim SE, pasa True.
+    ''' Con el eje equivocado, una malla de Oldrim se rutea con slots de Fallout 4: el `_sk` cae en
+    ''' GlowTexture, el detail en GreyscaleTexture y el slot 6 (facetint) no se leía nunca. MEDIDO
+    ''' con `Tools\SkFlagAxisProbe`. Ver [[31-sse-nif-le-stream83-eje-equivocado]].</summary>
     Private Shared Sub ReadBgsmTexturesFromTextureSet(mat As BGSM, texset As BSShaderTextureSet, isSkyrim As Boolean, ByRef envmapMaskPath As String)
         If IsNothing(mat) OrElse IsNothing(texset) Then Exit Sub
 

@@ -103,17 +103,6 @@ Public Module EngineVertexPrecision
         Return shapes.Any(Function(sh) ShapeEnPrecisionCompleta(nif, sh))
     End Function
 
-    ''' <summary>Baja a media precision todas las shapes que lo necesiten y devuelve cuantas
-    ''' convirtio (0 = no habia ninguna, o el NIF no es de Fallout 4).
-    ''' <para>⛔ El orden importa: las posiciones y las bitangentes se LEEN antes de bajar el flag.
-    ''' Los getters de NiflySharp (<c>UpdateRawVertexPositions</c>, <c>UpdateRawBitangents</c>)
-    ''' eligen el campo por <c>IsFullPrecision</c>, asi que despues de bajarlo leerian
-    ''' <c>VertexHalf</c>/<c>BitangentXHalf</c>, que todavia estan en cero.</para>
-    ''' <para>Se copian a listas propias en vez de pasar la que devuelve el getter: esa es la lista
-    ''' interna (<c>rawVertexPositions</c>) que el propio setter redimensiona, y no hace falta
-    ''' razonar sobre el aliasing para saber que esta bien.</para>
-    ''' <para><c>SetBitangents</c> prende <c>HasTangents</c>, asi que solo se llama cuando la shape
-    ''' YA las tenia: una shape sin tangentes no las gana por pasar por aca.</para></summary>
     ''' <summary>Sube a precision completa una shape de Fallout 4 de la familia BSTriShape que no es dinamica (en esa el bit 54 es del tipo),
     ''' moviendo los datos como <see cref="BajarAMediaPrecision"/> en sentido inverso: las posiciones y las bitangentes se LEEN antes de cambiar
     ''' el flag (los getters eligen el campo por <c>IsFullPrecision</c>). Es la forma de una shape SIN skin del juego (el censo de arriba:
@@ -132,6 +121,17 @@ Public Module EngineVertexPrecision
         Return True
     End Function
 
+    ''' <summary>Baja a media precision todas las shapes que lo necesiten y devuelve cuantas
+    ''' convirtio (0 = no habia ninguna, o el NIF no es de Fallout 4).
+    ''' <para>⛔ El orden importa: las posiciones y las bitangentes se LEEN antes de bajar el flag.
+    ''' Los getters de NiflySharp (<c>UpdateRawVertexPositions</c>, <c>UpdateRawBitangents</c>)
+    ''' eligen el campo por <c>IsFullPrecision</c>, asi que despues de bajarlo leerian
+    ''' <c>VertexHalf</c>/<c>BitangentXHalf</c>, que todavia estan en cero.</para>
+    ''' <para>Se copian a listas propias en vez de pasar la que devuelve el getter: esa es la lista
+    ''' interna (<c>rawVertexPositions</c>) que el propio setter redimensiona, y no hace falta
+    ''' razonar sobre el aliasing para saber que esta bien.</para>
+    ''' <para><c>SetBitangents</c> prende <c>HasTangents</c>, asi que solo se llama cuando la shape
+    ''' YA las tenia: una shape sin tangentes no las gana por pasar por aca.</para></summary>
     Public Function BajarAMediaPrecision(nif As NifFile) As Integer
         If Not EsNifDeFallout4(nif) Then Return 0
         Dim shapes = nif.GetShapes()

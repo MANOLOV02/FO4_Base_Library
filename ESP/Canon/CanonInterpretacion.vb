@@ -588,11 +588,6 @@ Namespace Canon
             ColgarEnElContenedor(semilla, clones)
         End Sub
 
-        ''' <summary>El valor de una Property es una UNION: qué rama trae dato lo dice el 'Value
-        ''' Type' declarado, y leer la que no corresponde daría un número inventado. Devuelve el
-        ''' valor plano que usan el aplicador de OMOD y el editor. <para>Value 2 no tiene rama para
-        ''' texto ni para enumerado: en esos dos tipos el segundo valor no se usa y queda en
-        ''' cero.</para></summary>
         ''' <summary>El byte crudo de la OMOD que decide si su lista de includes se sortea (DATA, el segundo de los dos bytes que siguen a las
         ''' dos cuentas; xEdit lo llama «Unknown Bool 2»). La propiedad generada lo da como Boolean (distinto de cero) y el motor mira sólo
         ''' su bit 0 (Fallout4.exe 0x1404330FE..117): por eso se lee crudo. La ley la aplica
@@ -605,6 +600,11 @@ Namespace Canon
             Return CanonBridge.AEntero(n.Value)
         End Function
 
+        ''' <summary>El valor de una Property es una UNION: qué rama trae dato lo dice el 'Value
+        ''' Type' declarado, y leer la que no corresponde daría un número inventado. Devuelve el
+        ''' valor plano que usan el aplicador de OMOD y el editor. <para>Value 2 no tiene rama para
+        ''' texto ni para enumerado: en esos dos tipos el segundo valor no se usa y queda en
+        ''' cero.</para></summary>
         <Extension>
         Public Function LeerPropiedad(p As IBloque_Properties4) As OMOD_Property
             Dim prop As New OMOD_Property

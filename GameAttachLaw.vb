@@ -1348,44 +1348,6 @@ Public Module GameAttachLaw
         Friend Whole As Boolean
     End Structure
 
-    ''' <summary>S6f, THE seat of both games (propuesta_raiz.md 2.4 S6f, 5.1): where the actor's live tree binds each skin bone of a shape the
-    ''' skinned attach mounts, when the skeleton has no node of its name.
-    ''' <list type="bullet">
-    ''' <item>The engine: for each shape the attach mounts and each bone of its skin in the array's order, a preorder search of the live tree
-    ''' of [biped+8] by name (Skyrim SE 0x14021D750..82C: 0x140EF4930 -&gt; 0x140EF5350; Fallout 4 0x14035F890: 0x14035F8E0..F9FA, 0x1416C6510;
-    ''' both pools fold case: S7b, 0x14167DDB8). Found: the bone is bound to that node (Skyrim SE 0x14021D77B..79B; Fallout 4 0x14035F90D..9B1). Not found:
-    ''' [biped+8]-&gt;AttachChild(the clone's own node, 1) (Skyrim SE 0x14021D81E; Fallout 4 0x14035F9B3..9C8): the node moves under the actor's root with its
-    ''' local and its subtree - from then on a later bone of that subtree is found, a bone before its parent in the array moves alone. Not
-    ''' read: the parent of the mount (r8) - it runs in S6c, S6d-0 and S6d-1 alike.</item>
-    ''' <item>Which shapes bind (the attach's walks): Fallout 4, each skinned geometry that is a direct child of the root (0x14035ED1A..EECA,
-    ''' 0x14035EE3C); Skyrim SE S6c, each skinned GetAsBSGeometry direct child of the root (0x14021D6FF..70A); S6d (BSFadeNode root),
-    ''' 0x14021D170(child, 0) for each direct child in order (0x14021CFC8..D03B): the skinned GetAsBSGeometry children of each direct child
-    ''' that is a node. A whole model binds none (FO4 F14, S6a, S6b).</item>
-    ''' <item>The actor's order (ActorAssembly): the pieces in RegistrationOrder.AssemblyRank's order (Skyrim SE ProcessAttachments, the
-    ''' biped entries 0..41: 0x140218FB1..219218; Fallout 4 the host's order, as AssemblyRank), the host's order between equals; a piece no
-    ''' entry hangs (ActorAssembly.EntryNeverWalked), a head part and the skeleton's own tree are not walked (declared in the design: the
-    ''' FaceGen head's nodes, hung before the biped by Skyrim SE 0x1403C4DC0, are not in this simulation).</item>
-    ''' <item>The live tree also holds the WHOLE models hung before (rev-r-29): FO4 F19 / P7, Skyrim SE S6a / S6b / S6d-0 by 0x14021F3B0 - at
-    ''' the skeleton node their Prn names (IRuntimeSkinOverride.WholeMountResult) or at [biped+8]; without the host's mount (Wardrobe
-    ''' Manager), at [biped+8], where BipedAttachFateOf / ChainOriginOf draw it. Not in the tree: a model the biped does not put on
-    ''' (NotMounted, a S6d-x crash), S6b's removed direct children (0x14021D504..55B) and S6d's removed grandchildren (0x14021D504..561), the
-    ''' root a kept shape's attach releases (Fallout 4 0x14035A719), and the kept geometries, hung at the mount's parent above [biped+8]
-    ''' (SkinningHelper.MountParentWorld: Fallout 4 0x14035DCF9..DD5C; no "SkinAttachment" node in the corpus' skeletons).</item>
-    ''' <item>"Found in the skeleton" = its SkeletonDictionary (OrdinalIgnoreCase), first (design 5.1); the rest of the tree in preorder.</item>
-    ''' <item>The walk is the actor's: [biped+8]'s live tree hangs from the skeleton the actor loads (its race's, or the one the host draws
-    ''' it with); a loose piece is no actor's (S5 F7f, D-S5-19: Wardrobe Manager and every loose host draw it as its file, IsActorPiece).
-    ''' A view whose skeleton has no bone (SkeletonDictionary empty: no skeleton configured, or one that did
-    ''' not load) is not an actor: its pieces are not walked and their bones keep the file's world, as SkinningHelper's readers draw every
-    ''' bone of a view without a skeleton (S5 F2 p2d: walking it moved every skin bone under [biped+8] with its own local - the UBE body of
-    ''' WM's capture broken, WmMismaEscenaGate [s6f-seat] lines of bat\s5f2p2d1).</item>
-    ''' <item>Skyrim SE physics (decision 2): a bone its NIF's physics XML names (SmpPhysicsXml.HuesosDeFisica = LeerXmlDeclarado +
-    ''' NombresDeHueso, memorized per NIF and path and validated by the read's seal: rev-L2-2, Leido) keeps the file's
-    ''' world without a notice, and its node still moves (the engine moves it; the plugin moves its transform later); a XML declared and
-    ''' not read: every bone by the law, with PhysicsXmlNotReadNotice.</item>
-    ''' </list>
-    ''' Runs when the buckets are rebuilt (PreviewModel.RebuildRenderBuckets; decision of the 20-nov stop): the one moment ActorAssembly is
-    ''' written. <paramref name="shapes"/> = the scene's shapes in the host's order; <paramref name="skeletonOf"/> = the shape's skeleton
-    ''' (Nothing: SkeletonInstance.Default); <paramref name="dataRoot"/> = the game's Data folder (the loose XML on disk, rev-r-40).</summary>
     ''' <summary>pre-S7 paso 8 (prenda-huesos, user decision of 9-dic; re\prenda_huesos\re_prenda_huesos.md A.2, B.2): THE NAME of the actor's
     ''' [biped+8], by game. Fallout 4: the Part Node of the race's body part data part of type 0x12, the Root part (the biped's ctor
     ''' 0x1403585D0: 0x1403586F2..760 -&gt; 0x140377A10, re\paso4\re_armo_colgado.md 1.4), <paramref name="nodoDeLaParteRaiz"/> (the caller reads
@@ -1429,6 +1391,44 @@ Public Module GameAttachLaw
         Return $"the actor's skeleton has no {nodo}: {If(isSse, "Skyrim SE", "Fallout 4")} crashes hanging {queCuelga} there"
     End Function
 
+    ''' <summary>S6f, THE seat of both games (propuesta_raiz.md 2.4 S6f, 5.1): where the actor's live tree binds each skin bone of a shape the
+    ''' skinned attach mounts, when the skeleton has no node of its name.
+    ''' <list type="bullet">
+    ''' <item>The engine: for each shape the attach mounts and each bone of its skin in the array's order, a preorder search of the live tree
+    ''' of [biped+8] by name (Skyrim SE 0x14021D750..82C: 0x140EF4930 -&gt; 0x140EF5350; Fallout 4 0x14035F890: 0x14035F8E0..F9FA, 0x1416C6510;
+    ''' both pools fold case: S7b, 0x14167DDB8). Found: the bone is bound to that node (Skyrim SE 0x14021D77B..79B; Fallout 4 0x14035F90D..9B1). Not found:
+    ''' [biped+8]-&gt;AttachChild(the clone's own node, 1) (Skyrim SE 0x14021D81E; Fallout 4 0x14035F9B3..9C8): the node moves under the actor's root with its
+    ''' local and its subtree - from then on a later bone of that subtree is found, a bone before its parent in the array moves alone. Not
+    ''' read: the parent of the mount (r8) - it runs in S6c, S6d-0 and S6d-1 alike.</item>
+    ''' <item>Which shapes bind (the attach's walks): Fallout 4, each skinned geometry that is a direct child of the root (0x14035ED1A..EECA,
+    ''' 0x14035EE3C); Skyrim SE S6c, each skinned GetAsBSGeometry direct child of the root (0x14021D6FF..70A); S6d (BSFadeNode root),
+    ''' 0x14021D170(child, 0) for each direct child in order (0x14021CFC8..D03B): the skinned GetAsBSGeometry children of each direct child
+    ''' that is a node. A whole model binds none (FO4 F14, S6a, S6b).</item>
+    ''' <item>The actor's order (ActorAssembly): the pieces in RegistrationOrder.AssemblyRank's order (Skyrim SE ProcessAttachments, the
+    ''' biped entries 0..41: 0x140218FB1..219218; Fallout 4 the host's order, as AssemblyRank), the host's order between equals; a piece no
+    ''' entry hangs (ActorAssembly.EntryNeverWalked), a head part and the skeleton's own tree are not walked (declared in the design: the
+    ''' FaceGen head's nodes, hung before the biped by Skyrim SE 0x1403C4DC0, are not in this simulation).</item>
+    ''' <item>The live tree also holds the WHOLE models hung before (rev-r-29): FO4 F19 / P7, Skyrim SE S6a / S6b / S6d-0 by 0x14021F3B0 - at
+    ''' the skeleton node their Prn names (IRuntimeSkinOverride.WholeMountResult) or at [biped+8]; without the host's mount (Wardrobe
+    ''' Manager), at [biped+8], where BipedAttachFateOf / ChainOriginOf draw it. Not in the tree: a model the biped does not put on
+    ''' (NotMounted, a S6d-x crash), S6b's removed direct children (0x14021D504..55B) and S6d's removed grandchildren (0x14021D504..561), the
+    ''' root a kept shape's attach releases (Fallout 4 0x14035A719), and the kept geometries, hung at the mount's parent above [biped+8]
+    ''' (SkinningHelper.MountParentWorld: Fallout 4 0x14035DCF9..DD5C; no "SkinAttachment" node in the corpus' skeletons).</item>
+    ''' <item>"Found in the skeleton" = its SkeletonDictionary (OrdinalIgnoreCase), first (design 5.1); the rest of the tree in preorder.</item>
+    ''' <item>The walk is the actor's: [biped+8]'s live tree hangs from the skeleton the actor loads (its race's, or the one the host draws
+    ''' it with); a loose piece is no actor's (S5 F7f, D-S5-19: Wardrobe Manager and every loose host draw it as its file, IsActorPiece).
+    ''' A view whose skeleton has no bone (SkeletonDictionary empty: no skeleton configured, or one that did
+    ''' not load) is not an actor: its pieces are not walked and their bones keep the file's world, as SkinningHelper's readers draw every
+    ''' bone of a view without a skeleton (S5 F2 p2d: walking it moved every skin bone under [biped+8] with its own local - the UBE body of
+    ''' WM's capture broken, WmMismaEscenaGate [s6f-seat] lines of bat\s5f2p2d1).</item>
+    ''' <item>Skyrim SE physics (decision 2): a bone its NIF's physics XML names (SmpPhysicsXml.HuesosDeFisica = LeerXmlDeclarado +
+    ''' NombresDeHueso, memorized per NIF and path and validated by the read's seal: rev-L2-2, Leido) keeps the file's
+    ''' world without a notice, and its node still moves (the engine moves it; the plugin moves its transform later); a XML declared and
+    ''' not read: every bone by the law, with PhysicsXmlNotReadNotice.</item>
+    ''' </list>
+    ''' Runs when the buckets are rebuilt (PreviewModel.RebuildRenderBuckets; decision of the 20-nov stop): the one moment ActorAssembly is
+    ''' written. <paramref name="shapes"/> = the scene's shapes in the host's order; <paramref name="skeletonOf"/> = the shape's skeleton
+    ''' (Nothing: SkeletonInstance.Default); <paramref name="dataRoot"/> = the game's Data folder (the loose XML on disk, rev-r-40).</summary>
     Friend Function MovedBoneWorlds(shapes As IReadOnlyList(Of IRenderableShape), skeletonOf As Func(Of IRenderableShape, SkeletonInstance),                                     dataRoot As String) As Dictionary(Of IRenderableShape, ShapeMovedBones)
         ' pre-S7 paso 9, rev9-01: ONE Link per NIF of the pieces for the whole seat (FindLive, FindInSubtree, PlaceOf, NoteMovedPiece)
         Using NifStaticState.AmbitoDeVariosHilos(shapes.Where(Function(x) x IsNot Nothing).Select(Function(x) CType(x.NifContent, NifFile)))

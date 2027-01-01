@@ -249,7 +249,7 @@ Friend Module SseOwnGraphLaw
         Friend ReadOnly Initials As List(Of Hk.HkObj_HkbVariableValue)
         ''' <summary>The classes of the installed graphs of Fallout 4 that write the pose of the Havok skeleton and nothing else - no variable, no event -, so nothing of them
         ''' reaches the NIF at rest (RE-Tooling docs\grafo_propio_fo4\re.md 6, with the address of each). Any other class is noted (NotApplied).</summary>
-        Private Shared ReadOnly _fo4WithoutEffect As New HashSet(Of String)(StringComparer.Ordinal) From {"hkbReferencePoseGenerator", "BSRootTwistModifier"}
+        Private Shared ReadOnly _fo4WithoutEffect As New HashSet(Of String)(StringComparer.Ordinal) From {Hk.HkObj_HkbReferencePoseGenerator.NombreDeClase, Hk.HkObj_BSRootTwistModifier.NombreDeClase}
 
         ''' <summary>The names of the graph's events, in lower case.</summary>
         Friend ReadOnly Property EventNames As IEnumerable(Of String)

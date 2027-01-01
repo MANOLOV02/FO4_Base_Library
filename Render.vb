@@ -5835,14 +5835,6 @@ Public Class PreviewControl
         End Get
     End Property
 
-    ''' <summary>
-    ''' Quiesces the render loop without freeing GL resources. Call this BEFORE disposing
-    ''' anything that owns GL handles (host caches, tint caches, etc.) so that paints
-    ''' queued by the safety-repaint heartbeat cannot drain mid-teardown and draw against
-    ''' handles the host is about to delete. After this returns the GL context is still
-    ''' alive — Clean()/Dispose() can be called next to actually release resources.
-    ''' Idempotent.
-    ''' </summary>
     ''' <summary>«Render effects / art objects» changed, here or in another view: one value for all of them, read by each frame.</summary>
     Private Sub AlCambiarLosEfectos()
 #If DEBUG Then
@@ -5852,6 +5844,14 @@ Public Class PreviewControl
         UpdateRequired = True
     End Sub
 
+    ''' <summary>
+    ''' Quiesces the render loop without freeing GL resources. Call this BEFORE disposing
+    ''' anything that owns GL handles (host caches, tint caches, etc.) so that paints
+    ''' queued by the safety-repaint heartbeat cannot drain mid-teardown and draw against
+    ''' handles the host is about to delete. After this returns the GL context is still
+    ''' alive — Clean()/Dispose() can be called next to actually release resources.
+    ''' Idempotent.
+    ''' </summary>
     Public Sub BeginTeardown()
         _isTearingDown = True
         RemoveHandler Config_App.RenderEffectsChanged, AddressOf AlCambiarLosEfectos
@@ -6824,9 +6824,6 @@ Public Class PreviewModel
         Next
     End Sub
 
-    ''' <summary>S6f: the bone matrices of <paramref name="mesh"/> after the seat changed its result, as the pose pass recomputes a dirty mesh
-    ''' (PreviewControl's pose path: RecomputeGPUBoneMatrices, the CPU skin's dirty vertices, the bounds, UpdateSkinBuffers_GL,
-    ''' UpdateBoneMatricesSSBO), with the world cache and the per-vertex matrices updated. On the render thread (RebuildRenderBuckets).</summary>
     ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; P5 / P5-b): this frame's camera as the engine's NiCamera world (EngineCameraLaw.CameraWorld),
     ''' the one a NiBillboardNode of a drawn NIF turns to (NodeRestLayer, through Nifcontent_Class_Manolo.CamaraDeDibujo). It is the camera the
     ''' loaded meshes were last turned to: Nothing from the load of a scene (<see cref="EntregarCamara"/>) to its first frame.</summary>
@@ -6945,6 +6942,9 @@ Public Class PreviewModel
                BitConverter.SingleToInt32Bits(a.S) = BitConverter.SingleToInt32Bits(b.S)
     End Function
 
+    ''' <summary>S6f: the bone matrices of <paramref name="mesh"/> after the seat changed its result, as the pose pass recomputes a dirty mesh
+    ''' (PreviewControl's pose path: RecomputeGPUBoneMatrices, the CPU skin's dirty vertices, the bounds, UpdateSkinBuffers_GL,
+    ''' UpdateBoneMatricesSSBO), with the world cache and the per-vertex matrices updated. On the render thread (RebuildRenderBuckets).</summary>
     Private Sub RecomputeMovedBones_GL(mesh As RenderableMesh, skel As SkeletonInstance)
         SkinningHelper.RecomputeGPUBoneMatrices(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, SingleBoneSkinning, SkinArith.VistaFtzDaz, skel)
         If Not Config_App.Current.Setting_GPUSkinning Then
