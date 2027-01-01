@@ -197,22 +197,24 @@ Public Module OutfitResolver
         AgregarArmo(formID, pm, CaminoDeLvli.Vacio, picks, warnings, armoResolver)
     End Sub
 
+    ''' <summary>Why an item of an outfit that is not a leveled list gives no garment: the load order does not have it, or has it as another record. Nothing for an ARMO, a draft
+    ''' (<paramref name="armoResolver"/>, asked first) included.</summary>
+    Public Function NoGarmentNotice(formID As UInteger, pm As PluginManager, armoResolver As Func(Of UInteger, Canon.IArmo)) As ResolutionNotice
+        If armoResolver IsNot Nothing AndAlso armoResolver(formID) IsNot Nothing Then Return Nothing
+        Dim rec = pm.GetRecord(formID)
+        If rec Is Nothing Then Return ResolutionNotice.Fault($"Outfit item {formID:X8} missing")
+        Return If(rec.Header.Signature = "ARMO", Nothing, ResolutionNotice.Fault($"Unsupported outfit item {rec.Header.Signature} [{formID:X8}]"))
+    End Function
+
     ''' <summary>A form the outfit gives: its terminal ARMO (the identity is ALWAYS the terminal, also for a draft: an override draft keeps the
-    ''' TNAM); a form that is not an ARMO is not drawn (the notice of always).</summary>
+    ''' TNAM); a form that is not an ARMO is not drawn (<see cref="NoGarmentNotice"/>).</summary>
     Private Sub AgregarArmo(formID As UInteger, pm As PluginManager, camino As CaminoDeLvli, picks As List(Of OutfitArmorPick),
                             warnings As List(Of ResolutionNotice), armoResolver As Func(Of UInteger, Canon.IArmo))
-        ' ⛔ ANTES de darlo por perdido: un ARMO BORRADOR no está en ningún archivo (GetRecord da Nothing).
-        Dim esBorrador = armoResolver IsNot Nothing AndAlso armoResolver(formID) IsNot Nothing
-        Dim rec = If(esBorrador, Nothing, pm.GetRecord(formID))
-        If Not esBorrador Then
-            If rec Is Nothing Then
-                If warnings IsNot Nothing Then warnings.AddOnce(ResolutionNotice.Fault($"Outfit item {formID:X8} missing"))
-                Return
-            End If
-            If rec.Header.Signature <> "ARMO" Then
-                If warnings IsNot Nothing Then warnings.AddOnce(ResolutionNotice.Fault($"Unsupported outfit item {rec.Header.Signature} [{formID:X8}]"))
-                Return
-            End If
+        ' ⛔ ANTES de darlo por perdido: un ARMO BORRADOR no está en ningún archivo (GetRecord da Nothing); NoGarmentNotice le pregunta primero al resolvedor.
+        Dim falta = NoGarmentNotice(formID, pm, armoResolver)
+        If falta IsNot Nothing Then
+            If warnings IsNot Nothing Then warnings.AddOnce(falta)
+            Return
         End If
         Dim terminal = ResolveTerminalArmorFormID(formID, pm, armoResolver)
         If terminal <> 0UI Then picks.Add(New OutfitArmorPick With {.ArmoFormID = terminal, .Camino = camino})

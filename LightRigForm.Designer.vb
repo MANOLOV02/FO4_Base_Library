@@ -124,6 +124,7 @@ Partial Class LightRigForm
         chkSingleBone = New CheckBox()
         chkHiddenSegments = New CheckBox()
         chkShowHelperShapes = New CheckBox()
+        chkRenderEffects = New CheckBox()
         grpCamera = New GroupBox()
         chkResetAngles = New CheckBox()
         chkResetZoom = New CheckBox()
@@ -1116,7 +1117,7 @@ Partial Class LightRigForm
         TabsMain.Location = New Point(0, 0)
         TabsMain.Name = "TabsMain"
         TabsMain.SelectedIndex = 0
-        TabsMain.Size = New Size(874, 655)
+        TabsMain.Size = New Size(874, 679)
         TabsMain.TabIndex = 0
         ' 
         ' TabLights
@@ -1136,7 +1137,7 @@ Partial Class LightRigForm
         TabLights.Location = New Point(4, 24)
         TabLights.Name = "TabLights"
         TabLights.Padding = New Padding(3)
-        TabLights.Size = New Size(866, 627)
+        TabLights.Size = New Size(866, 651)
         TabLights.TabIndex = 0
         TabLights.Text = "Lights and shadows"
         ' 
@@ -1157,7 +1158,7 @@ Partial Class LightRigForm
         TabRender.Location = New Point(4, 24)
         TabRender.Name = "TabRender"
         TabRender.Padding = New Padding(3)
-        TabRender.Size = New Size(866, 627)
+        TabRender.Size = New Size(866, 651)
         TabRender.TabIndex = 1
         TabRender.Text = "Rendering"
         ' 
@@ -1380,9 +1381,10 @@ Partial Class LightRigForm
         grpSkin.Controls.Add(chkSingleBone)
         grpSkin.Controls.Add(chkHiddenSegments)
         grpSkin.Controls.Add(chkShowHelperShapes)
+        grpSkin.Controls.Add(chkRenderEffects)
         grpSkin.Location = New Point(12, 160)
         grpSkin.Name = "grpSkin"
-        grpSkin.Size = New Size(418, 120)
+        grpSkin.Size = New Size(418, 144)
         grpSkin.TabIndex = 1
         grpSkin.TabStop = False
         grpSkin.Text = "Skinning"
@@ -1426,15 +1428,24 @@ Partial Class LightRigForm
         chkShowHelperShapes.TabIndex = 3
         chkShowHelperShapes.Text = "Render hidden shapes"
         ToolTip1.SetToolTip(chkShowHelperShapes, "Render whole shapes the NIF marks as not drawn: no shader property (collisions, markers, emitter volumes), the NiAVObject hidden flag (weapon blood, screen glows, baked headwear occlusion), or a hidden node above them (damage stages out of range). Shapes the game culls by their bound: not drawn in a composite view, drawn in a piece view; the frame's notice lists them.")
-        ' 
+        '
+        ' chkRenderEffects
+        '
+        chkRenderEffects.AutoSize = True
+        chkRenderEffects.Location = New Point(11, 120)
+        chkRenderEffects.Name = "chkRenderEffects"
+        chkRenderEffects.Size = New Size(172, 19)
+        chkRenderEffects.TabIndex = 4
+        chkRenderEffects.Text = "Render effects / art objects"
+        '
         ' grpCamera
-        ' 
+        '
         grpCamera.Controls.Add(chkResetAngles)
         grpCamera.Controls.Add(chkResetZoom)
         grpCamera.Controls.Add(chkFreezeCamera)
         grpCamera.Controls.Add(lblGlowCutoff)
         grpCamera.Controls.Add(tGlowCutoff)
-        grpCamera.Location = New Point(12, 290)
+        grpCamera.Location = New Point(12, 314)
         grpCamera.Name = "grpCamera"
         grpCamera.Size = New Size(418, 134)
         grpCamera.TabIndex = 2
@@ -1504,7 +1515,7 @@ Partial Class LightRigForm
         grpNotices.Controls.Add(chkShowErrors)
         grpNotices.Controls.Add(chkShowWarnings)
         grpNotices.Controls.Add(chkShowInfo)
-        grpNotices.Location = New Point(12, 562)
+        grpNotices.Location = New Point(12, 586)
         grpNotices.Name = "grpNotices"
         grpNotices.Size = New Size(418, 52)
         grpNotices.TabIndex = 8
@@ -1550,7 +1561,7 @@ Partial Class LightRigForm
         grpFloor.Controls.Add(nudFloorStep)
         grpFloor.Controls.Add(lblFloorColor)
         grpFloor.Controls.Add(cmbFloorColor)
-        grpFloor.Location = New Point(12, 434)
+        grpFloor.Location = New Point(12, 458)
         grpFloor.Name = "grpFloor"
         grpFloor.Size = New Size(418, 118)
         grpFloor.TabIndex = 3
@@ -1639,7 +1650,7 @@ Partial Class LightRigForm
         grpShaderDebug.Controls.Add(lblDebugViewHelp)
         grpShaderDebug.Location = New Point(444, 350)
         grpShaderDebug.Name = "grpShaderDebug"
-        grpShaderDebug.Size = New Size(418, 202)
+        grpShaderDebug.Size = New Size(418, 226)
         grpShaderDebug.TabIndex = 6
         grpShaderDebug.TabStop = False
         grpShaderDebug.Text = "Shader debug view"
@@ -1763,7 +1774,7 @@ Partial Class LightRigForm
         btnResetRender.ImageAlign = ContentAlignment.MiddleRight
         btnResetRender.ImageKey = "AgtReload"
         btnResetRender.ImageList = IconsSmall
-        btnResetRender.Location = New Point(444, 562)
+        btnResetRender.Location = New Point(444, 586)
         btnResetRender.Name = "btnResetRender"
         btnResetRender.Size = New Size(418, 27)
         btnResetRender.TabIndex = 7
@@ -1777,7 +1788,7 @@ Partial Class LightRigForm
         AutoScaleDimensions = New SizeF(7F, 15F)
         AutoScaleMode = AutoScaleMode.Font
         AutoScroll = True
-        ClientSize = New Size(874, 655)
+        ClientSize = New Size(874, 679)
         Controls.Add(TabsMain)
         FormBorderStyle = FormBorderStyle.FixedDialog
         MaximizeBox = False
@@ -1899,6 +1910,7 @@ Partial Class LightRigForm
     Friend WithEvents chkSingleBone As CheckBox
     Friend WithEvents chkHiddenSegments As CheckBox
     Friend WithEvents chkShowHelperShapes As CheckBox
+    Friend WithEvents chkRenderEffects As CheckBox
     Friend WithEvents grpCamera As GroupBox
     Friend WithEvents chkResetAngles As CheckBox
     Friend WithEvents chkResetZoom As CheckBox

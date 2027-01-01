@@ -29,7 +29,7 @@ Partial Class DictionaryPicker_Control
         chkShowOverrides = New CheckBox()
         splitMain = New SplitContainer()
         tvDirs = New TreeView()
-        lvFiles = New ListView()
+        lvFiles = New PickerFileList()
         colNombre = New ColumnHeader()
         colExtension = New ColumnHeader()
         colRuta = New ColumnHeader()
@@ -116,6 +116,7 @@ Partial Class DictionaryPicker_Control
         lvFiles.TabIndex = 0
         lvFiles.UseCompatibleStateImageBehavior = False
         lvFiles.View = View.Details
+        lvFiles.VirtualMode = True
         ' 
         ' colNombre
         ' 
@@ -219,7 +220,7 @@ Partial Class DictionaryPicker_Control
     Friend WithEvents lblRoot As Label
     Friend WithEvents splitMain As SplitContainer
     Friend WithEvents tvDirs As TreeView
-    Friend WithEvents lvFiles As ListView
+    Friend WithEvents lvFiles As PickerFileList
     Friend WithEvents colNombre As ColumnHeader
     Friend WithEvents colExtension As ColumnHeader
     Friend WithEvents colRuta As ColumnHeader

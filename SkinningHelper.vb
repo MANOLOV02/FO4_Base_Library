@@ -1839,6 +1839,7 @@ Public Class SkinningHelper
         If report IsNot Nothing Then
             report.Driven.AddRange(mb.Report.Driven)
             report.Holes.AddRange(mb.Report.Holes)
+            report.HoleNodes.AddRange(mb.Report.HoleNodes)
             report.Paths.AddRange(mb.Report.Paths)
         End If
         Return True

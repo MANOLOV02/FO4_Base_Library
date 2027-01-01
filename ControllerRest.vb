@@ -1106,8 +1106,13 @@ Friend Structure RestOutsideWrite
         Me.Controller = controller : Me.Variable = variable : Me.Target = target : Me.Reason = reason
     End Sub
 
-    ''' <summary>The notice's text (UI in English), the game named.</summary>
-    Friend Function Text(isSse As Boolean) As String
+    ''' <summary>The notice's text (UI in English): which controller, and what it is on. What the engine does there is its detail.</summary>
+    Friend Function Text() As String
+        Return $"{Controller}{If(Variable.HasValue, $" var {Variable}", "")} does not belong on {Target} - not applied"
+    End Function
+
+    ''' <summary>The notice's detail: what the engine writes there, the game named.</summary>
+    Friend Function Detail(isSse As Boolean) As String
         Dim game = If(isSse, "Skyrim SE", "Fallout 4")
         If Reason Is Nothing AndAlso Not Variable.HasValue Then Return $"{Controller} on {Target}: {game} writes the alpha test threshold into a {Target}, not a NiAlphaProperty - not applied"
         ' S6 (user decisions P-I2-1 / P-I2-2 of 5-dec-2026): the Update writes [Target + the material's offset] with no type test (LinkObject SSE

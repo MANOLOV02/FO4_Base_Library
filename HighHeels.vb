@@ -21,19 +21,11 @@ Public NotInheritable Class HighHeels
     ''' <summary>Carpeta del plugin HHS (sólo FO4), relativa a Data (0x180091138).</summary>
     Public Const HhsCarpeta As String = "F4SE\Plugins\HHS"
 
-    ''' <summary>Los bytes de un archivo de Data como los da el sistema de recursos del juego, que es por donde lee HHS (File::Reader 0x18001E690,
-    ''' BSResourceNiBinaryStream): el suelto y, si no hay, el del archivo comprimido que manda. El suelto se mira en el disco y no en el diccionario:
-    ''' un .txt puesto después del último escaneo también cuenta. A lo sumo 131.072 bytes (iReadBufferLen, 0x1800B2AF4): lo que sigue el plugin no lo ve.
-    ''' Nothing si no está.</summary>
+    ''' <summary>Los bytes de un archivo de Data como los lee HHS (File::Reader 0x18001E690, BSResourceNiBinaryStream): el suelto y, si no hay, el del archivo comprimido
+    ''' que manda (<see cref="DataFile"/>: un .txt puesto después del último escaneo también cuenta). A lo sumo 131.072 bytes (iReadBufferLen, 0x1800B2AF4): lo que sigue
+    ''' el plugin no lo ve. Nothing si no está.</summary>
     Private Shared Function LeerDeData(rel As String) As Byte()
-        Dim b As Byte() = Nothing
-        Try
-            Dim suelto = Path.Combine(Config_App.Current.FO4EDataPath, rel)
-            If File.Exists(suelto) Then b = File.ReadAllBytes(suelto) Else b = FilesDictionary_class.GetBytes(rel)
-        Catch ex As Exception
-            Dim quien = rel, motivo = ex.Message
-            Logger.LogLazy(Function() $"[HIGH-HEELS] could not read {quien}: {motivo}")
-        End Try
+        Dim b = DataFile.TryReadBytes(rel, Config_App.Current?.FO4EDataPath, "HIGH-HEELS")
         If b Is Nothing OrElse b.Length = 0 Then Return Nothing
         If b.Length > TopeDeLectura Then Array.Resize(b, TopeDeLectura)
         Return b

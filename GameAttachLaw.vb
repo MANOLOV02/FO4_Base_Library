@@ -1017,7 +1017,8 @@ Public Module GameAttachLaw
     ''' <summary>The notice of a shape the biped's attach leaves out of the actor (AttachNoticeOf): the composite view's (not drawn) and
     ''' the piece view's (drawn for editing) texts with their frame notices; ByCheckbox = the checkbox "Render hidden shapes"
     ''' (Setting_ShowHelperShapes) shows it in the composite view too (user decision 19-nov-2026, P1 point 1: the Outside shapes, both
-    ''' games, with the notice as today). Applies = False: the attach keeps it.</summary>
+    ''' games). With ByCheckbox, Reason is the cause and never a line (what the checkbox leaves out gives none: user decision of 27-dec-2026), so its ReasonId is not read, and
+    ''' ShownId is the checkbox's (LoadState.ShownNotice picks its twin). Applies = False: the attach keeps it.</summary>
     Friend Structure AttachNotice
         Friend ReadOnly Reason As String
         Friend ReadOnly Shown As String
@@ -1048,7 +1049,7 @@ Public Module GameAttachLaw
         Dim g = If(a.IsSse, "Skyrim SE", "Fallout 4")
         Select Case a.Fate
             Case BipedAttachFate.Outside
-                Return New AttachNotice(OutsideAttachNotice(a.IsSse), OutsideAttachShownNotice(a.IsSse), PreviewModel.FrameNoticeId.OutsideSkinnedAttachNotDrawn,
+                Return New AttachNotice(OutsideAttachNotice(a.IsSse), OutsideAttachShownNotice(a.IsSse), Nothing,
                                         PreviewModel.FrameNoticeId.OutsideSkinnedAttachShown, True)
             Case BipedAttachFate.NotMounted
                 Select Case a.Cause
@@ -1149,18 +1150,16 @@ Public Module GameAttachLaw
         Return False
     End Function
 
-    ''' <summary>The notice of a composite view (the shape is not drawn): the user's words (decision 19-oct-2026) in the culling notices'
-    ''' form, cause then consequence (NifSceneVisibility: "Bounding sphere of radius 0: Fallout 4 does not draw it"), so the line reads
-    ''' "Outside the skinned attach: Fallout 4 does not draw it (n shapes)" - one parenthesis (p7b-06). S5 F2 P1: the game's name (Skyrim SE's
+    ''' <summary>Why the attach leaves the shape out (AttachNotice.Reason), in the culling notices' form, cause then consequence (NifSceneVisibility: "Bounding sphere of radius 0: Fallout 4
+    ''' does not draw it"): read by NPC Manager's export and the gates, never a line of the frame (ByCheckbox). S5 F2 P1: the game's name (Skyrim SE's
     ''' attach, S6b / S6c / S6d-0).</summary>
     Friend Function OutsideAttachNotice(isSse As Boolean) As String
         Return $"Outside the skinned attach: {If(isSse, "Skyrim SE", "Fallout 4")} does not draw it"
     End Function
-    ''' <summary>The notice of a piece view (drawn for editing, RenderIntent.DrawEngineSkippedForEditing), in the culling notices' piece form
-    ''' ("Fallout 4: bounding sphere of radius 0"): the line "Drawn by the preview, not by the game (n shapes): Fallout 4: outside the skinned
-    ''' attach when worn" says once that the game does not draw it (p7b-06).</summary>
+    ''' <summary>The notice of the shape drawn all the same - by a piece view, to be edited (RenderIntent.DrawEngineSkippedForEditing), or by the checkbox "Render hidden shapes" -, in the culling
+    ''' notices' piece form ("Fallout 4: bounding sphere of radius 0"): the label of its kind says once that the game does not draw it (p7b-06).</summary>
     Friend Function OutsideAttachShownNotice(isSse As Boolean) As String
-        Return $"{If(isSse, "Skyrim SE", "Fallout 4")}: outside the skinned attach when worn"
+        Return $"{If(isSse, "Skyrim SE", "Fallout 4")}: left out when worn"
     End Function
     ''' <summary>S5 F2 P1 (coordinator 19-nov-2026, P1 point 5): the convention of what the game does not attach, "Skyrim SE does not attach
     ''' this mesh: &lt;cause&gt;" (composite view, not drawn).</summary>
@@ -1183,11 +1182,11 @@ Public Module GameAttachLaw
     ''' <summary>L6 (NotMountedCause.RootNotNode).</summary>
     Private Const RootNotNodeCause As String = "its root is not a node"
     ''' <summary>S6d-1 (NotMountedCause.SseFadeLastChildSkinned).</summary>
-    Private Const FadeLastChildCause As String = "the last child of its BSFadeNode root holds a skinned geometry, which the biped keeps out of the actor"
+    Private Const FadeLastChildCause As String = "the last child of its BSFadeNode root holds a skinned shape"
     ''' <summary>S5 F2 P2 (L2, S7d; NotMountedCause.SseWholeWithoutTarget): the Prn that names no node of the skeleton, or none.</summary>
     Private Function WholeWithoutTargetCause(target As String) As String
-        If target Is Nothing Then Return "it has no Prn extra data naming a node to hang it from, and the attach keeps no skinned child of its root"
-        Return $"the node '{target}' its Prn extra data names is not in the skeleton, and the attach keeps no skinned child of its root"
+        If target Is Nothing Then Return "it has neither Prn extra data nor a skinned child of its root"
+        Return $"the skeleton has no '{target}' node, named by its Prn extra data"
     End Function
     ''' <summary>S6d-x (propuesta_raiz.md 5.1, ronda 6 rev-r-33): the shape and the real cause; the same text in both views.</summary>
     Private Function FadeChildCrashNotice(shapeName As String, cause As String) As String
@@ -1427,7 +1426,7 @@ Public Module GameAttachLaw
     ''' (see AnclaDelBiped); the preview draws with the identity frame.</summary>
     Friend Function BipedRootMissingNotice(skel As SkeletonInstance, isSse As Boolean, queCuelga As String) As String
         Dim nodo = If(String.IsNullOrEmpty(skel?.NodoDelBiped), "the Root part's node", $"'{skel.NodoDelBiped}'")
-        Return $"the actor's skeleton has no {nodo} ([biped+8]): {If(isSse, "Skyrim SE", "Fallout 4")} crashes hanging {queCuelga} there - drawn with the identity frame"
+        Return $"the actor's skeleton has no {nodo}: {If(isSse, "Skyrim SE", "Fallout 4")} crashes hanging {queCuelga} there"
     End Function
 
     Friend Function MovedBoneWorlds(shapes As IReadOnlyList(Of IRenderableShape), skeletonOf As Func(Of IRenderableShape, SkeletonInstance),                                     dataRoot As String) As Dictionary(Of IRenderableShape, ShapeMovedBones)
@@ -1797,7 +1796,7 @@ Public Module GameAttachLaw
 #End If
             If local Is Nothing Then local = New Transform_Class()
             NodeRestLayer.NoteDriven(rep, n, cambio)
-            If hole IsNot Nothing Then rep.Holes.Add(hole)
+            NodeRestLayer.NoteHole(rep, n, hole)
             If onPath IsNot Nothing Then rep.Paths.Add(onPath)
             ' pre-S7 paso 9 (F1-2, propuesta §2.5: «GameAttachLaw ... Compose»): top-down from the hung node, each level by its class's
             ' UpdateWorldData (EngineCompositor.UpdateWorldOf, the operator* of the piece's game)

@@ -254,6 +254,36 @@ Public Class Config_App
     Public Shared Function SingleBoneSkinningEfectivo() As Boolean
         Return SingleBoneViewAvailable AndAlso Current IsNot Nothing AndAlso Current.Setting_SingleBoneSkinning
     End Function
+
+    ''' <summary>The box «Render effects / art objects» (user decisions of 1-jan-2027): one value for every view of the app, on unless the user turns it off. Read it only through <see cref="RenderEffectsEfectivo"/>; written by
+    ''' <see cref="SetRenderEffects"/>.</summary>
+    Public Property Setting_RenderEffects As Boolean = True
+
+    ''' <summary>Does this app draw characters with what the game hangs on them? Declared by the host before its <see cref="LoadConfig"/>, as <see cref="SingleBoneViewAvailable"/>: NPC Manager True; an app that declares
+    ''' nothing has none (Wardrobe Manager, Nif Explorer): the box is shown disabled, and hides nothing.</summary>
+    Public Shared Property ActorEffectsAvailable As Boolean = False
+
+    ''' <summary>The box's tooltip, in the preview's menu and in the lights window, by <see cref="ActorEffectsAvailable"/>.</summary>
+    Public Shared Function RenderEffectsTip() As String
+        Return If(ActorEffectsAvailable, "What the game hangs on a character: glows and flames, such as a glowing ghoul's halo or a ghost's glow, and also objects, such as a blood bug's abdomen or a behemoth's cart. Off hides all of it, in every view.",
+                  "Render effects / art objects is not available in this app: it shows models, not characters with what the game hangs on them.")
+    End Function
+
+    ''' <summary>The one reading of <see cref="Setting_RenderEffects"/>, each time something is drawn or told (NifRenderableShape.RenderHide, Nifcontent_Class_Manolo.ShowsActorShader).</summary>
+    Public Shared Function RenderEffectsEfectivo() As Boolean
+        Return Not ActorEffectsAvailable OrElse Current Is Nothing OrElse Current.Setting_RenderEffects
+    End Function
+
+    ''' <summary>«Render effects / art objects» changed: every open view draws again (PreviewControl), and NPC Manager writes its bar again.</summary>
+    Public Shared Event RenderEffectsChanged()
+
+    ''' <summary>The one writing of <see cref="Setting_RenderEffects"/>: the preview's menu, the lights window and its Reset.</summary>
+    Public Shared Sub SetRenderEffects(value As Boolean)
+        If Current.Setting_RenderEffects = value Then Return
+        Current.Setting_RenderEffects = value
+        RaiseEvent RenderEffectsChanged()
+    End Sub
+
     Public Property Setting_GPUSkinning As Boolean = True
 
     ' ==========================================================================================
@@ -449,7 +479,7 @@ Public Class Config_App
 
     ''' <summary>Casilla "Show info" (mismo grupo y menú "Show messages"; ola 7e, decisión del usuario 20-oct-2026): lo mismo para las
     ''' líneas de INFORMACIÓN del aviso (PreviewModel.SeverityOf = Info). Default True, y una config sin la clave deserializa a este
-    ''' default: esas líneas (controlador y transformada en reposo, el near del editor, lo que el archivo oculta a propósito) se veían
+    ''' default: esas líneas (controlador y transformada en reposo, lo que el archivo oculta a propósito) se veían
     ''' por default antes de la ola como avisos o errores, así que una config vieja las sigue viendo (ParityGate preview-notice-laws).</summary>
     Public Property Setting_ShowInfo As Boolean = True
 

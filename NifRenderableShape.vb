@@ -321,7 +321,20 @@ Public Class NifRenderableShape
     Public Property ShowMask As Boolean = False Implements IRenderableShape.ShowMask
     Public Property ShowWeight As Boolean = False Implements IRenderableShape.ShowWeight
     Public Property ShowVertexColor As Boolean = True Implements IRenderableShape.ShowVertexColor
-    Public Property RenderHide As Boolean = False Implements IRenderableShape.RenderHide
+    Private _renderHide As Boolean
+    ''' <summary>Out of the view: what the host hides, and an art object of the actor with «Render effects / art objects» off - the whole of what the game hangs on it (Nifcontent_Class_Manolo.IsActorEffect) -, read each time.</summary>
+    Public Property RenderHide As Boolean Implements IRenderableShape.RenderHide
+        Get
+#If DEBUG Then
+            ' EstadoAbGate and ShadowGate --render-effects' directed mutant
+            If Fo4GBufferConstants.GateMutantOn("effects-box-ignored") Then Return _renderHide
+#End If
+            Return _renderHide OrElse (NifContent IsNot Nothing AndAlso NifContent.IsActorEffect AndAlso Not Config_App.RenderEffectsEfectivo())
+        End Get
+        Set(value As Boolean)
+            _renderHide = value
+        End Set
+    End Property
     Public Property Wireframe As Boolean = False Implements IRenderableShape.Wireframe
     Public Property Wirecolor As Color = Color.LightGray Implements IRenderableShape.Wirecolor
     Public Property WireAlpha As Single = 0.5F Implements IRenderableShape.WireAlpha

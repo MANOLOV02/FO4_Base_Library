@@ -35,6 +35,12 @@
        Los <metadata ... TrayLocation> se pueden dejar: son System.Drawing.Point, inofensivos.
        ============================================================================================ -->
 
+  <!-- EL ICONO DE LA APLICACION, de su unico archivo: el .ico que el proyecto declara en ApplicationIcon va en el .exe y, con este nombre, adentro del ensamblado, de donde lo toman todas sus ventanas
+       (IconFormBase, AppIcon.OfThisApp). Un proyecto que no declara ninguno no lleva nada. -->
+  <ItemGroup Condition="'$(ApplicationIcon)' != ''">
+    <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="AppIcon.ico" />
+  </ItemGroup>
+
   <PropertyGroup>
     <!-- Corta SOLO en Publish, que es lo que se distribuye (ver ConfiguracionPublish.targets). En
          Debug y en Release avisa nomás, para no estorbar mientras se diseña ni al probar.

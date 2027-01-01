@@ -259,8 +259,6 @@ Partial Public Class LightRigForm
         chkGpuSkinning.Checked = Config_App.Current.Setting_GPUSkinning
         chkSingleBone.Enabled = Config_App.SingleBoneViewAvailable
         ToolTip1.SetToolTip(chkSingleBone, Config_App.SingleBoneTip())
-        ' A disabled control receives no mouse and shows no tooltip: the mouse over it goes to its enabled parent, which says why.
-        If Not Config_App.SingleBoneViewAvailable Then ToolTip1.SetToolTip(grpSkin, Config_App.SingleBoneTip())
         chkSingleBone.Checked = Config_App.SingleBoneSkinningEfectivo()
         ' S5 F4.6: habilitada en las tres apps (Config_App.HiddenSegmentsCheckboxEnabled, la sede que comparte con el menu), y el valor por
         ' el resolvedor: lo elegido, o el default de la app.
@@ -271,6 +269,12 @@ Partial Public Class LightRigForm
         ' inspeccion util en las dos, y NO comparte semantica con la oclusion por segmento.
         ' GetValueOrDefault, NUNCA el ternario If(): con un Nullable devuelve HasValue=True.
         chkShowHelperShapes.Checked = Config_App.ShowHelperShapesEfectivo()
+        chkRenderEffects.Enabled = Config_App.ActorEffectsAvailable
+        ToolTip1.SetToolTip(chkRenderEffects, Config_App.RenderEffectsTip())
+        chkRenderEffects.Checked = Config_App.RenderEffectsEfectivo()
+        ' A disabled control receives no mouse and shows no tooltip: the mouse over it goes to its enabled parent, which says why.
+        ToolTip1.SetToolTip(grpSkin, String.Join(vbCrLf, {If(Config_App.SingleBoneViewAvailable, Nothing, Config_App.SingleBoneTip()),
+                                                          If(Config_App.ActorEffectsAvailable, Nothing, Config_App.RenderEffectsTip())}.Where(Function(x) x IsNot Nothing)))
         chkShowErrors.Checked = Config_App.Current.Setting_ShowErrors
         chkShowWarnings.Checked = Config_App.Current.Setting_ShowWarnings
         chkShowInfo.Checked = Config_App.Current.Setting_ShowInfo
@@ -454,6 +458,7 @@ Partial Public Class LightRigForm
         ' Vuelve a "el usuario no eligio" ⇒ manda el default de la app. Reponer un literal le
         ' prenderia los helpers a NPC Manager, que es un visor.
         Config_App.Current.Setting_ShowHelperShapes = Nothing
+        Config_App.SetRenderEffects(True)
         Config_App.Current.Setting_ShowErrors = True
         Config_App.Current.Setting_ShowWarnings = True
         Config_App.Current.Setting_ShowInfo = True
@@ -665,6 +670,11 @@ Partial Public Class LightRigForm
                                                    Config_App.Current.Setting_ShowInfo = chkShowInfo.Checked
                                                    RaiseEvent LightsChanged()
                                                End Sub
+
+        ' «Render effects / art objects»: every open view draws again by itself (Config_App.RenderEffectsChanged); the geometry is the same.
+        AddHandler chkRenderEffects.CheckedChanged, Sub(sender, e)
+                                                        If Not _preventchanges AndAlso Config_App.ActorEffectsAvailable Then Config_App.SetRenderEffects(chkRenderEffects.Checked)
+                                                    End Sub
 
         ' Pestana Rendering: todo escribe en Config_App al vuelo, igual que las luces.
         For Each c In New CheckBox() {chkRecalcNormals, chkRepairNaN, chkNormalize, chkDeterministic,

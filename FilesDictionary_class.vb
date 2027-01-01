@@ -377,6 +377,11 @@ Public Class FilesDictionary_class
         For Each ext In LocalizedStringExtensions.Todas
             r.Add(ext)
         Next
+        ' Fallout 4's geometry files of the precombined meshes (user's order of 29-dec-2026): loose, in the root of Data. Indexed to know where they are, never to read them whole: GetBytes is not
+        ' for them (PrecombinedStore)
+        For Each ext In PrecombinedStore.Extensions
+            r.Add(ext)
+        Next
         Return r
     End Function
 
@@ -974,7 +979,32 @@ Public Class FilesDictionary_class
 
     ''' <summary>La <see cref="IdentidadDeLectura"/> de <paramref name="path"/> en este momento (ver su doc).</summary>
     Friend Shared Function IdentidadDeLecturaDe(path As String) As IdentidadDeLectura
-        Dim e = TryGetEntry(path)
+        Return IdentidadDeEntrada(TryGetEntry(path))
+    End Function
+
+    ''' <summary>The entry that has the bytes of a path now: the winning one, unless it is a loose file that is no longer on the disk; then, the best of the archives behind it, which is what
+    ''' <see cref="RemoveLooseEntry"/> would put back. It changes nothing in the dictionary. Its reader: <see cref="DataFile"/>.</summary>
+    Friend Shared Function LiveEntryOf(path As String) As File_Location
+        Dim winner = TryGetEntry(path)
+        If winner Is Nothing OrElse Not winner.IsLosseFile OrElse IO.File.Exists(IO.Path.Combine(FO4Path, winner.FullPath)) Then Return winner
+        Dim behind = GetOverriddenEntries(path).Where(Function(x) x IsNot Nothing AndAlso Not x.IsLosseFile).ToArray()
+        Dim best = BestOf(behind), now = TryGetEntry(path)
+        ' taken out by another thread between the two reads (RemoveLooseEntry): what was behind is the winning one now
+        If Not ReferenceEquals(now, winner) Then Return now
+        Return If(best < 0, Nothing, behind(best))
+    End Function
+
+    ''' <summary>The position of the entry that wins among several of one path, by the rule the dictionary is made with (<see cref="Resolve_Conflict"/>); -1 when there is none.</summary>
+    Private Shared Function BestOf(entries As File_Location()) As Integer
+        Dim best = -1
+        For i = 0 To entries.Length - 1
+            If entries(i) IsNot Nothing AndAlso (best < 0 OrElse Resolve_Conflict(entries(best), entries(i))) Then best = i
+        Next
+        Return best
+    End Function
+
+    ''' <summary>The <see cref="IdentidadDeLectura"/> of an entry now; Nothing, that of a path that is nowhere.</summary>
+    Friend Shared Function IdentidadDeEntrada(e As File_Location) As IdentidadDeLectura
         Dim r As New IdentidadDeLectura With {.Entrada = e}
         If e Is Nothing Then Return r
         If e.IsLosseFile Then
@@ -1728,10 +1758,7 @@ Public Class FilesDictionary_class
     Private Shared Function TakeBestOverriddenEntryUnlocked(normalized As String) As File_Location
         Dim stack As ConcurrentStack(Of File_Location) = Nothing
         If Not _overriddenEntries.TryGetValue(normalized, stack) Then Return Nothing
-        Dim perdedores = stack.ToArray(), mejor = -1
-        For i = 0 To perdedores.Length - 1
-            If perdedores(i) IsNot Nothing AndAlso (mejor < 0 OrElse Resolve_Conflict(perdedores(mejor), perdedores(i))) Then mejor = i
-        Next
+        Dim perdedores = stack.ToArray(), mejor = BestOf(perdedores)
         If mejor < 0 Then Return Nothing
 #If DEBUG Then
         If Fo4GBufferConstants.GateMutantOn("fd-restore-last") Then mejor = 0

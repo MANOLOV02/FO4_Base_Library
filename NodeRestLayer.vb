@@ -738,7 +738,7 @@ Friend Module NodeRestLayer
         Return local
     End Function
 
-    ''' <summary>rev-100 of the S5 closing (user decision D-S5-22 of 25-nov-2026: "Transform driven by a controller at rest" only when what is
+    ''' <summary>rev-100 of the S5 closing (user decision D-S5-22 of 25-nov-2026: "Transform set by its animation" only when what is
     ''' drawn differs from the file, in bits): does a component a controller wrote on <paramref name="drawn"/> differ from <paramref name="o"/>'s
     ''' local in the file (New Transform_Class of the shape / node) - the translation's x / y / z, the 9 of the rotation, the scale, each by
     ''' BitConverter.SingleToInt32Bits.</summary>
@@ -764,7 +764,7 @@ Friend Module NodeRestLayer
     End Function
 
     ''' <summary>rev-100 (D-S5-22): THE one seat that lists a block in a chain report's Driven - the blocks a controller at rest moves off the
-    ''' file's bits (<paramref name="cambio"/>, DrawnLocal), the notice "Transform driven by a controller at rest" and NoteExcluded's probe
+    ''' file's bits (<paramref name="cambio"/>, DrawnLocal), the notice "Transform set by its animation" and NoteExcluded's probe
     ''' (which reads Driven) both read it. Its callers: DrawnGlobalOrNothing (the Remounted branch and the chain walk) and
     ''' GameAttachLaw.MovedBoneWorlds.</summary>
     Friend Sub NoteDriven(report As ChainReport, o As NiAVObject, cambio As Boolean)
@@ -772,11 +772,20 @@ Friend Module NodeRestLayer
         report.Driven.Add(If(o?.Name?.String, ""))
     End Sub
 
+    ''' <summary>A block whose value at rest is not determinable, with why (DrawnLocal's hole; Nothing: none).</summary>
+    Friend Sub NoteHole(report As ChainReport, o As NiAVObject, hole As String)
+        If report Is Nothing OrElse hole Is Nothing Then Return
+        report.Holes.Add(hole)
+        report.HoleNodes.Add(If(o?.Name?.String, ""))
+    End Sub
+
     ''' <summary>What the layer does to the chain of a block (the block and its parents): the names of the blocks some controller
     ''' writes, in chain order from the block up, and the holes. Empty without controllers.</summary>
     Friend NotInheritable Class ChainReport
         Friend ReadOnly Driven As New List(Of String)
         Friend ReadOnly Holes As New List(Of String)
+        ''' <summary>The blocks of Holes, by name alone (NoteHole): the frame's line names them; why is its detail.</summary>
+        Friend ReadOnly HoleNodes As New List(Of String)
         ''' <summary>Ola 7e (user order 20-oct-2026): the blocks of the chain with a path controller at rest, drawn at the file's position.</summary>
         Friend ReadOnly Paths As New List(Of String)
         ''' <summary>Blocks the layer would move on a chain the shape draws as the file (SkinningHelper.NifOwnDrawnWorld: a skinned shape
@@ -798,6 +807,8 @@ Friend Module NodeRestLayer
         ''' <summary>rev-99: ChainReport.LooseExcluded, joined.</summary>
         Friend LooseExcluded As String
         Friend Hole As String
+        ''' <summary>ChainReport.HoleNodes, joined.</summary>
+        Friend HoleNodes As String
         Friend Path As String
     End Class
 
@@ -806,7 +817,7 @@ Friend Module NodeRestLayer
         If rep Is Nothing Then Return Nothing
         Dim join = Function(l As List(Of String)) If(l.Count = 0, Nothing, String.Join(", ", l.Distinct(StringComparer.Ordinal)))
         Dim r As New ShapeLayer With {.Driven = join(rep.Driven), .Excluded = join(rep.Excluded), .LooseExcluded = join(rep.LooseExcluded),
-                                      .Hole = join(rep.Holes), .Path = join(rep.Paths)}
+                                      .Hole = join(rep.Holes), .HoleNodes = join(rep.HoleNodes), .Path = join(rep.Paths)}
         If r.Driven Is Nothing AndAlso r.Excluded Is Nothing AndAlso r.LooseExcluded Is Nothing AndAlso r.Hole Is Nothing AndAlso r.Path Is Nothing Then Return Nothing
         Return r
     End Function
@@ -836,7 +847,7 @@ Friend Module NodeRestLayer
                 Dim localK = DrawnLocal(o, nif, origin, drivenK, holeK, onPathK, cambioK)
                 If localK Is Nothing Then Return Nothing
                 NoteDriven(report, o, cambioK)
-                If holeK IsNot Nothing Then report?.Holes.Add(holeK)
+                NoteHole(report, o, holeK)
                 If onPathK IsNot Nothing Then report?.Paths.Add(onPathK)
                 ' pre-S7 paso 9 (F1-2): the mount's parent x the local by o's UpdateWorldData (MundoDeNivel)
                 Return EngineCompositor.FromEngine(MundoDeNivel(o, localK, MotorDe(SkinningHelper.MountParentWorld()), sse))
@@ -865,7 +876,7 @@ Friend Module NodeRestLayer
                 If local Is Nothing Then Exit While
                 NoteDriven(report, cur, cambio)
                 anyDriven = anyDriven OrElse driven OrElse baseChanged
-                If hole IsNot Nothing Then report?.Holes.Add(hole)
+                NoteHole(report, cur, hole)
                 If onPath IsNot Nothing Then report?.Paths.Add(onPath)
                 cadena.Insert(0, (cur, local))
                 cur = Padre(nif, cur)

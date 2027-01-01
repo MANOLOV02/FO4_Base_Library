@@ -1523,13 +1523,13 @@ Friend NotInheritable Class Fo4DeferredTargets
     ''' Fo4DeferredPrograms.LightProgram): the frame's notice reports them (PreviewControl.FinishFo4Deferred).</summary>
     Friend ReadOnly SkippedLightTechniques As New List(Of (Technique As UInteger, Light As Integer))
 
-    ''' <summary>gates-v6 (rev-E16 / E19): the frame's notice of the lights RunLights could not draw - one line per technique (the
-    ''' reason), each light once under it ("rig light N"; the ambient alone "rig ambient"), PreviewGap. The one statement
+    ''' <summary>gates-v6 (rev-E16 / E19): the frame's notice of the lights RunLights could not draw - one line, each light once under it ("rig light N"; the ambient alone
+    ''' "rig ambient"), PreviewGap; the technique, its detail. The one statement
     ''' PreviewControl.FinishFo4Deferred and the gate use.</summary>
     Friend Shared Sub ReportSkippedLights(model As PreviewModel, skipped As IEnumerable(Of (Technique As UInteger, Light As Integer)))
         If model Is Nothing Then Return
         For Each sk In skipped
-                model.ReportUndrawn(If(sk.Light < 0, "rig ambient", $"rig light {sk.Light + 1}"), $"Light technique 0x{sk.Technique:X8} has no program: the light is not drawn", PreviewModel.FrameNoticeId.RigLightWithoutProgram)
+                model.ReportUndrawn(If(sk.Light < 0, "rig ambient", $"rig light {sk.Light + 1}"), "Shader not available: the light is not drawn", PreviewModel.FrameNoticeId.RigLightWithoutProgram, $"Light technique 0x{sk.Technique:X8}")
         Next
     End Sub
 

@@ -98,6 +98,10 @@ Public Module ArtObjectLaw
                 r.Nodes.Add((root, ""))
             End If
         End Using
+#If DEBUG Then
+        ' EstadoAbGate --render-effects [re-notices]'s subject: no installed file names a technique this law does not transcribe
+        If nif.IsActorEffect AndAlso Fo4GBufferConstants.GateMutantOn("ao-untraced-technique") Then r.Untraced = "GateTechnique"
+#End If
         Return r
     End Function
 
