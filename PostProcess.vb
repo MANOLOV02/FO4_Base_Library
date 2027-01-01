@@ -1436,6 +1436,11 @@ Friend NotInheritable Class SceneTargets
         _shownResized = True
     End Sub
 
+    ''' <summary>The picture of the last frame drawn, kept by <paramref name="reach"/> (PreviewControl.MeasureVisibleReach): the frame was let go, so it is in the display target the window's picture is not in.</summary>
+    Friend Sub KeepFor(reach As VisibleReach, withThem As Boolean)
+        reach.Keep(_otherRb, withThem)
+    End Sub
+
     ''' <summary>A frame starts: it is drawn into the display target the window's picture is not in.</summary>
     Public Sub BeginFrame()
         SwapDisplays()

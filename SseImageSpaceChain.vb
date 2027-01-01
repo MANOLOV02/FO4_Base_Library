@@ -230,10 +230,11 @@ Friend NotInheritable Class SseImageSpaceChain
     ''' summary). <paramref name="imgs"/> = the frame's image space (its IMGS: SseImageSpace); <paramref name="refractionNormals"/> = the
     ''' frame's refraction normals target (GL rows: EndD3dRowsStage turned it), 0 when the frame drew none; <paramref name="rows"/> = the
     ''' control's FrameRowMirror (the turn of the normals); <paramref name="setBackground"/> uploads the background's uniforms to
-    ''' Fragment_Present; <paramref name="emptyVao"/> = the attribute-less VAO of the app's full-screen triangle.</summary>
+    ''' Fragment_Present; <paramref name="emptyVao"/> = the attribute-less VAO of the app's full-screen triangle;
+    ''' <paramref name="keepMean"/> = the eye adapted to the frame before (its mean stays), for two frames compared under one exposure (PreviewControl.MeasureVisibleReach).</summary>
     Public Sub Run(engine As SseEnginePrograms, app As ImageSpaceAppPrograms, imgs As SseImageSpace, sceneTex As Integer, coverageTex As Integer,
                    bgShadowTex As Integer, refractionNormals As Integer, rows As FrameRowMirror, displayFbo As Integer,
-                   setBackground As Action(Of Shader_Base_Class), emptyVao As Integer)
+                   setBackground As Action(Of Shader_Base_Class), emptyVao As Integer, Optional keepMean As Boolean = False)
         Dim unpremultiply = app.Unpremultiply, actorInputs = app.ActorInputs, actorMean = app.ActorMean, present = app.Present
         Dim origen = Gl43.Origin                                     ' the caller's origin, restored after the chain
         ' The chain in D3D rows (ShadowGate --sse-refraction-rows mutant post-sse-rows-gl: the chain on GL rows).
@@ -300,7 +301,7 @@ Friend NotInheritable Class SseImageSpaceChain
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
             GL.Viewport(0, 0, 1, 1)
             Gl43.BindTextureUnit(0, TextureTarget.Texture2D, lastActor) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, lastWeight)
-            FullscreenPass.Draw(actorMean, emptyVao, 2)
+            If Not keepMean Then FullscreenPass.Draw(actorMean, emptyVao, 2)
 #If DEBUG Then
             GateMeanOverrides()
             ' ShadowGate --sse-post-law [sse-post-order]: 16LightAdapt drawn (the adaptation the steady state does not run).

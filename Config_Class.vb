@@ -453,6 +453,20 @@ Public Class Config_App
     ''' por default antes de la ola como avisos o errores, así que una config vieja las sigue viendo (ParityGate preview-notice-laws).</summary>
     Public Property Setting_ShowInfo As Boolean = True
 
+    ''' <summary>«Glow cut-off» (user decision of 31-dec-2026): how many levels of 255 an effect that fades out has to change the image to be fitted in view when the scene is framed; 0, room for the whole effect. Its own property and not
+    ''' one of CameraSettings, a structure: a configuration saved without it takes this default (PreviewControl.MeasureVisibleReach).</summary>
+    Public Property Setting_GlowCutoff As Integer
+        Get
+            Return _glowCutoff
+        End Get
+        Set(value As Integer)
+            _glowCutoff = Math.Clamp(value, 0, MaxGlowCutoff)                                       ' a file edited by hand: shown and used the same
+        End Set
+    End Property
+    Private _glowCutoff As Integer = Default_GlowCutoff
+    Public Const Default_GlowCutoff As Integer = 3
+    Public Const MaxGlowCutoff As Integer = 10
+
     Public Property Setting_RecalculateNormals As Boolean = True
 
     ''' <summary>pre-S7 paso 6c (P-NIVEL, decided by the user on 4-dic; rv-87): NPC Manager's «List level», the view's preference (never

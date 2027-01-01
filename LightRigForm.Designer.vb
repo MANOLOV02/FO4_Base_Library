@@ -128,6 +128,8 @@ Partial Class LightRigForm
         chkResetAngles = New CheckBox()
         chkResetZoom = New CheckBox()
         chkFreezeCamera = New CheckBox()
+        lblGlowCutoff = New Label()
+        tGlowCutoff = New TinySliderTextBox()
         grpFloor = New GroupBox()
         grpNotices = New GroupBox()
         chkShowErrors = New CheckBox()
@@ -1114,7 +1116,7 @@ Partial Class LightRigForm
         TabsMain.Location = New Point(0, 0)
         TabsMain.Name = "TabsMain"
         TabsMain.SelectedIndex = 0
-        TabsMain.Size = New Size(874, 621)
+        TabsMain.Size = New Size(874, 655)
         TabsMain.TabIndex = 0
         ' 
         ' TabLights
@@ -1134,7 +1136,7 @@ Partial Class LightRigForm
         TabLights.Location = New Point(4, 24)
         TabLights.Name = "TabLights"
         TabLights.Padding = New Padding(3)
-        TabLights.Size = New Size(866, 593)
+        TabLights.Size = New Size(866, 627)
         TabLights.TabIndex = 0
         TabLights.Text = "Lights and shadows"
         ' 
@@ -1155,7 +1157,7 @@ Partial Class LightRigForm
         TabRender.Location = New Point(4, 24)
         TabRender.Name = "TabRender"
         TabRender.Padding = New Padding(3)
-        TabRender.Size = New Size(866, 593)
+        TabRender.Size = New Size(866, 627)
         TabRender.TabIndex = 1
         TabRender.Text = "Rendering"
         ' 
@@ -1430,9 +1432,11 @@ Partial Class LightRigForm
         grpCamera.Controls.Add(chkResetAngles)
         grpCamera.Controls.Add(chkResetZoom)
         grpCamera.Controls.Add(chkFreezeCamera)
+        grpCamera.Controls.Add(lblGlowCutoff)
+        grpCamera.Controls.Add(tGlowCutoff)
         grpCamera.Location = New Point(12, 290)
         grpCamera.Name = "grpCamera"
-        grpCamera.Size = New Size(418, 100)
+        grpCamera.Size = New Size(418, 134)
         grpCamera.TabIndex = 2
         grpCamera.TabStop = False
         grpCamera.Text = "Camera"
@@ -1467,12 +1471,40 @@ Partial Class LightRigForm
         chkFreezeCamera.Text = "Completely freeze camera on model change"
         ToolTip1.SetToolTip(chkFreezeCamera, "Keep the camera fully frozen when the loaded NIF changes (be sure to uncheck it for different size nifs).")
         ' 
+        ' lblGlowCutoff
+        ' 
+        lblGlowCutoff.AutoSize = True
+        lblGlowCutoff.Location = New Point(11, 100)
+        lblGlowCutoff.Name = "lblGlowCutoff"
+        lblGlowCutoff.TabIndex = 3
+        lblGlowCutoff.Text = "Glow cut-off"
+        ' 
+        ' tGlowCutoff
+        ' 
+        tGlowCutoff.AccentColor = SystemColors.HotTrack
+        tGlowCutoff.BackColor = SystemColors.Control
+        tGlowCutoff.DisplayFormat = "0"
+        tGlowCutoff.LargeChange = 1R
+        tGlowCutoff.Location = New Point(90, 94)
+        tGlowCutoff.MinimumSize = New Size(100, 24)
+        tGlowCutoff.Name = "tGlowCutoff"
+        tGlowCutoff.ShowTicks = True
+        tGlowCutoff.Size = New Size(316, 28)
+        tGlowCutoff.SmallChange = 1R
+        tGlowCutoff.TabIndex = 4
+        tGlowCutoff.TextBoxTextAlign = HorizontalAlignment.Right
+        tGlowCutoff.ThumbColor = SystemColors.HotTrack
+        tGlowCutoff.ThumbRadius = 4F
+        tGlowCutoff.TickFrequency = 1R
+        tGlowCutoff.TrackColor = SystemColors.ControlDark
+        ToolTip1.SetToolTip(tGlowCutoff, "How faint a glow or smoke can be and still be fitted in view when a model opens, out of 255. 0 leaves room for the whole effect. Solid parts always fit.")
+        ' 
         ' grpNotices
         ' 
         grpNotices.Controls.Add(chkShowErrors)
         grpNotices.Controls.Add(chkShowWarnings)
         grpNotices.Controls.Add(chkShowInfo)
-        grpNotices.Location = New Point(12, 528)
+        grpNotices.Location = New Point(12, 562)
         grpNotices.Name = "grpNotices"
         grpNotices.Size = New Size(418, 52)
         grpNotices.TabIndex = 8
@@ -1518,7 +1550,7 @@ Partial Class LightRigForm
         grpFloor.Controls.Add(nudFloorStep)
         grpFloor.Controls.Add(lblFloorColor)
         grpFloor.Controls.Add(cmbFloorColor)
-        grpFloor.Location = New Point(12, 400)
+        grpFloor.Location = New Point(12, 434)
         grpFloor.Name = "grpFloor"
         grpFloor.Size = New Size(418, 118)
         grpFloor.TabIndex = 3
@@ -1607,7 +1639,7 @@ Partial Class LightRigForm
         grpShaderDebug.Controls.Add(lblDebugViewHelp)
         grpShaderDebug.Location = New Point(444, 350)
         grpShaderDebug.Name = "grpShaderDebug"
-        grpShaderDebug.Size = New Size(418, 168)
+        grpShaderDebug.Size = New Size(418, 202)
         grpShaderDebug.TabIndex = 6
         grpShaderDebug.TabStop = False
         grpShaderDebug.Text = "Shader debug view"
@@ -1634,7 +1666,7 @@ Partial Class LightRigForm
         '
         lblDebugViewHelp.Location = New Point(11, 52)
         lblDebugViewHelp.Name = "lblDebugViewHelp"
-        lblDebugViewHelp.Size = New Size(395, 106)
+        lblDebugViewHelp.Size = New Size(395, 140)
         lblDebugViewHelp.TabIndex = 2
         '
         ' grpImaging
@@ -1731,7 +1763,7 @@ Partial Class LightRigForm
         btnResetRender.ImageAlign = ContentAlignment.MiddleRight
         btnResetRender.ImageKey = "AgtReload"
         btnResetRender.ImageList = IconsSmall
-        btnResetRender.Location = New Point(444, 528)
+        btnResetRender.Location = New Point(444, 562)
         btnResetRender.Name = "btnResetRender"
         btnResetRender.Size = New Size(418, 27)
         btnResetRender.TabIndex = 7
@@ -1745,7 +1777,7 @@ Partial Class LightRigForm
         AutoScaleDimensions = New SizeF(7F, 15F)
         AutoScaleMode = AutoScaleMode.Font
         AutoScroll = True
-        ClientSize = New Size(874, 621)
+        ClientSize = New Size(874, 655)
         Controls.Add(TabsMain)
         FormBorderStyle = FormBorderStyle.FixedDialog
         MaximizeBox = False
@@ -1871,6 +1903,8 @@ Partial Class LightRigForm
     Friend WithEvents chkResetAngles As CheckBox
     Friend WithEvents chkResetZoom As CheckBox
     Friend WithEvents chkFreezeCamera As CheckBox
+    Friend WithEvents lblGlowCutoff As Label
+    Friend WithEvents tGlowCutoff As TinySliderTextBox
     Friend WithEvents grpFloor As GroupBox
     Friend WithEvents grpNotices As GroupBox
     Friend WithEvents chkShowErrors As CheckBox

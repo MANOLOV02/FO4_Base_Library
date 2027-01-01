@@ -22,6 +22,8 @@ Partial Public Class LightRigForm
     ''' camara, grilla). Los hosts que necesitan RECARGAR geometria (no solo repintar) se enganchan aca:
     ''' recalcular normales o cambiar el welding invalida la geometria ya subida a la GPU.</summary>
     Public Event RenderSettingsChanged()
+    ''' <summary>«Glow cut-off» changed (user decision of 31-dec-2026): the view behind is framed again at once (PreviewControl.FrameForGlowCutoff). Not RenderSettingsChanged, which reloads the geometry.</summary>
+    Public Event GlowCutoffChanged()
 
     ' S5 F4.6 (D-S5-3, 15-nov-2026; P-S5-f): la casilla "Render hidden segments" esta HABILITADA en las tres apps y es la misma ley en
     ' todas (prendida: todo, con el aviso de lo que el juego oculta; apagada: como el juego). Lo unico por app es su default
@@ -276,6 +278,8 @@ Partial Public Class LightRigForm
         chkResetAngles.Checked = Config_App.Current.Settings_Camara.ResetAngles
         chkResetZoom.Checked = Config_App.Current.Settings_Camara.ResetZoom
         chkFreezeCamera.Checked = Config_App.Current.Settings_Camara.FreezeCamera
+        tGlowCutoff.Maximum = Config_App.MaxGlowCutoff
+        tGlowCutoff.Value = Config_App.Current.Setting_GlowCutoff
         ActualizarHabilitadoCamara()
 
         chkFloorEnabled.Checked = Config_App.Current.Settings_RenderGrid.Enabled
@@ -454,6 +458,8 @@ Partial Public Class LightRigForm
         Config_App.Current.Setting_ShowWarnings = True
         Config_App.Current.Setting_ShowInfo = True
         Config_App.Current.Settings_Camara = Config_App.Default_CameraSettings
+        Dim corte = Config_App.Current.Setting_GlowCutoff
+        Config_App.Current.Setting_GlowCutoff = Config_App.Default_GlowCutoff
         Config_App.Current.Settings_RenderGrid = Config_App.Default_RenderGrid_Settings
         Config_App.Current.Setting_RenderGridColor = Config_App.Default_RenderGridColor().Name   ' the one default (Config_Class, Q17)
         Dim isSse = Config_App.Current.Game = Config_App.Game_Enum.Skyrim
@@ -471,6 +477,7 @@ Partial Public Class LightRigForm
         CargarPestanaRender()
         _preventchanges = False
         VolcarRenderEnModelo()
+        If corte <> Config_App.Default_GlowCutoff Then RaiseEvent GlowCutoffChanged()
         ' `VolcarRenderEnModelo` levanta RenderSettingsChanged (recarga de geometria) y eso ya repinta,
         ' asi que la vista de depuracion vuelta a None se ve sin un evento extra.
     End Sub
@@ -673,6 +680,14 @@ Partial Public Class LightRigForm
                                                        ActualizarHabilitadoCamara()
                                                        VolcarRenderEnModelo()
                                                    End Sub
+        ' El deslizante escribe enteros: mientras se arrastra pasa por valores partidos, y sólo un entero nuevo encuadra. Con la cámara congelada sigue habilitado: guarda el valor y la vista no se mueve.
+        AddHandler tGlowCutoff.ValueChanged, Sub(sender, e)
+                                                 Dim corte = CInt(Math.Round(tGlowCutoff.Value))
+                                                 If _preventchanges OrElse corte = Config_App.Current.Setting_GlowCutoff Then Return
+                                                 Config_App.Current.Setting_GlowCutoff = corte
+                                                 RaiseEvent GlowCutoffChanged()
+                                             End Sub
+        AddHandler tGlowCutoff.DragEnded, Sub(sender, e) tGlowCutoff.Value = Config_App.Current.Setting_GlowCutoff
         AddHandler chkWelding.CheckedChanged, Sub(sender, e)
                                                   ActualizarHabilitadoWelding()
                                                   VolcarRenderEnModelo()

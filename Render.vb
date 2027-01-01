@@ -338,6 +338,7 @@ Public Class PreviewControl
     Private _appAoBlur As LazyProgram(Of AppAoBlur_Shader_Class)
     Private _shadowVisibilityView As LazyProgram(Of ShadowVisibilityView_Shader_Class)
     Private _textureAlpha As LazyProgram(Of TextureAlpha_Shader_Class)
+    Private _visibleReach As LazyProgram(Of VisibleReach_Shader_Class)
     ''' <summary>Fallout 4's edit views (Shader_Class_EditView, SpecFo4): the wireframe and the shader debug views - the game's shapes are drawn by its transcribed programs (SharedFo4Deferred).</summary>
     Public Property SharedEditViewFo4 As Shader_Class_EditView
         Get
@@ -420,6 +421,14 @@ Public Class PreviewControl
         Return p
     End Function
     Private _textureAlphaFailureTold As Boolean
+
+    ''' <summary>The program that measures how far the effects that fade out are seen (VisibleReach_Shader_Class), asked for by the first framing that needs it: never waited for nor thrown for. Nothing while it is being
+    ''' built, or when it could not be (<paramref name="failed"/>): then the framing with room for the whole effects stays.</summary>
+    Private Function VisibleReachProgram(ByRef failed As Boolean) As VisibleReach_Shader_Class
+        Dim p = _visibleReach?.PeekProgram(request:=True)
+        failed = p Is Nothing AndAlso _visibleReach IsNot Nothing AndAlso _visibleReach.Failed
+        Return p
+    End Function
     ''' <summary>Fallout 4's post app passes (ImageSpaceAppPrograms), each built on its first use.</summary>
     Friend SharedFo4PostApp As ImageSpaceAppPrograms
     ''' <summary>The six passes of the Skyrim SE SAO: their records in SharedSseEngine's image-space family (S4 F4.3).</summary>
@@ -630,6 +639,7 @@ Public Class PreviewControl
     Private Shared ReadOnly RowAppAoBlur As New SlotRow(Of AppAoBlur_Shader_Class)("SharedAppAoBlurShader", AppAoBlur_Shader_Class.Spec, Function(id) New AppAoBlur_Shader_Class(id))
     Private Shared ReadOnly RowShadowVisibilityView As New SlotRow(Of ShadowVisibilityView_Shader_Class)("SharedShadowVisibilityViewShader", ShadowVisibilityView_Shader_Class.Spec, Function(id) New ShadowVisibilityView_Shader_Class(id))
     Private Shared ReadOnly RowTextureAlpha As New SlotRow(Of TextureAlpha_Shader_Class)("TextureAlphaProgram", TextureAlpha_Shader_Class.Spec, Function(id) New TextureAlpha_Shader_Class(id))
+    Private Shared ReadOnly RowVisibleReach As New SlotRow(Of VisibleReach_Shader_Class)("VisibleReachProgram", VisibleReach_Shader_Class.Spec, Function(id) New VisibleReach_Shader_Class(id))
 
     ''' <summary>The control's own slots, (name, spec) in slot order (ProgramCatalog's app-sets).</summary>
     Friend Shared Function ControlSlotSpecs() As (Name As String, Spec As ProgramSpec)()
@@ -638,7 +648,7 @@ Public Class PreviewControl
                 (RowSseDecalBaseMark.Name, RowSseDecalBaseMark.Spec), (RowGroundShadow.Name, RowGroundShadow.Spec),
                 (RowShadowVisibility.Name, RowShadowVisibility.Spec),
                 (RowAppAoBlur.Name, RowAppAoBlur.Spec), (RowShadowVisibilityView.Name, RowShadowVisibilityView.Spec),
-                (RowTextureAlpha.Name, RowTextureAlpha.Spec)}
+                (RowTextureAlpha.Name, RowTextureAlpha.Spec), (RowVisibleReach.Name, RowVisibleReach.Spec)}
     End Function
 
     ''' <summary>F9: the GLControlSettings this control's context was made with (the one origin of the builder's hidden context).</summary>
@@ -865,6 +875,7 @@ Public Class PreviewControl
         _appAoBlur = ProgramSlot(RowAppAoBlur)
         _shadowVisibilityView = ProgramSlot(RowShadowVisibilityView)
         _textureAlpha = ProgramSlot(RowTextureAlpha)
+        _visibleReach = ProgramSlot(RowVisibleReach)
         SharedSseEngine = New SseEnginePrograms(_builder)
 #If DEBUG Then
         GateSets.Add(SharedSseEngine)
@@ -898,7 +909,7 @@ Public Class PreviewControl
     ''' their holder's (Fo4DeferredPrograms) and Skyrim SE's engine programs, the SAO's records included, SseEnginePrograms'.</summary>
     Private Iterator Function ProgramSlots() As IEnumerable(Of IProgramSlot)
         For Each s As IProgramSlot In {_editViewFo4, _editViewSse, _floor, _background, _sseDecalBaseMark, _groundShadow, _shadowVisibility,
-                                       _appAoBlur, _shadowVisibilityView, _textureAlpha}
+                                       _appAoBlur, _shadowVisibilityView, _textureAlpha, _visibleReach}
             If s IsNot Nothing Then Yield s
         Next
         If SharedFo4PostApp IsNot Nothing Then
@@ -2329,7 +2340,13 @@ Public Class PreviewControl
             Model.AssignMovedBones()
             RaiseEvent GeometriaCargada(Me, EventArgs.Empty)
             ' Display
-            If allowCameraReset AndAlso (needsCameraReset OrElse isNewShapeSet) Then ResetCamera()
+            If allowCameraReset AndAlso (needsCameraReset OrElse isNewShapeSet) Then
+                ResetCamera()
+            ElseIf isNewShapeSet Then
+                ForgetFramingDue()                                  ' what waited was of other shapes
+            Else
+                FrameOwed()
+            End If
             RefreshRender()
 
         ElseIf needsPoseUpdate Then
@@ -2831,6 +2848,9 @@ Public Class PreviewControl
         If Me.Height <= 0 Then Return
         Dim aspect As Single = Me.Width / CSng(Math.Max(1, Me.Height))
         Dim fovY = MathHelper.DegreesToRadians(PreviewFovYDegrees)
+#If DEBUG Then
+        If GateFovScale <> 1.0 Then fovY = CSng(2.0 * Math.Atan(Math.Tan(PreviewFovYDegrees * Math.PI / 360.0) * GateFovScale))
+#End If
         Dim farZ = EngineCameraLaw.FarWithoutWorld
         Dim n = EngineCameraLaw.NearDistance
         If Model IsNot Nothing AndAlso Model.meshes IsNot Nothing Then
@@ -2979,6 +2999,7 @@ Public Class PreviewControl
     Friend GateFrameMeanLuminance As Single = 0.0F
 #End If
     Private ReadOnly _sceneDepth As New SceneDepthCopy()
+    Private ReadOnly _reach As New VisibleReach()
     Private ReadOnly _refraction As RefractionTargets
     ''' <summary>The control's one sampler seat (S4 11e..11j): created first in Sub New(settings), kept for the control's whole life (Clean
     ''' releases its GL objects and closes it, never replaces it). Assigned only in Sub New (and by a Debug gate mutant).</summary>
@@ -3294,6 +3315,9 @@ Public Class PreviewControl
     ''' or Nothing when it can: the frame draws into the scene targets and Fo4DeferredTargets allocated. (A game's program error never
     ''' reaches RenderAll: RenderScene draws its card instead of the frame, S0 fase 7 rev-03.)</summary>
     Friend Function Fo4DeferredTargetsUnavailable() As String
+#If DEBUG Then
+        If GateNoFo4Targets Then Return "Deferred targets unavailable"
+#End If
         If _frameFbo = 0 OrElse _targets.HdrFramebuffer = 0 OrElse Not _fo4.Ensure(Me.Width, Me.Height) Then Return "Deferred targets unavailable"
         Return Nothing
     End Function
@@ -3785,6 +3809,7 @@ Public Class PreviewControl
         System.Array.Copy(PreviewModel.GateUnitChecked, _gateUnitCheckedMark, _gateUnitCheckedMark.Length)
         _gateFrameLogMarks = GateFrameLogMarks()
 #End If
+        If _reachReady Then MeasureVisibleReach(offscreen)
         Dim avisos = _builder.Notices
         _frameOffscreen = offscreen
         _keepShown = False
@@ -3901,7 +3926,7 @@ Public Class PreviewControl
                     SharedFo4PostApp.RequestAll()
                     _ssePost.Run(SharedSseEngine, SharedFo4PostApp, row.SseImageSpace, _targets.SceneTexture, _targets.CoverageTexture,
                                  _targets.BgShadowTexture, If(_Model.FrameRefractionActive, _refraction.NormalsTexture, 0), _rows,
-                                 _targets.DisplayFramebuffer, AddressOf SubirUniformsDeFondo, _bgVao)
+                                 _targets.DisplayFramebuffer, AddressOf SubirUniformsDeFondo, _bgVao, keepMean:=KeepsTheMean())
 #If DEBUG Then
                     If Fo4GBufferConstants.GateMutantOn("sse-t11-frame") Then GateFrameMeanLuminance = _ssePost.GateReadMean()
 #End If
@@ -3915,7 +3940,8 @@ Public Class PreviewControl
                     _fo4Post.Run(SharedFo4Deferred, SharedFo4PostApp.Unpremultiply, SharedFo4PostApp.ActorMean, SharedFo4PostApp.Present,
                                  row.Fo4ImageSpace, _targets.SceneTexture, _targets.CoverageTexture, _targets.BgShadowTexture,
                                  If(_Model.FrameRefractionActive, _refraction.NormalsTexture, 0), RefractionLaw.ImageSpaceConstants(False),
-                                 _targets.DisplayFramebuffer, AddressOf SubirUniformsDeFondo, _bgVao, If(_fo4GBufferThisFrame, _fo4.GlossTexture, 0), _rows)
+                                 _targets.DisplayFramebuffer, AddressOf SubirUniformsDeFondo, _bgVao, If(_fo4GBufferThisFrame, _fo4.GlossTexture, 0), _rows,
+                                 keepMean:=KeepsTheMean())
                 End If
                 _frameFbo = _targets.DisplayFramebuffer
                 _lastFrameHdrScene = True
@@ -4872,29 +4898,50 @@ Public Class PreviewControl
             UpdateProjection(True)                                  ' the camera stays: nothing to frame
             Return
         End If
+        ' the angles this view is left with: the framing of what turns to the camera is the one of the view it is drawn in (CenterCamera)
+        Encuadrar(oldcamera, Not Config_App.Current.Settings_Camara.ResetAngles And Not Force, Not Config_App.Current.Settings_Camara.ResetZoom And Not Force, Force, Nothing)
+    End Sub
+
+    ''' <summary>The framing asked for by the «Glow cut-off» slider (user decision of 31-dec-2026): always, at once, whether or not the camera was moved; its turn is kept and the distance is the framing's own. With
+    ''' «Freeze camera» on the value is only kept, for the next framing. A value that leaves nothing in a piece with nothing solid does not move the view: raising it never takes the eye away.</summary>
+    Public Sub FrameForGlowCutoff()
+        If Me.IsInDesignMode OrElse StaysFrozen(camera, False) Then Return
+        Dim espera = If(_reachDue, _framingDue), antes = If(camera.Optimaldistance <> 0, camera, Nothing)
+        If espera IsNot Nothing AndAlso StillItsOwn(espera) Then antes = espera.Before               ' the value before this one was not measured yet: the view it would leave is the one to leave
+        ForgetFramingDue()
+        Encuadrar(camera, conservaAngulos:=True, conservaZoom:=False, force:=False, antes:=antes)
+        UpdateRequired = True
+        Me.Invalidate()
+    End Sub
+
+    ''' <summary>The scene framed from <paramref name="oldcamera"/>, whose turn and relative zoom are kept when asked to. <paramref name="antes"/>: <see cref="FramingDue.Before"/>.</summary>
+    Private Sub Encuadrar(oldcamera As OrbitCamera, conservaAngulos As Boolean, conservaZoom As Boolean, force As Boolean, antes As OrbitCamera)
         Dim sinContestar As New HashSet(Of PreviewModel.RenderableMesh)(ReferenceEqualityComparer.Instance)
         camera = New OrbitCamera()
-        ' the angles this view is left with: the framing of what turns to the camera is the one of the view it is drawn in (CenterCamera)
-        Dim conservaAngulos = Not Config_App.Current.Settings_Camara.ResetAngles And Not Force
         Model.Unanswered = sinContestar
         Try
             CenterCamera(If(conservaAngulos, oldcamera.angleX, 0F), If(conservaAngulos, oldcamera.angleY, 0F))
         Finally
             Model.Unanswered = Nothing
         End Try
+        DejarLaVista(oldcamera, conservaAngulos, conservaZoom)
+        If sinContestar.Count > 0 Then _framingDue = New FramingDue(oldcamera, force, camera, sinContestar, conservaAngulos, conservaZoom, antes)
+        If SaleUnEfectoQueSeDesvanece() Then _reachDue = New FramingDue(oldcamera, force, camera, Array.Empty(Of PreviewModel.RenderableMesh)(), conservaAngulos, conservaZoom, antes)
+    End Sub
 
+    ''' <summary>A framing just made, left with the turn and the relative zoom of <paramref name="oldcamera"/> that are kept.</summary>
+    Private Sub DejarLaVista(oldcamera As OrbitCamera, conservaAngulos As Boolean, conservaZoom As Boolean)
         If conservaAngulos Then
             camera.angleX = oldcamera.angleX
             camera.angleY = oldcamera.angleY
             camera.UpdateDirectionFromAngles()
         End If
-        If Not Config_App.Current.Settings_Camara.ResetZoom And Not Force Then
+        If conservaZoom Then
             If oldcamera.Optimaldistance <> 0 Then
                 camera.distance *= (oldcamera.distance / oldcamera.Optimaldistance)
                 camera.distance = Math.Clamp(camera.distance, camera.MinDistance, camera.MaxDistance)
             End If
         End If
-        If sinContestar.Count > 0 Then _framingDue = New FramingDue(oldcamera, Force, camera, sinContestar)
     End Sub
 
     ''' <summary>«Freeze camera» leaves <paramref name="desde"/> where it is instead of framing from it: not one that has framed nothing yet, nor when the framing is asked for by name (<paramref name="force"/>).</summary>
@@ -4905,12 +4952,15 @@ Public Class PreviewControl
     ''' <summary>A framing made without knowing whether a shape paints (PreviewModel.OccupiesView: a texture on its way, or the program that asks it being built), so with room for it: the camera and the Force it
     ''' started from, to make it again, and how it left the camera.</summary>
     Private NotInheritable Class FramingDue
-        Friend ReadOnly From As OrbitCamera, Force As Boolean
+        Friend ReadOnly From As OrbitCamera, Force As Boolean, KeepsAngles As Boolean, KeepsZoom As Boolean
         ''' <summary>The shapes it gave room to without knowing whether they paint.</summary>
         Friend ReadOnly Unanswered As IReadOnlyCollection(Of PreviewModel.RenderableMesh)
+        ''' <summary>The view to go back to when the limit leaves nothing to frame: the one the «Glow cut-off» slider moved from. Nothing when a piece opens or is framed again by name.</summary>
+        Friend ReadOnly Before As OrbitCamera
         Private ReadOnly _left As OrbitCamera, _focus As Vector3, _distance As Single, _angleX As Single, _angleY As Single
-        Friend Sub New(from As OrbitCamera, force As Boolean, left As OrbitCamera, unanswered As IReadOnlyCollection(Of PreviewModel.RenderableMesh))
-            Me.From = from : Me.Force = force : Me.Unanswered = unanswered
+        Friend Sub New(from As OrbitCamera, force As Boolean, left As OrbitCamera, unanswered As IReadOnlyCollection(Of PreviewModel.RenderableMesh), keepsAngles As Boolean, keepsZoom As Boolean,
+                       before As OrbitCamera)
+            Me.Before = before : Me.From = from : Me.Force = force : Me.Unanswered = unanswered : Me.KeepsAngles = keepsAngles : Me.KeepsZoom = keepsZoom
             _left = left : _focus = left.FocusPosition : _distance = left.distance : _angleX = left.angleX : _angleY = left.angleY
         End Sub
         ''' <summary><paramref name="c"/> is still the camera it left: neither the user moved it nor a program put its own.</summary>
@@ -4920,9 +4970,39 @@ Public Class PreviewControl
     End Class
     Private _framingDue As FramingDue
 
-    ''' <summary>No framing waits: another one is asked for (ResetCamera), or the scene it was of goes (PreviewModel.Clean).</summary>
+    ''' <summary>A framing that waits may still be made: its camera is as it left it, and was not frozen meanwhile.</summary>
+    Private Function StillItsOwn(d As FramingDue) As Boolean
+        Return d.Stands(camera) AndAlso Not StaysFrozen(d.From, d.Force)
+    End Function
+
+    ''' <summary>No framing waits: another one is asked for (ResetCamera).</summary>
     Friend Sub ForgetFramingDue()
         _framingDue = Nothing
+        _reachDue = Nothing
+        _reachReady = False
+        _framingOwed = Nothing
+    End Sub
+
+    ''' <summary>The framing that waited when its scene was emptied (<see cref="SceneGoes"/>): the same scene loaded again is framed with it, which a reload of the same shapes does not ask for.</summary>
+    Private _framingOwed As FramingDue
+
+    ''' <summary>The scene goes (PreviewModel.Clean): what waited cannot be made with it.</summary>
+    Friend Sub SceneGoes()
+        Dim d = If(If(_reachDue, _framingDue), _framingOwed)
+        ForgetFramingDue()
+        If d IsNot Nothing AndAlso StillItsOwn(d) Then _framingOwed = d
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("framing-lost-in-reload") Then _framingOwed = Nothing   ' ShadowGate --visible-reach [glow-reload]
+#End If
+    End Sub
+
+    ''' <summary>The same shapes are back: the framing that waited for them is made again, as it was asked for.</summary>
+    Private Sub FrameOwed()
+        Dim d = _framingOwed
+        _framingOwed = Nothing
+        If d Is Nothing OrElse Not StillItsOwn(d) Then Return
+        camera = d.From
+        Encuadrar(d.From, d.KeepsAngles, d.KeepsZoom, d.Force, d.Before)
     End Sub
 
     ''' <summary>The framing that waited (<see cref="FramingDue"/>), looked at in every frame that has its textures. True: this frame is not to be shown - it was made again just now, or it waits for its program.
@@ -4931,12 +5011,12 @@ Public Class PreviewControl
     Friend Function SettleFraming() As Boolean
         Dim d = _framingDue, fallo = False
         If d Is Nothing Then Return False
-        Dim suya = d.Stands(camera)
+        Dim suya = StillItsOwn(d)
 #If DEBUG Then
         ' ShadowGate --palette-read [palette-camera] directed mutant: made again over the camera somebody moved.
-        If Fo4GBufferConstants.GateMutantOn("framing-over-the-moved-camera") Then suya = True
+        If Fo4GBufferConstants.GateMutantOn("framing-over-the-moved-camera") Then suya = Not StaysFrozen(d.From, d.Force)
 #End If
-        Dim vale = suya AndAlso Model.meshes.Count > 0 AndAlso Not StaysFrozen(d.From, d.Force)
+        Dim vale = suya AndAlso Model.meshes.Count > 0
         If vale AndAlso TextureAlphaProgram(fallo) Is Nothing AndAlso Not fallo Then Return True
         _framingDue = Nothing
         If Not vale OrElse fallo Then Return False
@@ -4949,9 +5029,289 @@ Public Class PreviewControl
 #End If
         If d.Unanswered.All(Function(m) Model.OccupiesView(m)) AndAlso Model.UnansweredAlphas = preguntas Then Return False
         camera = d.From
-        ResetCamera(d.Force)
+        ForgetFramingDue()
+        Encuadrar(d.From, d.KeepsAngles, d.KeepsZoom, d.Force, d.Before)
         Return True
     End Function
+
+    ' ---- THE VISIBLE REACH OF THE EFFECTS THAT FADE OUT (user decision of 31-dec-2026; docs\art_object\limite_visible_diseno.md) ----
+    ''' <summary>A framing made with room for whole effects that fade out (PreviewModel.FadesOut) and stick out of what is solid: it is made again, closer, once it is measured how far they are seen.</summary>
+    Private _reachDue As FramingDue
+    ''' <summary>The frame just drawn had everything the measure needs: the next one measures before it starts (RenderScene).</summary>
+    Private _reachReady As Boolean
+    Private _reachMeasuring As Boolean
+    ''' <summary>This view reads its pieces and gives them room whole, whatever they are drawn with (Wardrobe Manager's layers tool): nothing is measured.</summary>
+    Public Property FitsWholeEffects As Boolean
+
+    ''' <summary>Some effect that fades out sticks out of the box of what is solid: only then there is something to measure.</summary>
+    Private Function SaleUnEfectoQueSeDesvanece() As Boolean
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("reach-always") Then Return True                        ' ShadowGate --visible-reach [glow-none]
+#End If
+        If FitsWholeEffects OrElse Shader_Base_Class.DebugView <> ShaderDebugView.None Then Return False
+        Dim entran = Config_App.Current.Setting_GlowCutoff = 0                                       ' 0 (user decision of 1-jan-2027): room for the whole of them, as their shapes are
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("reach-measures-zero") Then entran = False              ' ShadowGate --visible-reach [glow-zero]
+#End If
+        If entran Then Return False
+        Dim mallas = MallasDelEncuadre(), efectos = mallas.Where(Function(m) Model.FadesOut(m)).ToList()
+        If efectos.Count = 0 Then Return False
+        Dim lo = New Vector3(Single.MaxValue), hi = New Vector3(Single.MinValue)
+        For Each m In mallas
+            If Not Model.FadesOut(m) Then SumarAlEncuadre(m, lo, hi)
+        Next
+        Dim lo2 = lo, hi2 = hi
+        For Each m In efectos : SumarAlEncuadre(m, lo2, hi2) : Next
+        Return lo2 <> lo OrElse hi2 <> hi
+    End Function
+
+    ''' <summary>In a frame with its textures: a framing waits for its measure, so this frame is not shown and the next one measures first. Who moved, put or froze the camera meanwhile keeps it.</summary>
+    Friend Function ReachWaits() As Boolean
+        Dim d = _reachDue
+        If d Is Nothing OrElse _reachMeasuring Then Return False
+        Dim fallo = False, p = VisibleReachProgram(fallo)
+        If fallo OrElse Not ReachStands(d) Then
+            _reachDue = Nothing
+            Return False
+        End If
+        _reachReady = p IsNot Nothing
+        Return True
+    End Function
+
+    ''' <summary>The framing may still be measured, asked when its frame waits and again when it is measured: its camera is its own, and the view is not a debug one, which shows no effect as it is.</summary>
+    Private Function ReachStands(d As FramingDue) As Boolean
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("reach-over-the-moved-camera") Then Return camera.Optimaldistance <> 0.0F          ' ShadowGate --visible-reach [glow-stays]
+#End If
+        Return StillItsOwn(d) AndAlso Shader_Base_Class.DebugView = ShaderDebugView.None
+    End Function
+
+    ''' <summary>THE MEASURE, before a frame starts: the scene is drawn twice from the framing that holds the whole effects, with their colour and without it, under the same exposure, and never shown; the card says where
+    ''' what changes more than the limit is, and the scene is framed again for that and for all that is solid (<see cref="ReachedCamera"/>). It is let go before it starts: only a program still being built or a texture on
+    ''' its way, which end by themselves, leave it waiting for the next frame. All else - a program that failed, the engine's targets not there, no offscreen ones, an error - leaves the framing as it is.</summary>
+    Private Sub MeasureVisibleReach(offscreen As Boolean)
+        _reachReady = False
+        Dim d = _reachDue, suya = camera, puesta As OrbitCamera = Nothing, fallo = False, p = VisibleReachProgram(fallo)
+        Dim suyaSigue = d IsNot Nothing AndAlso ReachStands(d)
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("reach-not-asked-again") Then suyaSigue = d IsNot Nothing                         ' ShadowGate --visible-reach [glow-stays]
+#End If
+        If Not suyaSigue OrElse p Is Nothing Then Return                                            ' the frame that comes decides (ReachWaits)
+        _reachDue = Nothing
+        If Not offscreen OrElse _renderFailure IsNot Nothing OrElse Not Model.Can_Render OrElse ProgramErrorCardText(FrameGameIsSse) IsNot Nothing Then Return
+        _reachUnfinished = False
+        _reachMeasuring = True
+        Try
+            puesta = ReachedCamera(d, p)
+        Catch ex As Exception
+            Dim msg = ex.Message
+            Logger.LogLazy(Function() $"[VISIBLE-REACH] not measured ({msg}): the framing has room for the whole effects")
+            puesta = Nothing
+            _reachUnfinished = False
+        Finally
+            Model.ReachStep = PreviewModel.VisibleReachStep.None
+            camera = suya
+            UpdateProjection(False)
+            _reachMeasuring = False
+            _framePending = False : _lastFramePending = False : _programCardInFrame = False : _keepShown = False : _statusDrawnInFrame = False
+            Model.StartFrameQuestions()
+            _reach.Free()
+#If DEBUG Then
+            GateGiveBackFrameLogs(_gateFrameLogMarks)
+#End If
+        End Try
+        If _reachUnfinished Then _reachDue = d : Return
+#If DEBUG Then
+        GateReachMeasures += 1
+#End If
+        If puesta Is Nothing Then Return
+        camera = puesta
+        UpdateProjection(True)
+    End Sub
+
+    ''' <summary>The camera the measure leaves instead of this one, the framing with room for the whole effects. Nothing: this one stays - it is never farther -, or the measure could not be finished (_reachUnfinished).</summary>
+    Private Function ReachedCamera(d As FramingDue, p As VisibleReach_Shader_Class) As OrbitCamera
+        Dim suya = camera, limite = Config_App.Current.Setting_GlowCutoff, haySolido = MallasDelEncuadre().Any(Function(m) Not Model.FadesOut(m))
+        Dim tanV = Math.Tan(PreviewFovYDegrees * Math.PI / 360.0), cuadro As New Vector2(CSng(tanV * Me.Width / Me.Height), CSng(tanV))
+        Dim vista As New OrbitCamera() With {.FocusPosition = suya.FocusPosition, .distance = suya.Optimaldistance, .Optimaldistance = suya.Optimaldistance, .MinDistance = suya.MinDistance, .MaxDistance = suya.MaxDistance,
+                                             .angleX = suya.angleX, .angleY = suya.angleY}
+        vista.UpdateDirectionFromAngles()
+#If DEBUG Then
+        ' ShadowGate --visible-reach [glow-again]'s directed mutant: measured from where the last measure left the eye, not from the framing with room for the whole effects
+        If _gateReachLeft > 0.0F AndAlso Fo4GBufferConstants.GateMutantOn("reach-from-the-last-one") Then vista.distance = _gateReachLeft
+#End If
+        camera = vista
+        If Not DrawForReach() Then Return Nothing
+        Dim enLaImagen = _reach.Measure(p, projection, cuadro, limite)
+#If DEBUG Then
+        _gateReach = (vista, GateFrameMean(), limite, cuadro, enLaImagen)
+#End If
+        If Not enLaImagen.HasValue AndAlso Not haySolido Then Return d.Before                       ' only an effect, and all of it fainter than the limit: the view the slider moved from, or room for all of it
+        Dim visto As VisibleReach.Seen? = Nothing
+        If enLaImagen.HasValue Then visto = VisibleReach.Seen.Of_(vista, enLaImagen.Value, cuadro)
+#If DEBUG Then
+        ' ShadowGate --visible-reach [glow-all-seen]'s directed mutant: what is seen taken as lying on the plane of the focus
+        If enLaImagen.HasValue AndAlso Fo4GBufferConstants.GateMutantOn("reach-on-the-focus-plane") Then
+            Dim i = enLaImagen.Value, z = CDbl(vista.distance)
+            i.Mn.Z = z : i.Mx.Z = z : i.Right = i.Mx.X / cuadro.X - z : i.Left = -i.Mn.X / cuadro.X - z : i.Up = i.Mx.Y / cuadro.Y - z : i.Down = -i.Mn.Y / cuadro.Y - z
+            visto = VisibleReach.Seen.Of_(vista, i, cuadro)
+        End If
+#End If
+        Dim e As (Foco As Vector3, Distancia As Single)?
+        Using PreviewModel.ScopeOf(Model)
+            e = EncuadreDeLosQueGiran(Nothing, Nothing, suya.angleX, suya.angleY, loVisto:=True, visto:=visto)
+        End Using
+        If Not e.HasValue OrElse Not e.Value.Distancia < suya.Optimaldistance Then Return Nothing
+        camera = New OrbitCamera()
+        PonerEncuadre(e.Value.Foco, e.Value.Distancia)
+#If DEBUG Then
+        If Not Fo4GBufferConstants.GateMutantOn("reach-shorter-zoom") Then                          ' ShadowGate --visible-reach [glow-zoom]
+#End If
+        camera.MaxDistance = suya.MaxDistance                                                       ' what it left out is still there to go back to
+#If DEBUG Then
+        End If
+#End If
+        camera.angleX = suya.angleX
+        camera.angleY = suya.angleY
+        camera.UpdateDirectionFromAngles()
+        If Not haySolido Then                                                                       ' looked at before it stays: an effect whose opacity goes with the angle it is seen at may show nothing from closer
+            If Not DrawForReach() Then Return Nothing
+            If Not _reach.Measure(p, projection, cuadro, limite).HasValue Then Return d.Before
+        End If
+        DejarLaVista(d.From, False, d.KeepsZoom)
+#If DEBUG Then
+        _gateReachLeft = camera.Optimaldistance
+#End If
+        Return camera
+    End Function
+
+    ''' <summary>A frame of the measure came out waiting for a program being built or for a texture on its way.</summary>
+    Private _reachUnfinished As Boolean
+
+    ''' <summary>The frame without their colour is seen by the eye adapted to the one that has it: what changes is their colour, not the exposure of all the rest.</summary>
+    Private Function KeepsTheMean() As Boolean
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("reach-own-exposure") Then Return False                ' ShadowGate --visible-reach [glow-reach]
+#End If
+        Return Model.ReachStep = PreviewModel.VisibleReachStep.WithoutColour
+    End Function
+
+    ''' <summary>The two frames of the measure, from the camera as it is, kept by <see cref="_reach"/>; False when one of them could not be drawn whole.</summary>
+    Private Function DrawForReach() As Boolean
+        _reach.Ensure(Me.Width, Me.Height)
+        For Each conEllos In {True, False}
+            Model.ReachStep = If(conEllos, PreviewModel.VisibleReachStep.WithAll, PreviewModel.VisibleReachStep.WithoutColour)
+            _framePending = False : _lastFramePending = False : _programCardInFrame = False : _keepShown = False
+            _frameOffscreen = True
+            Model.StartFrameQuestions()
+            _targets.BeginFrame()
+            _frameOpen = True
+            Try
+                DrawSceneFrame(True)
+            Finally
+                _frameOpen = False
+                _targets.EndFrame(False)                                            ' let go: the window keeps its picture
+            End Try
+            If _lastFramePending OrElse _programCardInFrame OrElse _statusDrawnInFrame Then
+                _reachUnfinished = _lastFramePending OrElse Not Model.TexturesReady
+#If DEBUG Then
+                If Fo4GBufferConstants.GateMutantOn("reach-waits-for-ever") Then _reachUnfinished = Not _programCardInFrame       ' ShadowGate --visible-reach [glow-no-targets]
+#End If
+                Return False
+            End If
+            _targets.KeepFor(_reach, conEllos)
+        Next
+        Return True
+    End Function
+
+#If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --visible-reach [glow-no-targets]): the card has no memory for Fallout 4's targets.</summary>
+    Friend GateNoFo4Targets As Boolean
+    ''' <summary>GATE ONLY: the next frame measures before it starts.</summary>
+    Friend ReadOnly Property GateReachReady As Boolean
+        Get
+            Return _reachReady
+        End Get
+    End Property
+    ''' <summary>GATE ONLY: the last frame drawn is not to be shown: another one is asked for.</summary>
+    Friend ReadOnly Property GateLastFramePending As Boolean
+        Get
+            Return _lastFramePending
+        End Get
+    End Property
+    ''' <summary>GATE ONLY: how many framings were measured.</summary>
+    Friend GateReachMeasures As Integer
+    ''' <summary>GATE ONLY: the height and the width of the view <see cref="GateFovScale"/> times larger around the same axis.</summary>
+    Friend GateFovScale As Double = 1.0
+    ''' <summary>GATE ONLY (ShadowGate --visible-reach [glow-all-seen]): from this camera, with a control and a view GateFovScale times larger than the frame judged - the same eye and the same pixels per degree -, the pixels outside
+    ''' that frame where an effect that fades out changes the image more than <paramref name="limit"/>, and the largest change there. Nothing: the frames could not be drawn whole.</summary>
+    Friend Function GateReachOutside(limit As Integer) As (Pixels As Integer, Largest As Integer, Inside As Integer)?
+        Dim pasos = CInt(GateFovScale)
+        EnsureContextCurrent()
+        ApplyResize(True)
+        If Not _targets.Ensure(Me.Width, Me.Height, Config_App.Current.Setting_BackColor) Then Return Nothing
+        _reachMeasuring = True
+        Try
+            If Not DrawForReach() Then Return Nothing
+            Return _reach.GateOutside(limit, Me.Width \ pasos, Me.Height \ pasos)
+        Finally
+            Model.ReachStep = PreviewModel.VisibleReachStep.None
+            _reachMeasuring = False
+            _framePending = False : _lastFramePending = False : _programCardInFrame = False : _keepShown = False : _statusDrawnInFrame = False
+        End Try
+    End Function
+    Private _gateReachLeft As Single
+    Private _gateReach As (Vista As OrbitCamera, Mean As Single, Limit As Integer, Tan As Vector2, Box As VisibleReach.InImage?)
+    ''' <summary>GATE ONLY: the limit the last measure used.</summary>
+    Friend ReadOnly Property GateReachLimit As Integer
+        Get
+            Return _gateReach.Limit
+        End Get
+    End Property
+    ''' <summary>GATE ONLY: the mean the last measure was seen with.</summary>
+    Friend ReadOnly Property GateReachMean As Single
+        Get
+            Return _gateReach.Mean
+        End Get
+    End Property
+    ''' <summary>GATE ONLY (ShadowGate --visible-reach [glow-reach]): the last measure made again on the processor, from two frames drawn from its camera with the one mean it had. Nothing when it gives the card's box, to what
+    ''' the two arithmetics can differ: a division of 2.5 ulp and the operations around it of half of one (GLSL 4.60 4.7.1), eight steps of a Single, and the depth, which GetTexImage gives one step of a Single away from
+    ''' the program's texelFetch on this driver (rev-f62), over the depth's own slope.</summary>
+    Friend Function GateReachDisagrees() As String
+        Dim suya = camera, m = _gateReach
+        If m.Vista Is Nothing Then Return "nothing was measured"
+        _reachMeasuring = True
+        Try
+            camera = m.Vista
+            Fo4GBufferConstants.GateAvgLumOverride = m.Mean
+            EnsureContextCurrent()
+            If Not _targets.Ensure(Me.Width, Me.Height, Config_App.Current.Setting_BackColor) OrElse Not DrawForReach() Then Return "its frames could not be drawn"
+            Dim otra = _reach.GateBox(projection, m.Tan, m.Limit)
+            If Not otra.HasValue OrElse Not m.Box.HasValue Then Return If(otra.HasValue = m.Box.HasValue, Nothing, $"the card {If(m.Box.HasValue, "has one", "has none")}, the processor {If(otra.HasValue, "has one", "has none")}")
+            ' the depth of a point is B / (A - 1 + 1 - d): a step of d moves it by step / (B / z), and every place goes with it
+            Dim t = m.Box.Value, c = otra.Value, rel = 8.0 * Math.Pow(2.0, -23) + Math.Pow(2.0, -24) * c.Mx.Z / -CDbl(projection.M43)
+            Dim pares = {(t.Mn.X, c.Mn.X), (t.Mn.Y, c.Mn.Y), (t.Mn.Z, c.Mn.Z), (t.Mx.X, c.Mx.X), (t.Mx.Y, c.Mx.Y), (t.Mx.Z, c.Mx.Z), (t.Right, c.Right), (t.Left, c.Left), (t.Up, c.Up), (t.Down, c.Down)}
+            Dim peor = pares.Max(Function(q) Math.Abs(q.Item1 - q.Item2))
+            Return If(peor > rel * 2.0 * c.Mx.Z, $"{peor:G4} of difference, {rel * 2.0 * c.Mx.Z:G4} at most", Nothing)     ' a side is the sum of two of the size of the depth
+        Finally
+            Fo4GBufferConstants.GateAvgLumOverride = Nothing
+            Model.ReachStep = PreviewModel.VisibleReachStep.None
+            camera = suya
+            UpdateProjection(False)
+            _reachMeasuring = False
+            _framePending = False : _lastFramePending = False : _programCardInFrame = False : _keepShown = False : _statusDrawnInFrame = False
+        End Try
+    End Function
+    ''' <summary>GATE ONLY: the eye adaptation of the last frame.</summary>
+    Friend Function GateFrameMean() As Single
+        Return If(FrameGameIsSse, _ssePost.GateReadMean(), _fo4Post.GateReadMean())
+    End Function
+#End If
+
+    ''' <summary>The nearest and the farthest surface of what fades out, in the middle of a frame (PreviewModel.DrawForwardStage).</summary>
+    Friend Sub DrawReachDepths(draw As Action(Of DepthFunction))
+        _reach.Depths(_frameFbo, draw)
+    End Sub
 
     Public Sub GetSceneBounds(ByRef min As Vector3, ByRef max As Vector3)
 #If DEBUG Then
@@ -4998,15 +5358,20 @@ Public Class PreviewControl
     ''' then comes closer, to the turn of its own view (<see cref="EncuadreDeLosQueGiran"/>). Every other reader of Minv / Maxv (the culling, the alpha list,
     ''' the shadow) asks where the mesh is in this frame and keeps them.</summary>
     Private Sub SumarAlEncuadre(mesh As PreviewModel.RenderableMesh, ByRef min As Vector3, ByRef max As Vector3)
-        Dim mn = mesh.MeshData.Meshgeometry.Minv, mx = mesh.MeshData.Meshgeometry.Maxv
+        Dim mn, mx As Vector3d
+        CajaDelEncuadre(mesh, mn, mx)
+        min = Vector3.ComponentMin(min, CType(mn, Vector3))
+        max = Vector3.ComponentMax(max, CType(mx, Vector3))
+    End Sub
+
+    Private Sub CajaDelEncuadre(mesh As PreviewModel.RenderableMesh, ByRef mn As Vector3d, ByRef mx As Vector3d)
+        mn = mesh.MeshData.Meshgeometry.Minv : mx = mesh.MeshData.Meshgeometry.Maxv
         Dim conGiro = Model.PuedeGirar(mesh)
 #If DEBUG Then
         ' WmMismaEscenaGate --mode edits [billboard-framing] directed mutant: the framing with the box of the turn the mesh holds.
         If Fo4GBufferConstants.GateMutantOn("billboard-framing-one-turn") Then conGiro = False
 #End If
         If conGiro Then SkinningHelper.CajaDeTodoGiro(mesh.MeshData.Shape, mesh.MeshData.Meshgeometry, mn, mx, Model.EsqueletoDe(mesh))
-        min = Vector3.ComponentMin(min, CType(mn, Vector3))
-        max = Vector3.ComponentMax(max, CType(mx, Vector3))
     End Sub
 
     ''' <summary>The scene framed (<see cref="FrameBox"/> on its box); with parts that turn to the camera, for the turn they have in the view this leaves, of angles
@@ -5043,8 +5408,11 @@ Public Class PreviewControl
     ''' not. It always ends: every second question halves the interval, and two neighbouring Singles, or an end that is not a number, have no Single between them. The
     ''' distance returned was asked and fits and the Single below it was asked and does not; but when nothing under the box of any turn fits, it is that box's, which holds
     ''' what is drawn but for the rounding of the two. When it does not come closer than that box from its own centre, that centre is asked too and the closer of the two
-    ''' is taken.</para></summary>
-    Private Function EncuadreDeLosQueGiran(minB As Vector3, maxB As Vector3, anguloX As Single, anguloY As Single) As (Foco As Vector3, Distancia As Single)?
+    ''' is taken.</para>
+    ''' <para><paramref name="loVisto"/>: the framing of what is solid and, of the effects that fade out (PreviewModel.FadesOut), only <paramref name="visto"/>, what is seen of them along the axes of the view
+    ''' (MeasureVisibleReach). Then the boxes are the pieces', not the scene's, and with nothing that turns it is the framing of what stands still.</para></summary>
+    Private Function EncuadreDeLosQueGiran(minB As Vector3, maxB As Vector3, anguloX As Single, anguloY As Single, Optional loVisto As Boolean = False,
+                                           Optional visto As VisibleReach.Seen? = Nothing) As (Foco As Vector3, Distancia As Single)?
 #If DEBUG Then
         ' WmMismaEscenaGate --mode edits directed mutants: [billboard-framing] the box of the turn the mesh holds, [billboard-framing-near] room for any turn.
         If Fo4GBufferConstants.GateMutantOn("billboard-framing-one-turn") OrElse Fo4GBufferConstants.GateMutantOn("billboard-framing-any-turn") Then Return Nothing
@@ -5053,7 +5421,7 @@ Public Class PreviewControl
         If Fo4GBufferConstants.GateMutantOn("billboard-framing-front-only") Then anguloX = 0F : anguloY = 0F
         GatePreguntasDelEncuadre = 0
 #End If
-        If Not Model.meshes.Any(Function(m) Model.PuedeGirar(m)) Then Return Nothing
+        If Not loVisto AndAlso Not Model.meshes.Any(Function(m) Model.PuedeGirar(m)) Then Return Nothing
         Dim vista As New OrbitCamera() With {.angleX = anguloX, .angleY = anguloY}
         vista.UpdateDirectionFromAngles()
         Dim derecha As New Vector3d(vista.right), adelante As New Vector3d(vista.Forward), arriba As New Vector3d(vista.upPlane)
@@ -5081,19 +5449,46 @@ Public Class PreviewControl
         ' the distance a box asks for from the view's focus: the farther side of the width and of the height, what comes towards the eye (OrbitCamera.Forward goes from
         ' the focus to it), and its farthest corner
         Dim pide = Function(caja As (Mn As Vector3d, Mx As Vector3d)) As Single
-                       Dim foco = enLaVista(New Vector3d(vista.FocusPosition)), lo = foco - caja.Mn, hi = caja.Mx - foco, lejos = Vector3d.ComponentMax(lo, hi)
-                       Return DistanciaDeEncuadre(CType(New Vector3d(lejos.X, hi.Y, lejos.Z) * 2.0, Vector3), CSng(lejos.Length))
+                       Dim foco = enLaVista(New Vector3d(vista.FocusPosition)), d = EngineCameraLaw.NearDistance
+                       If caja.Mn.X <= caja.Mx.X Then
+                           Dim lo = foco - caja.Mn, hi = caja.Mx - foco, lejos = Vector3d.ComponentMax(lo, hi)
+                           d = DistanciaDeEncuadre(CType(New Vector3d(lejos.X, hi.Y, lejos.Z) * 2.0, Vector3), CSng(lejos.Length))
+                       End If
+                       ' what is seen of the effects: its points, not their box - a round glow has none in its box's corners - with the margin of every framing, and nothing nearer than the game's near plane
+                       If visto.HasValue Then d = Math.Max(d, CSng(Math.Max(visto.Value.Asks(foco) * (1.0 + FramingMargin), visto.Value.Mx.Y - foco.Y + EngineCameraLaw.NearDistance)))
+                       Return d
                    End Function
+        ' a box of what is solid, with the one of what is seen: what the focus is the centre of
+        Dim conLoVisto = Function(caja As (Mn As Vector3d, Mx As Vector3d)) If(visto.HasValue, (Mn:=Vector3d.ComponentMin(caja.Mn, visto.Value.Mn), Mx:=Vector3d.ComponentMax(caja.Mx, visto.Value.Mx)), caja)
 
         ' the camera that frames the box of any turn, and what is drawn from it: what turns, and the box of what does not
-        Dim deTodoGiro = cajaEnLaVista(New Vector3d(minB), New Vector3d(maxB)), centroT = (minB + maxB) * 0.5F
+        Dim sumar = Function(a As (Mn As Vector3d, Mx As Vector3d), lo As Vector3d, hi As Vector3d) (Mn:=Vector3d.ComponentMin(a.Mn, lo), Mx:=Vector3d.ComponentMax(a.Mx, hi))
+        Dim nada = (Mn:=New Vector3d(Double.MaxValue), Mx:=New Vector3d(Double.MinValue)), mallas = MallasDelEncuadre(), mn, mx As Vector3d
+        If loVisto Then mallas = mallas.Where(Function(m) Not Model.FadesOut(m)).ToList()
+#If DEBUG Then
+        ' ShadowGate --visible-reach [glow-solid]'s directed mutant: what is solid left out too
+        If loVisto AndAlso visto.HasValue AndAlso Fo4GBufferConstants.GateMutantOn("reach-solid-too") Then mallas.Clear()
+#End If
+        Dim deTodoGiro = nada, centroT As Vector3
+        If loVisto Then
+            For Each m In mallas
+                CajaDelEncuadre(m, mn, mx)
+                If PreviewModel.RenderableMesh.NoVertexBox(CType(mn, Vector3), CType(mx, Vector3)) Then Continue For
+                Dim c = cajaEnLaVista(mn, mx)
+                deTodoGiro = sumar(deTodoGiro, c.Mn, c.Mx)
+            Next
+            If conLoVisto(deTodoGiro).Mn.X > conLoVisto(deTodoGiro).Mx.X Then Return Nothing
+            centroT = centroDe(conLoVisto(deTodoGiro))
+        Else
+            deTodoGiro = cajaEnLaVista(New Vector3d(minB), New Vector3d(maxB))
+            centroT = (minB + maxB) * 0.5F
+        End If
         vista.FocusPosition = centroT
         Dim distanciaT = pide(deTodoGiro)
         vista.distance = distanciaT
         Dim giran As New List(Of PreviewModel.RenderableMesh), camaraT = desdeLaVista()
-        Dim quietas = (Mn:=New Vector3d(Double.MaxValue), Mx:=New Vector3d(Double.MinValue)), primera = quietas, mn, mx As Vector3d
-        Dim sumar = Function(a As (Mn As Vector3d, Mx As Vector3d), lo As Vector3d, hi As Vector3d) (Mn:=Vector3d.ComponentMin(a.Mn, lo), Mx:=Vector3d.ComponentMax(a.Mx, hi))
-        For Each m In MallasDelEncuadre()
+        Dim quietas = nada, primera = nada
+        For Each m In mallas
             Dim g = m.MeshData.Meshgeometry
             If Model.PuedeGirar(m) AndAlso SkinningHelper.CajaHaciaLaCamara(m.MeshData.Shape, m.MeshData.Meshgeometry, camaraT, derecha, adelante, arriba, mn, mx, Model.EsqueletoDe(m)) Then
                 giran.Add(m)
@@ -5103,7 +5498,11 @@ Public Class PreviewControl
                 quietas = sumar(quietas, c.Mn, c.Mx)
             End If
         Next
-        If giran.Count = 0 Then Return Nothing
+        If giran.Count = 0 Then
+            If Not loVisto Then Return Nothing
+            vista.FocusPosition = centroDe(conLoVisto(quietas))
+            Return (vista.FocusPosition, pide(quietas))
+        End If
         primera = sumar(primera, quietas.Mn, quietas.Mx)
         ' what is drawn from the view, along its axes
         Dim dibujada = Function() As (Mn As Vector3d, Mx As Vector3d)
@@ -5128,10 +5527,10 @@ Public Class PreviewControl
                             Loop
                         End Function
 
-        vista.FocusPosition = centroDe(primera)
+        vista.FocusPosition = centroDe(conLoVisto(primera))
         vista.distance = pide(primera)
         Dim segunda = dibujada()
-        Dim centrado = centroDe(segunda)
+        Dim centrado = centroDe(conLoVisto(segunda))
 #If DEBUG Then
         ' WmMismaEscenaGate --mode edits [billboard-framing-ends] directed mutant: the framing asked again until one repeats itself, stopped at twice the bound the rule asks for.
         If Fo4GBufferConstants.GateMutantOn("billboard-framing-until-repeats") Then
@@ -5160,6 +5559,9 @@ Public Class PreviewControl
         PonerEncuadre(center, DistanciaDeEncuadre(size, size.Length * 0.5F))
     End Sub
 
+    ''' <summary>The room every framing leaves around what it fits.</summary>
+    Private Const FramingMargin As Single = 0.1F
+
     ''' <summary>The distance the framing gives a box of <paramref name="size"/> seen from the front (X its width, Z its height, Y its depth towards the eye) whose
     ''' points reach <paramref name="alcance"/> from the focus: it fits the view with the margin, and no point of what does not turn to the camera is nearer than
     ''' the game's near plane at any angle.</summary>
@@ -5178,8 +5580,8 @@ Public Class PreviewControl
         Dim fovX = 2.0F * CSng(Math.Atan(Math.Tan(fovY * 0.5F) * aspect))
         Dim distW = halfW / CSng(Math.Tan(fovX * 0.5F))
 
-        ' 6) Margen uniforme (p.ej. 15% extra)
-        Dim marginPct As Single = 0.1F
+        ' 6) Margen uniforme
+        Dim marginPct As Single = FramingMargin
         ' SUMAMOS la media profundidad para asegurar que el punto más cercano también entra en FOV
         Dim baseDistance As Single = halfD + Math.Max(distH, distW)
         Dim idealDistance As Single = baseDistance * (1.0F + marginPct)
@@ -5487,6 +5889,7 @@ Public Class PreviewControl
 
             _targets.Free()
             _sceneDepth.Free()
+            _reach.Free()
             _refraction.Free()
             _saoDepth.Free()
             _sao.Free()
@@ -13448,6 +13851,7 @@ Public Class PreviewModel
         ''' shader's SetupGeometry, EQUAL for the opaque batch, the billboard list's inherited mode), Fallout 4 by its
         ''' test / write rules. The one place Render, RenderOverlayLayer and ApplyMaterial read it from.</summary>
         Friend Function ResolveColourDepthState(material As MaterialData) As (Test As Boolean, Func As DepthFunction, Write As Boolean)
+            If Me.ParentModel.ReachDepthStep Then Return (True, If(Me.ParentModel.ReachStep = VisibleReachStep.Nearest, DepthFunction.Less, DepthFunction.Greater), True)
             Dim mb = material.MaterialBase
             Dim wire = MeshData.Shape.Wireframe
             If Me.ParentModel.FrameIsSse AndAlso Not wire AndAlso mb IsNot Nothing Then
@@ -14303,7 +14707,7 @@ Public Class PreviewModel
             GateNoteDecalRaster(GateDecalDraw.Colour, material)
 #End If
             ' The two-sided blended pair (front faces without writing, then back faces with the draw's write), as every colour draw.
-            If blendOn AndAlso faceMode = EffectiveFaceMode.DrawBoth Then
+            If blendOn AndAlso faceMode = EffectiveFaceMode.DrawBoth AndAlso Not pm.ReachDepthStep Then
                 GL.Enable(EnableCap.CullFace)
                 GL.CullFace(TriangleFace.Front)
                 GL.DepthMask(False)
@@ -15596,7 +16000,7 @@ Public Class PreviewModel
 
 
             Dim isTwoPassBlended As Boolean = False
-            If material.HasAlphaBlend AndAlso Not MeshData.Shape.Wireframe AndAlso faceMode = EffectiveFaceMode.DrawBoth Then
+            If material.HasAlphaBlend AndAlso Not MeshData.Shape.Wireframe AndAlso faceMode = EffectiveFaceMode.DrawBoth AndAlso Not Me.ParentModel.ReachDepthStep Then
                 isTwoPassBlended = True
             End If
 
@@ -15986,12 +16390,12 @@ Public Class PreviewModel
         Private Sub BeginComposition(mode As Integer)
             SceneComposition.SetBlend(mode)
             Dim pm = Me.ParentModel
-            If pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage Then pm.ParentControl.SetCompositionOutputs(SceneComposition.ScalesByColour(mode), SceneComposition.AddsLight(mode))
+            If pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage AndAlso Not pm.ReachDepthStep Then pm.ParentControl.SetCompositionOutputs(SceneComposition.ScalesByColour(mode), SceneComposition.AddsLight(mode))
         End Sub
 
         Private Sub EndComposition()
             Dim pm = Me.ParentModel
-            If pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage Then pm.ParentControl.EndCompositionOutputs()
+            If pm.FrameIsHdr AndAlso Not pm.FrameGBufferStage AndAlso Not pm.ReachDepthStep Then pm.ParentControl.EndCompositionOutputs()
         End Sub
 
         Private Enum EffectiveFaceMode
@@ -17795,7 +18199,7 @@ Public Class PreviewModel
         If Fo4GBufferConstants.GateMutantOn("empty-frame-notices-kept") Then descartarAviso = False
 #End If
         If descartarAviso Then DiscardFrameNotices()
-        ParentControl.ForgetFramingDue()                            ' the framing that waits is of the scene that goes
+        ParentControl.SceneGoes()                                   ' the framing that waits is of the scene that goes
         ' The meshes go, and with them the current texture set (derived from them, CurrentTextureSet). A load in flight is NOT
         ' cancelled here: the same scene reloaded waits for it (Process_Textures_GL), and a host that swaps the scene cancels it
         ' (CancelPendingTextureUploads).
@@ -18980,8 +19384,13 @@ Public Class PreviewModel
 
     ''' <summary>The colour draw of a list item (or its translucent decals' base step, <paramref name="decalBase"/>): a shape (<paramref name="layer"/> Nothing) or
     ''' one of its overlay layers. The one line every list draws with: DrawSequence, DrawForwardStage and RenderDisplayOverlays.</summary>
-    Private Shared Sub DrawColourItem(mesh As RenderableMesh, layer As OverlayMaterialLayer, projection As Matrix4, camera As OrbitCamera,
+    Private Sub DrawColourItem(mesh As RenderableMesh, layer As OverlayMaterialLayer, projection As Matrix4, camera As OrbitCamera,
                                       Optional decalBase As DecalBaseStep = DecalBaseStep.None)
+        Dim sinColor = layer Is Nothing AndAlso ReachStep = VisibleReachStep.WithoutColour AndAlso FadesOut(mesh)
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("reach-nothing-left-out") Then sinColor = False         ' ShadowGate --visible-reach [glow-own-image]
+#End If
+        If sinColor Then Return
         If layer Is Nothing Then mesh.Render(projection, camera, decalBase:=decalBase) Else mesh.RenderOverlayLayer(projection, camera, layer, decalBase:=decalBase)
     End Sub
 
@@ -19757,6 +20166,7 @@ Public Class PreviewModel
 
         ' The textures are here: the framing that waited for them.
         If FrameWaits(ParentControl.SettleFraming()) Then Exit Sub
+        If ParentControl.ReachWaits() Then ParentControl.MarkFramePending() : Exit Sub
 
         ' The floor stands for the world around the subject: it is not part of the engine scene, so it is drawn after the opaque
         ' finish and its composite (outside the SAO, user decision B) in both games and every mode (user decision A).
@@ -20009,6 +20419,59 @@ Public Class PreviewModel
 #End If
             If afterPost Then _displayOverlays.Add(New OverlayItem With {.Mesh = item.Mesh, .Layer = item.Layer}) Else DrawColourItem(item.Mesh, item.Layer, projection, camera)
         Next
+        If ReachStep = VisibleReachStep.WithAll Then DrawReachDepths(projection, camera)
+    End Sub
+
+    ''' <summary>What a frame of PreviewControl.MeasureVisibleReach is drawn for.</summary>
+    Friend Enum VisibleReachStep
+        ''' <summary>A frame as any other.</summary>
+        None
+        ''' <summary>The whole frame, and after its lists the depths of what fades out (<see cref="DrawReachDepths"/>).</summary>
+        WithAll
+        ''' <summary>The same frame - its near, its shadow maps, its depths, its exposure - without the colour of what fades out.</summary>
+        WithoutColour
+        ''' <summary>What fades out drawn again for its nearest surface, and for its farthest (RenderableMesh.ResolveColourDepthState).</summary>
+        Nearest
+        Farthest
+    End Enum
+    Friend ReachStep As VisibleReachStep
+
+    ''' <summary>A draw of <see cref="DrawReachDepths"/>: only its depth is kept.</summary>
+    Friend ReadOnly Property ReachDepthStep As Boolean
+        Get
+            Return ReachStep = VisibleReachStep.Nearest OrElse ReachStep = VisibleReachStep.Farthest
+        End Get
+    End Property
+
+    ''' <summary>AN EFFECT THAT FADES OUT (user decision of 31-dec-2026), by what its material declares as it is drawn (its record's swap included): the effect shader, blended, not a decal, and with no reflection of an environment
+    ''' (the flag, bit 7, the one the engine looks at: Fo4EffectTechnique), which is what a glass declares. All else - bodies, clothes, hair, lashes, weapons, whatever their transparency - is solid. One with overlay layers is
+    ''' solid: they paint with their own material.</summary>
+    Friend Function FadesOut(mesh As RenderableMesh) As Boolean
+        Dim md = mesh?.MeshData?.Material, mb = md?.MaterialBase, s = mesh?.MeshData?.Shape
+        If mb Is Nothing OrElse s Is Nothing OrElse s.Wireframe OrElse (s.OverlayLayers IsNot Nothing AndAlso s.OverlayLayers.Count > 0) Then Return False
+        Dim vidrio = mb.EnvironmentMapping, calcomania = md.EngineDecal(FrameIsSse)
+#If DEBUG Then
+        ' ShadowGate --visible-reach [glow-named]'s directed mutants: a glass, and a decal, taken as what fades out
+        If vidrio AndAlso Fo4GBufferConstants.GateMutantOn("reach-glass-too") Then vidrio = False
+        If calcomania AndAlso Fo4GBufferConstants.GateMutantOn("reach-decals-too") Then calcomania = False
+#End If
+        Return mb.IsBGEM() AndAlso Not vidrio AndAlso Not calcomania AndAlso mb.ResolveEngineAlpha().Blend
+    End Function
+
+    Private Sub DrawReachDepths(projection As Matrix4, camera As OrbitCamera)
+        Dim efectos = meshes.Where(Function(m) FadesOut(m) AndAlso DrawsShape(m) AndAlso InFrameView(m, Nothing, m.BoundsMin, m.BoundsMax)).ToList(), sucia = FrameDepthDirty
+        Try
+            ParentControl.DrawReachDepths(Sub(cual)
+                                              ReachStep = If(cual = DepthFunction.Less, VisibleReachStep.Nearest, VisibleReachStep.Farthest)
+                                              For Each m In efectos
+                                                  FrameDepthDirty = False                            ' SOFT reads the copy its colour draw read: the depth bound now is not the scene's
+                                                  DrawColourItem(m, Nothing, projection, camera)
+                                              Next
+                                          End Sub)
+        Finally
+            ReachStep = VisibleReachStep.WithAll
+            FrameDepthDirty = sucia
+        End Try
     End Sub
 
     ''' <summary>S5 F2.3: one group of the alpha pool (FrameAlphaGroups): its BSOrderedNode, the order the cull meets it in, its key and

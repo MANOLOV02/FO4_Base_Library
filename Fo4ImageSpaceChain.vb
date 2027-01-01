@@ -205,12 +205,13 @@ Friend NotInheritable Class Fo4ImageSpaceChain
     ''' <paramref name="gloss"/> = RT 0x1E of this frame's G-buffer in its D3D rows (Fo4DeferredTargets.GlossTexture) when the frame's
     ''' G-buffer stage ran, 0 otherwise (t3 = the clear's texel); <paramref name="refractionNormals"/> = the frame's refraction normals
     ''' target (in GL rows: EndD3dRowsStage turned it), 0 when the frame drew none (ISRefraction's IsActive [0x143E71D99]);
+    ''' <paramref name="keepMean"/> = the eye adapted to the frame before (its mean stays), for two frames compared under one exposure (PreviewControl.MeasureVisibleReach);
     ''' <paramref name="refractionTint"/> its Tint (RefractionLaw.ImageSpaceConstants); <paramref name="rows"/> = the control's
     ''' FrameRowMirror (the turn of the normals); <paramref name="setBackground"/> uploads the background's uniforms to Fragment_Present.</summary>
     Public Sub Run(progs As Fo4DeferredPrograms, unpremultiply As Shader_Base_Class, actorMean As Shader_Base_Class, present As Shader_Base_Class,
                    imgs As Fo4ImageSpace, sceneTex As Integer, coverageTex As Integer, bgShadowTex As Integer,
                    refractionNormals As Integer, refractionTint As Vector4, displayFbo As Integer, setBackground As Action(Of Shader_Base_Class),
-                   emptyVao As Integer, gloss As Integer, rows As FrameRowMirror)
+                   emptyVao As Integer, gloss As Integer, rows As FrameRowMirror, Optional keepMean As Boolean = False)
         Dim origen = Gl43.Origin                                     ' the caller's origin, restored after the chain
         ' D-S4-5: the chain in D3D rows (ShadowGate --sse-refraction-rows mutant post-fo4-rows-gl: the chain on GL rows, as S3).
         Dim turn = TurnRows("post-fo4-rows-gl")
@@ -264,7 +265,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             GL.Viewport(0, 0, 1, 1)
             Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _pyrActor(_pyrActor.Count - 1).Tex)
             Gl43.BindTextureUnit(1, TextureTarget.Texture2D, _pyrWeight(_pyrWeight.Count - 1).Tex)
-            FullscreenPass.Draw(actorMean, emptyVao, 2)
+            If Not keepMean Then FullscreenPass.Draw(actorMean, emptyVao, 2)
 #If DEBUG Then
             ' ShadowGate --effect-exposure: another frame's mean in place of this one's (written right after ActorMean, so the bright pass
             ' and the tonemap read it; the value as the three channels R11G11B10 stores).
