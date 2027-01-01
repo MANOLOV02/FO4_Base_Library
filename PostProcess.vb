@@ -1528,6 +1528,30 @@ Friend NotInheritable Class SceneTargets
         GL.DrawBuffers(If(enabled, 3, 2), SceneDrawBuffers)
     End Sub
 
+    Private _floorTex, _floorFbo As Integer
+
+    ''' <summary>THE FLOOR'S LAYER OF THE BACKGROUND (after <see cref="BeginFloorLayer"/>; 0 before the first): its display colour premultiplied by its fade, and the
+    ''' fade (RGBA16F, GL rows). The whole floor the camera sees, whatever the scene hides of it: what refracts reads beside its own pixel.</summary>
+    Public ReadOnly Property FloorLayerTexture As Integer
+        Get
+            Return _floorTex
+        End Get
+    End Property
+
+    ''' <summary>Binds the floor's layer and clears it: no floor (made by its first use).</summary>
+    Public Sub BeginFloorLayer()
+        If _floorTex = 0 Then
+            _floorTex = NewTarget(SizedInternalFormat.Rgba16f, _w, _h)
+            _floorFbo = Gl43.CreateFramebuffer()
+            Gl43.FramebufferTexture(_floorFbo, FramebufferAttachment.ColorAttachment0, _floorTex, 0)
+            Gl43.DrawBuffer(_floorFbo, DrawBufferMode.ColorAttachment0)
+        End If
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _floorFbo)
+        GL.Viewport(0, 0, _w, _h)
+        GL.ColorMask(True, True, True, True)
+        GL.ClearBuffer(ClearBuffer.Color, 0, New Single() {0.0F, 0.0F, 0.0F, 0.0F})
+    End Sub
+
     Private _addedLightTex, _weightsFbo As Integer
     ''' <summary>This frame has light added without hiding (attachment 6 cleared and written): every later draw scales or resets it.</summary>
     Private _addedLight As Boolean
@@ -1713,6 +1737,8 @@ Friend NotInheritable Class SceneTargets
         If _bgShadowTex <> 0 Then GL.DeleteTexture(_bgShadowTex) : _bgShadowTex = 0
         If _aoNormalTex <> 0 Then GL.DeleteTexture(_aoNormalTex) : _aoNormalTex = 0
         If _weightsFbo <> 0 Then GL.DeleteFramebuffer(_weightsFbo) : _weightsFbo = 0
+        If _floorFbo <> 0 Then GL.DeleteFramebuffer(_floorFbo) : _floorFbo = 0
+        If _floorTex <> 0 Then GL.DeleteTexture(_floorTex) : _floorTex = 0
         If _addedLightTex <> 0 Then GL.DeleteTexture(_addedLightTex) : _addedLightTex = 0
         If _snowSpecAlphaTex <> 0 Then GL.DeleteTexture(_snowSpecAlphaTex) : _snowSpecAlphaTex = 0
         If _displayRb <> 0 Then GL.DeleteRenderbuffer(_displayRb) : _displayRb = 0

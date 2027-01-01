@@ -903,7 +903,10 @@ Public Class Config_App
     End Sub
 
     Private _color As Color = Color.DarkGray
-    ''' <summary>The floor's colour (Setting_RenderGridColor). A config without the key starts on Default_RenderGridColor; a colour the
+    ''' <summary>The colour of the floor's tiles (Setting_RenderFloorColor; user, 1-jan-2027: chosen apart from the background's). A config without the key starts on
+    ''' Default_RenderFloorColor.</summary>
+    Private _colorPiso As Color = Default_RenderFloorColor()
+    ''' <summary>The colour of the floor's grout (Setting_RenderGridColor). A config without the key starts on Default_RenderGridColor; a colour the
     ''' user saved, the factory White of an older config included, is kept: no migration (user, pre_s7\decisiones_usuario.md:112-113).</summary>
     Private _colorGrod As Color = Default_RenderGridColor()
 
@@ -911,6 +914,18 @@ Public Class Config_App
         If _color = Color.Empty Then _color = Color.FromName(Setting_BackColorName)
         Return _color
     End Function
+    Public Function RenderFloorColor() As Color
+        If _colorPiso = Color.Empty Then _colorPiso = Color.FromName(Setting_RenderFloorColor)
+        Return _colorPiso
+    End Function
+    Public Property Setting_RenderFloorColor As String
+        Get
+            Return _colorPiso.Name
+        End Get
+        Set(value As String)
+            _colorPiso = Color.FromName(value)
+        End Set
+    End Property
     Public Function RenderGridColor() As Color
         If _colorGrod = Color.Empty Then _colorGrod = Color.FromName(Setting_RenderGridColor)
         Return _colorGrod
@@ -973,7 +988,11 @@ Public Class Config_App
     Public Shared Function Default_RenderGrid_Settings() As RenderGridSettings
         Return New RenderGridSettings With {.Enabled = False, .Size = 2000, .StepSize = 20}
     End Function
-    ''' <summary>THE ONE DEFAULT COLOUR OF THE FLOOR: LightGray, the Rendering tab's reset (user, pre_s7\decisiones_usuario.md:112, Q17). It
+    ''' <summary>THE ONE DEFAULT COLOUR OF THE FLOOR'S TILES: LightGray, a lighter grey than the background's (user, 1-jan-2027).</summary>
+    Public Shared Function Default_RenderFloorColor() As Color
+        Return Color.FromKnownColor(KnownColor.LightGray)
+    End Function
+    ''' <summary>THE ONE DEFAULT COLOUR OF THE FLOOR'S GROUT: LightGray, the Rendering tab's reset (user, pre_s7\decisiones_usuario.md:112, Q17). It
     ''' replaces the config's White and FloorRenderer's own ControlLight; LightRigForm's reset reads it.</summary>
     Public Shared Function Default_RenderGridColor() As Color
         Return Color.FromKnownColor(KnownColor.LightGray)

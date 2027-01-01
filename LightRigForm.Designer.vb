@@ -141,6 +141,8 @@ Partial Class LightRigForm
         nudFloorSize = New NumericUpDownCultura()
         lblFloorStep = New Label()
         nudFloorStep = New NumericUpDownCultura()
+        lblTileColor = New Label()
+        cmbTileColor = New ColorComboBox()
         lblFloorColor = New Label()
         cmbFloorColor = New ColorComboBox()
         grpShaderDebug = New GroupBox()
@@ -1515,7 +1517,7 @@ Partial Class LightRigForm
         grpNotices.Controls.Add(chkShowErrors)
         grpNotices.Controls.Add(chkShowWarnings)
         grpNotices.Controls.Add(chkShowInfo)
-        grpNotices.Location = New Point(12, 586)
+        grpNotices.Location = New Point(12, 620)
         grpNotices.Name = "grpNotices"
         grpNotices.Size = New Size(418, 52)
         grpNotices.TabIndex = 8
@@ -1559,11 +1561,13 @@ Partial Class LightRigForm
         grpFloor.Controls.Add(nudFloorSize)
         grpFloor.Controls.Add(lblFloorStep)
         grpFloor.Controls.Add(nudFloorStep)
+        grpFloor.Controls.Add(lblTileColor)
+        grpFloor.Controls.Add(cmbTileColor)
         grpFloor.Controls.Add(lblFloorColor)
         grpFloor.Controls.Add(cmbFloorColor)
         grpFloor.Location = New Point(12, 458)
         grpFloor.Name = "grpFloor"
-        grpFloor.Size = New Size(418, 118)
+        grpFloor.Size = New Size(418, 152)
         grpFloor.TabIndex = 3
         grpFloor.TabStop = False
         grpFloor.Text = "Floor"
@@ -1622,13 +1626,34 @@ Partial Class LightRigForm
         ToolTip1.SetToolTip(nudFloorStep, "Width and length of each square tile.")
         nudFloorStep.Value = New Decimal(New Integer() {1, 0, 0, 0})
         ' 
+        ' lblTileColor
+        ' 
+        lblTileColor.AutoSize = True
+        lblTileColor.Location = New Point(11, 88)
+        lblTileColor.Name = "lblTileColor"
+        lblTileColor.Size = New Size(64, 15)
+        lblTileColor.TabIndex = 3
+        lblTileColor.Text = "Floor color"
+        ' 
+        ' cmbTileColor
+        ' 
+        cmbTileColor.Dibuja = False
+        cmbTileColor.DrawMode = DrawMode.OwnerDrawFixed
+        cmbTileColor.DropDownStyle = ComboBoxStyle.DropDownList
+        cmbTileColor.Location = New Point(90, 84)
+        cmbTileColor.Name = "cmbTileColor"
+        cmbTileColor.SelectedColor = Color.Black
+        cmbTileColor.Size = New Size(290, 24)
+        cmbTileColor.TabIndex = 3
+        ToolTip1.SetToolTip(cmbTileColor, "Color of the floor tiles. White lights show it as chosen; colored lights tint it.")
+        ' 
         ' lblFloorColor
         ' 
         lblFloorColor.AutoSize = True
-        lblFloorColor.Location = New Point(11, 88)
+        lblFloorColor.Location = New Point(11, 122)
         lblFloorColor.Name = "lblFloorColor"
         lblFloorColor.Size = New Size(67, 15)
-        lblFloorColor.TabIndex = 3
+        lblFloorColor.TabIndex = 4
         lblFloorColor.Text = "Grout color"
         ' 
         ' cmbFloorColor
@@ -1636,11 +1661,11 @@ Partial Class LightRigForm
         cmbFloorColor.Dibuja = False
         cmbFloorColor.DrawMode = DrawMode.OwnerDrawFixed
         cmbFloorColor.DropDownStyle = ComboBoxStyle.DropDownList
-        cmbFloorColor.Location = New Point(90, 84)
+        cmbFloorColor.Location = New Point(90, 118)
         cmbFloorColor.Name = "cmbFloorColor"
         cmbFloorColor.SelectedColor = Color.Black
         cmbFloorColor.Size = New Size(290, 24)
-        cmbFloorColor.TabIndex = 3
+        cmbFloorColor.TabIndex = 4
         ToolTip1.SetToolTip(cmbFloorColor, "Tint of the recessed grout between tiles.")
         '
         ' grpShaderDebug
@@ -1650,7 +1675,7 @@ Partial Class LightRigForm
         grpShaderDebug.Controls.Add(lblDebugViewHelp)
         grpShaderDebug.Location = New Point(444, 350)
         grpShaderDebug.Name = "grpShaderDebug"
-        grpShaderDebug.Size = New Size(418, 226)
+        grpShaderDebug.Size = New Size(418, 260)
         grpShaderDebug.TabIndex = 6
         grpShaderDebug.TabStop = False
         grpShaderDebug.Text = "Shader debug view"
@@ -1774,7 +1799,7 @@ Partial Class LightRigForm
         btnResetRender.ImageAlign = ContentAlignment.MiddleRight
         btnResetRender.ImageKey = "AgtReload"
         btnResetRender.ImageList = IconsSmall
-        btnResetRender.Location = New Point(444, 586)
+        btnResetRender.Location = New Point(444, 620)
         btnResetRender.Name = "btnResetRender"
         btnResetRender.Size = New Size(418, 27)
         btnResetRender.TabIndex = 7
@@ -1788,7 +1813,7 @@ Partial Class LightRigForm
         AutoScaleDimensions = New SizeF(7F, 15F)
         AutoScaleMode = AutoScaleMode.Font
         AutoScroll = True
-        ClientSize = New Size(874, 679)
+        ClientSize = New Size(874, 713)
         Controls.Add(TabsMain)
         FormBorderStyle = FormBorderStyle.FixedDialog
         MaximizeBox = False
@@ -1930,6 +1955,8 @@ Partial Class LightRigForm
     Friend WithEvents nudFloorSize As NumericUpDownCultura
     Friend WithEvents lblFloorStep As Label
     Friend WithEvents nudFloorStep As NumericUpDownCultura
+    Friend WithEvents lblTileColor As Label
+    Friend WithEvents cmbTileColor As ColorComboBox
     Friend WithEvents lblFloorColor As Label
     Friend WithEvents cmbFloorColor As ColorComboBox
     Friend WithEvents grpShaderDebug As GroupBox

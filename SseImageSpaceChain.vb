@@ -231,10 +231,11 @@ Friend NotInheritable Class SseImageSpaceChain
     ''' frame's refraction normals target (GL rows: EndD3dRowsStage turned it), 0 when the frame drew none; <paramref name="rows"/> = the
     ''' control's FrameRowMirror (the turn of the normals); <paramref name="setBackground"/> uploads the background's uniforms to
     ''' Fragment_Present; <paramref name="emptyVao"/> = the attribute-less VAO of the app's full-screen triangle;
-    ''' <paramref name="keepMean"/> = the eye adapted to the frame before (its mean stays), for two frames compared under one exposure (PreviewControl.MeasureVisibleReach).</summary>
+    ''' <paramref name="keepMean"/> = the eye adapted to the frame before (its mean stays), for two frames compared under one exposure (PreviewControl.MeasureVisibleReach);
+    ''' <paramref name="floorLayer"/> = the floor, part of the background (SceneTargets.FloorLayerTexture, GL rows), 0 when the frame has none.</summary>
     Public Sub Run(engine As SseEnginePrograms, app As ImageSpaceAppPrograms, imgs As SseImageSpace, sceneTex As Integer, coverageTex As Integer,
                    bgShadowTex As Integer, refractionNormals As Integer, rows As FrameRowMirror, displayFbo As Integer,
-                   setBackground As Action(Of Shader_Base_Class), emptyVao As Integer, Optional keepMean As Boolean = False)
+                   setBackground As Action(Of Shader_Base_Class), emptyVao As Integer, Optional keepMean As Boolean = False, Optional floorLayer As Integer = 0)
         Dim unpremultiply = app.Unpremultiply, actorInputs = app.ActorInputs, actorMean = app.ActorMean, present = app.Present
         Dim origen = Gl43.Origin                                     ' the caller's origin, restored after the chain
         ' The chain in D3D rows (ShadowGate --sse-refraction-rows mutant post-sse-rows-gl: the chain on GL rows).
@@ -244,6 +245,7 @@ Friend NotInheritable Class SseImageSpaceChain
             rows.CopyMirrored(refractionNormals, ImageTarget.Texture2D, _normalsD3d, SizedInternalFormat.Rgba8)
             normals = _normalsD3d
         End If
+        Dim refraccion As Shader_Base_Class = Nothing
         Gl43.ClipControl(ClipOrigin.UpperLeft)
         Try
             ' 1. RT 1 and the actor's coverage (Fragment_Unpremultiply's o0 / o2; its o1 is Fallout 4's pyramid input, not attached here).
@@ -259,6 +261,7 @@ Friend NotInheritable Class SseImageSpaceChain
             Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment2, 0, 0)
             ' 2. ISRefraction (effect id 1; IsActive = the frame's refraction normals): t0 RT 1 FILT 1, t1 RT 0xD FILT 0 -> RT 2.
             Dim source = _rt1
+            If normals = 0 Then FreeRefraction()
             If normals <> 0 Then
                 Dim refr = engine.ImageSpaceProgram(RecRefraction)
                 refr.Use()
@@ -271,6 +274,9 @@ Friend NotInheritable Class SseImageSpaceChain
 #End If
                 Pass(refr, _rt2, _w, _h, {New ChainInput(0, _rt1, 0, 1), New ChainInput(1, t1, 0, 0)})
                 source = _rt2
+                RefractCoverage(app, refr, _rt1, _rt2, SseImageSpaceLaw.TargetSize(&H2, _w, _h).Format, coverageTex, normals, _w, _h, rows, turn, True)
+                RefractWeight(refr, _cov, normals, _w, _h)
+                refraccion = refr
             End If
             ' 3. The HDR over its source. The actor's pyramid inputs from the source (decision P3: the mean of the image the bloom and the
             '    tonemap read).
@@ -355,16 +361,7 @@ Friend NotInheritable Class SseImageSpaceChain
             Gl43.ClipControl(origen)
         End Try
         ' 4. The preview's composite over the background, into the display target (GL rows).
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, displayFbo)
-        GL.Viewport(0, 0, _w, _h)
-        present.Use()
-        present.SetBool("turnRows", turn)
-        setBackground(present)
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _present) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, coverageTex)
-        Gl43.BindTextureUnit(2, TextureTarget.Texture2D, bgShadowTex)
-        FullscreenPass.Draw(present, emptyVao, 3)
-        GL.DepthMask(True)
-        GL.Enable(EnableCap.DepthTest)
+        PresentFrame(present, _present, coverageTex, bgShadowTex, floorLayer, refraccion, normals, refractionNormals, displayFbo, setBackground, emptyVao, _w, _h, rows, turn, True)
     End Sub
 
 #If DEBUG Then
@@ -413,6 +410,7 @@ Friend NotInheritable Class SseImageSpaceChain
 #End If
 
     Public Sub Free()
+        FreeRefraction()
         For Each t In {_rt1, _rt2, _cov, _actor, _weight, _normalsD3d, _present, _rt1A, _mean, _rt16, _rt18}
             If t <> 0 Then GL.DeleteTexture(t)
         Next

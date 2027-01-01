@@ -559,6 +559,7 @@ Public Module FaceTintCompositor
             ("POST-APP-ACTORINPUTS", ImageSpaceAppSource.Fragment_ActorInputs),
             ("POST-APP-ACTORINPUTS-HELPER", ImageSpaceAppSource.ActorInputs_Helper),
             ("POST-APP-WEIGHTS", SceneComposition.Weights_Glsl),
+            ("POST-APP-WEIGH", ImageSpaceAppSource.Fragment_Weigh),
             ("SCENE-COMPOSITION-DRAW-HEAD", SceneComposition.DrawFootHead_Glsl),
             ("SCENE-COMPOSITION-DRAW-TAIL", SceneComposition.DrawFootTail_Glsl),
             ("SCENE-COMPOSITION-DRAW-SSE", SceneComposition.DrawFoot_Sse_Glsl),

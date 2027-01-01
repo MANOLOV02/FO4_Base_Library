@@ -795,7 +795,7 @@ Public Class PreviewControl
         Dim r As System.Collections.IList() = {PreviewModel.GateDrawLog, PreviewModel.GateDrawPlacementLog, GateSoftCopyColourDraws, PreviewModel.GatePrepassVaoLog,
                             PreviewModel.GateSseLitPasses, PreviewModel.GateSseLitUniforms, PreviewModel.GateSseEffectUniforms, PreviewModel.GateSseEffectTextures,
                             PreviewModel.GateSseRefractionDraws, PreviewModel.GateSsePrepassDrawn, PreviewModel.GateSseViewCuts,
-                            PreviewModel.GateSseCasterDraws, PreviewModel.GateDecalRasterLog, Fo4DeferredTargets.GateFo4SunLights}
+                            PreviewModel.GateSseCasterDraws, PreviewModel.GateDecalRasterLog, Fo4DeferredTargets.GateFo4SunLights, PreviewModel.GateActorShaderDraws}
         If Fo4GBufferConstants.GateMutantOn("gate-frame-logs-census-short") Then r = r.Where(Function(l) l Is Nothing OrElse l IsNot PreviewModel.GateDecalRasterLog).ToArray()
         Return r
     End Function
@@ -820,6 +820,7 @@ Public Class PreviewControl
         {"GateBuildLog", "the programs built: a pending frame's builds are real builds"},
         {"GateProgramDigests", "the digest of each GL program name built (the D4 instrument): a lifecycle, not a frame's"},
         {"GateClipObjects", "the clip objects' ledger by context (created / deleted): a lifecycle, not a frame's"},
+        {"GateReadLog", "the files read from the game's data, on any thread: a pending frame's reads are real reads"},
         {"GateSets", "the program holders made: a lifecycle, not a frame's"},
         {"GateProgramSites", "the programs created / deleted by site: a lifecycle, not a frame's"},
         {"GateProgByCtx", "the programs created / deleted by context: a lifecycle, not a frame's"},
@@ -3069,6 +3070,16 @@ Public Class PreviewControl
 #End If
 
 #If DEBUG Then
+    ''' <summary>GATE ONLY (ShadowGate --floor-background): the floor's layer of the background (0 before the first) and the factor on the background, GL rows after
+    ''' the frame.</summary>
+    Friend ReadOnly Property GateBackgroundTextures As (Floor As Integer, Factor As Integer)
+        Get
+            Return (_targets.FloorLayerTexture, _targets.BgShadowTexture)
+        End Get
+    End Property
+#End If
+
+#If DEBUG Then
     ''' <summary>GATE ONLY: the refraction-normals target of the last frame (0 before the first refraction pass).</summary>
     Friend ReadOnly Property RefractionNormalsTexture As Integer
         Get
@@ -3889,6 +3900,7 @@ Public Class PreviewControl
                 PaintBackground()
             End If
             Model.FrameIsHdr = hdr
+            If Model.Floor IsNot Nothing Then Model.Floor.CutTheScene = False
             If _renderFailure IsNot Nothing AndAlso Not GateHidesFailureCard() Then
                 ' The standing failure's card (RecordRenderFailure), on every repaint while it stands: the status card channel
                 Processing_Status(_renderFailure)
@@ -3913,6 +3925,7 @@ Public Class PreviewControl
             ' A status card drawn during the frame (textures still loading) is already in the display target.
             If hdr AndAlso Not _statusDrawnInFrame Then
                 Dim row = _Model.FrameImaging.Row
+                Dim piso = FloorLayer()
 #If DEBUG Then
                 ' ShadowGate --sse-refraction-rows (S4 F4.5): the gate's vertical ramp in the scene target, right before the post.
                 If GateSceneBeforePost IsNot Nothing Then GateSceneBeforePost(_targets.SceneTexture, _targets.CoverageTexture, _targets.BgShadowTexture,
@@ -3926,7 +3939,7 @@ Public Class PreviewControl
                     SharedFo4PostApp.RequestAll()
                     _ssePost.Run(SharedSseEngine, SharedFo4PostApp, row.SseImageSpace, _targets.SceneTexture, _targets.CoverageTexture,
                                  _targets.BgShadowTexture, If(_Model.FrameRefractionActive, _refraction.NormalsTexture, 0), _rows,
-                                 _targets.DisplayFramebuffer, AddressOf SubirUniformsDeFondo, _bgVao, keepMean:=KeepsTheMean())
+                                 _targets.DisplayFramebuffer, AddressOf SubirUniformsDeFondo, _bgVao, keepMean:=KeepsTheMean(), floorLayer:=piso)
 #If DEBUG Then
                     If Fo4GBufferConstants.GateMutantOn("sse-t11-frame") Then GateFrameMeanLuminance = _ssePost.GateReadMean()
 #End If
@@ -3937,11 +3950,10 @@ Public Class PreviewControl
                     SharedFo4Deferred.RequestImageSpace(Fo4ImageSpaceChain.Records)
                     SharedFo4PostApp.RequestAll()
                     ' The tonemap's t3: RT 0x1E of this frame's G-buffer, in its D3D rows like the chain's targets (D-S4-5).
-                    _fo4Post.Run(SharedFo4Deferred, SharedFo4PostApp.Unpremultiply, SharedFo4PostApp.ActorMean, SharedFo4PostApp.Present,
-                                 row.Fo4ImageSpace, _targets.SceneTexture, _targets.CoverageTexture, _targets.BgShadowTexture,
+                    _fo4Post.Run(SharedFo4Deferred, SharedFo4PostApp, row.Fo4ImageSpace, _targets.SceneTexture, _targets.CoverageTexture, _targets.BgShadowTexture,
                                  If(_Model.FrameRefractionActive, _refraction.NormalsTexture, 0), RefractionLaw.ImageSpaceConstants(False),
                                  _targets.DisplayFramebuffer, AddressOf SubirUniformsDeFondo, _bgVao, If(_fo4GBufferThisFrame, _fo4.GlossTexture, 0), _rows,
-                                 keepMean:=KeepsTheMean())
+                                 keepMean:=KeepsTheMean(), floorLayer:=piso)
                 End If
                 _frameFbo = _targets.DisplayFramebuffer
                 _lastFrameHdrScene = True
@@ -3967,6 +3979,14 @@ Public Class PreviewControl
             GpuStageClock.Mark("frame", False)
         End Try
     End Sub
+
+    ''' <summary>The floor as this frame's background has it (SceneTargets.FloorLayerTexture), 0 when the frame drew none. After the D3D-order stage: GL rows.</summary>
+    Private Function FloorLayer() As Integer
+        If _Model.Floor Is Nothing OrElse Not _Model.Floor.CutTheScene Then Return 0
+        _targets.BeginFloorLayer()
+        _Model.Floor.RenderLayer(projection, camera, _Model.FloorOffset)
+        Return _targets.FloorLayerTexture
+    End Function
 
     ''' <summary>THE DEBUG VIEW OF THE SHADOW VISIBILITY (shadows v3 §10.6): at the end of a frame view's frame (ShaderDebugViewLaw.IsFrameView; the game's frame ran
     ''' whole, its visibility pass included), one full-screen draw of ShadowVisibilityView_Shader_Class into the presented image (_frameFbo: the display target
@@ -18520,7 +18540,7 @@ Public Class PreviewModel
 
         ''' <summary>THE RIG'S UP IRRADIANCE LUMA (APP, one owner; Ola SSE S1 F2.5, user decision rev-06 "Usa los Rigs de la app"): the luma
         ''' (Shader_Base_Class.Luma, the one owner of the weights) of AmbientSky + sum_i diffuse_i * max(dir_i.z, 0) over the four lights in
-        ''' ShadowMapMath.LuzDelRig order, Single arithmetic in this order. Two readers: the floor's exposure (FloorGrid.Render) and Skyrim
+        ''' ShadowMapMath.LuzDelRig order, Single arithmetic in this order. Two readers: the floor's light (Levelled) and Skyrim
         ''' SE's CharacterLight input t11 (CharacterLightLuminance, set by ResolveFrameLights). A rig value by design: the engine's t11 is
         ''' the adapted luminance of its HDR (0x1420D7608, 0x14153D120; s1_re.md 6), which the rig replaces (rev-06).</summary>
         Friend Function UpIrradianceLuma() As Single
@@ -18529,6 +18549,33 @@ Public Class PreviewModel
                 upLighting += DifusoDeLuz(i) * Math.Max(DirDeLuz(i).Z, 0.0F)
             Next
             Return Shader_Base_Class.Luma(upLighting)
+        End Function
+
+        ''' <summary>These lights, authored in display values (Skyrim SE's frame, ResolveFrameLights), in linear ones, as Fallout 4's frame has them: each light decoded, and the ground's
+        ''' ambient before its level (<paramref name="groundLevel"/>, a ratio of radiances).</summary>
+        Friend Function Decoded(groundLevel As Single) As LightRigUniforms
+            Dim r = Me
+            r.AmbientSky = Shader_Base_Class.Vector_to_Linear(AmbientSky)
+            If groundLevel > 0.0F Then r.AmbientGround = Shader_Base_Class.Vector_to_Linear(AmbientGround / groundLevel) * groundLevel
+            r.KeyDiffuse = Shader_Base_Class.Vector_to_Linear(KeyDiffuse)
+            r.Fill0Diffuse = Shader_Base_Class.Vector_to_Linear(Fill0Diffuse)
+            r.Fill1Diffuse = Shader_Base_Class.Vector_to_Linear(Fill1Diffuse)
+            r.BackDiffuse = Shader_Base_Class.Vector_to_Linear(BackDiffuse)
+            Return r
+        End Function
+
+        ''' <summary>These lights over the luminance of what they put on a level surface: it gets a luminance of 1 whatever the rig's strength, in the tint of the lights (user decision,
+        ''' 1-jan-2027), and what leans gets more or less. A rig that puts nothing there has no such ratio: 1 everywhere, as the ground's shadow leaves it
+        ''' (AppShadowGlsl.Fragment_GroundShadow).</summary>
+        Friend Function Levelled() As LightRigUniforms
+            Dim r = Me, arriba = UpIrradianceLuma(), parte = If(arriba > 0.0F, 1.0F / arriba, 0.0F)
+            r.AmbientSky = If(arriba > 0.0F, AmbientSky * parte, Vector3.One)
+            r.AmbientGround = If(arriba > 0.0F, AmbientGround * parte, Vector3.One)
+            r.KeyDiffuse = KeyDiffuse * parte
+            r.Fill0Diffuse = Fill0Diffuse * parte
+            r.Fill1Diffuse = Fill1Diffuse * parte
+            r.BackDiffuse = BackDiffuse * parte
+            Return r
         End Function
 
         ''' <summary>Skyrim SE's CharacterLight input t11 of this frame (APP, rev-06 / rev-19): UpIrradianceLuma of these resolved lights,
@@ -18638,7 +18685,7 @@ Public Class PreviewModel
         _frameLights.CharacterLightLuminance = _frameLights.UpIrradianceLuma()
 
         ' DIRECCIONALIDAD DEL RIG, para el fondo radial. Es el mismo gesto que ya hace el piso con
-        ' `floorExposure`: resumir el rig en un escalar para decidir la apariencia de una superficie. Y usa
+        ' `Levelled`: resumir el rig en un escalar para decidir la apariencia de una superficie. Y usa
         ' la MISMA luma Rec.709 (Shader_Base_Class.Luma), sobre los difusos LINEALES, que es lo que el piso
         ' promedia en `upLuma`.
         '   d = |suma de las direcciones pesadas por luma| / (esa luma total + la del ambiente)
@@ -19573,7 +19620,7 @@ Public Class PreviewModel
 
     Public Property FloorOffset As Double = -0.00F
     ''' <summary>True while PreviewControl.RenderScene draws a frame into the HDR target of the FO4 post: the
-    ''' floor and the ground catcher write linear radiance, and what is drawn in display values (wireframes)
+    ''' floor only cuts the scene (FloorRenderer.Render), the ground catcher writes linear radiance, and what is drawn in display values (wireframes)
     ''' is held back for <see cref="RenderDisplayOverlays"/>.</summary>
     Friend Property FrameIsHdr As Boolean
 
@@ -20414,7 +20461,8 @@ Public Class PreviewModel
         If ParentControl.ReachWaits() Then ParentControl.MarkFramePending() : Exit Sub
 
         ' The floor stands for the world around the subject: it is not part of the engine scene, so it is drawn after the opaque
-        ' finish and its composite (outside the SAO, user decision B) in both games and every mode (user decision A).
+        ' finish and its composite (outside the SAO, user decision B) in both games and every mode (user decision A). With the post it is part of the background the
+        ' present composites (user decision 1-jan-2027): here it only cuts the scene (FloorRenderer.Render).
         If meshes.Count = 0 Then
             If Floor IsNot Nothing AndAlso Floor.Enabled = True Then Floor.Render(projection, camera, FloorOffset)
             ' S5 X16 (s5_propuesta.md 267 / 389): no mesh, but the source NIFs' shapes the loader left out (a Skyrim SE sky NIF): the
@@ -22606,6 +22654,16 @@ Public Class FloorRenderer
             Config_App.Current.Settings_RenderGrid = grid
         End Set
     End Property
+    ''' <summary>The colour of the tiles: Config_App.RenderFloorColor, written through Setting_RenderFloorColor by name, as <see cref="Color"/>.</summary>
+    Public Property TileColor As Color
+        Get
+            Return If(Config_App.Current Is Nothing, Config_App.Default_RenderFloorColor(), Config_App.Current.RenderFloorColor())
+        End Get
+        Set(value As Color)
+            If Config_App.Current Is Nothing Then Return
+            Config_App.Current.Setting_RenderFloorColor = value.Name
+        End Set
+    End Property
     ''' <summary>The grout colour: Config_App.RenderGridColor, written through Setting_RenderGridColor by name, as the Rendering tab
     ''' writes it (LightRigForm). No config: the one default colour, Config_App.Default_RenderGridColor.</summary>
     Public Property Color As Color
@@ -22649,6 +22707,11 @@ Public Class FloorRenderer
         GL.BindVertexArray(0)
     End Sub
 
+    ''' <summary>The frame's scene has the floor's cut (Render, a frame with the post): its background has the floor (PreviewControl.FloorLayer).</summary>
+    Friend CutTheScene As Boolean
+
+    ''' <summary>The floor in the frame being drawn: in the display target of a frame without the post, its picture; in the scene of a frame with it, its depth and nothing of the scene
+    ''' left where it is drawn - its picture is part of the background the present composites (<see cref="RenderLayer"/>).</summary>
     Public Sub Render(projection As Matrix4, camera As OrbitCamera, offsetZ As Double)
         If Not Enabled Then Exit Sub
 #If DEBUG Then
@@ -22661,13 +22724,53 @@ Public Class FloorRenderer
         If IsNothing(ParentControl) OrElse IsNothing(ParentControl.SharedFloorShader) Then Exit Sub
 
         GpuStageClock.Mark("floor", True)
+        Dim hdr = ParentControl.Model.FrameIsHdr
+        ' it replaces the scene where it is drawn, the light added and the factor on the background before it too (Skyrim SE's decals go before the floor)
+        If hdr Then ParentControl.SetCompositionOutputs(True, False)
+        Dim pass = If(hdr, FloorPass.Cut, FloorPass.Direct)
+#If DEBUG Then
+        ' ShadowGate --floor-background's mutants: [floor-character] the floor's light with a whole coverage in the game's scene, as before the floor was background;
+        ' [floor-hides] no cut
+        Dim enLaEscena = hdr AndAlso Fo4GBufferConstants.GateMutantOn("floor-feeds-the-scene")
+        If enLaEscena Then pass = FloorPass.Layer : GL.Enable(EnableCap.ColorLogicOp) : GL.LogicOp(LogicOp.Set)
+        If hdr AndAlso Fo4GBufferConstants.GateMutantOn("floor-not-cut") Then
+            CutTheScene = True
+            ParentControl.EndCompositionOutputs()
+            GpuStageClock.Mark("floor", False)
+            Return
+        End If
+#End If
+        Draw(pass, projection, camera, offsetZ)
+#If DEBUG Then
+        If enLaEscena Then GL.Disable(EnableCap.ColorLogicOp)
+#End If
+        If hdr Then ParentControl.EndCompositionOutputs()
+        CutTheScene = hdr
+        GpuStageClock.Mark("floor", False)
+    End Sub
 
+    ''' <summary>The floor's layer of the background, into the framebuffer bound (SceneTargets.BeginFloorLayer): the whole floor, whatever the scene hides of it. A frame whose
+    ''' scene has its cut.</summary>
+    Friend Sub RenderLayer(projection As Matrix4, camera As OrbitCamera, offsetZ As Double)
+        GpuStageClock.Mark("floor", True)
+        Draw(FloorPass.Layer, projection, camera, offsetZ)
+        GpuStageClock.Mark("floor", False)
+    End Sub
+
+    ''' <summary>Fragment_Floor's uFloorPass.</summary>
+    Private Enum FloorPass
+        Direct = 0
+        Layer = 1
+        Cut = 2
+    End Enum
+
+    Private Sub Draw(pass As FloorPass, projection As Matrix4, camera As OrbitCamera, offsetZ As Double)
         Dim shader = ParentControl.SharedFloorShader
 
         shader.Use()
 
         GL.Disable(EnableCap.Blend)
-        GL.Enable(EnableCap.DepthTest)
+        If pass = FloorPass.Layer Then GL.Disable(EnableCap.DepthTest) Else GL.Enable(EnableCap.DepthTest)
         GL.DepthMask(True)
         GL.Enable(EnableCap.CullFace)
         GL.CullFace(TriangleFace.Back)
@@ -22677,7 +22780,6 @@ Public Class FloorRenderer
         Dim safeStep = Math.Max(StepSize, 0.001F)
         Dim model As Matrix4 = Matrix4.CreateTranslation(0.0F, 0.0F, CSng(offsetZ)) *
                                Matrix4.CreateScale(safeSize, safeSize, 1.0F)
-        Dim background = Config_App.Current.Setting_BackColor()
         Dim lights = ParentControl.Model.FrameLights
 
         shader.SetMatrix4("matProjection", projection)
@@ -22688,35 +22790,38 @@ Public Class FloorRenderer
         ' El fondo COMPLETO, de la misma funcion que el quad de fondo y la pasada de post: el piso se funde
         ' contra el fondo en el horizonte y tiene que evaluar la misma funcion en el mismo pixel.
         ParentControl.SubirUniformsDeFondo(shader)
-        Dim hdr = ParentControl.Model.FrameIsHdr
-        shader.SetBool("bHdrTarget", hdr)
-        ' The 2.3.8 curve of a direct frame wants linear: FO4 scene linear, SSE raw (Shader_Base_Class.SceneToLinearExponent).
-        shader.SetFloat("uSceneToLinear", Shader_Base_Class.SceneToLinearExponent(ParentControl.FrameGameIsSse))
-        ' The floor's colours live in the space of the game's scene (FO4 linear, SSE raw).
-        Dim sseFrame = ParentControl.FrameGameIsSse
-        shader.SetVector3("backgroundLinear", Shader_Base_Class.MaterialColor(background, sseFrame))
-        shader.SetVector3("groutColorLinear", Shader_Base_Class.MaterialColor(Color, sseFrame))
+        shader.SetInt("uFloorPass", pass)
+        ' The floor is the preview's, the same in both games: its colours and the rig's light linear (Skyrim SE's frame has the rig's as authored, in display values).
+        Dim baldosa = TileColor
+#If DEBUG Then
+        ' ShadowGate --floor-background [floor-own-colour]'s mutant: the tiles take the background's colour, as before they had their own
+        If Fo4GBufferConstants.GateMutantOn("floor-tile-from-background") Then baldosa = Config_App.Current.Setting_BackColor()
+#End If
+        shader.SetVector3("tileColor", Shader_Base_Class.Color_to_Vector_Linear(baldosa))
+        shader.SetVector3("groutColor", Shader_Base_Class.Color_to_Vector_Linear(Color))
+        If ParentControl.FrameGameIsSse Then lights = lights.Decoded(Config_App.Current.ActiveLights().AmbientGroundLevel)
         shader.SetVector3("cameraPosition", camera.GetEyePosition())
+        ' A level tile shows its chosen colour in the tint of the lights, whatever their strength; the relief leans from it.
+        Dim propias = lights
+        lights = lights.Levelled()
+#If DEBUG Then
+        ' ShadowGate --floor-background [floor-colour]'s mutant: the rig's light as it is
+        If Fo4GBufferConstants.GateMutantOn("floor-not-levelled") Then lights = propias
+#End If
         shader.SetVector3("ambientSky", lights.AmbientSky)
         shader.SetVector3("ambientGround", lights.AmbientGround)
-        Dim upLuma = lights.UpIrradianceLuma()
-        ' Display target only: the HDR frame is exposed by the post (the image space's auto exposure).
-        shader.SetFloat("floorExposure", If(hdr, 1.0F, Math.Clamp(0.72F / Math.Max(upLuma, 0.001F), 0.55F, 1.8F)))
         For i = 0 To PreviewShadowSettings.MaxShadowLights - 1
             shader.SetVector3($"lightDiffuse[{i}]", lights.DifusoDeLuz(i))
             shader.SetVector3($"lightDirection[{i}]", lights.DirDeLuz(i))
         Next
 
-        ' it replaces the scene where it is drawn, the light added before it too (SceneComposition's A: Skyrim SE's decals go before the floor)
-        If hdr Then ParentControl.SetCompositionOutputs(False, False)
         GL.BindVertexArray(vao)
         GL.DrawArrays(PrimitiveType.Triangles, 0, vertexCount)
         GL.BindVertexArray(0)
-        If hdr Then ParentControl.EndCompositionOutputs()
 
         GL.UseProgram(0)
         GL.Enable(EnableCap.CullFace)
-        GpuStageClock.Mark("floor", False)
+        GL.Enable(EnableCap.DepthTest)
     End Sub
 
     Public Sub Rebuild()

@@ -14,12 +14,17 @@ Imports OpenTK.Graphics.OpenGL4
 ''' for ONE (an additive draw hides nothing).</item>
 ''' <item>A (attachment 6, only in a frame that has it): THE SCENE OF THE ADDED LIGHT ALONE - the same draws, the same format and the same blend as the
 ''' scene's target, each with the part of its light that hides nothing (all of an additive draw's, none of an opaque or alpha-blended one's). Every write
-''' of the scene after the first additive draw has its own in A (its draws, the floor, the ground's shadow, Skyrim SE's opaque composite), so where K = 0
+''' of the scene after the first additive draw has its own in A (its draws, the floor's cut, the ground's shadow, Skyrim SE's opaque composite), so where K = 0
 ''' A is the scene, bit for bit.</item>
 ''' <item>F (attachment 2, the target the ground's shadow multiplies too): the product of the COLOUR d (ZERO / SRC_COLOR, DST_COLOR / ZERO, ...),
 ''' in display values, as the background is.</item>
 ''' </list>
-''' <para>W IN A PARTLY COVERED PIXEL (0 &lt; K &lt; 1: the floor's fade, a soft edge) with light added over it. The post is not linear: the part K of the
+''' <para>THE FLOOR IS IN THE BACKGROUND (Floor_Shader_Class): in the scene it leaves its depth and, where it is drawn, W = K = A = 0 and F = 1, so every draw in front of it
+''' composes over it by this same law.</para>
+''' <para>WHAT REFRACTS SHOWS THE PIXEL OF ELSEWHERE, WHOLE (ImageSpaceChainBase.RefractCoverage, PresentFrame): the game's ISRefraction displaces its scene, and behind it the game always has
+''' a world; here the scene is 0 where it is empty. So the coverage goes with the colour, and the background's part with them: pixel(p) = [background F (1 - K)](q) + [W present](q), q the
+''' place the game's pass reads for p.</para>
+''' <para>W IN A PARTLY COVERED PIXEL (0 &lt; K &lt; 1: a soft edge) with light added over it. The post is not linear: the part K of the
 ''' pixel is divided by K and the light over the rest by its own weight, and one evaluation serves both. W = K + (W - K) A / scene (their largest channels), the share of
 ''' the scene's light that was added (Weights_Glsl, resolved once before the post): all added light (K = 0) keeps W, none keeps K, and between them it is
 ''' continuous while the scene has light. A SCENE EXACTLY 0 IS 0 / 0: the law gives no value there and K chooses it. K &gt; 0 takes K (a black additive draw over a

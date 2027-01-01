@@ -80,7 +80,8 @@ void main()
 
     ''' <summary>THE PREVIEW'S COMPOSITE (declared, not engine: the background is UI): the presented image of the post - display values
     ''' in an RGBA8 target as the engine's presentation RT (post.md 2.6) - over the preview's background (with target 2 of SceneTargets:
-    ''' the ground's shadow and the draws that multiply by colour) by the one composition law (SceneComposition.Present_Glsl). turnRows: the presented image is in the chain's D3D
+    ''' the ground's shadow and the draws that multiply by colour) by the one composition law (SceneComposition.Present_Glsl). The floor is part of that
+    ''' background (texFloor, SceneTargets.FloorLayerTexture: its display colour premultiplied by its fade; GL rows), under the same factors. turnRows: the presented image is in the chain's D3D
     ''' rows (Fragment_Unpremultiply's turn) and the display, the coverage and the background in GL rows - display row y reads the
     ''' presented row H - 1 - y.</summary>
     Friend Const Fragment_Present As String = "#version 430
@@ -89,17 +90,71 @@ out vec4 FragColor;
 layout(binding = 0) uniform sampler2D texPresent;
 layout(binding = 1) uniform sampler2D texCoverage;
 layout(binding = 2) uniform sampler2D texBgShadow;
+layout(binding = 3) uniform sampler2D texFloor;
+uniform bool hasFloor;
+layout(binding = 4) uniform sampler2D texBehind;
+// 0: the whole composition. A frame that refracts displaces its two addends apart (ImageSpaceChainBase.PresentFrame):
+// 1: the background's part alone; 2: the scene's part over the background's displaced one (texBehind).
+// Where the game's pass leaves the pixel as it is (its normal has no displacement, z = 0, and no tint, w = 0 or 1; texNormals, GL rows) step 2 is the whole composition: bit for bit.
+uniform int composeStep;
+layout(binding = 5) uniform sampler2D texNormals;
+layout(binding = 6) uniform sampler2D texCoverageMoved;   // the chain's rows, as texPresent
+bool staysPut(in vec4 n)
+{
+    return n.z == 0.0 && (n.w == 0.0 || n.w == 1.0);
+}
 uniform bool turnRows;
 " & SceneComposition.Present_Glsl & "
 void main()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 cov = texelFetch(texCoverage, p, 0);
-    vec3 bg = backgroundAt(gl_FragCoord.xy) * texelFetch(texBgShadow, p, 0).rgb;
+    int paso = composeStep == 2 && staysPut(texelFetch(texNormals, p, 0)) ? 0 : composeStep;
+    vec3 bg = vec3(0.0);
+    if (paso != 2)
+    {
+    vec3 back = backgroundAt(gl_FragCoord.xy);
+    if (hasFloor)
+    {
+        vec4 f = texelFetch(texFloor, p, 0);
+        back = back * (1.0 - f.a) + f.rgb;
+    }
+    bg = back * texelFetch(texBgShadow, p, 0).rgb;
+    }
     ivec2 q = p;
     if (turnRows) q.y = textureSize(texPresent, 0).y - 1 - q.y;
-    vec3 o = texelFetch(texPresent, q, 0).rgb;
+    if (paso == 2) cov = texelFetch(texCoverageMoved, q, 0);
+    vec3 o = paso == 1 ? vec3(0.0) : texelFetch(texPresent, q, 0).rgb;
     FragColor = vec4(appCompose(bg, o, cov), 1.0);
+    if (paso == 2)
+        FragColor.rgb += texelFetch(texBehind, p, 0).rgb;
+}
+"
+
+    ''' <summary>THE IMAGE BY ITS COVERAGE, for a pass that displaces both (ImageSpaceChainBase.RefractCoverage): divide false = t0 x W; true = t0 / W, and t2, the game's own pass, where
+    ''' all it read was scene (W = 1) or it left the pixel as it is (its normal t3: z = 0, and w = 0 or 1, no tint): bit for bit.</summary>
+    Friend Const Fragment_Weigh As String = "#version 430
+layout(binding = 0) uniform sampler2D texImage;
+layout(binding = 1) uniform sampler2D texCoverage;
+layout(binding = 2) uniform sampler2D texWhole;
+layout(binding = 3) uniform sampler2D texNormals;
+uniform bool divide;
+layout(location = 0) out vec4 oImage;
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    float w = texelFetch(texCoverage, p, 0).r;
+    vec3 c = texelFetch(texImage, p, 0).rgb;
+    if (!divide)
+    {
+        oImage = vec4(c * w, 1.0);
+        return;
+    }
+    vec4 n = texelFetch(texNormals, p, 0);
+    if (w >= 1.0 || (n.z == 0.0 && (n.w == 0.0 || n.w == 1.0)))
+        oImage = vec4(texelFetch(texWhole, p, 0).rgb, 1.0);
+    else
+        oImage = vec4(w > 0.0 ? c / w : vec3(0.0), 1.0);
 }
 "
 End Module
@@ -156,8 +211,9 @@ Friend MustInherit Class ImageSpaceChainBase
     ''' <paramref name="inputs"/>, the chain's geometry, no depth, no blend; each input's sampler is the seat's object of its (ADDR, FILT)
     ''' for that texture (TextureSamplers.BindTo), computed at the bind. <paramref name="site"/> = the site the binds report to
     ''' TextureSamplers.GateBound (Nothing = the chain's <see cref="SamplerSite"/>): one owner that draws the passes of several engine
-    ''' objects names each object's passes apart (SseSaoTargets: the SAO block, ISSnowSSS, the composite).</summary>
-    Protected Sub Pass(p As Shader_Base_Class, target As Integer, w As Integer, h As Integer, inputs As ChainInput(), Optional site As String = Nothing)
+    ''' objects names each object's passes apart (SseSaoTargets: the SAO block, ISSnowSSS, the composite). <paramref name="observed"/> = False: a pass of the app's
+    ''' composition, not of the game's chain (the gates' observer sees the chain's).</summary>
+    Protected Sub Pass(p As Shader_Base_Class, target As Integer, w As Integer, h As Integer, inputs As ChainInput(), Optional site As String = Nothing, Optional observed As Boolean = True)
         Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment0, target, 0)
         Gl43.DrawBuffer(_fbo, DrawBufferMode.ColorAttachment0)
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
@@ -175,7 +231,7 @@ Friend MustInherit Class ImageSpaceChainBase
         GL.ColorMask(True, True, True, True)
         DrawGeometry()
 #If DEBUG Then
-        GatePassDone?.Invoke(p, target, w, h, inputs)
+        If observed Then GatePassDone?.Invoke(p, target, w, h, inputs)
 #End If
         For Each i In inputs : Gl43.UnbindTextureUnit(i.Unit) : GL.BindSampler(i.Unit, 0) : Next
     End Sub
@@ -197,6 +253,141 @@ Friend MustInherit Class ImageSpaceChainBase
     ''' the same order over the mirrored rows. The gate sets it and restores it in a Finally; nothing in the app.</summary>
     Friend Shared GateTapsRowMirrored As Boolean
 #End If
+
+    ' ---- what the game's ISRefraction does to the preview's composition (SceneComposition) ----
+
+    ''' <summary>The app's targets of a frame that refracts, let go by the first frame that does not: the coverage in the chain's rows and displaced; what is displaced and its result
+    ''' (the weighed image, then the background's part); the corrected image (<see cref="_refFixedFmt"/>); the background's part in GL rows. Half floats: the game's images they carry have
+    ''' less, and the coverage that divides has to be as fine as the image it weighed.</summary>
+    Private _refCov, _refCovMoved, _refSource, _refMoved, _refFixed, _refBehindGl, _refW, _refH As Integer
+    Private _refFixedFmt As SizedInternalFormat
+
+    Private Sub EnsureRefraction(w As Integer, h As Integer, fmt As SizedInternalFormat)
+        If _refCov <> 0 AndAlso w = _refW AndAlso h = _refH AndAlso fmt = _refFixedFmt Then Return
+        FreeRefraction()
+        _refCov = Tex(SizedInternalFormat.Rgba8, w, h) : _refCovMoved = Tex(SizedInternalFormat.Rgba16f, w, h)
+        _refSource = Tex(SizedInternalFormat.Rgba16f, w, h) : _refMoved = Tex(SizedInternalFormat.Rgba16f, w, h) : _refBehindGl = Tex(SizedInternalFormat.Rgba16f, w, h)
+        _refFixed = Tex(fmt, w, h)
+        _refW = w : _refH = h : _refFixedFmt = fmt
+    End Sub
+
+    ''' <summary>The targets of a frame that refracts deleted (the context current): by a frame that does not refract, and with the chain's.</summary>
+    Protected Sub FreeRefraction()
+        If _refCov = 0 Then Return
+        For Each t In {_refCov, _refCovMoved, _refSource, _refMoved, _refFixed, _refBehindGl}
+            If t <> 0 Then GL.DeleteTexture(t)
+        Next
+        _refCov = 0 : _refCovMoved = 0 : _refSource = 0 : _refMoved = 0 : _refFixed = 0 : _refBehindGl = 0
+    End Sub
+
+    ''' <summary><paramref name="source"/> displaced as the game's ISRefraction displaces the scene: its program <paramref name="refraction"/>, its normals and its samplers.
+    ''' <paramref name="darkens"/> = 1 - the factor of its tint (Tint.xyz = 0, RefractionLaw.ImageSpaceConstants: it only darkens), 0 = none.</summary>
+    Private Sub Displace(refraction As Shader_Base_Class, darkens As Single, source As Integer, target As Integer, normals As Integer, w As Integer, h As Integer)
+        refraction.Use()
+        refraction.SetVector4("Tint", New Vector4(0.0F, 0.0F, 0.0F, darkens))
+        Pass(refraction, target, w, h, {New ChainInput(0, source, 0, 1), New ChainInput(1, normals, 0, 0)}, "composition-refraction", observed:=False)
+    End Sub
+
+    Private Shared Sub CopyRows(source As Integer, target As Integer, fmt As SizedInternalFormat, w As Integer, h As Integer, rows As FrameRowMirror, turn As Boolean)
+        If turn Then rows.CopyMirrored(source, ImageTarget.Texture2D, target, fmt) Else GL.CopyImageSubData(source, ImageTarget.Texture2D, 0, 0, 0, 0, target, ImageTarget.Texture2D, 0, 0, 0, 0, w, h, 1)
+    End Sub
+
+    ''' <summary>THE SCENE AND ITS COVERAGE DISPLACED TOGETHER (SceneComposition: what refracts shows the pixel of elsewhere, whole). The game's pass read <paramref name="image"/> and
+    ''' wrote <paramref name="refracted"/>, both of <paramref name="fmt"/> in the chain's rows; the image is 0 where the scene is empty (the preview's background is not in it), so there
+    ''' the game's pass brings black. Here the coverage (<paramref name="coverageTex"/>, GL rows) goes through the same displacement, and the image weighed by it, divided after by the
+    ''' displaced one: <paramref name="refracted"/> is rewritten with the colour of what was read, and keeps the game's own where all of it was scene or the pixel did not move. <see cref="PresentFrame"/>
+    ''' composes with the displaced coverage.</summary>
+    Protected Sub RefractCoverage(app As ImageSpaceAppPrograms, refraction As Shader_Base_Class, image As Integer, refracted As Integer, fmt As SizedInternalFormat, coverageTex As Integer,
+                                  normals As Integer, w As Integer, h As Integer, rows As FrameRowMirror, turn As Boolean, isSse As Boolean)
+        EnsureRefraction(w, h, fmt)
+        CopyRows(coverageTex, _refCov, SizedInternalFormat.Rgba8, w, h, rows, turn)
+        Displace(refraction, 0.0F, _refCov, _refCovMoved, normals, w, h)
+#If DEBUG Then
+        ' ShadowGate --floor-background [refraction-empty]'s mutant: the coverage stays where it was (the law before the 1-jan-2027)
+        If Fo4GBufferConstants.GateMutantOn("coverage-not-refracted") Then
+            CopyRows(coverageTex, _refCovMoved, SizedInternalFormat.Rgba16f, w, h, rows, turn)
+            Return
+        End If
+#End If
+        Dim peso = app.Weigh
+        peso.Use()
+        peso.SetBool("divide", False)
+        Pass(peso, _refSource, w, h, {New ChainInput(0, image, 0, 0), New ChainInput(1, _refCov, 0, 0)}, "composition-refraction", observed:=False)
+        Displace(refraction, RefractionLaw.ImageSpaceConstants(isSse).W, _refSource, _refMoved, normals, w, h)
+        peso.Use()
+        peso.SetBool("divide", True)
+        Pass(peso, _refFixed, w, h, {New ChainInput(0, _refMoved, 0, 0), New ChainInput(1, _refCovMoved, 0, 0), New ChainInput(2, refracted, 0, 0), New ChainInput(3, normals, 0, 0)}, "composition-refraction", observed:=False)
+        GL.CopyImageSubData(_refFixed, ImageTarget.Texture2D, 0, 0, 0, 0, refracted, ImageTarget.Texture2D, 0, 0, 0, 0, w, h, 1)
+    End Sub
+
+    ''' <summary>The weight of the luminance pyramids (<paramref name="weight"/>, the chain's rows, the format of the image) displaced with the image they weigh.</summary>
+    Protected Sub RefractWeight(refraction As Shader_Base_Class, weight As Integer, normals As Integer, w As Integer, h As Integer)
+#If DEBUG Then
+        If Fo4GBufferConstants.GateMutantOn("coverage-not-refracted") Then Return
+#End If
+        Displace(refraction, 0.0F, weight, _refFixed, normals, w, h)
+        GL.CopyImageSubData(_refFixed, ImageTarget.Texture2D, 0, 0, 0, 0, weight, ImageTarget.Texture2D, 0, 0, 0, 0, w, h, 1)
+    End Sub
+
+    ''' <summary>THE PREVIEW'S COMPOSITE of both chains (ImageSpaceAppSource.Fragment_Present) into <paramref name="displayFbo"/> (GL rows): <paramref name="presented"/> (the chain's
+    ''' rows) over the background with the floor (<paramref name="floorLayer"/>, 0 = none) in it. In a frame that refracts (<paramref name="refraction"/>, the game's program, and its
+    ''' <paramref name="normals"/>, in GL rows <paramref name="normalsGl"/>, after <see cref="RefractCoverage"/>) the two addends of the composition are displaced each whole: the background's part - the background, the floor,
+    ''' the ground's shadow, what the scene leaves of them - goes through the same pass, and the scene's is the chain's, with the displaced coverage. The tint darkens by 1 - Tint.w in
+    ''' the game's scene space: on display values, that factor through the game's display encode, as the ground's shadow (exact in Fallout 4, whose pass runs after the tonemap; in Skyrim SE
+    ''' the game darkens before it).</summary>
+    Protected Sub PresentFrame(present As Shader_Base_Class, presented As Integer, coverageTex As Integer, bgShadowTex As Integer, floorLayer As Integer, refraction As Shader_Base_Class,
+                               normals As Integer, normalsGl As Integer, displayFbo As Integer, setBackground As Action(Of Shader_Base_Class), emptyVao As Integer, w As Integer, h As Integer, rows As FrameRowMirror,
+                               turn As Boolean, isSse As Boolean)
+        Dim piso = floorLayer
+#If DEBUG Then
+        ' ShadowGate --floor-background [floor-background]'s mutant: the present without the floor
+        If Fo4GBufferConstants.GateMutantOn("floor-not-presented") Then piso = 0
+#End If
+        Dim pinta = Sub(paso As Integer)
+                        GL.Viewport(0, 0, w, h)
+                        present.Use()
+                        present.SetBool("turnRows", turn)
+                        present.SetInt("composeStep", paso)
+                        present.SetBool("hasFloor", piso <> 0)
+                        setBackground(present)
+                        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, presented) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, coverageTex)
+                        Gl43.BindTextureUnit(2, TextureTarget.Texture2D, bgShadowTex) : Gl43.BindTextureUnit(3, TextureTarget.Texture2D, piso)
+                        Gl43.BindTextureUnit(4, TextureTarget.Texture2D, If(paso = 2, _refBehindGl, 0))
+                        Gl43.BindTextureUnit(5, TextureTarget.Texture2D, If(paso = 2, normalsGl, 0))
+                        Gl43.BindTextureUnit(6, TextureTarget.Texture2D, If(paso = 2, _refCovMoved, 0))
+                        FullscreenPass.Draw(present, emptyVao, 7)
+                    End Sub
+        If refraction Is Nothing Then
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, displayFbo)
+            pinta(0)
+        Else
+            Gl43.FramebufferTexture(_fbo, FramebufferAttachment.ColorAttachment0, _refBehindGl, 0)
+            Gl43.DrawBuffer(_fbo, DrawBufferMode.ColorAttachment0)
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo)
+            pinta(1)
+            CopyRows(_refBehindGl, _refSource, SizedInternalFormat.Rgba16f, w, h, rows, turn)
+            Dim oscurece = 1.0F - MathF.Pow(1.0F - RefractionLaw.ImageSpaceConstants(isSse).W, Shader_Base_Class.DisplayExponent(isSse))
+            Dim moverFondo = True
+#If DEBUG Then
+            ' ShadowGate --floor-background [floor-refraction]'s mutant: the background and the floor left straight behind what refracts
+            If Fo4GBufferConstants.GateMutantOn("background-not-refracted") Then moverFondo = False
+#End If
+            If moverFondo Then
+                Dim origen = Gl43.Origin
+                Gl43.ClipControl(ClipOrigin.UpperLeft)
+                Try
+                    Displace(refraction, oscurece, _refSource, _refMoved, normals, w, h)
+                Finally
+                    Gl43.ClipControl(origen)
+                End Try
+                CopyRows(_refMoved, _refBehindGl, SizedInternalFormat.Rgba16f, w, h, rows, turn)
+            End If
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, displayFbo)
+            pinta(2)
+        End If
+        GL.DepthMask(True)
+        GL.Enable(EnableCap.DepthTest)
+    End Sub
 
     ''' <summary>The tap table <paramref name="taps"/> (x, y, weight, 0 per row) as the chain uploads it: the table itself, but under the
     ''' Debug A/B's GateTapsRowMirrored (each non-zero y negated).</summary>
@@ -298,9 +489,10 @@ Friend NotInheritable Class ImageSpaceAppPrograms
                 ("FO4 post ActorMean", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, ImageSpaceAppSource.Fragment_ActorMean)),
                 ("FO4 post Present", Shader_Base_Class.SpecOf(BackgroundFadeSource.Vertex_Background, ImageSpaceAppSource.Fragment_Present)),
                 ("post ActorInputs", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, ImageSpaceAppSource.Fragment_ActorInputs)),
-                ("post Weights", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, SceneComposition.Weights_Glsl))}
+                ("post Weights", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, SceneComposition.Weights_Glsl)),
+                ("post Weigh", Shader_Base_Class.SpecOf(Fo4DeferredAppSource.Vertex_Fullscreen, ImageSpaceAppSource.Fragment_Weigh))}
     End Function
-    Private ReadOnly _unpremultiply, _actorMean, _present, _actorInputs, _weights As LazyProgram(Of Fo4_Deferred_Shader_Class)
+    Private ReadOnly _unpremultiply, _actorMean, _present, _actorInputs, _weights, _weigh As LazyProgram(Of Fo4_Deferred_Shader_Class)
 
     ''' <param name="builder">The builder of the control these passes are drawn in (mandatory, F9 r4 rev-19).</param>
     Friend Sub New(builder As ProgramBuilder)
@@ -311,6 +503,7 @@ Friend NotInheritable Class ImageSpaceAppPrograms
         _present = slot(2)
         _actorInputs = slot(3)
         _weights = slot(4)
+        _weigh = slot(5)
     End Sub
 
     ''' <summary>F9 (r2 "Pedidos juntos"): the passes asked from the builder at once.</summary>
@@ -349,10 +542,17 @@ Friend NotInheritable Class ImageSpaceAppPrograms
             Return _weights.GetProgram()
         End Get
     End Property
+    ''' <summary>The image by its coverage (ImageSpaceAppSource.Fragment_Weigh; only a frame that refracts draws it).</summary>
+    Friend ReadOnly Property Weigh As Fo4_Deferred_Shader_Class
+        Get
+            RequestAll()
+            Return _weigh.GetProgram()
+        End Get
+    End Property
     ''' <summary>The slots (the control's program census and its release).</summary>
     Friend ReadOnly Property Slots As IReadOnlyList(Of IProgramSlot)
         Get
-            Return {_unpremultiply, _actorMean, _present, _actorInputs, _weights}
+            Return {_unpremultiply, _actorMean, _present, _actorInputs, _weights, _weigh}
         End Get
     End Property
     ''' <summary>Deletes the programs built so far; the next use builds them again.</summary>

@@ -124,8 +124,8 @@ Friend NotInheritable Class Fo4ImageSpaceChain
         _rt1 = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
         _actor = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
         _weight = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
-        _tone = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
-        _refracted = Tex(SizedInternalFormat.R11fG11fB10f, w, h)
+        _tone = Tex(ToneFormat, w, h)
+        _refracted = Tex(ToneFormat, w, h)
         _present = Tex(SizedInternalFormat.Rgba8, w, h)
         _rt46Size = (Quarter(w), Quarter(h))
         _rt46 = Tex(SizedInternalFormat.R11fG11fB10f, _rt46Size.W, _rt46Size.H)
@@ -207,11 +207,12 @@ Friend NotInheritable Class Fo4ImageSpaceChain
     ''' target (in GL rows: EndD3dRowsStage turned it), 0 when the frame drew none (ISRefraction's IsActive [0x143E71D99]);
     ''' <paramref name="keepMean"/> = the eye adapted to the frame before (its mean stays), for two frames compared under one exposure (PreviewControl.MeasureVisibleReach);
     ''' <paramref name="refractionTint"/> its Tint (RefractionLaw.ImageSpaceConstants); <paramref name="rows"/> = the control's
-    ''' FrameRowMirror (the turn of the normals); <paramref name="setBackground"/> uploads the background's uniforms to Fragment_Present.</summary>
-    Public Sub Run(progs As Fo4DeferredPrograms, unpremultiply As Shader_Base_Class, actorMean As Shader_Base_Class, present As Shader_Base_Class,
-                   imgs As Fo4ImageSpace, sceneTex As Integer, coverageTex As Integer, bgShadowTex As Integer,
+    ''' FrameRowMirror (the turn of the normals); <paramref name="setBackground"/> uploads the background's uniforms to Fragment_Present;
+    ''' <paramref name="floorLayer"/> = the floor, part of the background (SceneTargets.FloorLayerTexture, GL rows), 0 when the frame has none.</summary>
+    Public Sub Run(progs As Fo4DeferredPrograms, app As ImageSpaceAppPrograms, imgs As Fo4ImageSpace, sceneTex As Integer, coverageTex As Integer, bgShadowTex As Integer,
                    refractionNormals As Integer, refractionTint As Vector4, displayFbo As Integer, setBackground As Action(Of Shader_Base_Class),
-                   emptyVao As Integer, gloss As Integer, rows As FrameRowMirror, Optional keepMean As Boolean = False)
+                   emptyVao As Integer, gloss As Integer, rows As FrameRowMirror, Optional keepMean As Boolean = False, Optional floorLayer As Integer = 0)
+        Dim unpremultiply = app.Unpremultiply, actorMean = app.ActorMean, present = app.Present
         Dim origen = Gl43.Origin                                     ' the caller's origin, restored after the chain
         ' D-S4-5: the chain in D3D rows (ShadowGate --sse-refraction-rows mutant post-fo4-rows-gl: the chain on GL rows, as S3).
         Dim turn = TurnRows("post-fo4-rows-gl")
@@ -237,6 +238,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             t3Frame = _glossGlRows
 #End If
         End If
+        Dim refraccion As Shader_Base_Class = Nothing
         Gl43.ClipControl(ClipOrigin.UpperLeft)
         Try
             ' 1. RT 1 and the pyramids' inputs.
@@ -311,12 +313,15 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             ' 3. ISRefraction (effect 5, i3658; its own Render 0x142255B70, RE_REFRACTION_BOTH 4.6): t0 the tonemapped image with
             ' +0x1C = 1 (FILT 1, bilinear), t1 the refraction normals with +0x1C = 0 (POINT).
             Dim graded = _tone
+            If normals = 0 Then FreeRefraction()
             If normals <> 0 Then
                 Dim refr = progs.ImageSpaceProgram(RecRefraction)
                 refr.Use()
                 refr.SetVector4("Tint", refractionTint)
                 Pass(refr, _refracted, _w, _h, {New ChainInput(0, _tone, 0, 1), New ChainInput(1, normals, 0, 0)})
                 graded = _refracted
+                RefractCoverage(app, refr, _tone, _refracted, ToneFormat, coverageTex, normals, _w, _h, rows, turn, False)
+                refraccion = refr
             End If
             ' 4. GammaCorrectLUT (effect 15, i3648; writer 0x1421AA3A0): t0 the image (FILT 0), t3..t6 the four LUTs (ADDR 0, FILT 1),
             ' LUTWeights: one image space = one LUT with weight 1, the other three the identity with weight 0 (0x1406BFDF0,
@@ -344,16 +349,7 @@ Friend NotInheritable Class Fo4ImageSpaceChain
             Gl43.ClipControl(origen)
         End Try
         ' 5. The preview's composite over the background, into the display target.
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, displayFbo)
-        GL.Viewport(0, 0, _w, _h)
-        present.Use()
-        present.SetBool("turnRows", turn)
-        setBackground(present)
-        Gl43.BindTextureUnit(0, TextureTarget.Texture2D, _present) : Gl43.BindTextureUnit(1, TextureTarget.Texture2D, coverageTex)
-        Gl43.BindTextureUnit(2, TextureTarget.Texture2D, bgShadowTex)
-        FullscreenPass.Draw(present, emptyVao, 3)
-        GL.DepthMask(True)
-        GL.Enable(EnableCap.DepthTest)
+        PresentFrame(present, _present, coverageTex, bgShadowTex, floorLayer, refraccion, normals, refractionNormals, displayFbo, setBackground, emptyVao, _w, _h, rows, turn, False)
     End Sub
 
     ''' <summary>The image space's LUT as the engine samples it (SceneTargets.LutVolume: the loader's 16^3 volume, UNORM, linear,
@@ -421,7 +417,11 @@ Friend NotInheritable Class Fo4ImageSpaceChain
     End Property
 #End If
 
+    ''' <summary>The format of the tonemapped image and of ISRefraction's target.</summary>
+    Private Const ToneFormat As SizedInternalFormat = SizedInternalFormat.R11fG11fB10f
+
     Public Sub Free()
+        FreeRefraction()
         For Each t In {_rt1, _actor, _weight, _tone, _refracted, _present, _rt46, _avg, _rt44, _rt45, _glossCleared, _normalsD3d}
             If t <> 0 Then GL.DeleteTexture(t)
         Next

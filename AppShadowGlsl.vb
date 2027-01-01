@@ -653,7 +653,7 @@ uniform float uFloorHalfSize;  // the declared floor's half side (FloorRenderer.
 // and what rig light k puts on it.
 uniform vec3 uGroundTotal;
 uniform vec3 uGroundContrib[4];
-// The game's display encode of a linear ratio: FO4 1/2.2 (GammaCorrectLUT i3648), SSE 1 (raw pipeline).
+// The game's display encode of a ratio of its scene's light: FO4 1/2.2 (GammaCorrectLUT i3648), SSE 1 (raw pipeline: its shadow on the ground as its shadow on the character).
 uniform float uDisplayExponent;
 // true: HDR target of the FO4 post (PostProcess.vb): the LINEAR ratio multiplies the radiance (attachment 0), the coverage is left (attachment 1, times 1)
 // and the DISPLAY-space factor multiplies the background-shadow target (attachment 2). false: display target, the display-space factor multiplies it.

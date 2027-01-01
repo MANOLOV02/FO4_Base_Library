@@ -48,6 +48,19 @@ Partial Public Class LightRigForm
     ''' un formulario que se está destruyendo.</summary>
     Private _cerrando As Boolean = False
 
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        FitIn(Screen.FromControl(Me).WorkingArea)
+    End Sub
+
+    ''' <summary>A screen lower than the window: it takes the height of <paramref name="area"/> (the screen without its bars), with room for the scroll bar its tabs then show. One that holds it
+    ''' changes nothing.</summary>
+    Friend Sub FitIn(area As Rectangle)
+        If Height <= area.Height Then Return
+        Size = New Size(Math.Min(Width + SystemInformation.VerticalScrollBarWidth, area.Width), area.Height)
+        Location = New Point(Math.Clamp(Left, area.Left, area.Right - Width), area.Top)
+    End Sub
+
     ''' <summary><paramref name="vistaSegmentos"/> = la clase de vista del anfitrion para la casilla "Render hidden segments" (rev-98).</summary>
     Public Sub New(vistaSegmentos As HiddenSegmentsView)
         _vistaSegmentos = vistaSegmentos
@@ -289,6 +302,8 @@ Partial Public Class LightRigForm
         chkFloorEnabled.Checked = Config_App.Current.Settings_RenderGrid.Enabled
         nudFloorSize.Value = ClampDec(nudFloorSize, CDec(Config_App.Current.Settings_RenderGrid.Size))
         nudFloorStep.Value = ClampDec(nudFloorStep, CDec(Config_App.Current.Settings_RenderGrid.StepSize))
+        cmbTileColor.Rellena()
+        cmbTileColor.SelectedColor = Config_App.Current.RenderFloorColor()
         cmbFloorColor.Rellena()
         cmbFloorColor.SelectedColor = Config_App.Current.RenderGridColor()
         ActualizarHabilitadoPiso()
@@ -466,6 +481,7 @@ Partial Public Class LightRigForm
         Dim corte = Config_App.Current.Setting_GlowCutoff
         Config_App.Current.Setting_GlowCutoff = Config_App.Default_GlowCutoff
         Config_App.Current.Settings_RenderGrid = Config_App.Default_RenderGrid_Settings
+        Config_App.Current.Setting_RenderFloorColor = Config_App.Default_RenderFloorColor().Name
         Config_App.Current.Setting_RenderGridColor = Config_App.Default_RenderGridColor().Name   ' the one default (Config_Class, Q17)
         Dim isSse = Config_App.Current.Game = Config_App.Game_Enum.Skyrim
         Config_App.Current.SetPreviewImaging(isSse, PreviewImagingSettings.Defaults(isSse))
@@ -494,6 +510,7 @@ Partial Public Class LightRigForm
         Dim on_ = chkFloorEnabled.Checked
         lblFloorSize.Enabled = on_ : nudFloorSize.Enabled = on_
         lblFloorStep.Enabled = on_ : nudFloorStep.Enabled = on_
+        lblTileColor.Enabled = on_ : cmbTileColor.Enabled = on_
         lblFloorColor.Enabled = on_ : cmbFloorColor.Enabled = on_
     End Sub
 
@@ -731,6 +748,7 @@ Partial Public Class LightRigForm
         For Each nud In New NumericUpDown() {nudFloorSize, nudFloorStep}
             AddHandler nud.ValueChanged, Sub(sender, e) VolcarRenderEnModelo()
         Next
+        AddHandler cmbTileColor.SelectedIndexChanged, Sub(sender, e) VolcarRenderEnModelo()
         AddHandler cmbFloorColor.SelectedIndexChanged, Sub(sender, e) VolcarRenderEnModelo()
 
         ' ⛔ NO VA POR `VolcarRenderEnModelo`, Y NO ES UN DESCUIDO. Ese metodo termina levantando
@@ -1104,6 +1122,7 @@ Partial Public Class LightRigForm
             .Enabled = chkFloorEnabled.Checked,
             .Size = CSng(nudFloorSize.Value),
             .StepSize = CSng(nudFloorStep.Value)}
+        Config_App.Current.Setting_RenderFloorColor = cmbTileColor.SelectedColor.Name
         Config_App.Current.Setting_RenderGridColor = cmbFloorColor.SelectedColor.Name
 
         RaiseEvent RenderSettingsChanged()
