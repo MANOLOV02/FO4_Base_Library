@@ -545,7 +545,7 @@ void main() {}
 "
 
     ''' <summary>DIVERGENCE (ola 2 ensayo, BC37255): the function texts (PS classes and their FO4_GBUF_IN
-    ''' defines, VS / HS / DS, fxp tail, effect decals) do not fit the assembly's user-string heap as VB constants. They are the embedded block Fo4GBufferBlocks (Fo4GBufferBlocks.glsl.gz, one GZip member per class, and its index
+    ''' defines, VS / HS / DS, fxp tail, effect decals) do not fit the assembly's user-string heap as VB constants. They are the embedded block Fo4GBufferBlocks (Fo4GBufferBlocks.glsl.br, one Brotli stream per group of classes, and its index
     ''' Fo4GBufferBlocks.glsl.idx: Tools/ShaderTranscription/common/glslgz.py) generated with this module; a class is read when first asked for
     ''' (GlslBlockStore).</summary>
     Private ReadOnly Block As GlslBlock = GlslBlockStore.Embedded("Fo4GBufferBlocks")

@@ -211,7 +211,7 @@ void main()
 }
 "
 
-    ''' <summary>The stage texts (PS / VS / CPU-route VS classes). They are the embedded block SseImageSpaceBlocks (SseImageSpaceBlocks.glsl.gz, one GZip member per class, and its index
+    ''' <summary>The stage texts (PS / VS / CPU-route VS classes). They are the embedded block SseImageSpaceBlocks (SseImageSpaceBlocks.glsl.br, one Brotli stream per group of classes, and its index
     ''' SseImageSpaceBlocks.glsl.idx: Tools/ShaderTranscription/common/glslgz.py) generated with this module; a class is read when first asked for
     ''' (GlslBlockStore).</summary>
     Private ReadOnly Block As GlslBlock = GlslBlockStore.Embedded("SseImageSpaceBlocks")

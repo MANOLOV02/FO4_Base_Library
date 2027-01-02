@@ -6,16 +6,17 @@ Imports System.IO.Compression
 Imports System.Security.Cryptography
 Imports System.Text
 
-''' <summary>ONE BLOCK OF GENERATED STAGE TEXTS (Ola SSE S1, fase GZ; user decision Q1: the generated GLSL is stored compressed). The
-''' format is Tools\ShaderTranscription\common\glslgz.py (its writer, reader and check G0): <c>&lt;block&gt;.glsl.gz</c> = one GZip member
-''' per class (RFC 1952 2.2), each member the class's text with its BEGIN / END lines; <c>&lt;block&gt;.glsl.idx</c> = ASCII, LF, the
-''' header <c>GLSLGZ 1 &lt;block&gt; &lt;classes&gt; &lt;sha256 of the text&gt;</c> and one line per class: key, part file, offset,
-''' compressed length, text length, sha256 of the member's text.
-''' <para>Text(key) reads the index once and then ONLY that class's member: Seek to its offset, a stream bounded to its compressed
-''' length inside GZipStream, the text into a ConcurrentDictionary (thread-safe like the Lazy of the 7 readers it replaces; a class is
-''' read once). Before GZ every block was read whole into a Dictionary at the first use (the G-buffer's records called it in their
-''' static initialisation): the whole text in the heap twice (UTF-16 and the Dictionary). In Debug every read is checked against the
-''' index (length, sha256, its BEGIN / END lines, the block the index names): closed data, checked by the gate (D-19), not in Release.</para>
+''' <summary>ONE BLOCK OF GENERATED STAGE TEXTS (Ola SSE S1, fase GZ; user decision Q1: the generated GLSL is stored compressed; format 2,
+''' user decision 2-jan-2027: groups of classes in Brotli, 50 MB of the library became 10). The format is
+''' Tools\ShaderTranscription\common\glslgz.py (its writer, reader and check G0): <c>&lt;block&gt;.glsl.br</c> = one Brotli stream per group of
+''' consecutive classes, the group's text being its classes' texts with their BEGIN / END lines; <c>&lt;block&gt;.glsl.idx</c> = ASCII, LF, the
+''' header <c>GLSLGZ 2 &lt;block&gt; &lt;classes&gt; &lt;groups&gt; &lt;sha256 of the text&gt;</c>, one line per group (part file, offset, compressed
+''' length, classes, text length) and one line per class (key, text length, sha256 of its text).
+''' <para>Text(key) reads the index once and then ONLY that class's group: Seek to its offset, a stream bounded to its compressed
+''' length inside BrotliStream, the class's text into a ConcurrentDictionary (thread-safe; a class is read once). The group's bytes are
+''' held by a WeakReference: the classes of one group asked for together decompress it once, and the heap keeps only the texts asked for.
+''' In Debug every read is checked against the index (length, sha256, its BEGIN / END lines, the block the index names): closed data,
+''' checked by the gate (D-19), not in Release.</para>
 ''' <para>The bytes come from an opener (part or index file name -&gt; stream): the library's embedded resources (GlslBlockStore) or a
 ''' folder (a gate's snapshot of a block, InFolder).</para></summary>
 Friend NotInheritable Class GlslBlock
@@ -23,16 +24,28 @@ Friend NotInheritable Class GlslBlock
     ''' <summary>The first word of an index (glslgz.MAGIC).</summary>
     Friend Const Magic As String = "GLSLGZ"
     ''' <summary>The format's version (glslgz.VERSION): an index of another version is refused.</summary>
-    Friend Const FormatVersion As Integer = 1
-    Friend Const PartExtension As String = ".glsl.gz"
+    Friend Const FormatVersion As Integer = 2
+    Friend Const PartExtension As String = ".glsl.br"
     Friend Const IndexExtension As String = ".glsl.idx"
 
-    ''' <summary>One line of the index: where class Key's member is and what it holds.</summary>
-    Friend Structure IndexRow
-        Friend Key As String
+    ''' <summary>One group of the index: where its Brotli stream is, which classes it holds (ClassCount from FirstClass) and its text's
+    ''' length. Its decompressed bytes are kept while the collector allows it (GroupBytes).</summary>
+    Friend NotInheritable Class IndexGroup
         Friend Part As String
         Friend Offset As Long
         Friend CompressedLength As Integer
+        Friend FirstClass As Integer
+        Friend ClassCount As Integer
+        Friend TextLength As Integer
+        Friend ReadOnly Gate As New Object()
+        Friend Bytes As WeakReference(Of Byte())
+    End Class
+
+    ''' <summary>One class of the index: its group, where its text starts in the group's text and what it holds.</summary>
+    Friend Structure IndexRow
+        Friend Key As String
+        Friend Group As Integer
+        Friend TextOffset As Integer
         Friend TextLength As Integer
         Friend Sha256 As String
     End Structure
@@ -42,6 +55,7 @@ Friend NotInheritable Class GlslBlock
         Friend Block As String
         Friend Version As Integer
         Friend TextSha256 As String
+        Friend Groups As IndexGroup()
         Friend Rows As IndexRow()
         Friend ByKey As Dictionary(Of String, Integer)
     End Class
@@ -84,8 +98,8 @@ Friend NotInheritable Class GlslBlock
         Return CurrentIndex().ByKey.ContainsKey(key)
     End Function
 
-    ''' <summary>The text of class <paramref name="key"/> (without its BEGIN / END lines; LF line ends): its member alone is read and
-    ''' decompressed, once.</summary>
+    ''' <summary>The text of class <paramref name="key"/> (without its BEGIN / END lines; LF line ends): its group alone is read and
+    ''' decompressed.</summary>
     Friend Function Text(key As String) As String
 #If DEBUG Then
         If GateMutantRead() Then Return ReadClass(key)
@@ -143,80 +157,112 @@ Friend NotInheritable Class GlslBlock
                 lines = Encoding.ASCII.GetString(ms.GetBuffer(), 0, CInt(ms.Length)).Split(ChrW(10))
             End Using
         End Using
+        Dim inv = Globalization.CultureInfo.InvariantCulture
         Dim h = lines(0).Split(" "c)
 #If DEBUG Then
         If lines.Length < 2 OrElse lines(lines.Length - 1) <> "" Then Throw New InvalidDataException($"{indexFile}: not a GLSLGZ index (no final line end)")
-        If h.Length <> 5 OrElse h(0) <> Magic Then Throw New InvalidDataException($"{indexFile}:1: not a GLSLGZ header")
+        If h.Length < 2 OrElse h(0) <> Magic Then Throw New InvalidDataException($"{indexFile}:1: not a GLSLGZ header")
+        If h(1) <> FormatVersion.ToString(inv) Then Throw New InvalidDataException($"{indexFile}: format version {h(1)}, this reader reads {FormatVersion}")
+        If h.Length <> 6 Then Throw New InvalidDataException($"{indexFile}:1: {h.Length} words in the header, the format has 6")
 #End If
-        Dim d As New IndexData With {.Block = h(2), .Version = Integer.Parse(h(1), Globalization.CultureInfo.InvariantCulture), .TextSha256 = h(4)}
-        Dim n = Integer.Parse(h(3), Globalization.CultureInfo.InvariantCulture)
+        Dim d As New IndexData With {.Version = Integer.Parse(h(1), inv), .Block = h(2), .TextSha256 = h(5)}
+        Dim n = Integer.Parse(h(3), inv), nGroups = Integer.Parse(h(4), inv)
 #If DEBUG Then
-        If d.Version <> FormatVersion Then Throw New InvalidDataException($"{indexFile}: format version {d.Version}, this reader reads {FormatVersion}")
-        If lines.Length - 2 <> n Then Throw New InvalidDataException($"{indexFile}: the header counts {n} classes, the index has {lines.Length - 2} lines")
+        If lines.Length - 2 <> nGroups + n Then Throw New InvalidDataException($"{indexFile}: the header counts {nGroups} groups and {n} classes, the index has {lines.Length - 2} lines")
 #End If
+        ReDim d.Groups(nGroups - 1)
         ReDim d.Rows(n - 1)
         d.ByKey = New Dictionary(Of String, Integer)(n, StringComparer.Ordinal)
-        For i = 0 To n - 1
-            Dim c = lines(i + 1).Split(ChrW(9))
+        Dim i = 0
+        For g = 0 To nGroups - 1
+            Dim c = lines(1 + g).Split(ChrW(9))
 #If DEBUG Then
-            If c.Length <> 6 Then Throw New InvalidDataException($"{indexFile}:{i + 2}: {c.Length} columns, the format has 6")
+            If c.Length <> 5 Then Throw New InvalidDataException($"{indexFile}:{g + 2}: {c.Length} columns, a group has 5")
 #End If
-            d.Rows(i) = New IndexRow With {.Key = c(0), .Part = c(1),
-                .Offset = Long.Parse(c(2), Globalization.CultureInfo.InvariantCulture),
-                .CompressedLength = Integer.Parse(c(3), Globalization.CultureInfo.InvariantCulture),
-                .TextLength = Integer.Parse(c(4), Globalization.CultureInfo.InvariantCulture), .Sha256 = c(5)}
-            d.ByKey.Add(c(0), i)
+            Dim group As New IndexGroup With {.Part = c(0), .Offset = Long.Parse(c(1), inv), .CompressedLength = Integer.Parse(c(2), inv),
+                .FirstClass = i, .ClassCount = Integer.Parse(c(3), inv), .TextLength = Integer.Parse(c(4), inv)}
+            d.Groups(g) = group
+            Dim at = 0
+            For j = 1 To group.ClassCount
+                Dim r = lines(1 + nGroups + i).Split(ChrW(9))
+#If DEBUG Then
+                If r.Length <> 3 Then Throw New InvalidDataException($"{indexFile}:{nGroups + i + 2}: {r.Length} columns, a class has 3")
+#End If
+                d.Rows(i) = New IndexRow With {.Key = r(0), .Group = g, .TextOffset = at, .TextLength = Integer.Parse(r(1), inv), .Sha256 = r(2)}
+                d.ByKey.Add(r(0), i)
+                at += d.Rows(i).TextLength
+                i += 1
+            Next
+#If DEBUG Then
+            If at <> group.TextLength Then Throw New InvalidDataException($"{indexFile}:{g + 2}: the group's classes add up to {at} bytes, the group has {group.TextLength}")
+#End If
         Next
+#If DEBUG Then
+        If i <> n Then Throw New InvalidDataException($"{indexFile}: the groups hold {i} classes, the header counts {n}")
+#End If
         Return d
     End Function
 
-    ''' <summary>The bytes of the member of row <paramref name="r"/> decompressed: Seek to its offset, a stream bounded to its
-    ''' compressed length inside GZipStream, exactly TextLength bytes read.</summary>
-    Friend Function ReadMember(r As IndexRow) As Byte()
-        Using s = OpenFile(r.Part)
-            s.Seek(r.Offset, SeekOrigin.Begin)
-            Using gz As New GZipStream(New BoundedReadStream(s, r.CompressedLength), CompressionMode.Decompress)
-                Dim b(r.TextLength - 1) As Byte
-                gz.ReadExactly(b, 0, b.Length)
+    ''' <summary>The text of group <paramref name="g"/> decompressed: Seek to its offset, a stream bounded to its compressed length inside
+    ''' BrotliStream, exactly TextLength bytes read.</summary>
+    Friend Function ReadGroup(g As IndexGroup) As Byte()
+        Using s = OpenFile(g.Part)
+            s.Seek(g.Offset, SeekOrigin.Begin)
+            Using br As New BrotliStream(New BoundedReadStream(s, g.CompressedLength), CompressionMode.Decompress)
+                Dim b(g.TextLength - 1) As Byte
+                br.ReadExactly(b, 0, b.Length)
 #If DEBUG Then
-                ' Closed data (D-19): the member holds exactly TextLength bytes.
+                ' Closed data (D-19): the group holds exactly TextLength bytes.
                 Dim extra(0) As Byte
-                If gz.Read(extra, 0, 1) <> 0 Then Throw New InvalidDataException($"{Name}: class {r.Key}'s member holds more than {r.TextLength} bytes")
+                If br.Read(extra, 0, 1) <> 0 Then Throw New InvalidDataException($"{Name}: the group at {g.Part} {g.Offset} holds more than {g.TextLength} bytes")
 #End If
                 Return b
             End Using
         End Using
     End Function
 
+    ''' <summary>The text of group <paramref name="g"/>: the bytes it still holds, or read. Two threads that ask for one group read it
+    ''' once.</summary>
+    Private Function GroupBytes(g As IndexGroup) As Byte()
+        SyncLock g.Gate
+            Dim b As Byte() = Nothing
+            If g.Bytes IsNot Nothing AndAlso g.Bytes.TryGetTarget(b) Then Return b
+            b = ReadGroup(g)
+            g.Bytes = New WeakReference(Of Byte())(b)
+            Return b
+        End SyncLock
+    End Function
+
     Private Function ReadClass(key As String) As String
         Dim idx = CurrentIndex()
         Dim i As Integer
         If Not idx.ByKey.TryGetValue(key, i) Then Throw New KeyNotFoundException($"GLSL block {Name}: no class {key}")
-        Dim b = ReadMember(idx.Rows(i))
+        Dim row = idx.Rows(i)
+        Dim b = GroupBytes(idx.Groups(row.Group))
         Dim head = "//#### BEGIN " & key & " ####" & vbLf, tail = "//#### END " & key & " ####" & vbLf
 #If DEBUG Then
-        ' Closed data (D-19): the member is the class the index says (its sha256 and its BEGIN / END lines).
-        If Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant() <> idx.Rows(i).Sha256 Then
+        ' Closed data (D-19): the text is the class the index says (its sha256 and its BEGIN / END lines).
+        If Convert.ToHexString(SHA256.HashData(b.AsSpan(row.TextOffset, row.TextLength))).ToLowerInvariant() <> row.Sha256 Then
             Throw New InvalidDataException($"{Name}: class {key}: the sha256 of the text read differs from the index")
         End If
-        Dim all = Encoding.ASCII.GetString(b)
+        Dim all = Encoding.ASCII.GetString(b, row.TextOffset, row.TextLength)
         If Not all.StartsWith(head, StringComparison.Ordinal) OrElse Not all.EndsWith(tail, StringComparison.Ordinal) Then
-            Throw New InvalidDataException($"{Name}: class {key}: the member read is not that class (its BEGIN / END lines)")
+            Throw New InvalidDataException($"{Name}: class {key}: the text read is not that class (its BEGIN / END lines)")
         End If
-        ' GATE (ParityGate glsl-blockstore, subject mutant), AFTER the reader's own checks: the text returned is the member after the
-        ' class's own (an offset run on to the next member), so only the gate's comparison with the whole text ([text]) can see it.
+        ' GATE (ParityGate glsl-blockstore, subject mutant), AFTER the reader's own checks: the text returned is the class after the
+        ' one asked for (an offset run on to the next class), so only the gate's comparison with the whole text ([text]) can see it.
         If Fo4GBufferConstants.GateMutantOn("glsl-blockstore-offset") AndAlso i + 1 < idx.Rows.Length Then
             Dim nx = idx.Rows(i + 1)
-            Dim nb = ReadMember(nx)
+            Dim nb = GroupBytes(idx.Groups(nx.Group))
             Dim nh = "//#### BEGIN " & nx.Key & " ####" & vbLf, nt = "//#### END " & nx.Key & " ####" & vbLf
-            Return Encoding.ASCII.GetString(nb, nh.Length, nb.Length - nh.Length - nt.Length)
+            Return Encoding.ASCII.GetString(nb, nx.TextOffset + nh.Length, nx.TextLength - nh.Length - nt.Length)
         End If
 #End If
-        Return Encoding.ASCII.GetString(b, head.Length, b.Length - head.Length - tail.Length)
+        Return Encoding.ASCII.GetString(b, row.TextOffset + head.Length, row.TextLength - head.Length - tail.Length)
     End Function
 
-    ''' <summary>A read-only view of the next <c>length</c> bytes of a stream (the member GZipStream decompresses): reads stop at its
-    ''' end, so the decompressor never sees the next member.</summary>
+    ''' <summary>A read-only view of the next <c>length</c> bytes of a stream (the group BrotliStream decompresses): reads stop at its
+    ''' end, so the decompressor never sees the next group.</summary>
     Private NotInheritable Class BoundedReadStream
         Inherits Stream
         Private ReadOnly _inner As Stream
@@ -277,7 +323,7 @@ Friend NotInheritable Class GlslBlock
 End Class
 
 ''' <summary>THE STORE OF THE LIBRARY'S GENERATED BLOCKS (fase GZ): one GlslBlock per block over the embedded resources
-''' <c>FO4_Base_Library.&lt;block&gt;.glsl.idx</c> / <c>.glsl.gz</c> (FO4_Base_Library.vbproj embeds every *.glsl.gz / *.glsl.idx under
+''' <c>FO4_Base_Library.&lt;block&gt;.glsl.idx</c> / <c>.glsl.br</c> (FO4_Base_Library.vbproj embeds every *.glsl.br / *.glsl.idx under
 ''' that name). The one reader of the generated stage texts: each transcribed module (Fo4GBufferSource, Fo4EffectSource,
 ''' Fo4LightingSource, Fo4UtilitySource, Fo4DFLightSource, Fo4DFCompositeSource, Fo4ImageSpaceSource) holds its Block from here. A
 ''' class of Shared members, not a Module: a Module's members are visible unqualified in the whole namespace, and Text would hide

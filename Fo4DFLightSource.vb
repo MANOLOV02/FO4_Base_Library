@@ -69,7 +69,7 @@ void main()
 }
 "
 
-    ''' <summary>The stage texts (PS / VS / CPU-route VS classes). They are the embedded block Fo4DFLightBlocks (Fo4DFLightBlocks.glsl.gz, one GZip member per class, and its index
+    ''' <summary>The stage texts (PS / VS / CPU-route VS classes). They are the embedded block Fo4DFLightBlocks (Fo4DFLightBlocks.glsl.br, one Brotli stream per group of classes, and its index
     ''' Fo4DFLightBlocks.glsl.idx: Tools/ShaderTranscription/common/glslgz.py) generated with this module; a class is read when first asked for
     ''' (GlslBlockStore).</summary>
     Private ReadOnly Block As GlslBlock = GlslBlockStore.Embedded("Fo4DFLightBlocks")

@@ -248,12 +248,12 @@
   </ItemGroup>
 
   <!-- The generated blocks of stage texts (ola 2 G-buffer, ola 3 effect, ola 4 b06 / b07 / b10 / b11 / image space; too large for
-       the assembly's user-string heap as constants, BC37255). Ola SSE S1 fase GZ: each block is <block>.glsl.gz (one GZip member per
-       class; a block over 50 MiB is split into <block>.<n>.glsl.gz) and its index <block>.glsl.idx, written by
+       the assembly's user-string heap as constants, BC37255). Ola SSE S1 fase GZ: each block is <block>.glsl.br (one Brotli stream per
+       group of classes; a block over 50 MiB is split into <block>.<n>.glsl.br) and its index <block>.glsl.idx, written by
        Tools/ShaderTranscription/common/glslgz.py through the module's generator and read by GlslBlockStore.vb under the name
        FO4_Base_Library.<file>. Every block file is embedded (ParityGate glsl-blockstore checks the set against the modules' blocks). -->
   <ItemGroup>
-    <EmbeddedResource Include="*.glsl.gz;*.glsl.idx" LogicalName="FO4_Base_Library.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="*.glsl.br;*.glsl.idx" LogicalName="FO4_Base_Library.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

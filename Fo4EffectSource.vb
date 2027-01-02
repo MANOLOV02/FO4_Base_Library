@@ -155,7 +155,7 @@ layout(location = 0) out vec4 fragColor;
         End Get
     End Property
 
-    ''' <summary>The stage texts (PS / VS / CPU-route VS classes). They are the embedded block Fo4EffectBlocks (Fo4EffectBlocks.glsl.gz, one GZip member per class, and its index
+    ''' <summary>The stage texts (PS / VS / CPU-route VS classes). They are the embedded block Fo4EffectBlocks (Fo4EffectBlocks.glsl.br, one Brotli stream per group of classes, and its index
     ''' Fo4EffectBlocks.glsl.idx: Tools/ShaderTranscription/common/glslgz.py) generated with this module; a class is read when first asked for
     ''' (GlslBlockStore).</summary>
     Private ReadOnly Block As GlslBlock = GlslBlockStore.Embedded("Fo4EffectBlocks")
