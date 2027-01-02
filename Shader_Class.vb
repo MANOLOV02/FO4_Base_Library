@@ -770,7 +770,7 @@ Public MustInherit Class Shader_Base_Class
         Return If(isSSE, Color_to_Vector(color), Color_to_Vector_Linear(color))
     End Function
 
-    ''' <summary>THE GAME'S DISPLAY ENCODE as an exponent, for the ground shadow and the SSE post: FO4 the encode of
+    ''' <summary>THE GAME'S DISPLAY ENCODE as an exponent, for the SSE post: FO4 the encode of
     ''' GammaCorrectLUT, rec3648 L38 = <see cref="EngineGammaEncode"/> (the same token Fragment_PostFo4 raises to, S0-E), SSE
     ''' cb12[42].x of PS record 15846 = 1 / fGamma (SseImageSpaceLaw.Cb12Row42X, S4 F3.9).</summary>
     Public Shared Function DisplayExponent(isSSE As Boolean) As Single

@@ -653,11 +653,10 @@ uniform float uFloorHalfSize;  // the declared floor's half side (FloorRenderer.
 // and what rig light k puts on it.
 uniform vec3 uGroundTotal;
 uniform vec3 uGroundContrib[4];
-// The game's display encode of a ratio of its scene's light: FO4 1/2.2 (GammaCorrectLUT i3648), SSE 1 (raw pipeline: its shadow on the ground as its shadow on the character).
-uniform float uDisplayExponent;
-// true: HDR target of the FO4 post (PostProcess.vb): the LINEAR ratio multiplies the radiance (attachment 0), the coverage is left (attachment 1, times 1)
+// true: the HDR target of the game's post: the ratio multiplies the scene (attachment 0) in the scene's own values, the coverage is left (attachment 1, times 1)
 // and the DISPLAY-space factor multiplies the background-shadow target (attachment 2). false: display target, the display-space factor multiplies it.
 uniform bool bHdrTarget;
+uniform bool bSceneInDisplay;  // the scene's values: Fallout 4's are linear (false), Skyrim SE's are display ones (true)
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 coverageOut;
 layout(location = 2) out vec4 backgroundShadowOut;
@@ -683,13 +682,14 @@ void main()
     vec3 lin = clamp((uGroundTotal - lost) / max(uGroundTotal, vec3(1e-4)), 0.0, 1.0);
     // A CHANNEL WITH NO LIGHT AT ALL CANNOT BE SHADOWED: it stays at 1 (a fully dark rig would otherwise give (0 - 0) / 1e-4 = 0, a black ground).
     lin = mix(vec3(1.0), lin, step(vec3(1e-4), uGroundTotal));
-    // ENCODED TO DISPLAY BEFORE LEAVING: the quad multiplies an encoded destination (the clear colour or the floor, neither through the tonemap).
-    vec3 fac = pow(lin, vec3(uDisplayExponent));
+    // ENCODED TO DISPLAY BEFORE LEAVING: the quad multiplies an encoded destination (the clear colour or the floor, neither through the tonemap). The preview's
+    // own encode, the floor's, in both games: the same rig leaves the same factor.
+    vec3 fac = pow(lin, vec3(" & Shader_Base_Class.EngineGammaEncodeGlsl & "));
     if (all(greaterThan(fac, vec3(0.998))))
         discard;
     if (bHdrTarget)
     {
-        fragColor = vec4(mix(vec3(1.0), lin, edge), 1.0);
+        fragColor = vec4(mix(vec3(1.0), bSceneInDisplay ? fac : lin, edge), 1.0);
         coverageOut = vec4(1.0);
         addedLightOut = fragColor;
         backgroundShadowOut = vec4(mix(vec3(1.0), fac, edge), 1.0);

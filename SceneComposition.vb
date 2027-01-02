@@ -161,7 +161,7 @@ Friend Module SceneComposition
     Friend Const LightAttachment As Integer = 6
 
     ''' <summary>The draws' part of the law in GLSL: the three outputs and appCoverage(o0), called with the draw's final colour (its blend's source).
-    ''' Split at the display encode of F (Fragment_GroundShadow's uDisplayExponent): Fallout 4 pow(1/2.2), Skyrim SE the raw value.</summary>
+    ''' Split at the display encode of F (Shader_Base_Class.DisplayExponent): Fallout 4 pow(1/2.2), Skyrim SE the raw value.</summary>
     Friend Const DrawFootHead_Glsl As String = "// THE DRAW'S PART OF THE COMPOSITION WITH THE PREVIEW'S BACKGROUND (SceneComposition): attachment 1 = (W, W of the actor, K), attachment 2 =
 // F in display values, attachment 6 = the part of its light that hides nothing (rgb), its alpha (the factors of its blend). uCoverageMode: 0 covers, else 1 + src + 11 * dst of its blend (NiAlphaProperty's codes: 0 ONE, 1 ZERO, 2 SRC_COLOR,
 // 3 INV_SRC_COLOR, 4 DEST_COLOR, 5 INV_DEST_COLOR, 6 SRC_ALPHA, 7 INV_SRC_ALPHA, 8 DEST_ALPHA, 9 INV_DEST_ALPHA, 10 SRC_ALPHA_SATURATE).

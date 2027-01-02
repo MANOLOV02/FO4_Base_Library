@@ -2924,8 +2924,8 @@ Public Class PreviewControl
         If Config_App.Current.Setting_BackFadeDirectional AndAlso _Model IsNot Nothing Then
             ' El frame en curso, no el anterior: ver EnsureFrameLights.
             _Model.EnsureFrameLights(camera)
-            direccionalidad = _Model.FrameLights.Directionality
-            neto = _Model.FrameLights.NetDir
+            direccionalidad = _Model.LinearFrameLights.Directionality
+            neto = _Model.LinearFrameLights.NetDir
         End If
         shader.SetMatrix4("matView", camera.GetViewMatrix())
         shader.SetVector3("netDirWorld", neto)
@@ -18551,19 +18551,6 @@ Public Class PreviewModel
             Return Shader_Base_Class.Luma(upLighting)
         End Function
 
-        ''' <summary>These lights, authored in display values (Skyrim SE's frame, ResolveFrameLights), in linear ones, as Fallout 4's frame has them: each light decoded, and the ground's
-        ''' ambient before its level (<paramref name="groundLevel"/>, a ratio of radiances).</summary>
-        Friend Function Decoded(groundLevel As Single) As LightRigUniforms
-            Dim r = Me
-            r.AmbientSky = Shader_Base_Class.Vector_to_Linear(AmbientSky)
-            If groundLevel > 0.0F Then r.AmbientGround = Shader_Base_Class.Vector_to_Linear(AmbientGround / groundLevel) * groundLevel
-            r.KeyDiffuse = Shader_Base_Class.Vector_to_Linear(KeyDiffuse)
-            r.Fill0Diffuse = Shader_Base_Class.Vector_to_Linear(Fill0Diffuse)
-            r.Fill1Diffuse = Shader_Base_Class.Vector_to_Linear(Fill1Diffuse)
-            r.BackDiffuse = Shader_Base_Class.Vector_to_Linear(BackDiffuse)
-            Return r
-        End Function
-
         ''' <summary>These lights over the luminance of what they put on a level surface: it gets a luminance of 1 whatever the rig's strength, in the tint of the lights (user decision,
         ''' 1-jan-2027), and what leans gets more or less. A rig that puts nothing there has no such ratio: 1 everywhere, as the ground's shadow leaves it
         ''' (AppShadowGlsl.Fragment_GroundShadow).</summary>
@@ -18594,6 +18581,15 @@ Public Class PreviewModel
     ''' cámara. Ese flag viene en <b>True</b> por default (decisión del usuario), así que orbitar SÍ mueve
     ''' las direcciones salvo que se apague. Con el flag apagado no cambia ni una.</para></summary>
     Private _frameLights As LightRigUniforms
+
+    ''' <summary>THE RIG'S LIGHTS OF THIS FRAME IN LINEAR RADIANCE, THE SAME IN BOTH GAMES: what the preview's own surfaces take (the floor, FloorRenderer.Render, the shadow on it,
+    ''' <see cref="SubirAporteDelSuelo"/>, and where the directional background leans, NetDir and Directionality, which only these lights carry). The character takes <see cref="_frameLights"/>, in its game's pipeline: linear in Fallout 4 (there the two are one), as authored in Skyrim SE.</summary>
+    Private _linearFrameLights As LightRigUniforms
+    Friend ReadOnly Property LinearFrameLights As LightRigUniforms
+        Get
+            Return _linearFrameLights
+        End Get
+    End Property
 
     ''' <summary>La imagen del frame en curso: la elección persistida del juego que dibuja y su fila de la tabla.
     ''' La resuelve RenderScene una vez por frame, antes de decidir el post; la leen el post, ApplyMaterial y el
@@ -18668,8 +18664,7 @@ Public Class PreviewModel
         ' The rig is authored in perceptual (display) values; FO4's pipeline is linear (decode them), SSE's is raw
         ' (use them as authored, like every SSE light colour the engine uploads).
         Dim rawRig = ParentControl IsNot Nothing AndAlso ParentControl.FrameGameIsSse
-        Dim lc = Function(v As Vector3) If(rawRig, v, Shader_Base_Class.Vector_to_Linear(v))
-        _frameLights = New LightRigUniforms With {
+        Dim resolver = Function(lc As Func(Of Vector3, Vector3)) New LightRigUniforms With {
             .AmbientSky = lc(rig.AmbientSkyDiffuse()),
             .AmbientGround = lc(rig.AmbientGroundDiffuse()) * rig.AmbientGroundLevel,
             .KeyDiffuse = lc(rig.KeyLight.Diffuse()),
@@ -18681,10 +18676,12 @@ Public Class PreviewModel
             .BackDiffuse = lc(rig.BackLight.Diffuse()),
             .BackDir = bd
         }
+        _linearFrameLights = resolver(AddressOf Shader_Base_Class.Vector_to_Linear)
+        _frameLights = If(rawRig, resolver(Function(v) v), _linearFrameLights)
         ' Skyrim SE's CharacterLight input t11 (F2.5, rev-19): the floor's scalar of these same resolved lights, every frame.
         _frameLights.CharacterLightLuminance = _frameLights.UpIrradianceLuma()
 
-        ' DIRECCIONALIDAD DEL RIG, para el fondo radial. Es el mismo gesto que ya hace el piso con
+        ' DIRECCIONALIDAD DEL RIG, para el fondo radial. The background is the preview's, as the floor: from the linear lights in both games. Es el mismo gesto que ya hace el piso con
         ' `Levelled`: resumir el rig en un escalar para decidir la apariencia de una superficie. Y usa
         ' la MISMA luma Rec.709 (Shader_Base_Class.Luma), sobre los difusos LINEALES, que es lo que el piso
         ' promedia en `upLuma`.
@@ -18692,17 +18689,22 @@ Public Class PreviewModel
         ' Cuatro luces simetricas se cancelan y dan ~0; una sola luz sin ambiente da 1. El ambiente entra
         ' SOLO en el denominador porque es omnidireccional: cuanto mas hay, mas plano es el rig y menos
         ' tiene que doblarse el fondo.
-        Dim wK = Shader_Base_Class.Luma(_frameLights.KeyDiffuse)
-        Dim w0 = Shader_Base_Class.Luma(_frameLights.Fill0Diffuse)
-        Dim w1 = Shader_Base_Class.Luma(_frameLights.Fill1Diffuse)
-        Dim wB = Shader_Base_Class.Luma(_frameLights.BackDiffuse)
+        Dim luces = _linearFrameLights
+#If DEBUG Then
+        ' ShadowGate --floor-background [directional]'s mutant: the lights as the character of the game takes them
+        If Fo4GBufferConstants.GateMutantOn("backdrop-raw-lights") Then luces = _frameLights
+#End If
+        Dim wK = Shader_Base_Class.Luma(luces.KeyDiffuse)
+        Dim w0 = Shader_Base_Class.Luma(luces.Fill0Diffuse)
+        Dim w1 = Shader_Base_Class.Luma(luces.Fill1Diffuse)
+        Dim wB = Shader_Base_Class.Luma(luces.BackDiffuse)
         Dim neto As Vector3 = kd * wK + f0 * w0 + f1 * w1 + bd * wB
         Dim total As Single = wK + w0 + w1 + wB +
-                              Shader_Base_Class.Luma(_frameLights.AmbientSky) +
-                              Shader_Base_Class.Luma(_frameLights.AmbientGround)
+                              Shader_Base_Class.Luma(luces.AmbientSky) +
+                              Shader_Base_Class.Luma(luces.AmbientGround)
         Dim mag As Single = neto.Length
-        _frameLights.NetDir = If(mag > 0.000001F, neto / mag, Vector3.Zero)
-        _frameLights.Directionality = If(total > 0.000001F, Math.Clamp(mag / total, 0.0F, 1.0F), 0.0F)
+        _linearFrameLights.NetDir = If(mag > 0.000001F, neto / mag, Vector3.Zero)
+        _linearFrameLights.Directionality = If(total > 0.000001F, Math.Clamp(mag / total, 0.0F, 1.0F), 0.0F)
     End Sub
 
     ' ===================== SOMBRAS =====================
@@ -18892,15 +18894,22 @@ Public Class PreviewModel
     '''
     ''' <para>El ambiente que entra es el del hemisferio de ARRIBA porque la normal del plano es +Z, que
     ''' es justo donde <c>hemiAmbient</c> devuelve <c>ambientSky</c> puro. El pow 1/2.2 lo hace el
-    ''' fragment, no esta funcion: ver el comentario del GLSL.</para></summary>
+    ''' fragment, no esta funcion: ver el comentario del GLSL.</para>
+    ''' <para>The lights are the linear ones in both games (<see cref="_linearFrameLights"/>): the same rig leaves the same shadow (user, 1-jan-2027; Skyrim SE's were the authored ones, and its
+    ''' ratio was not encoded: its shadow came out darker).</para></summary>
     Private Sub SubirAporteDelSuelo(shader As Shader_Base_Class)
         If shader Is Nothing Then Exit Sub
-        Dim total As Vector3 = _frameLights.AmbientSky
+        Dim luces = _linearFrameLights
+#If DEBUG Then
+        ' ShadowGate --floor-background [shadow-factor]'s mutant: the lights as the character of the game takes them
+        If Fo4GBufferConstants.GateMutantOn("ground-shadow-raw-lights") Then luces = _frameLights
+#End If
+        Dim total As Vector3 = luces.AmbientSky
         For luz = 0 To PreviewShadowSettings.MaxShadowLights - 1
-            total += _frameLights.DifusoDeLuz(luz) * Math.Max(_frameLights.DirDeLuz(luz).Z, 0.0F)
+            total += luces.DifusoDeLuz(luz) * Math.Max(luces.DirDeLuz(luz).Z, 0.0F)
             ' BY RIG LIGHT (the receiver's loop runs over the lights, AppShadowGlsl.Fragment_GroundShadow): a light without a ground layer this frame (below the
             ' horizon, or its footprint off the floor) puts nothing the receiver can take away - the receiver skips it by its layer (uLayer = -1).
-            Dim c As Vector3 = If(_groundSlots(luz) >= 0, _frameLights.DifusoDeLuz(luz) * Math.Max(_frameLights.DirDeLuz(luz).Z, 0.0F), Vector3.Zero)
+            Dim c As Vector3 = If(_groundSlots(luz) >= 0, luces.DifusoDeLuz(luz) * Math.Max(luces.DirDeLuz(luz).Z, 0.0F), Vector3.Zero)
             _bufContrib(luz * 3 + 0) = c.X
             _bufContrib(luz * 3 + 1) = c.Y
             _bufContrib(luz * 3 + 2) = c.Z
@@ -19571,8 +19580,8 @@ Public Class PreviewModel
 
     ''' <summary>THE GROUND RECEIVER (shadows v3 §4.6; AppShadowGlsl.Fragment_GroundShadow, one program for both formats): the visibility filter's uniforms of
     ''' the ground's frames (UploadVisibilityFilter), the quad's centre relative to the frame's eye and the plane's P.z (FloorOffset - eye.z), each in double and
-    ''' rounded once (E-F0-4), the declared floor's half side (its edge), what reaches the plane (SubirAporteDelSuelo), the target's kind and the display
-    ''' encode; the ground's array at the filter's unit through the sampler row app-shadow-gather (as the visibility pass reads the character's). The quad's
+    ''' rounded once (E-F0-4), the declared floor's half side (its edge), what reaches the plane (SubirAporteDelSuelo), the target's kind and the scene's
+    ''' values; the ground's array at the filter's unit through the sampler row app-shadow-gather (as the visibility pass reads the character's). The quad's
     ''' blend and depth state are its own (GroundShadowQuad.Render). Nothing while its program is being built.</summary>
     Private Sub DrawGroundReceiver(vp As Matrix4)
         Dim pc = ParentControl
@@ -19589,8 +19598,7 @@ Public Class PreviewModel
         p.SetFloat("uFloorHalfSize", If(Floor Is Nothing, 0.0F, Floor.DeclaredHalfSize))
         SubirAporteDelSuelo(p)
         p.SetBool("bHdrTarget", FrameIsHdr)
-        ' The ratio goes to the display background through the game's display encode: FO4 pow(1/2.2), SSE raw.
-        p.SetFloat("uDisplayExponent", Shader_Base_Class.DisplayExponent(pc.FrameGameIsSse))
+        p.SetBool("bSceneInDisplay", pc.FrameGameIsSse)
         Gl43.BindTextureUnit(AppShadowGlsl.VisibilityMapsUnit, TextureTarget.Texture2DArray, maps.Texture)
         pc.ShadowVisibility.Samplers.BindAppShadowGatherTo("ground-shadow-maps", AppShadowGlsl.VisibilityMapsUnit)
         If FrameIsHdr Then pc.SetGroundCatcherOutputs(True)
@@ -19620,7 +19628,7 @@ Public Class PreviewModel
 
     Public Property FloorOffset As Double = -0.00F
     ''' <summary>True while PreviewControl.RenderScene draws a frame into the HDR target of the FO4 post: the
-    ''' floor only cuts the scene (FloorRenderer.Render), the ground catcher writes linear radiance, and what is drawn in display values (wireframes)
+    ''' floor only cuts the scene (FloorRenderer.Render), the ground catcher multiplies the scene and the background's factor, and what is drawn in display values (wireframes)
     ''' is held back for <see cref="RenderDisplayOverlays"/>.</summary>
     Friend Property FrameIsHdr As Boolean
 
@@ -22780,7 +22788,7 @@ Public Class FloorRenderer
         Dim safeStep = Math.Max(StepSize, 0.001F)
         Dim model As Matrix4 = Matrix4.CreateTranslation(0.0F, 0.0F, CSng(offsetZ)) *
                                Matrix4.CreateScale(safeSize, safeSize, 1.0F)
-        Dim lights = ParentControl.Model.FrameLights
+        Dim lights = ParentControl.Model.LinearFrameLights
 
         shader.SetMatrix4("matProjection", projection)
         shader.SetMatrix4("matView", view)
@@ -22791,7 +22799,7 @@ Public Class FloorRenderer
         ' contra el fondo en el horizonte y tiene que evaluar la misma funcion en el mismo pixel.
         ParentControl.SubirUniformsDeFondo(shader)
         shader.SetInt("uFloorPass", pass)
-        ' The floor is the preview's, the same in both games: its colours and the rig's light linear (Skyrim SE's frame has the rig's as authored, in display values).
+        ' The floor is the preview's, the same in both games: its colours and the rig's light linear.
         Dim baldosa = TileColor
 #If DEBUG Then
         ' ShadowGate --floor-background [floor-own-colour]'s mutant: the tiles take the background's colour, as before they had their own
@@ -22799,7 +22807,6 @@ Public Class FloorRenderer
 #End If
         shader.SetVector3("tileColor", Shader_Base_Class.Color_to_Vector_Linear(baldosa))
         shader.SetVector3("groutColor", Shader_Base_Class.Color_to_Vector_Linear(Color))
-        If ParentControl.FrameGameIsSse Then lights = lights.Decoded(Config_App.Current.ActiveLights().AmbientGroundLevel)
         shader.SetVector3("cameraPosition", camera.GetEyePosition())
         ' A level tile shows its chosen colour in the tint of the lights, whatever their strength; the relief leans from it.
         Dim propias = lights
