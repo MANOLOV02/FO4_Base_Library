@@ -28,38 +28,38 @@ Public NotInheritable Class SmpPhysicsXml
         Return s
     End Function
 
-    ''' <summary>Lee el XML por su ruta Data-relative: primero <c>FilesDictionary</c> (loose + BA2, que es
-    ''' lo que ve el motor), y sólo si ahí no está, el disco. Devuelve Nothing si no se pudo.</summary>
+    ''' <summary>The XML at a path relative to Data: the loose file if there is one, else the archive's (<see cref="DataFile"/>). Nothing if it could not be read.
+    ''' <paramref name="raizDeDatos"/>: see <see cref="DatasDe"/>.</summary>
     Public Shared Function LeerPorRutaRelativa(rel As String, Optional raizDeDatos As String = Nothing) As String
         Dim fallo As Boolean
         Return LeerPorRutaRelativa(rel, raizDeDatos, fallo)
     End Function
 
-    ''' <summary>La lectura de <see cref="LeerPorRutaRelativa(String, String)"/>, con <paramref name="fallo"/> True si alguna de sus dos
-    ''' puntas lanzo (la lectura no se puede atribuir a lo que hay: <see cref="HuesosDeFisica"/> no la memoriza).</summary>
+    ''' <summary>The Datas a XML is looked for in, in order: the one the dictionary was made from (Nothing) and, when <paramref name="raizDeDatos"/> is another folder, that one. In the apps that load
+    ''' the game they are the same. In Nif Explorer the first is its list of sources, and the second the game's folder.</summary>
+    Private Shared Function DatasDe(raizDeDatos As String) As String()
+        Return If(DataFile.IsMounted(raizDeDatos), New String() {Nothing}, New String() {Nothing, raizDeDatos})
+    End Function
+
+    ''' <summary>The reading of <see cref="LeerPorRutaRelativa(String, String)"/>; <paramref name="fallo"/> True when a file that is there could not be read (<see cref="HuesosDeFisica"/>
+    ''' does not keep that answer).</summary>
     Private Shared Function LeerPorRutaRelativa(rel As String, raizDeDatos As String, ByRef fallo As Boolean) As String
         fallo = False
         If String.IsNullOrWhiteSpace(rel) Then Return Nothing
-        Try
-            Dim bytes = FilesDictionary_class.GetBytes(rel)
-            If bytes IsNot Nothing AndAlso bytes.Length > 0 Then
-                Using ms As New IO.MemoryStream(bytes)
-                    Using sr As New IO.StreamReader(ms, Text.Encoding.UTF8, detectEncodingFromByteOrderMarks:=True)
-                        Return sr.ReadToEnd()
-                    End Using
+        For Each carpeta In DatasDe(raizDeDatos)
+            Dim bytes As Byte() = Nothing
+            Try
+                bytes = DataFile.ReadBytes(rel, carpeta)
+            Catch
+                fallo = True
+            End Try
+            If bytes Is Nothing OrElse bytes.Length = 0 Then Continue For
+            Using ms As New IO.MemoryStream(bytes)
+                Using sr As New IO.StreamReader(ms, Text.Encoding.UTF8, detectEncodingFromByteOrderMarks:=True)
+                    Return sr.ReadToEnd()
                 End Using
-            End If
-        Catch
-            fallo = True
-        End Try
-        Try
-            If Not String.IsNullOrEmpty(raizDeDatos) Then
-                Dim abs = IO.Path.Combine(raizDeDatos, rel)
-                If IO.File.Exists(abs) Then Return IO.File.ReadAllText(abs, Text.Encoding.UTF8)
-            End If
-        Catch
-            fallo = True
-        End Try
+            End Using
+        Next
         Return Nothing
     End Function
 
@@ -80,8 +80,8 @@ Public NotInheritable Class SmpPhysicsXml
     End Function
 
     ''' <summary>Resuelve el contenido del XML de fisica HDT-SMP (SSE) de forma AUTORITATIVA: primero el
-    ''' path declarado por el NiStringExtraData "HDT Skinned Mesh Physics Object" del NIF (resuelto via
-    ''' FilesDictionary y luego disco, o sea loose+BA2 en cualquier carpeta de Data), y como fallback la
+    ''' path declarado por el NiStringExtraData "HDT Skinned Mesh Physics Object" del NIF (el suelto y, si
+    ''' no hay, el del archivo comprimido, en cualquier carpeta de Data: DataFile), y como fallback la
     ''' convencion sidecar same-basename en disco. El link in-NIF es la fuente de verdad del motor (igual
     ''' que HH_OFFSET para tacones); el sidecar es solo una convencion que no todos los mods siguen (KS
     ''' Hairdos apunta a HDT\XML\). Nothing si no hay fisica SMP o el juego no es Skyrim.
@@ -128,8 +128,8 @@ Public NotInheritable Class SmpPhysicsXml
 
     ''' <summary>S5 F2 P2 (propuesta_raiz.md 5.1, rev-r-37 / rev-r-40): el XML que declara el NIF y SOLO ese - el vinculo que el motor lee
     ''' (TryGetSmpPhysicsXmlPath), nunca el sidecar de Outfit Studio - con tres resultados distintos: NoDeclara, DeclaradoNoLeido, Leido.
-    ''' La ruta se lee como la lee el juego: FilesDictionary (suelto y archivos) y, si no esta ahi, el disco bajo
-    ''' <paramref name="raizDeDatos"/> (lo suelto que el juego tambien ve: un archivo que un gestor de mods deja con la app abierta; rev-r-40).
+    ''' La ruta se lee con <see cref="DataFile"/>: el suelto - tambien el que un gestor de mods deja con la app abierta (rev-r-40) - y, si no hay, el
+    ''' del archivo comprimido que gana. <paramref name="raizDeDatos"/>: ver <see cref="DatasDe"/>.
     ''' Sus lectores: ResolverXmlDeFisica (WM) y la sede de los huesos movidos (GameAttachLaw.MovedBoneWorlds).</summary>
     Public Shared Function LeerXmlDeclarado(nif As Nifcontent_Class_Manolo, Optional raizDeDatos As String = Nothing) As XmlDeclarado
         Dim fallo As Boolean
@@ -163,41 +163,30 @@ Public NotInheritable Class SmpPhysicsXml
     Private NotInheritable Class HuesosMemorizados
         Public ReadOnly Ruta As String
         Public ReadOnly Raiz As String
-        Public ReadOnly Sello As SelloDeLectura
+        Public ReadOnly Sello As DataFile.Stamp()
         Public ReadOnly Valor As HuesosDeclarados
-        Public Sub New(ruta As String, raiz As String, sello As SelloDeLectura, valor As HuesosDeclarados)
+        Public Sub New(ruta As String, raiz As String, sello As DataFile.Stamp(), valor As HuesosDeclarados)
             Me.Ruta = ruta : Me.Raiz = raiz : Me.Sello = sello : Me.Valor = valor
         End Sub
     End Class
 
-    ''' <summary>El sello de lo que <see cref="LeerPorRutaRelativa(String, String)"/> leeria: sus DOS fuentes, con la ley de vigencia de
-    ''' FilesDictionary (IdentidadDeLectura para el diccionario; SelloSuelto, fecha UTC y largo, para el archivo bajo la raiz de datos, o su
-    ''' ausencia). Las dos siempre, aunque la segunda se lea solo si la primera da vacio: el sello no adivina cual de las dos va a mandar.</summary>
-    Private Structure SelloDeLectura
-        Public Diccionario As FilesDictionary_class.IdentidadDeLectura
-        Public RutaDisco As String
-        Public Disco As FilesDictionary_class.SelloSuelto?
-        Public Shared Function Iguales(a As SelloDeLectura, b As SelloDeLectura) As Boolean
-            If Not FilesDictionary_class.IdentidadDeLectura.Iguales(a.Diccionario, b.Diccionario) Then Return False
-            If Not String.Equals(a.RutaDisco, b.RutaDisco, StringComparison.OrdinalIgnoreCase) Then Return False
-            If Not a.Disco.HasValue AndAlso Not b.Disco.HasValue Then Return True
-            Return FilesDictionary_class.SelloSuelto.Iguales(a.Disco, b.Disco)
-        End Function
-        ''' <summary>False si no se pudo sellar (una ruta que el sistema de archivos rechaza): esa lectura no se memoriza.</summary>
-        Public Shared Function Leer(rel As String, raizDeDatos As String, ByRef sello As SelloDeLectura) As Boolean
-            sello = New SelloDeLectura()
-            Try
-                sello.Diccionario = FilesDictionary_class.IdentidadDeLecturaDe(rel)
-                If Not String.IsNullOrEmpty(raizDeDatos) Then
-                    sello.RutaDisco = IO.Path.Combine(raizDeDatos, rel)
-                    sello.Disco = FilesDictionary_class.SelloSuelto.Leer(sello.RutaDisco)
-                End If
-                Return True
-            Catch
-                Return False
-            End Try
-        End Function
-    End Structure
+    ''' <summary>What <see cref="LeerPorRutaRelativa(String, String)"/> would read now, one stamp for each Data it looks in; Nothing when it cannot be told (a path Windows rejects): that reading is
+    ''' not kept.</summary>
+    Private Shared Function SelloDeLectura(rel As String, raizDeDatos As String) As DataFile.Stamp()
+        Try
+            Return DatasDe(raizDeDatos).Select(Function(carpeta) DataFile.StampOf(rel, carpeta)).ToArray()
+        Catch
+            Return Nothing
+        End Try
+    End Function
+
+    Private Shared Function MismoSello(a As DataFile.Stamp(), b As DataFile.Stamp()) As Boolean
+        If a Is Nothing OrElse b Is Nothing OrElse a.Length <> b.Length Then Return False
+        For i = 0 To a.Length - 1
+            If Not DataFile.Stamp.Same(a(i), b(i)) Then Return False
+        Next
+        Return True
+    End Function
 
     Private Shared ReadOnly _huesos As New Runtime.CompilerServices.ConditionalWeakTable(Of Nifcontent_Class_Manolo, HuesosMemorizados)()
     Private Shared _lecturasDeHuesos As Long
@@ -212,20 +201,19 @@ Public NotInheritable Class SmpPhysicsXml
 
     ''' <summary>rev-L2-2 del cierre S5 (medido: impl\out\s5lote\l22\l22_medida.txt, el XML ~1/3 de cada reconstruccion de buckets): la
     ''' lectura de <see cref="LeerXmlDeclarado"/> y sus <see cref="NombresDeHueso"/>, MEMORIZADA por (NIF por referencia, ruta que declara,
-    ''' raiz de datos) y validada en cada llamada por el sello de lo que se leeria (<see cref="SelloDeLectura"/>: la ley de vigencia de
-    ''' FilesDictionary, fecha UTC y largo del suelto, generacion del archive): un XML que un gestor de mods reescribe con la app abierta se
+    ''' raiz de datos) y validada en cada llamada por el sello de lo que se leeria (<see cref="SelloDeLectura"/>: fecha UTC y largo del suelto; sin
+    ''' suelto, la entrada del diccionario y la generacion de su archive): un XML que un gestor de mods agrega, reescribe o borra con la app abierta se
     ''' vuelve a leer en la reconstruccion siguiente (rev-r-40). Solo se memoriza una lectura atribuible: sin excepcion y con el sello igual
     ''' antes y despues (el bracket de File_Location.GetBytes). Su lector: GameAttachLaw.MovedBoneWorlds (AssignMovedBones).</summary>
     Friend Shared Function HuesosDeFisica(nif As Nifcontent_Class_Manolo, Optional raizDeDatos As String = Nothing) As HuesosDeclarados
         Dim ruta = nif?.TryGetSmpPhysicsXmlPath()
         If String.IsNullOrWhiteSpace(ruta) Then Return New HuesosDeclarados(New XmlDeclarado(EstadoXmlDeclarado.NoDeclara, Nothing, Nothing), Nothing, False)
         Dim rel = SinPrefijoData(ruta)
-        Dim sello0 As SelloDeLectura
-        Dim sellado = SelloDeLectura.Leer(rel, raizDeDatos, sello0)
+        Dim sello0 = SelloDeLectura(rel, raizDeDatos)
         Dim previa As HuesosMemorizados = Nothing
-        If sellado AndAlso _huesos.TryGetValue(nif, previa) AndAlso String.Equals(previa.Ruta, ruta, StringComparison.Ordinal) AndAlso
+        If sello0 IsNot Nothing AndAlso _huesos.TryGetValue(nif, previa) AndAlso String.Equals(previa.Ruta, ruta, StringComparison.Ordinal) AndAlso
            String.Equals(previa.Raiz, raizDeDatos, StringComparison.OrdinalIgnoreCase) Then
-            Dim vigente = SelloDeLectura.Iguales(previa.Sello, sello0)
+            Dim vigente = MismoSello(previa.Sello, sello0)
 #If DEBUG Then
             ' ParityGate moved-bones [s6f-smp-cache] directed mutant: the memory without its validation (a XML rewritten between two rebuilds
             ' keeps the bones of the first read).
@@ -239,8 +227,7 @@ Public NotInheritable Class SmpPhysicsXml
         Dim parseo As Boolean
         Dim nombres As HashSet(Of String) = If(x.Estado = EstadoXmlDeclarado.Leido, NombresDeHueso(x.Contenido, parseo), Nothing)
         Dim valor As New HuesosDeclarados(x, nombres, parseo)
-        Dim sello1 As SelloDeLectura
-        If sellado AndAlso Not fallo AndAlso SelloDeLectura.Leer(rel, raizDeDatos, sello1) AndAlso SelloDeLectura.Iguales(sello0, sello1) Then
+        If Not fallo AndAlso MismoSello(sello0, SelloDeLectura(rel, raizDeDatos)) Then
             _huesos.AddOrUpdate(nif, New HuesosMemorizados(ruta, raizDeDatos, sello0, valor))
         End If
         Return valor

@@ -284,6 +284,19 @@ Public Class NifRenderableShape
         _wholeMount = result
     End Sub
 
+    Private _artObjectHang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String))
+
+    ''' <summary>See IRuntimeSkinOverride.ArtObjectHang.</summary>
+    Public ReadOnly Property ArtObjectHang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String)) Implements IRuntimeSkinOverride.ArtObjectHang
+        Get
+            Return _artObjectHang
+        End Get
+    End Property
+
+    Public Sub RecordArtObjectHang(hang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String))) Implements IRuntimeSkinOverride.RecordArtObjectHang
+        _artObjectHang = hang
+    End Sub
+
     Private _connectPointNotHung As String
 
     ''' <summary>pre-S7 paso 4: see IRuntimeSkinOverride.ConnectPointNotHung.</summary>
@@ -308,7 +321,20 @@ Public Class NifRenderableShape
     Public Property ShowMask As Boolean = False Implements IRenderableShape.ShowMask
     Public Property ShowWeight As Boolean = False Implements IRenderableShape.ShowWeight
     Public Property ShowVertexColor As Boolean = True Implements IRenderableShape.ShowVertexColor
-    Public Property RenderHide As Boolean = False Implements IRenderableShape.RenderHide
+    Private _renderHide As Boolean
+    ''' <summary>Out of the view: what the host hides, and an art object of the actor with «Render effects / art objects» off - the whole of what the game hangs on it (Nifcontent_Class_Manolo.IsActorEffect) -, read each time.</summary>
+    Public Property RenderHide As Boolean Implements IRenderableShape.RenderHide
+        Get
+#If DEBUG Then
+            ' EstadoAbGate and ShadowGate --render-effects' directed mutant
+            If Fo4GBufferConstants.GateMutantOn("effects-box-ignored") Then Return _renderHide
+#End If
+            Return _renderHide OrElse (NifContent IsNot Nothing AndAlso NifContent.IsActorEffect AndAlso Not Config_App.RenderEffectsEfectivo())
+        End Get
+        Set(value As Boolean)
+            _renderHide = value
+        End Set
+    End Property
     Public Property Wireframe As Boolean = False Implements IRenderableShape.Wireframe
     Public Property Wirecolor As Color = Color.LightGray Implements IRenderableShape.Wirecolor
     Public Property WireAlpha As Single = 0.5F Implements IRenderableShape.WireAlpha
@@ -382,7 +408,10 @@ Public Class NifRenderableShape
             If nif.TakesShape(shape) Then Continue For
             Dim block = -1
             nif.GetBlockIndex(shape, block)
-            If TypeOf shape Is NiParticles Then
+            If TypeOf shape Is NiParticles AndAlso nif.IsActorEffect Then
+                ' an actor's art object: said when the game shows them, Info - a thing the preview never draws (user decisions of 28-dec-2026 and 29-dec-2026)
+                If ParticleRestLaw.EmitsAtRest(nif, TryCast(shape, NiAVObject)) Then result.Add((shape.Name?.String, block, PreviewModel.FrameNoticeId.ArtObjectParticlesNotDrawn, $"particle system ({shape.GetType().Name})"))
+            ElseIf TypeOf shape Is NiParticles Then
                 result.Add((shape.Name?.String, block, PreviewModel.FrameNoticeId.ParticleSystemNotDrawn, $"particle system ({shape.GetType().Name})"))
             ElseIf nif.UnsupportedShaderOf(shape) = Nifcontent_Class_Manolo.UnsupportedShader.Water Then
                 result.Add((shape.Name?.String, block, PreviewModel.FrameNoticeId.WaterShaderNotSupported, PreviewModel.WaterShaderNotice))

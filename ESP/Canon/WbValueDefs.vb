@@ -134,7 +134,7 @@ Namespace Canon
         ''' <c>NpcOverrideSaver</c>. La ruta se arma sólo cuando de verdad se tira.</para></summary>
         Protected Sub Need(node As WbNode, avail As Integer, want As Integer)
             If avail < want Then
-                Throw New WbLayoutException(node.Path, $"faltan bytes: hacen falta {want}, quedan {avail}")
+                Throw New WbLayoutException(node.Path, $"missing bytes: {want} needed, {avail} left")
             End If
         End Sub
     End Class
@@ -333,7 +333,7 @@ Namespace Canon
                 n.SourceLength = avail
                 n.ShortRead = True
                 ctx.Report(WbFindingKind.Tessellation, n.Path,
-                           $"entero declarado de {w} bytes con sólo {avail} en el dato")
+                           $"integer declared with {w} bytes and only {avail} in the data")
                 Return n
             End If
             n.Value = WbCajas.Caja(ReadRaw(data, offset))
@@ -629,8 +629,8 @@ Namespace Canon
                 ' y `SerializarRecord` lo vuelca por `VolcarAvisos`.
                 If body.Length > FixedLength Then
                     ctx.Report(WbFindingKind.Tessellation, node.Path,
-                               $"texto de {body.Length} bytes en un campo de ancho fijo de " &
-                               $"{FixedLength}: se escribieron los primeros y el resto SE PERDIO")
+                               $"text of {body.Length} bytes in a field of fixed width " &
+                               $"{FixedLength}: the first ones were written and the rest WAS LOST")
                 End If
                 Buffer.BlockCopy(body, 0, buf, 0, Math.Min(body.Length, FixedLength))
                 bw.Write(buf)
@@ -737,9 +737,9 @@ Namespace Canon
             If destinoLocalizado Then
                 If Not esId Then
                     Throw New InvalidOperationException(
-                        $"{ctx.RecordSignature}\{Name}: el destino usa tablas de idioma y el campo tiene TEXTO. " &
-                        "Escribirlo pide dar de alta la cadena en la tabla del archivo y emitir su identificador; " &
-                        "ese camino no está implementado porque la aplicación no genera archivos localizados.")
+                        $"{ctx.RecordSignature}\{Name}: the target uses language tables and the field holds TEXT. " &
+                        "Writing it requires adding the string to the file's table and emitting its identifier; " &
+                        "that path is not implemented because the application does not generate localized files.")
                 End If
                 bw.Write(CUInt(Convert.ToInt64(node.Value) And &HFFFFFFFFL))
                 Return
@@ -850,7 +850,7 @@ Namespace Canon
                 ' y queda reportado. Caso real: el relleno de 32 bytes del LGTM de Skyrim llega
                 ' con 24.
                 ctx.Report(WbFindingKind.Tessellation, n.Path,
-                           $"byte array declarado de {take} con sólo {avail} en el dato")
+                           $"byte array declared with {take} and only {avail} in the data")
                 take = avail
             End If
             Need(n, avail, take)
@@ -1076,7 +1076,7 @@ Namespace Canon
                 Catch ex As WbLayoutException
                     If i = 0 Then Throw
                     ctx.Report(WbFindingKind.Tessellation, n.Path,
-                               $"el struct cortó en el miembro '{Members(i).Name}': {ex.Message}")
+                               $"the struct stopped at member '{Members(i).Name}': {ex.Message}")
                     Exit For
                 End Try
                 n.AddChild(child)
@@ -1261,7 +1261,7 @@ Namespace Canon
                 While left > 0
                     Dim child = Element.Parse(ctx, data, pos, left, n)
                     If child.SourceLength <= 0 Then
-                        Throw New WbLayoutException(n.Path, "elemento de array de tamaño 0: el array no podría terminar")
+                        Throw New WbLayoutException(n.Path, "array element of size 0: the array could not end")
                     End If
                     If names IsNot Nothing AndAlso i < names.Length Then child.OverrideName = names(i)
                     n.AddChild(child)
@@ -1338,7 +1338,7 @@ Namespace Canon
             n.Parent = parent
             Dim idx = Decider(ctx, data, offset, avail, parent)
             If idx < 0 OrElse idx >= Members.Length Then
-                Throw New WbLayoutException(n.Path, $"el decisor de la unión devolvió {idx}, fuera de [0,{Members.Length - 1}]")
+                Throw New WbLayoutException(n.Path, $"the union's decider returned {idx}, outside [0,{Members.Length - 1}]")
             End If
             n.UnionBranch = idx
             Dim child = Members(idx).Parse(ctx, data, offset, avail, n)

@@ -369,6 +369,13 @@ Friend Module EngineDefaultTextureLaw
         End Select
     End Function
 
+    ''' <summary>The textures of an actor's effect shader (EFSH; 0x14026C270): the fill (<paramref name="palette"/> False), without a path the global [0x143336440], opaque black (0x14101DE70..E95: the same
+    ''' texel as DefHeightMap's); the palette, read only with technique bits 19 / 20, without one the global [0x143336448], the ctors' own default (0x1415560CD). A file the data lacks: the loader's.</summary>
+    Friend Function SseMembrane(palette As Boolean, st As SlotState) As EngineTexture
+        If st = SlotState.Loaded OrElse st = SlotState.NotLoadedByPreview Then Return EngineTexture.Own
+        Return If(st = SlotState.Empty AndAlso Not palette, EngineTexture.SseDefHeightMap, EngineTexture.SseDefNormalMap)
+    End Function
+
     ''' <summary>The bytes (R, G, B, A, R8G8B8A8_UNORM) of a 2D built-in texture: the creator's dword, little-endian (FO4 0x14182C5B0,
     ''' SSE 0x14101D750); SSE DefCubeMap: zeros (0x14101DDA0); Fallout 4's NULL SRV: zeros (D3D11 reads 0 from an unbound slot,
     ''' RE_FO4_TEXTURE_CREATION_2026-10-19 5 and D:\WinTmp\rc\texfallback\re.md 3). Nothing for EyeCubeMap (a file) and for Own /

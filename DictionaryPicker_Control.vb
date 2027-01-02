@@ -11,6 +11,21 @@ Public Class DictionaryPicker_Control
     ' Control de repoblado y selección diferida
     Private _suspendPopulate As Boolean = False
     Private _pendingSelectKey As String = Nothing
+
+    ' ----------------- The rows of the list (virtual) -----------------
+    ''' <summary>A row of the folder in sight: a file the host can take or, under it with «Show overrides», one it overrides, which cannot be chosen.</summary>
+    Private Structure Fila
+        Public Key As String
+        Public Source As String
+        Public Loose As Boolean
+        ''' <summary>0, the file itself; n, the n-th one it overrides.</summary>
+        Public Overridden As Integer
+    End Structure
+    ''' <summary>The rows, by their key and then by <see cref="Fila.Overridden"/>: the list asks for the ones in sight (LvFiles_RetrieveVirtualItem). Meshes\PreCombined has more than a hundred thousand.</summary>
+    Private _filas As New List(Of Fila)
+    Private _carpeta As String = ""
+    ''' <summary>The rows are being changed: what the list says of its selection is not the user's.</summary>
+    Private _cambiandoFilas As Boolean
     Public Event OkClicked()
     Public Event CancelClicked()
     Public Event SelectionChanged(Key As String)
@@ -75,6 +90,8 @@ Public Class DictionaryPicker_Control
         AddHandler tvDirs.AfterSelect, AddressOf TvDirs_AfterSelect
         AddHandler lvFiles.SelectedIndexChanged, AddressOf LvFiles_SelectedIndexChanged
         AddHandler lvFiles.DoubleClick, AddressOf LvFiles_DoubleClick
+        AddHandler lvFiles.RetrieveVirtualItem, AddressOf LvFiles_RetrieveVirtualItem
+        AddHandler lvFiles.SearchForVirtualItem, AddressOf LvFiles_SearchForVirtualItem
         AddHandler btnOk.Click, AddressOf BtnOk_Click
         AddHandler chkShowOverrides.CheckedChanged, AddressOf ChkShowOverrides_CheckedChanged
         If Me.ParentForm IsNot Nothing Then AddHandler Me.ParentForm.Shown, AddressOf DictionaryFilePickerForm_Shown
@@ -104,10 +121,8 @@ Public Class DictionaryPicker_Control
 
     Public ReadOnly Property SelectedKey As String
         Get
-            If lvFiles.SelectedItems.Count = 1 Then
-                Return TryCast(lvFiles.SelectedItems(0).Tag, String)
-            End If
-            Return Nothing
+            Dim i = lvFiles.ChosenRow
+            Return If(i < 0 OrElse _filas(i).Overridden > 0, Nothing, _filas(i).Key)
         End Get
     End Property
 
@@ -140,26 +155,25 @@ Public Class DictionaryPicker_Control
             _suspendPopulate = False
         End Try
 
-        For Each it As ListViewItem In lvFiles.Items
-            Dim k = TryCast(it.Tag, String)
-            If k IsNot Nothing AndAlso k.Equals(match, StringComparison.OrdinalIgnoreCase) Then
-                it.Selected = True
-                it.Focused = True
-                txtPath.Text = match
-                it.EnsureVisible()
-                If setFocus Then lvFiles.Focus()
-                SetSelectionReady(True)
+        Dim fila = _filas.BinarySearch(New Fila With {.Key = match}, PorClave)
+        If fila < 0 Then Return False
+        lvFiles.ChooseRow(fila)
+        txtPath.Text = match
+        If setFocus Then lvFiles.Focus()
+        SetSelectionReady(True)
 #If DEBUG Then
-                ' Ola 7g tester (WmMismaEscenaGate --ola7g and --create-from-nif, case 23): HEAD's SelectFileByKey - it wrote the button,
-                ' over the host's verdict.
-                If Fo4GBufferConstants.GateMutantOn("g7-bykey-writes-ok") Then btnOk.Enabled = True
+        ' Ola 7g tester (WmMismaEscenaGate --ola7g and --create-from-nif, case 23): HEAD's SelectFileByKey - it wrote the button,
+        ' over the host's verdict.
+        If Fo4GBufferConstants.GateMutantOn("g7-bykey-writes-ok") Then btnOk.Enabled = True
 #End If
-                Return True
-            End If
-        Next
-
-        Return False
+        Return True
     End Function
+
+    Private Shared ReadOnly PorClave As Comparer(Of Fila) = Comparer(Of Fila).Create(
+        Function(a, b)
+            Dim c = StringComparer.OrdinalIgnoreCase.Compare(a.Key, b.Key)
+            Return If(c <> 0, c, a.Overridden.CompareTo(b.Overridden))
+        End Function)
     ' ----------------- Construcción del árbol -----------------
     Private RootStr As String = "(Fallout 4 data)"
     Private Sub BuildTree()
@@ -255,11 +269,8 @@ Public Class DictionaryPicker_Control
     ' ----------------- Poblado de archivos -----------------
 
     Private Sub PopulateFilesForNode(node As TreeNode)
-        lvFiles.BeginUpdate()
-        lvFiles.Items.Clear()
-
         Dim currentPath As String = GetFullPathOfNode(node)
-        Dim keysInDirectory As List(Of String) = Nothing
+        Dim keysInDirectory As List(Of String) = Nothing, filas As New List(Of Fila)
 
         If _keysByDirectory.TryGetValue(currentPath, keysInDirectory) Then
             For Each k In keysInDirectory
@@ -268,43 +279,64 @@ Public Class DictionaryPicker_Control
                     Continue For
                 End If
 
-                Dim fileName As String = IO.Path.GetFileName(k)
-                Dim ext As String = If(location.IsLosseFile, "Loose", IO.Path.GetExtension(location.BA2File))
-                Dim lvi As New ListViewItem(fileName)
-
-                lvi.SubItems.Add(ext)
-                lvi.SubItems.Add(If(String.IsNullOrEmpty(currentPath), RootStr, currentPath))
-                lvi.Tag = k
-
-                If location.IsLosseFile Then
-                    lvi.ForeColor = Color.Blue
-                Else
-                    lvi.ForeColor = Color.Brown
-                End If
-
-                lvFiles.Items.Add(lvi)
+                filas.Add(New Fila With {.Key = k, .Loose = location.IsLosseFile, .Source = OrigenDe(location)})
 
                 ' Show overridden entries below the active one
                 If chkShowOverrides.Checked Then
                     Dim overrideds = FilesDictionary_class.GetOverriddenEntries(k)
                     For idx = 0 To overrideds.Length - 1
-                        Dim ov = overrideds(idx)
-                        Dim ovSource As String = If(ov.IsLosseFile, "Loose", IO.Path.GetExtension(ov.BA2File))
-                        Dim ovLvi As New ListViewItem("   " & fileName)
-                        ovLvi.SubItems.Add(ovSource)
-                        ovLvi.SubItems.Add("overridden #" & (idx + 1).ToString)
-                        ovLvi.ForeColor = Color.Gray
-                        ovLvi.Tag = Nothing
-                        lvFiles.Items.Add(ovLvi)
+                        filas.Add(New Fila With {.Key = k, .Loose = overrideds(idx).IsLosseFile, .Source = OrigenDe(overrideds(idx)), .Overridden = idx + 1})
                     Next
                 End If
             Next
         End If
 
-        lvFiles.EndUpdate()
+        ' none of the folder before is left chosen, with the focus nor scrolled: a virtual list keeps the three by their row (no row at all takes them away)
+        _cambiandoFilas = True
+        Try
+            Dim vacia = True
+#If DEBUG Then
+            ' WmMismaEscenaGate --create-from-nif --picker [pk-same]'s directed mutant
+            If Fo4GBufferConstants.GateMutantOn("picker-keeps-the-index") Then vacia = False
+#End If
+            If vacia Then lvFiles.NoRows()
+            _filas = filas
+            _carpeta = currentPath
+            lvFiles.VirtualListSize = filas.Count
+            lvFiles.Invalidate()
+        Finally
+            _cambiandoFilas = False
+        End Try
 
         txtPath.Text = If(String.IsNullOrEmpty(currentPath), RootStr, currentPath)
-        SetSelectionReady(lvFiles.SelectedItems.Count = 1)
+        SetSelectionReady(lvFiles.ChosenRow >= 0)
+    End Sub
+
+    Private Shared Function OrigenDe(location As FilesDictionary_class.File_Location) As String
+        Return If(location.IsLosseFile, "Loose", IO.Path.GetExtension(location.BA2File))
+    End Function
+
+    Private Shared Function NombreDe(f As Fila) As String
+        Return If(f.Overridden > 0, "   ", "") & IO.Path.GetFileName(f.Key)
+    End Function
+
+    Private Sub LvFiles_RetrieveVirtualItem(sender As Object, e As RetrieveVirtualItemEventArgs)
+        Dim f = _filas(e.ItemIndex)
+        e.Item = New ListViewItem({NombreDe(f), f.Source, If(f.Overridden > 0, "overridden #" & f.Overridden.ToString, If(_carpeta = "", RootStr, _carpeta))}) With {
+            .ForeColor = If(f.Overridden > 0, Color.Gray, If(f.Loose, Color.Blue, Color.Brown))}
+    End Sub
+
+    ''' <summary>A name typed over the list: the first row that starts with it from the one the list asks from, going round.</summary>
+    Private Sub LvFiles_SearchForVirtualItem(sender As Object, e As SearchForVirtualItemEventArgs)
+        If Not e.IsTextSearch OrElse _filas.Count = 0 Then Return
+#If DEBUG Then
+        ' WmMismaEscenaGate --create-from-nif --picker [pk-same]'s directed mutant
+        If Fo4GBufferConstants.GateMutantOn("picker-no-search") Then Return
+#End If
+        For i = 0 To _filas.Count - 1
+            Dim fila = (e.StartIndex + i) Mod _filas.Count
+            If NombreDe(_filas(fila)).StartsWith(e.Text, StringComparison.CurrentCultureIgnoreCase) Then e.Index = fila : Return
+        Next
     End Sub
 
     Private Shared Function GetFullPathOfNode(node As TreeNode) As String
@@ -327,18 +359,21 @@ Public Class DictionaryPicker_Control
     End Sub
 
     Private Sub LvFiles_SelectedIndexChanged(sender As Object, e As EventArgs)
-        If lvFiles.SelectedItems.Count = 1 AndAlso lvFiles.SelectedItems(0).Tag Is Nothing Then
+        If _cambiandoFilas Then Return
+        Dim i = lvFiles.ChosenRow, pisada = i >= 0 AndAlso _filas(i).Overridden > 0
+#If DEBUG Then
+        ' WmMismaEscenaGate --create-from-nif --picker [pk-same]'s directed mutant
+        If Fo4GBufferConstants.GateMutantOn("picker-override-chosen") Then pisada = False
+#End If
+        If pisada Then
             ' Override item — deselect it
-            lvFiles.SelectedItems(0).Selected = False
+            lvFiles.SelectedIndices.Remove(i)
             Return
         End If
-        SetSelectionReady(lvFiles.SelectedItems.Count = 1)
-        If lvFiles.SelectedItems.Count = 1 Then
-            Dim sel = TryCast(lvFiles.SelectedItems(0).Tag, String)
-            If sel IsNot Nothing Then
-                txtPath.Text = sel
-            End If
-            RaiseEvent SelectionChanged(sel)
+        SetSelectionReady(i >= 0)
+        If i >= 0 Then
+            txtPath.Text = _filas(i).Key
+            RaiseEvent SelectionChanged(_filas(i).Key)
         Else
             Dim currentPath As String = GetFullPathOfNode(tvDirs.SelectedNode)
             txtPath.Text = If(String.IsNullOrEmpty(currentPath), RootStr, currentPath)
@@ -351,19 +386,19 @@ Public Class DictionaryPicker_Control
         ' Ola 7g tester (WmMismaEscenaGate --ola7g and --create-from-nif, cases 24 and 26): HEAD's double click - it accepts one
         ' selected file whatever OK says.
         If Fo4GBufferConstants.GateMutantOn("g7-dblclick-ignores-ok") Then
-            If lvFiles.SelectedItems.Count = 1 Then RaiseEvent OkClicked()
+            If lvFiles.ChosenRow >= 0 Then RaiseEvent OkClicked()
             Return
         End If
 #End If
         ' The same decision as OK (ola 7g, p7e-11): a file the host refuses is not accepted by a double click either.
-        If lvFiles.SelectedItems.Count = 1 AndAlso btnOk.Enabled Then
+        If lvFiles.ChosenRow >= 0 AndAlso btnOk.Enabled Then
             RaiseEvent OkClicked()
         End If
     End Sub
 
     Private Sub BtnOk_Click(sender As Object, e As EventArgs)
 
-        If lvFiles.SelectedItems.Count = 1 Then
+        If lvFiles.ChosenRow >= 0 Then
             RaiseEvent OkClicked()
         End If
     End Sub

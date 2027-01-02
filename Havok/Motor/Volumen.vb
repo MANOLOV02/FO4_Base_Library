@@ -201,7 +201,7 @@ Namespace Havok.Motor
         Private Shared Sub ExigirLoteDe16(nVec As Integer?, nIdx As Integer?, nEsc As Integer?, que As String)
             If nVec.GetValueOrDefault() <> 16 OrElse nIdx.GetValueOrDefault() <> 16 OrElse nEsc.GetValueOrDefault() <> 16 Then
                 Throw New InvalidOperationException(
-                    $"Volumen: {que} con {nVec}/{nIdx}/{nEsc} entradas; el lote del motor es de 16.")
+                    $"Volumen: {que} with {nVec}/{nIdx}/{nEsc} entries; the engine's batch is 16.")
             End If
         End Sub
 
@@ -365,7 +365,7 @@ Namespace Havok.Motor
         ''' revienta con mensaje en vez de leer memoria ajena (motor-61).</summary>
         Private Shared Function LeerParticula(inst As Instancia, p As Integer) As Vector128(Of Single)
             If p < 0 OrElse p >= inst.NumParticulas Then
-                Throw New InvalidOperationException($"Volumen: particleIndex {p} fuera de [0, {inst.NumParticulas - 1}].")
+                Throw New InvalidOperationException($"Volumen: particleIndex {p} outside [0, {inst.NumParticulas - 1}].")
             End If
             Return Simd.Leer(inst.Posiciones, p)
         End Function

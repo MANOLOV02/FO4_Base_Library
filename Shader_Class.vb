@@ -157,28 +157,27 @@ in vec3 worldPos;
 
 uniform float tileStep;
 uniform float floorHalfSize;
-uniform vec3 backgroundLinear;
-uniform vec3 groutColorLinear;
+uniform vec3 tileColor;     // the chosen colours, linear: the floor is the preview's, the same in both games
+uniform vec3 groutColor;
 uniform vec3 cameraPosition;
-uniform float floorExposure;
+
+
+// The rig's light over the luminance of what it puts on a level surface (LightRigUniforms.Levelled): a level tile shows its chosen colour in the tint of the lights.
 uniform vec3 ambientSky;
 uniform vec3 ambientGround;
 uniform vec3 lightDiffuse[4];
 uniform vec3 lightDirection[4];
-// true: the frame goes through the game's post (PostProcess.vb). The floor then writes its radiance in the
-// scene space, premultiplied by its fade, and the fade as coverage: the post exposes, tonemaps and composites
-// it over the background like the rest of the frame (floorExposure arrives as 1). false: the display target
-// of a frame without post (post off, debug views): the floor applies the 2.3.8 tail (LegacyDisplaySource) and
-// fades to the background itself.
-uniform bool bHdrTarget;
-// Exponent from the scene space to linear for the 2.3.8 curve: FO4 1 (linear scene), SSE 2.2 (raw scene).
-// 2.3.8 fed the floor linear colours in both games (old Render.vb:6698). Shader_Base_Class.SceneToLinearExponent.
-uniform float uSceneToLinear;
+// THE FLOOR IS PART OF THE PREVIEW'S BACKGROUND, not of the engine's scene (user decision, 1-jan-2027): its display colour never goes through the game's post.
+// 0 = DIRECT: the display target of a frame without post (post off, debug views); it fades to the background itself.
+// 1 = LAYER: its display colour premultiplied by its fade, and the fade, for the background the present composites (ImageSpaceAppSource.Fragment_Present).
+// 2 = CUT: in the HDR scene; only its depth, and nothing of the scene left where it is drawn: no light, no coverage, no factor on the background.
+uniform int uFloorPass;
 
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 CoverageOut;
+layout(location = 2) out vec4 BackgroundFactorOut;
 layout(location = 6) out vec4 AddedLightOut;
-" & BackgroundFadeSource.Fade_Helper & LegacyDisplaySource.Tonemap_Glsl & FloorEdgeFadeGlsl & "
+" & BackgroundFadeSource.Fade_Helper & FloorEdgeFadeGlsl & "
 
 vec3 lightAt(in vec3 nrm, in vec3 viewDir, in float detail)
 {
@@ -195,6 +194,12 @@ vec3 lightAt(in vec3 nrm, in vec3 viewDir, in float detail)
 
 void main()
 {
+    CoverageOut = vec4(0.0);
+    BackgroundFactorOut = vec4(1.0);
+    AddedLightOut = vec4(0.0);
+    FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    if (uFloorPass == 2)
+        return;
     float safeStep = max(tileStep, 0.001);
     vec2 tile = worldPos.xy / safeStep;
     vec2 cell = fract(tile);
@@ -229,27 +234,24 @@ void main()
     // Cheap stable seven-state variation. No texture, trigonometry or high-frequency random noise.
     float tileState = mod(cellId.x * 3.0 + cellId.y * 5.0, 7.0) / 6.0;
     float tileVariation = 1.0 + (tileState - 0.5) * (0.04 * pattern);
-    vec3 tileLinear = backgroundLinear * lighting * floorExposure * tileVariation;
-    vec3 groutLinear = groutColorLinear * lighting * floorExposure * 0.72;
-    vec3 linearColor = mix(tileLinear, groutLinear, joint);
+    vec3 tileLit = tileColor * lighting * tileVariation;
+    vec3 groutLit = groutColor * lighting * 0.72;
+    vec3 litColor = mix(tileLit, groutLit, joint);
     // The narrow center is below both bevel walls. This contact occlusion makes the groove read as
     // recessed even under a nearly vertical rig, where the two wall normals alone are subtle.
     float grooveCore = (1.0 - smoothstep(0.0, jointHalfWidth * 0.30 + aa, nearestEdge)) * detail;
-    linearColor *= mix(1.0, 0.48, grooveCore);
+    litColor *= mix(1.0, 0.48, grooveCore);
 
     // Grazing fade hides the projected horizon before the finite quad can read as a flat plate.
-    // The floor stays opaque: it is mixed to the known clear color instead of using alpha blending.
     float grazingFade = smoothstep(0.012, 0.28, abs(viewDir.z));
     float edgeFade = floorEdgeFade(worldPos.xy, floorHalfSize);
     float floorFade = surfaceLod * grazingFade * edgeFade;
-    if (bHdrTarget)
+    vec3 displayColor = min(pow(max(litColor, vec3(0.0)), vec3(" & Shader_Base_Class.EngineGammaEncodeGlsl & ")), vec3(1.0));
+    if (uFloorPass == 1)
     {
-        FragColor = vec4(linearColor * floorFade, 1.0);
-        CoverageOut = vec4(floorFade, 0.0, floorFade, 0.0);   // W = K = its fade, no actor (SceneComposition)
-        AddedLightOut = vec4(0.0);   // it replaces the scene: none of it is added light
+        FragColor = vec4(displayColor * floorFade, floorFade);
         return;
     }
-    vec3 displayColor = legacyLitDisplay(linearColor, uSceneToLinear);
     // EL FONDO SE EVALUA EN ESTE PIXEL, no como color plano: con el fade radial encendido el quad de
     // fondo detras del piso no es uniforme, y fundir contra una constante dejaba una COSTURA justo en
     // la banda del horizonte. Misma funcion, mismas coordenadas de pantalla, mismo resultado.
@@ -419,7 +421,7 @@ End Module
 ''' <summary>THE DISPLAY CURVE OF 2.3.8 (Hable, A..F = .15/.50/.10/.20/.02/.30) and its lit tail, in ONE place (each
 ''' fragment keeps its own effect tail, since 2.3.8 treated the effect differently per game). It is NOT the
 ''' engine: the game tonemaps in its post (PostProcess.vb). It is the law of the frames that do not go through
-''' that post - the floor of a direct frame and the post-off tail of the base surface of Skyrim SE's translucent decals and of Fallout 4's direct resolve
+''' that post: the post-off tail of the base surface of Skyrim SE's translucent decals and of Fallout 4's direct resolve
 ''' (Fo4DeferredTargets) - and it is
 ''' the curve those frames had in 2.3.8 (user decision, 2-oct-2026). ASCII only, no double quotes.</summary>
 Friend Module LegacyDisplaySource
@@ -435,7 +437,7 @@ vec3 tonemap(in vec3 x)
     return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
 }
 
-// THE 2.3.8 DISPLAY TAIL OF A LIT VALUE: 2.3.8 shaded lit surfaces and the floor in LINEAR, tonemapped them with
+// THE 2.3.8 DISPLAY TAIL OF A LIT VALUE: 2.3.8 shaded lit surfaces in LINEAR, tonemapped them with
 // Hable / Hable(1) and encoded 1/2.2 - with the engine's encode token (rec3648 L38, Shader_Base_Class.EngineGammaEncodeGlsl;
 // user decision 30-oct, S0-E P1). toLinear = exponent from the current scene space to linear: 1 for FO4
 // (linear scene), 2.2 for SSE (raw scene).
@@ -706,7 +708,7 @@ Public MustInherit Class Shader_Base_Class
     Public Shared Property DebugView As ShaderDebugView = ShaderDebugView.None
 
     ''' <summary>Luma Rec.709 de un color de luz. UNA sola definicion: la comparten el auto-exposure del
-    ''' piso (<c>floorExposure</c>) y la direccionalidad del rig que consume el fondo. Tener dos copias de
+    ''' piso (<c>LightRigUniforms.Levelled</c>) y la direccionalidad del rig que consume el fondo. Tener dos copias de
     ''' estos tres pesos es como empiezan a divergir dos partes del mismo cuadro.</summary>
     Public Shared Function Luma(v As Vector3) As Single
         Return v.X * 0.2126F + v.Y * 0.7152F + v.Z * 0.0722F
@@ -768,7 +770,7 @@ Public MustInherit Class Shader_Base_Class
         Return If(isSSE, Color_to_Vector(color), Color_to_Vector_Linear(color))
     End Function
 
-    ''' <summary>THE GAME'S DISPLAY ENCODE as an exponent, for the ground shadow and the SSE post: FO4 the encode of
+    ''' <summary>THE GAME'S DISPLAY ENCODE as an exponent, for the SSE post: FO4 the encode of
     ''' GammaCorrectLUT, rec3648 L38 = <see cref="EngineGammaEncode"/> (the same token Fragment_PostFo4 raises to, S0-E), SSE
     ''' cb12[42].x of PS record 15846 = 1 / fGamma (SseImageSpaceLaw.Cb12Row42X, S4 F3.9).</summary>
     Public Shared Function DisplayExponent(isSSE As Boolean) As Single
@@ -778,7 +780,7 @@ Public MustInherit Class Shader_Base_Class
     ''' <summary>FROM THE GAME'S SCENE SPACE TO LINEAR, as an exponent: FO4 1 (the scene is linear: MaterialColor uses
     ''' Color_to_Vector_Linear), SSE <see cref="EngineGamma"/> (the scene is raw: MaterialColor uses Color_to_Vector; user decision
     ''' 30-oct, S0-E P2: the 2.3.8 tail's decode is the engine's 2.2f, from its owner). It feeds the 2.3.8 tail of
-    ''' the frames without post (LegacyDisplaySource.legacyLitDisplay): fragments and floor read it from here.</summary>
+    ''' the frames without post (LegacyDisplaySource.legacyLitDisplay): the fragments read it from here.</summary>
     Public Shared Function SceneToLinearExponent(isSSE As Boolean) As Single
         Return If(isSSE, EngineGamma, 1.0F)
     End Function

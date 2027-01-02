@@ -388,10 +388,10 @@ Partial Public Class Nifcontent_Class_Manolo
     ''' the loader does not take) or no property at all (a node, a NiExtraData, a BSShaderTextureSet; NiTimeController::LinkObject does not test
     ''' the Target's type, SSE 0x140EF7FC8..FD0, FO4 0x1416CAB60). Each one through the same law as a shape's (ReposoDeUnControlador with
     ''' RestTargetKind.Other and the Target's class): it is told only when the engine would write - its interpolator gives a value (the Updates'
-    ''' `test al, al`, MaterialAtRest) - and is never applied. Block = the controller's block; Text = RestOutsideWrite.Text. The frame lists
+    ''' `test al, al`, MaterialAtRest) - and is never applied. Block = the controller's block; Text, Detail = RestOutsideWrite's. The frame lists
     ''' them under the NIF and the block (PreviewModel.ReportControllersOutsideShapes, FrameNoticeId.ControllerWritesOutsideMaterial).</summary>
-    Friend Function ControladoresFueraDeSusProperties(porTarget As Dictionary(Of NiObject, List(Of NiTimeController)), isSse As Boolean) As List(Of (Block As Integer, Text As String))
-        Dim r As New List(Of (Block As Integer, Text As String))
+    Friend Function ControladoresFueraDeSusProperties(porTarget As Dictionary(Of NiObject, List(Of NiTimeController)), isSse As Boolean) As List(Of (Block As Integer, Text As String, Detail As String))
+        Dim r As New List(Of (Block As Integer, Text As String, Detail As String))
         If porTarget Is Nothing Then Return r
         For Each kv In porTarget
             Dim t = kv.Key
@@ -403,7 +403,7 @@ Partial Public Class Nifcontent_Class_Manolo
                 If m.OutsideWrites.Count = 0 Then Continue For
                 Dim bloque = -1
                 GetBlockIndex(c, bloque)
-                For Each w In m.OutsideWrites : r.Add((bloque, w.Text(isSse))) : Next
+                For Each w In m.OutsideWrites : r.Add((bloque, w.Text(), w.Detail(isSse))) : Next
             Next
         Next
         Return r

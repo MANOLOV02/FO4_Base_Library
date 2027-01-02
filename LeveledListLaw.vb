@@ -125,8 +125,8 @@ Public NotInheritable Class LeveledListLaw
     Public NotInheritable Class Calculado
         Public ReadOnly Salidas As IReadOnlyList(Of Salida)
         Public ReadOnly Descartadas As IReadOnlyList(Of Descartada)
-        Public ReadOnly Avisos As IReadOnlyList(Of String)
-        Friend Sub New(salidas As IReadOnlyList(Of Salida), descartadas As IReadOnlyList(Of Descartada), avisos As IReadOnlyList(Of String))
+        Public ReadOnly Avisos As IReadOnlyList(Of ResolutionNotice)
+        Friend Sub New(salidas As IReadOnlyList(Of Salida), descartadas As IReadOnlyList(Of Descartada), avisos As IReadOnlyList(Of ResolutionNotice))
             Me.Salidas = salidas : Me.Descartadas = descartadas : Me.Avisos = avisos
         End Sub
     End Class
@@ -154,9 +154,9 @@ Public NotInheritable Class LeveledListLaw
         Public ReadOnly PalabrasEpicas As IReadOnlyList(Of UInteger)
         Public ReadOnly Contexto As ObjectTemplateSelectorLaw.Contexto
         ''' <summary>rev6-44 / rev6-56: the law's notices of the calculation (the caller puts them in the bar).</summary>
-        Public ReadOnly Avisos As IReadOnlyList(Of String)
+        Public ReadOnly Avisos As IReadOnlyList(Of ResolutionNotice)
         Friend Sub New(hoja As UInteger, camino As IReadOnlyList(Of UInteger), palabras As IReadOnlyList(Of UInteger), contexto As ObjectTemplateSelectorLaw.Contexto,
-                       avisos As IReadOnlyList(Of String))
+                       avisos As IReadOnlyList(Of ResolutionNotice))
             Me.Hoja = hoja : Me.Camino = camino : Me.PalabrasEpicas = palabras : Me.Contexto = contexto : Me.Avisos = avisos
         End Sub
     End Class
@@ -1666,8 +1666,9 @@ Public NotInheritable Class LeveledListLaw
         Return r
     End Function
 
-    Private Function AvisosDe(r As RamaConcreta) As IReadOnlyList(Of String)
-        Return r.Avisos.Select(Function(a) TextoDeAviso(a.Tipo, a.Lista, a.Forma)).ToArray()
+    ''' <summary>Both say that the plugin is broken: Fault.</summary>
+    Private Function AvisosDe(r As RamaConcreta) As IReadOnlyList(Of ResolutionNotice)
+        Return r.Avisos.Select(Function(a) ResolutionNotice.Fault(TextoDeAviso(a.Tipo, a.Lista, a.Forma))).ToArray()
     End Function
 
     ''' <summary>One calculation of an LVLN with count 1 at the law's level, without tope (the spawn's caller 0x140317DE0), run whole: the

@@ -5381,12 +5381,6 @@ Public Class FO4UnifiedMaterial_Class
     Private Const textset_FlowTexture As Integer = 5
     Private Const textset_LightingTexture As Integer = 6
     Private Const textset_SmoothSpecTextureAs As Integer = 7
-    ''' <summary>⛔ El parámetro NO es `isSSE`, y el nombre importa: lo que decide NO es
-    ''' "¿el archivo es SSE?" sino "¿este shader habla el vocabulario de SKYRIM?" — verdadero para
-    ''' Oldrim (stream 83) Y para SSE (stream 100). El llamador (único) pasa `IsSkShader(shad)`.
-    ''' Con el eje equivocado, una malla de Oldrim se rutea con slots de Fallout 4: el `_sk` cae en
-    ''' GlowTexture, el detail en GreyscaleTexture y el slot 6 (facetint) no se leía nunca. MEDIDO
-    ''' con `Tools\SkFlagAxisProbe`. Ver [[31-sse-nif-le-stream83-eje-equivocado]].</summary>
     ''' <summary>SKYRIM SE'S SLOT 2 OF THE TEXTURE SET, ONE RULE for every reader and writer (dis-02): the light mask of the soft / rim light (the _sk of a skin, LightingTexture) on every material
     ''' but a glow map's, whose own texture it is (GlowTexture). SkyrimSE.exe: BSLightingShaderMaterialBase::OnLoadTextureSet <c>0x141523D20</c> loads slot 2 into [material+0x60], the light mask, for
     ''' every class (slots 0, 1, 2 and 7: <c>0x141523DC7..E0F</c>), without reading a flag; the Facegen class also into its subsurface [+0xB0] (<c>0x141526BAE</c>); only the Glowmap class keeps a
@@ -5438,6 +5432,13 @@ Public Class FO4UnifiedMaterial_Class
         _slot2OfSkyrim = True
     End Sub
 
+    ''' <summary>⛔ El parámetro NO es `isSSE`, y el nombre importa: lo que decide NO es
+    ''' "¿el archivo es SSE?" sino "¿este shader habla el vocabulario de SKYRIM?" — verdadero para
+    ''' Oldrim (stream 83) Y para SSE (stream 100). `Create_From_Shader` pasa
+    ''' `IsSkShader(shad)`; `ReplaceSkyrimTextureSet`, que es de Skyrim SE, pasa True.
+    ''' Con el eje equivocado, una malla de Oldrim se rutea con slots de Fallout 4: el `_sk` cae en
+    ''' GlowTexture, el detail en GreyscaleTexture y el slot 6 (facetint) no se leía nunca. MEDIDO
+    ''' con `Tools\SkFlagAxisProbe`. Ver [[31-sse-nif-le-stream83-eje-equivocado]].</summary>
     Private Shared Sub ReadBgsmTexturesFromTextureSet(mat As BGSM, texset As BSShaderTextureSet, isSkyrim As Boolean, ByRef envmapMaskPath As String)
         If IsNothing(mat) OrElse IsNothing(texset) Then Exit Sub
 
@@ -5903,6 +5904,13 @@ Public Class FO4UnifiedMaterial_Class
         Return New NiflySharp.Structs.Color4(c.R, c.G, c.B, alpha)
     End Function
 
+    ''' <summary>The base colour of an effect as the floats of its <paramref name="block"/> say, while the material still has the block's (<see cref="NifColor4ForSave"/>'s rule); else the material's. The material's 8 bits cut a
+    ''' component below 0 to 0, and there is such a file: ashexp01.nif of Skyrim SE, -0.51.</summary>
+    Friend Function BaseColorOfTheBlock(block As NiflySharp.Blocks.BSEffectShaderProperty) As OpenTK.Mathematics.Vector3
+        Dim c = NifColor4ForSave(block.BaseColor, DirectCast(Underlying_Material, BGEM).BaseColor, 1.0F)
+        Return New OpenTK.Mathematics.Vector3(c.R, c.G, c.B)
+    End Function
+
     ' Dominio representable del par Smoothness (FO4) <-> Glossiness (SSE) = exp2(Smoothness*10+1) y su
     ' inversa. OJO: aca NO hay oraculo de motor -- Skyrim no tiene campo Smoothness ni FO4 tiene
     ' Glossiness, o sea esta conversion es transporte NUESTRO entre juegos, no una ley de ninguno.
@@ -6117,8 +6125,8 @@ Public Class FO4UnifiedMaterial_Class
         ' cable-trampa para el colapso total (p.ej. si alguien cambia el tipo sobre el que se reflexiona).
         If props.Count = 0 Then
             Throw New InvalidOperationException(
-                "FO4UnifiedMaterial_Class no expone propiedades públicas de instancia: el diff por reflexión " &
-                "no puede comparar nada. Si alguien las demotó a Friend, este comparador quedó ciego.")
+                "FO4UnifiedMaterial_Class exposes no public instance properties: the reflection diff " &
+                "cannot compare anything. If someone demoted them to Friend, this comparer went blind.")
         End If
 
         For Each prop In props

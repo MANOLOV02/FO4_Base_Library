@@ -64,7 +64,7 @@ Namespace Canon
                 ' Firma que el record no declara en ninguno de sus miembros.
                 If Not def.AllSignatures.Contains(sig) Then
                     ctx.Report(WbFindingKind.Unconsumed, $"{def.Signature}\{sig}",
-                               $"subrecord no declarado en el esquema ({dataLen} bytes)")
+                               $"subrecord not declared in the schema ({dataLen} bytes)")
                     root.AddChild(New WbPassthroughDef(sig).Parse(ctx, subs, recPos, root))
                     Continue While
                 End If
@@ -73,7 +73,7 @@ Namespace Canon
                     Dim idx = IndexOfMemberFor(def, ctx, sig, dataLen)
                     If idx < 0 Then
                         ctx.Report(WbFindingKind.Unconsumed, $"{def.Signature}\{sig}",
-                                   "ningún miembro puede hacerse cargo (record AllowUnordered)")
+                                   "no member can take it (AllowUnordered record)")
                         root.AddChild(New WbPassthroughDef(sig).Parse(ctx, subs, recPos, root))
                         Continue While
                     End If
@@ -84,7 +84,7 @@ Namespace Canon
                 ' conserva sin interpretar.
                 If defPos >= def.Members.Length Then
                     ctx.Report(WbFindingKind.Unconsumed, $"{def.Signature}\{sig}",
-                               "subrecord fuera de orden: el cursor de miembros ya pasó su posición")
+                               "subrecord out of order: the member cursor is already past its position")
                     root.AddChild(New WbPassthroughDef(sig).Parse(ctx, subs, recPos, root))
                     Continue While
                 End If
@@ -110,7 +110,7 @@ Namespace Canon
                     ' conversión a entero con signo de un array o de una cadena con prefijo de
                     ' longitud) no puede TUMBAR al consumidor: tiene que salir como HALLAZGO.
                     ctx.Report(WbFindingKind.LayoutError, $"{def.Signature}\{sig}",
-                               $"{ex.GetType().Name} al parsear: {ex.Message}")
+                               $"{ex.GetType().Name} while parsing: {ex.Message}")
                     recPos += 1
                     defPos += 1
                     Continue While
@@ -196,9 +196,9 @@ Namespace Canon
             ' mod equivocado, sin aviso. Por eso escribir uno es un error, no una tolerancia.
             If Not ctx.AllowPendingSubrecords Then
                 Throw New InvalidOperationException(
-                    $"{ctx.RecordSignature}\{node.Signature}: el subrecord llegó en un orden que la " &
-                    "estructura no puede ubicar y quedó sin interpretar. Escribirlo copiaría sus bytes " &
-                    "y cualquier referencia que contengan no pasaría por el reindexado de masters.")
+                    $"{ctx.RecordSignature}\{node.Signature}: the subrecord came in an order the " &
+                    "structure cannot place and was left uninterpreted. Writing it would copy its bytes " &
+                    "and any reference they hold would not go through the masters reindexing.")
             End If
             WbWriter.EmitSubrecord(bw, node.Signature, node.RawOverride)
         End Sub

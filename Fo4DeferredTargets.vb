@@ -83,7 +83,7 @@ void main()
     ''' mode 6 DEST_COLOR / ZERO D a B / a = D B (a colour source factor adds no coverage: the base's a is the pixel's coverage).
     ''' Stacked decals: a is the FARTHEST painting decal's (the one whose depth the base takes).</item>
     ''' <item>o0 (RT 0x1A, SRGB): rgb = a x the preview's background at the pixel as the FO4 scene's material colours (powf 2.2,
-    ''' Shader_Base_Class.MaterialColor; the floor's backgroundLinear): the albedo premultiplied, kept so by the decals' SRC_ALPHA
+    ''' Shader_Base_Class.MaterialColor): the albedo premultiplied, kept so by the decals' SRC_ALPHA
     ''' blend over it (a_d D + (1 - a_d) a B); the lights and composite 1 are linear in the albedo (3 albedo t5, DF 4.3), so the
     ''' composited radiance is premultiplied by the coverage the post divides by (Fragment_PostFo4). .w = SpecularParam.z of a
     ''' plain surface = 0 (no back light). The pixel is read in GL rows: the stage draws under UPPER_LEFT (D3D rows, AppMain),
@@ -1523,13 +1523,13 @@ Friend NotInheritable Class Fo4DeferredTargets
     ''' Fo4DeferredPrograms.LightProgram): the frame's notice reports them (PreviewControl.FinishFo4Deferred).</summary>
     Friend ReadOnly SkippedLightTechniques As New List(Of (Technique As UInteger, Light As Integer))
 
-    ''' <summary>gates-v6 (rev-E16 / E19): the frame's notice of the lights RunLights could not draw - one line per technique (the
-    ''' reason), each light once under it ("rig light N"; the ambient alone "rig ambient"), PreviewGap. The one statement
+    ''' <summary>gates-v6 (rev-E16 / E19): the frame's notice of the lights RunLights could not draw - one line, each light once under it ("rig light N"; the ambient alone
+    ''' "rig ambient"), PreviewGap; the technique, its detail. The one statement
     ''' PreviewControl.FinishFo4Deferred and the gate use.</summary>
     Friend Shared Sub ReportSkippedLights(model As PreviewModel, skipped As IEnumerable(Of (Technique As UInteger, Light As Integer)))
         If model Is Nothing Then Return
         For Each sk In skipped
-                model.ReportUndrawn(If(sk.Light < 0, "rig ambient", $"rig light {sk.Light + 1}"), $"Light technique 0x{sk.Technique:X8} has no program: the light is not drawn", PreviewModel.FrameNoticeId.RigLightWithoutProgram)
+                model.ReportUndrawn(If(sk.Light < 0, "rig ambient", $"rig light {sk.Light + 1}"), "Shader not available: the light is not drawn", PreviewModel.FrameNoticeId.RigLightWithoutProgram, $"Light technique 0x{sk.Technique:X8}")
         Next
     End Sub
 

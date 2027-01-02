@@ -548,6 +548,8 @@ Public Module FaceTintCompositor
             ("APP-SHADOW-GATE-DEPTH-PIXEL", AppShadowGlsl.GateDepthPixelLine),
             ("APP-AO-BLUR-FRAGMENT", AppAoBlurLaw.Fragment),
             ("APP-SHADOW-VISIBILITY-VIEW", AppShadowGlsl.Fragment_ShadowVisibilityView),
+            ("TEXTURE-ALPHA", TextureAlpha_Shader_Class.Source),
+            ("VISIBLE-REACH", VisibleReach_Shader_Class.Source),
             ("SSE-IS-GATE-AO-PHASE", SseImageSpaceSource.GateAoPhaseGlsl),
             ("SSE-IS-GATE-AO-PHASE-READ", SseImageSpaceSource.GateAoPhaseReadGlsl),
             ("FO4-DEFERRED-APP-POSITIONCAPTURE", Fo4DeferredAppSource.Fragment_PositionCapture),
@@ -557,6 +559,7 @@ Public Module FaceTintCompositor
             ("POST-APP-ACTORINPUTS", ImageSpaceAppSource.Fragment_ActorInputs),
             ("POST-APP-ACTORINPUTS-HELPER", ImageSpaceAppSource.ActorInputs_Helper),
             ("POST-APP-WEIGHTS", SceneComposition.Weights_Glsl),
+            ("POST-APP-WEIGH", ImageSpaceAppSource.Fragment_Weigh),
             ("SCENE-COMPOSITION-DRAW-HEAD", SceneComposition.DrawFootHead_Glsl),
             ("SCENE-COMPOSITION-DRAW-TAIL", SceneComposition.DrawFootTail_Glsl),
             ("SCENE-COMPOSITION-DRAW-SSE", SceneComposition.DrawFoot_Sse_Glsl),
@@ -2246,9 +2249,9 @@ void main() {
     Private Sub NoteUniformsMissing(names As String)
         SyncLock _uniWarnLock
             If _uniformsMissingWarning IsNot Nothing Then Return
-            _uniformsMissingWarning = "uniforms sin location (-1) en el link del compositor: " & names &
-                ". Escribir en -1 es un no-op MUDO: si alguno de estos lo escribe el codigo esperando efecto, " &
-                "el shader corre con el default. Un -1 es legitimo solo si NINGUN camino del GLSL lo lee."
+            _uniformsMissingWarning = "uniforms with no location (-1) in the compositor's link: " & names &
+                ". Writing to -1 is a SILENT no-op: if the code writes one of these expecting an effect, " &
+                "the shader runs with the default. A -1 is legitimate only if NO path of the GLSL reads it."
         End SyncLock
     End Sub
 
@@ -2669,7 +2672,7 @@ void main() {
     ''' channel) and a flag saying whether the ID is a fresh texture the caller now owns
     ''' (must be deleted) or just a passthrough of the input. The two consumers handle the
     ''' "fresh" flag differently: the live render swaps the new ID into Textures_Dictionary
-    ''' and deletes the old one; the offline bake reads the new ID, encodes to disk, and
+    ''' over the loader's (PutComposed); the offline bake reads the new ID, encodes to disk, and
     ''' deletes it itself.</summary>
     Public Class FaceTintPipelineChannelResult
         Public Property TextureId As Integer

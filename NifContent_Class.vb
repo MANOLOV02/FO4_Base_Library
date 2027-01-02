@@ -20,6 +20,38 @@ Public Class Nifcontent_Class_Manolo
     ''' Manager (NpcRenderHost); False, the default, a loose piece. Read by the laws that see only the NIF (SseOwnGraphLaw: what a piece's own graph leaves empty).</summary>
     Public Property PutOnAnActor As Boolean
 
+    ''' <summary>The NIF is an art object of an actor (ArtObjectLaw), written when it is loaded. Read by its own graph's law (SseOwnGraphLaw: what it runs without one) and by the notice of its
+    ''' particles (NifRenderableShape.UntakenShapesOf).</summary>
+    Public Property IsActorEffect As Boolean
+
+    ''' <summary>For an art object of Skyrim SE: the editor IDs of the keywords of its actor's race, in their order (ArtObjectLaw: one can change what it hangs from); Nothing for any other NIF.</summary>
+    Public Property RaceAttachKeywords As IReadOnlyList(Of String)
+
+    ''' <summary>For an art object: the actor of this moment has it hung - one of the ARMA that bring it loads its model; an ability's, always. Written with the toggles (NpcRenderHost).</summary>
+    Public Property ActorEffectHung As Boolean
+
+    ''' <summary>Skyrim SE: the shader one of its actor's abilities keeps on the body (AbilityVisualsLaw), Nothing without one. Written when the piece is loaded, by NPC Manager's collector; which of the
+    ''' shapes take it is the law's (ActorEffectShader.Touches).</summary>
+    Public Property ActorShader As ActorEffectShader
+
+    ''' <summary>The view shows <see cref="ActorShader"/> on the shapes of this NIF that take it: «Render effects / art objects» is on, and it puts something on the body - one with bit 0 has only particles.</summary>
+    Public ReadOnly Property ShowsActorShader As Boolean
+        Get
+            Return ActorShader IsNot Nothing AndAlso Config_App.RenderEffectsEfectivo() AndAlso ActorShader.OnTheBody
+        End Get
+    End Property
+
+    ''' <summary>The actor hangs this model with every box of the view on: it counts in the actor's bound, which <see cref="ActorShader"/> projects its texture over, whatever the boxes hide
+    ''' (NpcRenderHost.EscribirEnsamblajeAntesDeCargar; PreviewModel.ActorShaderBound).</summary>
+    Public Property InTheActorsBound As Boolean
+
+    ''' <summary>For an art object: where it hangs from, read once (ArtObjectLaw.HangsOf, which writes it).</summary>
+    Friend Property ArtObjectHangs As ArtObjectLaw.Hangs
+
+    ''' <summary>The game hangs the NIF by a connect point (GameAttachKind.ConnectPoint): the graph its root names is not read (SseOwnGraphLaw.BuildModelRestOf). Written when
+    ''' the piece is loaded, with its shapes' GameAttach, by NPC Manager's collector; False, the default, any other piece - the same file opened alone included.</summary>
+    Public Property HungByConnectPoint As Boolean
+
     ''' <summary>pre-S7 paso 9 (F1-2, unidad 5; decisions P5 «Sí, entra» and P5-b «giro sólo al dibujar, sin aviso» of 2-dec): the camera of the
     ''' preview that draws this NIF (PreviewModel.CamaraDelCuadro, EngineCameraLaw.CameraWorld), read ONLY by the drawing path (NodeRestLayer's
     ''' drawn worlds: a NiBillboardNode turns to it, EngineCompositor.BillboardWorld). Nothing outside a preview (bakes, saves, tools, the
@@ -92,6 +124,7 @@ Public Class Nifcontent_Class_Manolo
     End Sub
 
     Private Sub Load_Manolo(input As Stream)
+        SseOwnGraphLaw.FilesMayHaveChanged()
         Try
             input.Position = 0
             MyBase.Load(input)
@@ -99,6 +132,7 @@ Public Class Nifcontent_Class_Manolo
             Throw New Exception(ex.Message)
         End Try
 
+        ForgetPrecombined()
         Read_MaterialsDictionary()
 
         If HasUnknownBlocks Then
@@ -610,6 +644,12 @@ Public Class Nifcontent_Class_Manolo
         End While
     End Function
 
+    ''' <summary>A NIF can hold <paramref name="text"/> as it is: it stores its texts in Latin-1 (NiflySharp, NiString.cs), and what is not in it is written as '?'.</summary>
+    Public Shared Function TextFits(text As String) As Boolean
+        Dim latin1 = System.Text.Encoding.Latin1
+        Return String.Equals(latin1.GetString(latin1.GetBytes(text)), text, StringComparison.Ordinal)
+    End Function
+
     ''' <summary>The material path the NIF declares for <paramref name="shap"/>: the Name of its BSShaderProperty, corrected
     ''' (FO4UnifiedMaterial_Class.CorrectMaterialPath) and without <see cref="MaterialsPrefix"/>; "" without a shader. The one place that
     ''' derives it: GetRelatedMaterial loads the shape's material from it, and ShapeMaterialOverrides.ApplyMaterialSwap looks every
@@ -771,6 +811,7 @@ Public Class Nifcontent_Class_Manolo
     ''' Manager uno por peso por prenda. Para el guardado de un proyecto desde un editor, que es dato del
     ''' usuario, está <see cref="Save_As_Manolo_ConCopia"/>.</summary>
     Public Sub Save_As_Manolo(Filename As String, Overwrite As Boolean)
+        RefusePrecombinedView()
         If IO.File.Exists(Filename) AndAlso Overwrite = False Then
             If MsgBox("NIF File already exists, replace?", vbYesNo, "Warning") = MsgBoxResult.No Then
                 Exit Sub
@@ -816,6 +857,7 @@ Public Class Nifcontent_Class_Manolo
     ''' antes: <c>GuardarConCopia</c> a secas. Ver <c>EscrituraEnElLugar.NuevoLote</c>.</para></summary>
     Public Sub Save_As_Manolo_ConCopia(Filename As String, Overwrite As Boolean,
                                        Optional lote As BSA_BA2_Library_DLL.EscrituraEnElLugar.LoteConCopias = Nothing)
+        RefusePrecombinedView()
         If IO.File.Exists(Filename) AndAlso Overwrite = False Then
             If MsgBox("NIF File already exists, replace?", vbYesNo, "Warning") = MsgBoxResult.No Then
                 Exit Sub
@@ -840,6 +882,7 @@ Public Class Nifcontent_Class_Manolo
     ''' el usuario cancela, y necesita que los indices de la copia coincidan con los del vivo. Default True = la
     ''' conducta de siempre.</param>
     Public Function Save_To_Bytes_Manolo(Optional normalizar As Boolean = True) As Byte()
+        RefusePrecombinedView()
         Using ms As New IO.MemoryStream()
             If normalizar Then PrepararGuardadoComoElMotor()                                     ' pre-S7 paso 14a (P8-b): only with the save's normalizations
             If MyBase.Save(ms, New NiflySharp.NifFileSaveOptions With {.RemoveUnreferencedBlocks = normalizar, .SortBlocks = normalizar}) <> 0 Then Throw New Exception("Error saving NIF to bytes")
@@ -1193,6 +1236,13 @@ Public Class Nifcontent_Class_Manolo
         ' los _vertices dinámicos quedan en sync con vertData vía CalcDynamicData.
         Dim destShape = Me.CloneShape(srcShape, destShapeName, srcNif)
 
+        ' A shape filled only for a view (PrecombinedLaw) makes a NIF only for a view of the one that takes it
+        Dim filled = srcNif?.PrecombinedOf(srcShape)
+        If destShape IsNot Nothing AndAlso filled IsNot Nothing Then
+            NotePrecombined(destShape, filled)
+            PrecombinedView = PrecombinedView OrElse srcNif.PrecombinedView
+        End If
+
         ' MISMO ARCHIVO: punteros de la clausura clonada que siguen apuntando a la shape ORIGINAL pasan al clon.
         ' CloneBlocksRec (NiflySharp NifFile.cs:658-691, transcripcion 1:1 de nifly NifFile.cpp:1280-1319) sólo
         ' re-apunta los punteros que valen el índice del HIJO DIRECTO; un controller colgado de la propia shape
@@ -1488,9 +1538,9 @@ Public Class Nifcontent_Class_Manolo
     End Function
 
     ''' <summary>C-PC: the shape is a precombined one - an NiExtraData named "PCD" in its extra data list, the name Fallout4.exe looks
-    ''' up (0x14048F3D0 -> 0x1416BD5D0, "PCD" at 0x142915148). Its blocks are BSPackedCombined[Shared]GeomDataExtra, which NiflySharp
-    ''' has no class for (NiUnknown, NifFile.cs:279): their first field is NiExtraData's name, a string index. Measured (re2/cpc): the
-    ''' 1,072,150 such shapes all name it "PCD" and all have data size 0 - the geometry lives in the .csg. The lookup (S6 audit r3 au-25,
+    ''' up (0x14048F3D0 -> 0x1416BD5D0, "PCD" at 0x142915148): BSPackedCombined[Shared]GeomDataExtra, or a block NiflySharp could not
+    ''' read (NiUnknown), whose first field is NiExtraData's name, a string index. The 1,072,150 such shapes installed all name it "PCD"
+    ''' and all have data size 0: PrecombinedLaw.Fill gives them their geometry. The lookup (S6 audit r3 au-25,
     ''' RE-Tooling docs\s6\impl\re\out\au25_fo4_getextradata.txt): 0x1416BC3A0 searches the list linearly, names from the pool that folds
     ''' case - MismoNombreDeExtraData, the one owner of the name equality (a NiUnknown block's name is read here, ExtraDataDeNombre sees only
     ''' NiflySharp's NiExtraData).</summary>

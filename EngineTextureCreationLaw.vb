@@ -135,10 +135,11 @@ Friend Module EngineTextureCreationLaw
                (pfFlags And DdpfLuminance) <> 0UI AndAlso
                Not (U32(head, &H58) = 8UI AndAlso U32(head, &H5C) = &HFFUI AndAlso U32(head, &H68) = 0UI) Then
             ' Only L8 (8 bits, R mask 0xFF, no alpha mask) is the R8_UNORM the engine creates for any luminance (0x14183E2F2):
-            ' L16, A8L8, A4L4 or another bit count are read as R8 with an 8-bit pitch (RE 8.2).
-            d.Inconsistency = $"a luminance format other than L8 ({U32(head, &H58)} bits; the engine reads it as R8_UNORM, 0x14183E2F2)"
+            ' L16, A8L8, A4L4 or another bit count are read as R8 with an 8-bit pitch (RE 8.2; 0x14183E2F2).
+            d.Inconsistency = $"a luminance format other than L8 ({U32(head, &H58)} bits)"
         ElseIf Not dx10 AndAlso (pfFlags And DdpfRgb) <> 0UI AndAlso (pfFlags And DdpfFourCc) <> 0UI AndAlso d.Format <> 0 Then
-            d.Inconsistency = "both RGB and FourCC pixel-format flags (the engine reads the RGB masks, 0x14183E053)"
+            ' the engine reads the RGB masks (0x14183E053)
+            d.Inconsistency = "both RGB and FourCC pixel-format flags"
         ElseIf SpannedBytes(d) > dataBytes AndAlso Not ShortDataMutant() Then
             d.Inconsistency = "data shorter than its header declares (the engine reads past the file)"
         End If
@@ -380,7 +381,7 @@ Friend Module EngineTextureCreationLaw
         If Fo4GBufferConstants.GateMutantOn("tcl-lightcube-seed-ignored") Then arraySeeded = True
 #End If
         If Not arraySeeded Then
-            Return CreationVerdict.Crash($"a cube the game cannot create ({v.Cause}) whose header the environment array accepts; with no array yet the game crashes reading address 0")
+            Return CreationVerdict.Crash($"a cube the game cannot load ({v.Cause})")
         End If
         Return CreationVerdict.Make(CreationOutcome.NotLaw, $"a cube the game cannot create ({v.Cause}) whose header the environment array accepts")
     End Function
@@ -394,7 +395,7 @@ Friend Module EngineTextureCreationLaw
         emptyIsNotLaw = Not Fo4GBufferConstants.GateMutantOn("tcl-effectcube-empty-rejected")
 #End If
         If emptyIsNotLaw AndAlso d.Source = DescriptorSource.EmptyFile Then
-            Return CreationVerdict.Crash("an empty file in the effect's cube: the game crashes reading address 0x3C")
+            Return CreationVerdict.Crash("an empty file in the effect's cube")
         End If
         Return Verdict(d, True)
     End Function

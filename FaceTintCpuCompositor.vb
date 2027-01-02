@@ -671,10 +671,10 @@ Public Module FaceTintCpuCompositor
         ' EN QUÉ ITERACIÓN revienta depende del ancho de Vector(Of Byte) del equipo: el mismo input daría
         ' distinta excepción en distintas máquinas. En una app que se distribuye eso es indiagnosticable.
         If src.Length < CLng(npix) * canales Then
-            Throw New ArgumentException($"El buffer de origen necesita {CLng(npix) * canales} bytes y tiene {src.Length}.", NameOf(src))
+            Throw New ArgumentException($"The source buffer needs {CLng(npix) * canales} bytes and has {src.Length}.", NameOf(src))
         End If
         If dst.Length < CLng(npix) * 4 Then
-            Throw New ArgumentException($"El buffer de destino necesita {CLng(npix) * 4} bytes y tiene {dst.Length}.", NameOf(dst))
+            Throw New ArgumentException($"The destination buffer needs {CLng(npix) * 4} bytes and has {dst.Length}.", NameOf(dst))
         End If
         Dim swap = (fuenteEsBgra <> salidaEsBgra)
 
@@ -716,7 +716,7 @@ Public Module FaceTintCpuCompositor
                 ' una imagen NEGRA en silencio. La versión vieja tenía el 1 canal como `Case Else`, así
                 ' que cualquier valor raro caía ahí; al enumerar los casos ese paraguas desapareció.
                 Throw New ArgumentOutOfRangeException(NameOf(canales), canales,
-                    "Sólo se sabe desempaquetar 1, 2 o 4 canales.")
+                    "Only 1, 2 or 4 channels can be unpacked.")
         End Select
     End Sub
 
@@ -1248,8 +1248,8 @@ Public Module FaceTintCpuCompositor
                 If db > worstByte Then worstByte = db
             Next
         Next
-        Return $"soft-light shape (65536 pares 8-bit): diferentes={diff} ({100.0 * diff / 65536.0:F2} %)  " &
-               $"peor ULP={worstUlp} (d={wd:F6} s={ws:F6})  PEOR DELTA DE BYTE={worstByte}"
+        Return $"soft-light shape (65536 8-bit pairs): different={diff} ({100.0 * diff / 65536.0:F2} %)  " &
+               $"worst ULP={worstUlp} (d={wd:F6} s={ws:F6})  WORST BYTE DELTA={worstByte}"
     End Function
 
     ''' <summary>MEDICIÓN (no gate) de la CURVA sRGB: hay dos transcripciones —<c>SrgbToLin1</c>/
@@ -1276,8 +1276,8 @@ Public Module FaceTintCpuCompositor
             Dim a2 = SrgbToLin1(e), b2 = SseFaceGenBaker.Srgb2Lin(e)
             If BitConverter.SingleToInt32Bits(a2) <> BitConverter.SingleToInt32Bits(b2) Then edgeDiff.Add($"srgb2lin({e})={a2}vs{b2}")
         Next
-        Return $"curva sRGB (dominio 8-bit): srgb→lin difieren={dIn}/256  lin→srgb difieren={dOut}/256  " &
-               $"| FUERA de [0,1]: {If(edgeDiff.Count = 0, "coinciden", String.Join(" ; ", edgeDiff))}"
+        Return $"sRGB curve (8-bit domain): srgb→lin differ={dIn}/256  lin→srgb differ={dOut}/256  " &
+               $"| OUTSIDE [0,1]: {If(edgeDiff.Count = 0, "they match", String.Join(" ; ", edgeDiff))}"
     End Function
 
     ''' <summary>Arranca el cache de decode batch (llamar ANTES del loop de clones). Arranca los DOS niveles.
@@ -1826,7 +1826,7 @@ Public Module FaceTintCpuCompositor
             ' AccumSpace con la misma conversion por elemento; el ALPHA viaja CRUDO (no es color).
             Dim sb = seed.Buffer
             If sb Is Nothing OrElse sb.Length < n * 4 Then
-                Throw New ArgumentException($"FaceTintSeedSpec.Provided: el buffer tiene {If(sb Is Nothing, 0, sb.Length)} elementos y hacen falta {n * 4} ({w}x{h} RGBA).", NameOf(seed))
+                Throw New ArgumentException($"FaceTintSeedSpec.Provided: the buffer has {If(sb Is Nothing, 0, sb.Length)} elements and {n * 4} are needed ({w}x{h} RGBA).", NameOf(seed))
             End If
             System.Threading.Tasks.Parallel.ForEach(
                 System.Collections.Concurrent.Partitioner.Create(0, n),
@@ -3709,7 +3709,7 @@ Public Module FaceTintCpuCompositor
                         For i = 0 To iv - 1
                             If BitConverter.SingleToInt32Bits(accV(i)) <> BitConverter.SingleToInt32Bits(accS(i)) Then
                                 Return $"SWAP vector MISMATCH: ss={ss} ws={ws} cs={cs} asp={asp} bop={bop} sl={sl} " &
-                                       $"mc={mc} n={nn} i={i} escalar=0x{BitConverter.SingleToInt32Bits(accS(i)):X8} " &
+                                       $"mc={mc} n={nn} i={i} scalar=0x{BitConverter.SingleToInt32Bits(accS(i)):X8} " &
                                        $"vector=0x{BitConverter.SingleToInt32Bits(accV(i)):X8}"
                             End If
                         Next
@@ -3782,7 +3782,7 @@ Public Module FaceTintCpuCompositor
                        BitConverter.SingleToInt32Bits(mV(j)) <> BitConverter.SingleToInt32Bits(wM) Then
                         Return $"FASE A vector MISMATCH: pal={isPalette} isD={isD} uni={forceUniform} " &
                                $"txc={texTimesColor} dm={hasDiffMask} palCh={palMaskCh} px={at + j} " &
-                               $"escalar=({wR},{wG},{wB} | {wM}) vector=({sRV(j)},{sGV(j)},{sBV(j)} | {mV(j)})"
+                               $"scalar=({wR},{wG},{wB} | {wM}) vector=({sRV(j)},{sGV(j)},{sBV(j)} | {mV(j)})"
                     End If
                 Next
             Next
@@ -3809,8 +3809,8 @@ Public Module FaceTintCpuCompositor
                     LayerSrcMaskPixel(edges(a), edges(b), edges(c), edges((a + b) Mod edges.Length), 0.0F,
                                       False, False, False, False, False, uColR, uColG, uColB, 1, wR, wG, wB, wM)
                     If BitConverter.SingleToInt32Bits(mV(0)) <> BitConverter.SingleToInt32Bits(wM) Then
-                        Return $"FASE A mask MISMATCH en bordes: r={edges(a)} g={edges(b)} b={edges(c)} " &
-                               $"escalar=0x{BitConverter.SingleToInt32Bits(wM):X8} vector=0x{BitConverter.SingleToInt32Bits(mV(0)):X8}"
+                        Return $"PHASE A mask MISMATCH at the edges: r={edges(a)} g={edges(b)} b={edges(c)} " &
+                               $"scalar=0x{BitConverter.SingleToInt32Bits(wM):X8} vector=0x{BitConverter.SingleToInt32Bits(mV(0)):X8}"
                     End If
                 Next
             Next

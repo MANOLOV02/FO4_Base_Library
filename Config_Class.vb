@@ -254,6 +254,36 @@ Public Class Config_App
     Public Shared Function SingleBoneSkinningEfectivo() As Boolean
         Return SingleBoneViewAvailable AndAlso Current IsNot Nothing AndAlso Current.Setting_SingleBoneSkinning
     End Function
+
+    ''' <summary>The box «Render effects / art objects» (user decisions of 1-jan-2027): one value for every view of the app, on unless the user turns it off. Read it only through <see cref="RenderEffectsEfectivo"/>; written by
+    ''' <see cref="SetRenderEffects"/>.</summary>
+    Public Property Setting_RenderEffects As Boolean = True
+
+    ''' <summary>Does this app draw characters with what the game hangs on them? Declared by the host before its <see cref="LoadConfig"/>, as <see cref="SingleBoneViewAvailable"/>: NPC Manager True; an app that declares
+    ''' nothing has none (Wardrobe Manager, Nif Explorer): the box is shown disabled, and hides nothing.</summary>
+    Public Shared Property ActorEffectsAvailable As Boolean = False
+
+    ''' <summary>The box's tooltip, in the preview's menu and in the lights window, by <see cref="ActorEffectsAvailable"/>.</summary>
+    Public Shared Function RenderEffectsTip() As String
+        Return If(ActorEffectsAvailable, "What the game hangs on a character: glows and flames, such as a glowing ghoul's halo or a ghost's glow, and also objects, such as a blood bug's abdomen or a behemoth's cart. Off hides all of it, in every view.",
+                  "Render effects / art objects is not available in this app: it shows models, not characters with what the game hangs on them.")
+    End Function
+
+    ''' <summary>The one reading of <see cref="Setting_RenderEffects"/>, each time something is drawn or told (NifRenderableShape.RenderHide, Nifcontent_Class_Manolo.ShowsActorShader).</summary>
+    Public Shared Function RenderEffectsEfectivo() As Boolean
+        Return Not ActorEffectsAvailable OrElse Current Is Nothing OrElse Current.Setting_RenderEffects
+    End Function
+
+    ''' <summary>«Render effects / art objects» changed: every open view draws again (PreviewControl), and NPC Manager writes its bar again.</summary>
+    Public Shared Event RenderEffectsChanged()
+
+    ''' <summary>The one writing of <see cref="Setting_RenderEffects"/>: the preview's menu, the lights window and its Reset.</summary>
+    Public Shared Sub SetRenderEffects(value As Boolean)
+        If Current.Setting_RenderEffects = value Then Return
+        Current.Setting_RenderEffects = value
+        RaiseEvent RenderEffectsChanged()
+    End Sub
+
     Public Property Setting_GPUSkinning As Boolean = True
 
     ' ==========================================================================================
@@ -449,9 +479,23 @@ Public Class Config_App
 
     ''' <summary>Casilla "Show info" (mismo grupo y menú "Show messages"; ola 7e, decisión del usuario 20-oct-2026): lo mismo para las
     ''' líneas de INFORMACIÓN del aviso (PreviewModel.SeverityOf = Info). Default True, y una config sin la clave deserializa a este
-    ''' default: esas líneas (controlador y transformada en reposo, el near del editor, lo que el archivo oculta a propósito) se veían
+    ''' default: esas líneas (controlador y transformada en reposo, lo que el archivo oculta a propósito) se veían
     ''' por default antes de la ola como avisos o errores, así que una config vieja las sigue viendo (ParityGate preview-notice-laws).</summary>
     Public Property Setting_ShowInfo As Boolean = True
+
+    ''' <summary>«Glow cut-off» (user decision of 31-dec-2026): how many levels of 255 an effect that fades out has to change the image to be fitted in view when the scene is framed; 0, room for the whole effect. Its own property and not
+    ''' one of CameraSettings, a structure: a configuration saved without it takes this default (PreviewControl.MeasureVisibleReach).</summary>
+    Public Property Setting_GlowCutoff As Integer
+        Get
+            Return _glowCutoff
+        End Get
+        Set(value As Integer)
+            _glowCutoff = Math.Clamp(value, 0, MaxGlowCutoff)                                       ' a file edited by hand: shown and used the same
+        End Set
+    End Property
+    Private _glowCutoff As Integer = Default_GlowCutoff
+    Public Const Default_GlowCutoff As Integer = 3
+    Public Const MaxGlowCutoff As Integer = 10
 
     Public Property Setting_RecalculateNormals As Boolean = True
 
@@ -858,8 +902,51 @@ Public Class Config_App
         End If
     End Sub
 
-    Private _color As Color = Color.DarkGray
-    ''' <summary>The floor's colour (Setting_RenderGridColor). A config without the key starts on Default_RenderGridColor; a colour the
+    Private _color As Color = Default_Background().Color
+    ''' <summary>THE ONE FACTORY BACKGROUND OF THE PREVIEW: Gainsboro, fading 50 % towards the corners and bending towards the light (user, 1-jan-2027; it was
+    ''' DarkGray, flat). A new config starts on it and the lighting tab's Reset goes back to it (<see cref="ResetBackground"/>); a config.json keeps what it
+    ''' showed (<see cref="KeepBackgroundOfOldConfig"/>).</summary>
+    Public Shared Function Default_Background() As (Color As Color, Fade As Integer, Directional As Boolean)
+        Return (Color.Gainsboro, 50, True)
+    End Function
+    ''' <summary>The background back to <see cref="Default_Background"/>.</summary>
+    Public Sub ResetBackground()
+        Dim d = Default_Background()
+        Setting_BackColorName = d.Color.Name
+        Setting_BackFade = d.Fade
+        Setting_BackFadeDirectional = d.Directional
+    End Sub
+    ''' <summary>A CONFIG.JSON SAVED BEFORE ONE OF THE BACKGROUND'S KEYS EXISTED KEEPS THE BACKGROUND IT SHOWED, over a Config_App just deserialized from the JSON
+    ''' whose root is <paramref name="raw"/>: the deserializer leaves the factory value in a key the file does not have, and the factory values changed on
+    ''' 1-jan-2027. A missing key gets what it was worth until then: DarkGray, no fade, not directional. Returns the [CFG] line; any line means the caller
+    ''' saves the config once.</summary>
+    Public Shared Function KeepBackgroundOfOldConfig(cfg As Config_App, raw As JsonElement) As List(Of String)
+        Dim faltan As New List(Of String)
+        If raw.ValueKind <> JsonValueKind.Object Then Return faltan
+#If DEBUG Then
+        ' the mutant of ParityGate background-default: the missing keys left on the factory values
+        If Fo4GBufferConstants.GateMutantOn("background-old-config") Then Return faltan
+#End If
+        Dim v As JsonElement
+        If Not raw.TryGetProperty(NameOf(Setting_BackColorName), v) Then cfg.Setting_BackColorName = Color.DarkGray.Name : faltan.Add(NameOf(Setting_BackColorName))
+        If Not raw.TryGetProperty(NameOf(Setting_BackFade), v) Then cfg.Setting_BackFade = 0 : faltan.Add(NameOf(Setting_BackFade))
+        If Not raw.TryGetProperty(NameOf(Setting_BackFadeDirectional), v) Then cfg.Setting_BackFadeDirectional = False : faltan.Add(NameOf(Setting_BackFadeDirectional))
+        If faltan.Count = 0 Then Return faltan
+        Return New List(Of String) From {
+            $"[CFG] background: a config saved without {String.Join(", ", faltan)} keeps the one it showed ({cfg.Setting_BackColorName}, fade {cfg.Setting_BackFade}, directional {cfg.Setting_BackFadeDirectional}); the config is saved."}
+    End Function
+    ''' <summary><see cref="KeepBackgroundOfOldConfig"/> over the raw JSON of the file <paramref name="path"/> (JsonConfigIO.TryOpenRaw): LoadConfig's, and the
+    ''' read-only reader of a user's config (ShadowGate), which keeps it in memory.</summary>
+    Public Shared Function KeepBackgroundOfOldConfigFrom(cfg As Config_App, path As String) As List(Of String)
+        Using crudo = JsonConfigIO.TryOpenRaw(path)
+            If crudo Is Nothing Then Return New List(Of String)
+            Return KeepBackgroundOfOldConfig(cfg, crudo.RootElement)
+        End Using
+    End Function
+    ''' <summary>The colour of the floor's tiles (Setting_RenderFloorColor; user, 1-jan-2027: chosen apart from the background's). A config without the key starts on
+    ''' Default_RenderFloorColor.</summary>
+    Private _colorPiso As Color = Default_RenderFloorColor()
+    ''' <summary>The colour of the floor's grout (Setting_RenderGridColor). A config without the key starts on Default_RenderGridColor; a colour the
     ''' user saved, the factory White of an older config included, is kept: no migration (user, pre_s7\decisiones_usuario.md:112-113).</summary>
     Private _colorGrod As Color = Default_RenderGridColor()
 
@@ -867,6 +954,18 @@ Public Class Config_App
         If _color = Color.Empty Then _color = Color.FromName(Setting_BackColorName)
         Return _color
     End Function
+    Public Function RenderFloorColor() As Color
+        If _colorPiso = Color.Empty Then _colorPiso = Color.FromName(Setting_RenderFloorColor)
+        Return _colorPiso
+    End Function
+    Public Property Setting_RenderFloorColor As String
+        Get
+            Return _colorPiso.Name
+        End Get
+        Set(value As String)
+            _colorPiso = Color.FromName(value)
+        End Set
+    End Property
     Public Function RenderGridColor() As Color
         If _colorGrod = Color.Empty Then _colorGrod = Color.FromName(Setting_RenderGridColor)
         Return _colorGrod
@@ -888,17 +987,15 @@ Public Class Config_App
         End Set
     End Property
 
-    Private _backFade As Integer = 0
+    Private _backFade As Integer = Default_Background().Fade
 
     ''' <summary>FADE RADIAL DEL FONDO DEL PREVIEW, en porcentaje entero de -100 a 100.
     ''' <para><b>0 = plano</b>: el fondo vale <see cref="Setting_BackColor"/> en toda la pantalla. Ese caso
     ''' no dibuja nada nuevo — ver <c>PreviewControl.PaintBackground</c>.</para>
     ''' <para><b>&gt;0 oscurece</b> hacia las esquinas hasta NEGRO puro en +100; <b>&lt;0 aclara</b> hasta
     ''' BLANCO puro en -100. El CENTRO conserva el color elegido con cualquier valor.</para>
-    ''' <para><b>El default es 0</b>, o sea fondo PLANO: la opcion se estrena apagada y hay que pedirla.
-    ''' Decision del usuario. Y como el initializer y la clave ausente coinciden, un config.json anterior a
-    ''' la opcion tampoco cambia de aspecto: el valor que el deserializador deja YA ES el comportamiento
-    ''' historico. Por eso no hay rama de migracion en <see cref="LoadConfig"/> ni centinela.</para>
+    ''' <para>El default es el de <see cref="Default_Background"/>. Un config.json anterior a la opcion no cambia de aspecto: la clave que
+    ''' le falta vale lo que mostraba, 0 (<see cref="KeepBackgroundOfOldConfig"/>).</para>
     ''' <para>Vive en el config GLOBAL y no en el slot por juego, igual que el color contra el que opera:
     ''' es una preferencia de como se mira el preview, no un dato del contenido.</para></summary>
     Public Property Setting_BackFade As Integer
@@ -912,13 +1009,13 @@ Public Class Config_App
 
     ''' <summary>FONDO DIRECCIONAL: el punto claro del degradado se corre hacia donde apunta el rig, en vez
     ''' de quedar centrado.
-    ''' <para><b>Apagado por default</b> = viñeta CENTRADA. Decision del usuario.</para>
+    ''' <para>Apagado = viñeta CENTRADA. El default es el de <see cref="Default_Background"/>.</para>
     ''' <para>No hay rama por <see cref="Setting_LightsFollowCamera"/>: la direccion que consume el shader
     ''' es <c>LightRigUniforms.KeyDir</c>, que <c>ResolveFrameLights</c> ya entrega ROTADA cuando la casilla
     ''' esta prendida. Transformarla por <c>matView</c> da, con la casilla prendida, una direccion de vista
     ''' constante al orbitar (el punto claro no se desliza) y, con la casilla apagada, una que acompaña al
     ''' mundo. Los dos comportamientos salen de la misma cuenta.</para></summary>
-    Public Property Setting_BackFadeDirectional As Boolean = False
+    Public Property Setting_BackFadeDirectional As Boolean = Default_Background().Directional
 
 
     Public Property Settings_Camara As CameraSettings = Default_CameraSettings()
@@ -929,7 +1026,11 @@ Public Class Config_App
     Public Shared Function Default_RenderGrid_Settings() As RenderGridSettings
         Return New RenderGridSettings With {.Enabled = False, .Size = 2000, .StepSize = 20}
     End Function
-    ''' <summary>THE ONE DEFAULT COLOUR OF THE FLOOR: LightGray, the Rendering tab's reset (user, pre_s7\decisiones_usuario.md:112, Q17). It
+    ''' <summary>THE ONE DEFAULT COLOUR OF THE FLOOR'S TILES: WhiteSmoke, a lighter grey than the background's (user, 1-jan-2027).</summary>
+    Public Shared Function Default_RenderFloorColor() As Color
+        Return Color.FromKnownColor(KnownColor.WhiteSmoke)
+    End Function
+    ''' <summary>THE ONE DEFAULT COLOUR OF THE FLOOR'S GROUT: LightGray, the Rendering tab's reset (user, pre_s7\decisiones_usuario.md:112, Q17). It
     ''' replaces the config's White and FloorRenderer's own ControlLight; LightRigForm's reset reads it.</summary>
     Public Shared Function Default_RenderGridColor() As Color
         Return Color.FromKnownColor(KnownColor.LightGray)
@@ -995,6 +1096,11 @@ Public Class Config_App
             End If
             ' The shadows and the rig of v3 as one rule (MigrateShadowsAndRig: the keys renamed, the ranges), logged and saved once.
             For Each l In MigrateShadowsAndRig(Current, ConfigFilePath)
+                Logger.LogLazy(Function() l)
+                hayQueGrabar = True
+            Next
+            ' The background a config saved before its keys showed (KeepBackgroundOfOldConfig), logged and saved once.
+            For Each l In KeepBackgroundOfOldConfigFrom(Current, ConfigFilePath)
                 Logger.LogLazy(Function() l)
                 hayQueGrabar = True
             Next

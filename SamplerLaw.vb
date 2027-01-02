@@ -108,6 +108,16 @@ Friend Module SamplerLaw
         Return r
     End Function
 
+    ''' <summary>BSEffectShader's MEMBRANE (0x141556C60..D45, 0x141558160): t0 the fill, wrapped, with the filter the slot keeps; t4 the palette (bits 19 / 20) 0 / bilinear mip 0; t1 the shape's normal when it is
+    ''' in model space (bit 4 off) and t2 its diffuse for the alpha test (bit 23), both wrapped / aniso.</summary>
+    Friend Function MembraneSlots(technique As UInteger) As List(Of SlotSampler)
+        Dim r As New List(Of SlotSampler) From {New SlotSampler With {.Unit = AppUnit.Diffuse, .EngineSlot = 0, .Addr = 3, .Filt = FiltInherit}}
+        If (technique And &H180000UI) <> 0UI Then r.Add(New SlotSampler With {.Unit = AppUnit.Greyscale, .EngineSlot = 4, .Addr = 0, .Filt = 1})
+        If (technique And &H10UI) = 0UI Then r.Add(New SlotSampler With {.Unit = AppUnit.Normal, .EngineSlot = 1, .Addr = 3, .Filt = 3})
+        If (technique And &H800000UI) <> 0UI Then r.Add(New SlotSampler With {.Unit = AppUnit.Diffuse, .EngineSlot = 2, .Addr = 3, .Filt = 3})
+        Return r
+    End Function
+
     ''' <summary>Skyrim SE's lighting draw over its own slots (DrawSseEngineLit: unit = EngineSlot): the slots Slots lists for the technique's type - t4 is the facegen detail or the cube, t3 the tint or the
     ''' height, never both - and t9 (the back light): SetupMaterial 0x141549232..25B writes its texture and the material's address, no writer of its filter (the slot keeps the frame's last). t14 and t11: the frame's (MaskSlot).</summary>
     Friend Function SseLitSlots(s As SamplerInputs) As List(Of SlotSampler)

@@ -18,6 +18,8 @@ Public Enum ActorAssemblyKind
     ''' <summary>A worn item or the skin (both go through the biped table); <see cref="ActorAssembly.Index"/> = the biped entry whose
     ''' model load hangs it (NpcMeshCollector.EntradaQueCargaElModelo), or <see cref="ActorAssembly.EntryNeverWalked"/>.</summary>
     Worn = 3
+    ''' <summary>An art object of what the actor wears (ArtObjectLaw); <see cref="ActorAssembly.Index"/> = the lowest biped entry that brings it, or <see cref="ActorAssembly.EntryNeverWalked"/>.</summary>
+    ArtObject = 4
 End Enum
 
 ''' <summary>S5 F2.1: the value of <see cref="IRenderableShape.ActorAssembly"/>. A kind and, for a head part or a worn piece, its index.
@@ -57,10 +59,18 @@ Public Structure ActorAssembly
     End Function
 
     Public Shared Function Worn(bipedEntry As Integer) As ActorAssembly
+        Return OfEntry(ActorAssemblyKind.Worn, bipedEntry)
+    End Function
+
+    Public Shared Function Effect(bipedEntry As Integer) As ActorAssembly
+        Return OfEntry(ActorAssemblyKind.ArtObject, bipedEntry)
+    End Function
+
+    Private Shared Function OfEntry(kind As ActorAssemblyKind, bipedEntry As Integer) As ActorAssembly
         If bipedEntry < 0 OrElse bipedEntry > EntryNeverWalked Then
             Throw New ArgumentOutOfRangeException(NameOf(bipedEntry), bipedEntry, "A biped entry is 0..41, or EntryNeverWalked.")
         End If
-        Return New ActorAssembly(ActorAssemblyKind.Worn, bipedEntry)
+        Return New ActorAssembly(kind, bipedEntry)
     End Function
 
     Public Overloads Function Equals(other As ActorAssembly) As Boolean Implements IEquatable(Of ActorAssembly).Equals
@@ -87,6 +97,7 @@ Public Structure ActorAssembly
         Select Case Kind
             Case ActorAssemblyKind.HeadPart : Return $"HeadPart({Index})"
             Case ActorAssemblyKind.Worn : Return $"Worn({Index})"
+            Case ActorAssemblyKind.ArtObject : Return $"Effect({Index})"
             Case Else : Return Kind.ToString()
         End Select
     End Function

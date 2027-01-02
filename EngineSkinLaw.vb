@@ -212,7 +212,7 @@ Public Module EngineSkinLaw
             If datos Is Nothing Then Return New SkinBonesVerdict(SkinBonesFault.Crash, $"Skyrim SE crashes loading this model: its {skin.GetType().Name} has no NiSkinData")
             Dim n = If(datos.BoneList Is Nothing, 0, datos.BoneList.Count)
             If n = 0 Then
-                Return New SkinBonesVerdict(SkinBonesFault.Undefined, "Skyrim SE reads this skin's bone array before writing it (a NiSkinData with no bone): the result is undefined")
+                Return New SkinBonesVerdict(SkinBonesFault.Undefined, "This NiSkinData has no bone: the result is undefined in Skyrim SE")
             End If
             If enlaces.Count < n Then
                 Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"Skyrim SE reads past this skin's bone links ({enlaces.Count} links, {n} bones): the result is undefined")
@@ -225,15 +225,15 @@ Public Module EngineSkinLaw
         ' no game traced, or a skin class the NIF's game is not traced with here (coordinator's decision of 17-dec-2026): "not traced", not drawn, with the
         ' notice. S9 does not change it: whether the piece is the other game's is NifSceneVisibility.NifOfOtherGame's question
         If enlaces.Count = 0 Then
-            Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"A {skin.GetType().Name} with no bone, not traced for this NIF's game: the preview cannot place it")
+            Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"A {skin.GetType().Name} with no bone: the preview cannot place it")
         End If
         Dim k = enlaces.FindIndex(Function(i) BoneNode(nif, i) Is Nothing)
         If k >= 0 Then
-            Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"Bone {k} of this {skin.GetType().Name} names no node, not traced for this NIF's game: the preview cannot place it")
+            Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"Bone {k} of this {skin.GetType().Name} names no node: the preview cannot place it")
         End If
         Dim nDatos = BoneDataTransforms(nif, TryCast(skin, INiSkin)).Count
         If nDatos <> enlaces.Count Then
-            Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"This {skin.GetType().Name} has {enlaces.Count} bones and {nDatos} bone data entries, not traced for this NIF's game: the preview cannot place it")
+            Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"This {skin.GetType().Name} has {enlaces.Count} bones and {nDatos} bone data entries: the preview cannot place it")
         End If
         Return New SkinBonesVerdict(SkinBonesFault.None, Nothing, enlaces.Count)
     End Function
@@ -244,7 +244,7 @@ Public Module EngineSkinLaw
         For k = 0 To n - 1
             If BoneNode(nif, enlaces(k)) IsNot Nothing Then Continue For
             If worn Then Return New SkinBonesVerdict(SkinBonesFault.Crash, $"{juego} crashes putting on this model: bone {k} of its skin names no node")
-            Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"{juego} leaves the palette of bone {k} unwritten (its link names no node): the result is undefined")
+            Return New SkinBonesVerdict(SkinBonesFault.Undefined, $"Bone {k} of this skin names no node: the result is undefined in {juego}")
         Next
         Return New SkinBonesVerdict(SkinBonesFault.None, Nothing, n)
     End Function

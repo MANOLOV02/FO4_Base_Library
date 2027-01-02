@@ -716,6 +716,111 @@ Namespace Canon
         Property Keyword As UInteger
     End Interface
 
+    ''' <summary>Campos de un record ARTO que los dos juegos declaran igual.
+    ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
+    ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
+    ''' asi no puede leer sin querer un campo que alla significa otra cosa.</para></summary>
+    Public Interface IArto
+        ReadOnly Property Node As WbNode
+        ''' <summary>Identificador del record.</summary>
+        ReadOnly Property FormID As UInteger
+        ''' <summary>El record trae EDID\Editor ID. Distinto de que el campo valga cero.</summary>
+        Property EditorIDPresente As Boolean
+        ''' <summary>EDID\Editor ID</summary>
+        Property EditorID As String
+        ''' <summary>El record trae OBND\Object Bounds\Min\X. Distinto de que el campo valga cero.</summary>
+        Property MinXPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\X</summary>
+        Property MinX As Short
+        ''' <summary>El record trae OBND\Object Bounds\Min\Y. Distinto de que el campo valga cero.</summary>
+        Property MinYPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\Y</summary>
+        Property MinY As Short
+        ''' <summary>El record trae OBND\Object Bounds\Min\Z. Distinto de que el campo valga cero.</summary>
+        Property MinZPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\Z</summary>
+        Property MinZ As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\X. Distinto de que el campo valga cero.</summary>
+        Property MaxXPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\X</summary>
+        Property MaxX As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\Y. Distinto de que el campo valga cero.</summary>
+        Property MaxYPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\Y</summary>
+        Property MaxY As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\Z. Distinto de que el campo valga cero.</summary>
+        Property MaxZPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\Z</summary>
+        Property MaxZ As Short
+        ''' <summary>El record trae Model\MODL\Model FileName. Distinto de que el campo valga cero.</summary>
+        Property ModelFileNamePresente As Boolean
+        ''' <summary>Model\MODL\Model FileName</summary>
+        Property ModelFileName As String
+        ''' <summary>El record trae Model\MODT\Model Information\ERROR. Distinto de que el campo valga cero.</summary>
+        Property ModelInformationERRORPresente As Boolean
+        ''' <summary>Model\MODT\Model Information\ERROR</summary>
+        Property ModelInformationERROR As Byte()
+        ''' <summary>El record trae DNAM\Art Type. Distinto de que el campo valga cero.</summary>
+        Property ArtTypePresente As Boolean
+        ''' <summary>DNAM\Art Type</summary>
+        Property ArtType As UInteger
+        ''' <summary>Nombre del valor de DNAM\Art Type.</summary>
+        ReadOnly Property ArtTypeNombre As String
+        ''' <summary>Model\MODT\Model Information\Textures</summary>
+        ReadOnly Property Textures As IReadOnlyList(Of IArto_Textures)
+        Function AgregarTextures() As IArto_Textures
+        Function QuitarTextures(indice As Integer) As Boolean
+        Function ReordenarTextures(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarTextures(elemento As IArto_Textures) As Boolean
+        ''' <summary>Model\MODT\Model Information\Counters</summary>
+        ReadOnly Property Counters As IReadOnlyList(Of IArto_Counters)
+        Function AgregarCounters() As IArto_Counters
+        Function QuitarCounters(indice As Integer) As Boolean
+        Function ReordenarCounters(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarCounters(elemento As IArto_Counters) As Boolean
+        ''' <summary>Model\MODT\Model Information\Addon Nodes</summary>
+        ReadOnly Property AddonNodes As IReadOnlyList(Of IArto_AddonNodes)
+        Function AgregarAddonNodes() As IArto_AddonNodes
+        Function QuitarAddonNodes(indice As Integer) As Boolean
+        Function ReordenarAddonNodes(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarAddonNodes(elemento As IArto_AddonNodes) As Boolean
+    End Interface
+
+    ''' <summary>Un elemento de Model\MODT\Model Information\Textures, en lo que los dos juegos comparten.</summary>
+    Public Interface IArto_Textures
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Texture\File Hash. Distinto de que el campo valga cero.</summary>
+        Property TextureFileHashPresente As Boolean
+        ''' <summary>Texture\File Hash</summary>
+        Property TextureFileHash As UInteger
+        ''' <summary>El record trae Texture\Extension. Distinto de que el campo valga cero.</summary>
+        Property TextureExtensionPresente As Boolean
+        ''' <summary>Texture\Extension</summary>
+        Property TextureExtension As String
+        ''' <summary>El record trae Texture\Folder Hash. Distinto de que el campo valga cero.</summary>
+        Property TextureFolderHashPresente As Boolean
+        ''' <summary>Texture\Folder Hash</summary>
+        Property TextureFolderHash As UInteger
+    End Interface
+
+    ''' <summary>Un elemento de Model\MODT\Model Information\Counters, en lo que los dos juegos comparten.</summary>
+    Public Interface IArto_Counters
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Counter. Distinto de que el campo valga cero.</summary>
+        Property CounterPresente As Boolean
+        ''' <summary>Counter</summary>
+        Property Counter As UInteger
+    End Interface
+
+    ''' <summary>Un elemento de Model\MODT\Model Information\Addon Nodes, en lo que los dos juegos comparten.</summary>
+    Public Interface IArto_AddonNodes
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Addon Node. Distinto de que el campo valga cero.</summary>
+        Property AddonNodePresente As Boolean
+        ''' <summary>Addon Node</summary>
+        Property AddonNode As UInteger
+    End Interface
+
     ''' <summary>Campos de un record BPTD que los dos juegos declaran igual.
     ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
     ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
@@ -938,6 +1043,188 @@ Namespace Canon
         Property ObjectPresente As Boolean
         ''' <summary>DATA\Object. Referencia en el espacio del orden de carga.</summary>
         Property [Object] As UInteger
+    End Interface
+
+    ''' <summary>Campos de un record EFSH que los dos juegos declaran igual.
+    ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
+    ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
+    ''' asi no puede leer sin querer un campo que alla significa otra cosa.</para></summary>
+    Public Interface IEfsh
+        ReadOnly Property Node As WbNode
+        ''' <summary>Identificador del record.</summary>
+        ReadOnly Property FormID As UInteger
+        ''' <summary>El record trae EDID\Editor ID. Distinto de que el campo valga cero.</summary>
+        Property EditorIDPresente As Boolean
+        ''' <summary>EDID\Editor ID</summary>
+        Property EditorID As String
+        ''' <summary>El record trae ICON\Fill Texture. Distinto de que el campo valga cero.</summary>
+        Property FillTexturePresente As Boolean
+        ''' <summary>ICON\Fill Texture</summary>
+        Property FillTexture As String
+        ''' <summary>El record trae ICO2\Particle Shader Texture. Distinto de que el campo valga cero.</summary>
+        Property ParticleShaderTexturePresente As Boolean
+        ''' <summary>ICO2\Particle Shader Texture</summary>
+        Property ParticleShaderTexture As String
+        ''' <summary>El record trae NAM7\Holes Texture. Distinto de que el campo valga cero.</summary>
+        Property HolesTexturePresente As Boolean
+        ''' <summary>NAM7\Holes Texture</summary>
+        Property HolesTexture As String
+        ''' <summary>El record trae NAM8\Membrane Palette Texture. Distinto de que el campo valga cero.</summary>
+        Property MembranePaletteTexturePresente As Boolean
+        ''' <summary>NAM8\Membrane Palette Texture</summary>
+        Property MembranePaletteTexture As String
+        ''' <summary>El record trae NAM9\Particle Palette Texture. Distinto de que el campo valga cero.</summary>
+        Property ParticlePaletteTexturePresente As Boolean
+        ''' <summary>NAM9\Particle Palette Texture</summary>
+        Property ParticlePaletteTexture As String
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 1\Red. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey1RedPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 1\Red</summary>
+        Property FillTextureEffectColorKey1Red As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 1\Green. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey1GreenPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 1\Green</summary>
+        Property FillTextureEffectColorKey1Green As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 1\Blue. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey1BluePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 1\Blue</summary>
+        Property FillTextureEffectColorKey1Blue As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Edge Effect - Color\Red. Distinto de que el campo valga cero.</summary>
+        Property EdgeEffectColorRedPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Edge Effect - Color\Red</summary>
+        Property EdgeEffectColorRed As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Edge Effect - Color\Green. Distinto de que el campo valga cero.</summary>
+        Property EdgeEffectColorGreenPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Edge Effect - Color\Green</summary>
+        Property EdgeEffectColorGreen As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Edge Effect - Color\Blue. Distinto de que el campo valga cero.</summary>
+        Property EdgeEffectColorBluePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Edge Effect - Color\Blue</summary>
+        Property EdgeEffectColorBlue As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 1 - Color\Red. Distinto de que el campo valga cero.</summary>
+        Property ColorKey1ColorRedPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 1 - Color\Red</summary>
+        Property ColorKey1ColorRed As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 1 - Color\Green. Distinto de que el campo valga cero.</summary>
+        Property ColorKey1ColorGreenPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 1 - Color\Green</summary>
+        Property ColorKey1ColorGreen As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 1 - Color\Blue. Distinto de que el campo valga cero.</summary>
+        Property ColorKey1ColorBluePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 1 - Color\Blue</summary>
+        Property ColorKey1ColorBlue As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 2 - Color\Red. Distinto de que el campo valga cero.</summary>
+        Property ColorKey2ColorRedPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 2 - Color\Red</summary>
+        Property ColorKey2ColorRed As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 2 - Color\Green. Distinto de que el campo valga cero.</summary>
+        Property ColorKey2ColorGreenPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 2 - Color\Green</summary>
+        Property ColorKey2ColorGreen As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 2 - Color\Blue. Distinto de que el campo valga cero.</summary>
+        Property ColorKey2ColorBluePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 2 - Color\Blue</summary>
+        Property ColorKey2ColorBlue As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 3 - Color\Red. Distinto de que el campo valga cero.</summary>
+        Property ColorKey3ColorRedPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 3 - Color\Red</summary>
+        Property ColorKey3ColorRed As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 3 - Color\Green. Distinto de que el campo valga cero.</summary>
+        Property ColorKey3ColorGreenPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 3 - Color\Green</summary>
+        Property ColorKey3ColorGreen As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Color Key 3 - Color\Blue. Distinto de que el campo valga cero.</summary>
+        Property ColorKey3ColorBluePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Color Key 3 - Color\Blue</summary>
+        Property ColorKey3ColorBlue As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Edge Color\Red. Distinto de que el campo valga cero.</summary>
+        Property EdgeColorRedPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Edge Color\Red</summary>
+        Property EdgeColorRed As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Edge Color\Green. Distinto de que el campo valga cero.</summary>
+        Property EdgeColorGreenPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Edge Color\Green</summary>
+        Property EdgeColorGreen As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Edge Color\Blue. Distinto de que el campo valga cero.</summary>
+        Property EdgeColorBluePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Edge Color\Blue</summary>
+        Property EdgeColorBlue As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 2\Red. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey2RedPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 2\Red</summary>
+        Property FillTextureEffectColorKey2Red As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 2\Green. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey2GreenPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 2\Green</summary>
+        Property FillTextureEffectColorKey2Green As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 2\Blue. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey2BluePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 2\Blue</summary>
+        Property FillTextureEffectColorKey2Blue As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 3\Red. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey3RedPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 3\Red</summary>
+        Property FillTextureEffectColorKey3Red As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 3\Green. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey3GreenPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 3\Green</summary>
+        Property FillTextureEffectColorKey3Green As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key 3\Blue. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKey3BluePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key 3\Blue</summary>
+        Property FillTextureEffectColorKey3Blue As Byte
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 1 - Scale. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey1ScalePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 1 - Scale</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey1Scale As Single
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 2 - Scale. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey2ScalePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 2 - Scale</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey2Scale As Single
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 3 - Scale. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey3ScalePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 3 - Scale</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey3Scale As Single
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 1 - Time. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey1TimePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 1 - Time</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey1Time As Single
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 2 - Time. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey2TimePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 2 - Time</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey2Time As Single
+        ''' <summary>El record trae DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 3 - Time. Distinto de que el campo valga cero.</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey3TimePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Fill/Texture Effect - Color Key Scale/Time\Color Key 3 - Time</summary>
+        Property FillTextureEffectColorKeyScaleTimeColorKey3Time As Single
+        ''' <summary>El record trae DNAM\Data (old format)\Particle Shader Animated\Start Frame. Distinto de que el campo valga cero.</summary>
+        Property ParticleShaderAnimatedStartFramePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Particle Shader Animated\Start Frame</summary>
+        Property ParticleShaderAnimatedStartFrame As UInteger
+        ''' <summary>El record trae DNAM\Data (old format)\Particle Shader Animated\Start Frame Variation. Distinto de que el campo valga cero.</summary>
+        Property ParticleShaderAnimatedStartFrameVariationPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Particle Shader Animated\Start Frame Variation</summary>
+        Property ParticleShaderAnimatedStartFrameVariation As UInteger
+        ''' <summary>El record trae DNAM\Data (old format)\Particle Shader Animated\End Frame. Distinto de que el campo valga cero.</summary>
+        Property ParticleShaderAnimatedEndFramePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Particle Shader Animated\End Frame</summary>
+        Property ParticleShaderAnimatedEndFrame As UInteger
+        ''' <summary>El record trae DNAM\Data (old format)\Particle Shader Animated\Loop Start Frame. Distinto de que el campo valga cero.</summary>
+        Property ParticleShaderAnimatedLoopStartFramePresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Particle Shader Animated\Loop Start Frame</summary>
+        Property ParticleShaderAnimatedLoopStartFrame As UInteger
+        ''' <summary>El record trae DNAM\Data (old format)\Particle Shader Animated\Loop Start Variation. Distinto de que el campo valga cero.</summary>
+        Property ParticleShaderAnimatedLoopStartVariationPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Particle Shader Animated\Loop Start Variation</summary>
+        Property ParticleShaderAnimatedLoopStartVariation As UInteger
+        ''' <summary>El record trae DNAM\Data (old format)\Particle Shader Animated\Frame Count. Distinto de que el campo valga cero.</summary>
+        Property ParticleShaderAnimatedFrameCountPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Particle Shader Animated\Frame Count</summary>
+        Property ParticleShaderAnimatedFrameCount As UInteger
+        ''' <summary>El record trae DNAM\Data (old format)\Particle Shader Animated\Frame Count Variation. Distinto de que el campo valga cero.</summary>
+        Property ParticleShaderAnimatedFrameCountVariationPresente As Boolean
+        ''' <summary>DNAM\Data (old format)\Particle Shader Animated\Frame Count Variation</summary>
+        Property ParticleShaderAnimatedFrameCountVariation As UInteger
     End Interface
 
     ''' <summary>Campos de un record FLST que los dos juegos declaran igual.
@@ -1858,6 +2145,836 @@ Namespace Canon
         Property AddonNodePresente As Boolean
         ''' <summary>Addon Node</summary>
         Property AddonNode As UInteger
+    End Interface
+
+    ''' <summary>Campos de un record LVSP que los dos juegos declaran igual.
+    ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
+    ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
+    ''' asi no puede leer sin querer un campo que alla significa otra cosa.</para></summary>
+    Public Interface ILvsp
+        ReadOnly Property Node As WbNode
+        ''' <summary>Identificador del record.</summary>
+        ReadOnly Property FormID As UInteger
+        ''' <summary>El record trae EDID\Editor ID. Distinto de que el campo valga cero.</summary>
+        Property EditorIDPresente As Boolean
+        ''' <summary>EDID\Editor ID</summary>
+        Property EditorID As String
+        ''' <summary>El record trae OBND\Object Bounds\Min\X. Distinto de que el campo valga cero.</summary>
+        Property MinXPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\X</summary>
+        Property MinX As Short
+        ''' <summary>El record trae OBND\Object Bounds\Min\Y. Distinto de que el campo valga cero.</summary>
+        Property MinYPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\Y</summary>
+        Property MinY As Short
+        ''' <summary>El record trae OBND\Object Bounds\Min\Z. Distinto de que el campo valga cero.</summary>
+        Property MinZPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\Z</summary>
+        Property MinZ As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\X. Distinto de que el campo valga cero.</summary>
+        Property MaxXPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\X</summary>
+        Property MaxX As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\Y. Distinto de que el campo valga cero.</summary>
+        Property MaxYPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\Y</summary>
+        Property MaxY As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\Z. Distinto de que el campo valga cero.</summary>
+        Property MaxZPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\Z</summary>
+        Property MaxZ As Short
+        ''' <summary>El record trae LVLD\Chance None. Distinto de que el campo valga cero.</summary>
+        Property ChanceNonePresente As Boolean
+        ''' <summary>LVLD\Chance None</summary>
+        Property ChanceNone As Byte
+        ''' <summary>El record trae LVLF\Flags. Distinto de que el campo valga cero.</summary>
+        Property FlagsPresente As Boolean
+        ''' <summary>LVLF\Flags</summary>
+        Property Flags As Byte
+        ''' <summary>Bit 0 de LVLF\Flags: Calculate from all levels &lt;= player's level</summary>
+        Property FlagsCalculateFromAllLevelsPlayerSLevel As Boolean
+        ''' <summary>Bit 1 de LVLF\Flags: Calculate for each item in count</summary>
+        Property FlagsCalculateForEachItemInCount As Boolean
+        ''' <summary>El record trae LLCT\Count. Distinto de que el campo valga cero.</summary>
+        Property CountPresente As Boolean
+        ''' <summary>LLCT\Count</summary>
+        Property Count As Byte
+        ''' <summary>Leveled List Entries</summary>
+        ReadOnly Property LeveledListEntries As IReadOnlyList(Of ILvsp_LeveledListEntries)
+        Function AgregarLeveledListEntries() As ILvsp_LeveledListEntries
+        Function QuitarLeveledListEntries(indice As Integer) As Boolean
+        Function ReordenarLeveledListEntries(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarLeveledListEntries(elemento As ILvsp_LeveledListEntries) As Boolean
+    End Interface
+
+    ''' <summary>Un elemento de Leveled List Entries, en lo que los dos juegos comparten.</summary>
+    Public Interface ILvsp_LeveledListEntries
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Leveled List Entry\LVLO\Level. Distinto de que el campo valga cero.</summary>
+        Property LeveledListEntryLevelPresente As Boolean
+        ''' <summary>Leveled List Entry\LVLO\Level</summary>
+        Property LeveledListEntryLevel As UShort
+        ''' <summary>El record trae Leveled List Entry\LVLO\Spell. Distinto de que el campo valga cero.</summary>
+        Property LeveledListEntrySpellPresente As Boolean
+        ''' <summary>Leveled List Entry\LVLO\Spell  -&gt;  LVSP / SPEL. Referencia en el espacio del orden de carga.</summary>
+        Property LeveledListEntrySpell As UInteger
+        ''' <summary>El record trae Leveled List Entry\LVLO\Count. Distinto de que el campo valga cero.</summary>
+        Property LeveledListEntryCountPresente As Boolean
+        ''' <summary>Leveled List Entry\LVLO\Count</summary>
+        Property LeveledListEntryCount As UShort
+    End Interface
+
+    ''' <summary>Campos de un record MGEF que los dos juegos declaran igual.
+    ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
+    ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
+    ''' asi no puede leer sin querer un campo que alla significa otra cosa.</para></summary>
+    Public Interface IMgef
+        ReadOnly Property Node As WbNode
+        ''' <summary>Identificador del record.</summary>
+        ReadOnly Property FormID As UInteger
+        ''' <summary>El record trae EDID\Editor ID. Distinto de que el campo valga cero.</summary>
+        Property EditorIDPresente As Boolean
+        ''' <summary>EDID\Editor ID</summary>
+        Property EditorID As String
+        ''' <summary>El record trae VMAD\Virtual Machine Adapter\Version. Distinto de que el campo valga cero.</summary>
+        Property VirtualMachineAdapterVersionPresente As Boolean
+        ''' <summary>VMAD\Virtual Machine Adapter\Version</summary>
+        Property VirtualMachineAdapterVersion As Short
+        ''' <summary>El record trae VMAD\Virtual Machine Adapter\Object Format. Distinto de que el campo valga cero.</summary>
+        Property VirtualMachineAdapterObjectFormatPresente As Boolean
+        ''' <summary>VMAD\Virtual Machine Adapter\Object Format</summary>
+        Property VirtualMachineAdapterObjectFormat As Short
+        ''' <summary>El record trae FULL\Name. Distinto de que el campo valga cero.</summary>
+        Property NamePresente As Boolean
+        ''' <summary>FULL\Name. Resuelto contra las tablas de texto si el archivo las usa.</summary>
+        Property Name As String
+        ''' <summary>El record trae MDOB\Menu Display Object. Distinto de que el campo valga cero.</summary>
+        Property MenuDisplayObjectPresente As Boolean
+        ''' <summary>MDOB\Menu Display Object. Referencia en el espacio del orden de carga.</summary>
+        Property MenuDisplayObject As UInteger
+        ''' <summary>El record trae Keywords\KSIZ\Keyword Count. Distinto de que el campo valga cero.</summary>
+        Property KeywordsKeywordCountPresente As Boolean
+        ''' <summary>Keywords\KSIZ\Keyword Count</summary>
+        Property KeywordsKeywordCount As UInteger
+        ''' <summary>El record trae DATA\Data\Flags. Distinto de que el campo valga cero.</summary>
+        Property DataFlagsPresente As Boolean
+        ''' <summary>DATA\Data\Flags</summary>
+        Property DataFlags As UInteger
+        ''' <summary>Bit 0 de DATA\Data\Flags: Hostile</summary>
+        Property DataFlagsHostile As Boolean
+        ''' <summary>Bit 1 de DATA\Data\Flags: Recover</summary>
+        Property DataFlagsRecover As Boolean
+        ''' <summary>Bit 2 de DATA\Data\Flags: Detrimental</summary>
+        Property DataFlagsDetrimental As Boolean
+        ''' <summary>Bit 3 de DATA\Data\Flags: Snap to Navmesh</summary>
+        Property DataFlagsSnapToNavmesh As Boolean
+        ''' <summary>Bit 4 de DATA\Data\Flags: No Hit Event</summary>
+        Property DataFlagsNoHitEvent As Boolean
+        ''' <summary>Bit 8 de DATA\Data\Flags: Dispel with Keywords</summary>
+        Property DataFlagsDispelWithKeywords As Boolean
+        ''' <summary>Bit 9 de DATA\Data\Flags: No Duration</summary>
+        Property DataFlagsNoDuration As Boolean
+        ''' <summary>Bit 10 de DATA\Data\Flags: No Magnitude</summary>
+        Property DataFlagsNoMagnitude As Boolean
+        ''' <summary>Bit 11 de DATA\Data\Flags: No Area</summary>
+        Property DataFlagsNoArea As Boolean
+        ''' <summary>Bit 12 de DATA\Data\Flags: FX Persist</summary>
+        Property DataFlagsFXPersist As Boolean
+        ''' <summary>Bit 14 de DATA\Data\Flags: Gory Visuals</summary>
+        Property DataFlagsGoryVisuals As Boolean
+        ''' <summary>Bit 15 de DATA\Data\Flags: Hide in UI</summary>
+        Property DataFlagsHideInUI As Boolean
+        ''' <summary>Bit 17 de DATA\Data\Flags: No Recast</summary>
+        Property DataFlagsNoRecast As Boolean
+        ''' <summary>Bit 21 de DATA\Data\Flags: Power Affects Magnitude</summary>
+        Property DataFlagsPowerAffectsMagnitude As Boolean
+        ''' <summary>Bit 22 de DATA\Data\Flags: Power Affects Duration</summary>
+        Property DataFlagsPowerAffectsDuration As Boolean
+        ''' <summary>Bit 26 de DATA\Data\Flags: Painless</summary>
+        Property DataFlagsPainless As Boolean
+        ''' <summary>Bit 27 de DATA\Data\Flags: No Hit Effect</summary>
+        Property DataFlagsNoHitEffect As Boolean
+        ''' <summary>Bit 28 de DATA\Data\Flags: No Death Dispel</summary>
+        Property DataFlagsNoDeathDispel As Boolean
+        ''' <summary>El record trae DATA\Data\Base Cost. Distinto de que el campo valga cero.</summary>
+        Property DataBaseCostPresente As Boolean
+        ''' <summary>DATA\Data\Base Cost</summary>
+        Property DataBaseCost As Single
+        ''' <summary>El record trae DATA\Data\Assoc. Item\Assoc. Item. Distinto de que el campo valga cero.</summary>
+        Property DataAssocItemPresente As Boolean
+        ''' <summary>DATA\Data\Assoc. Item\Assoc. Item  -&gt;  LIGH / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataAssocItem As UInteger
+        ''' <summary>El record trae DATA\Data\Resist Value. Distinto de que el campo valga cero.</summary>
+        Property DataResistValuePresente As Boolean
+        ''' <summary>El record trae DATA\Data\Counter Effect Count. Distinto de que el campo valga cero.</summary>
+        Property DataCounterEffectCountPresente As Boolean
+        ''' <summary>DATA\Data\Counter Effect Count</summary>
+        Property DataCounterEffectCount As UShort
+        ''' <summary>El record trae DATA\Data\Casting Light. Distinto de que el campo valga cero.</summary>
+        Property DataCastingLightPresente As Boolean
+        ''' <summary>DATA\Data\Casting Light  -&gt;  LIGH / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataCastingLight As UInteger
+        ''' <summary>El record trae DATA\Data\Taper Weight. Distinto de que el campo valga cero.</summary>
+        Property DataTaperWeightPresente As Boolean
+        ''' <summary>DATA\Data\Taper Weight</summary>
+        Property DataTaperWeight As Single
+        ''' <summary>El record trae DATA\Data\Hit Shader. Distinto de que el campo valga cero.</summary>
+        Property DataHitShaderPresente As Boolean
+        ''' <summary>DATA\Data\Hit Shader  -&gt;  EFSH / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataHitShader As UInteger
+        ''' <summary>El record trae DATA\Data\Enchant Shader. Distinto de que el campo valga cero.</summary>
+        Property DataEnchantShaderPresente As Boolean
+        ''' <summary>DATA\Data\Enchant Shader  -&gt;  EFSH / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataEnchantShader As UInteger
+        ''' <summary>El record trae DATA\Data\Minimum Skill Level. Distinto de que el campo valga cero.</summary>
+        Property DataMinimumSkillLevelPresente As Boolean
+        ''' <summary>DATA\Data\Minimum Skill Level</summary>
+        Property DataMinimumSkillLevel As UInteger
+        ''' <summary>El record trae DATA\Data\Spellmaking\Area. Distinto de que el campo valga cero.</summary>
+        Property SpellmakingAreaPresente As Boolean
+        ''' <summary>DATA\Data\Spellmaking\Area</summary>
+        Property SpellmakingArea As UInteger
+        ''' <summary>El record trae DATA\Data\Spellmaking\Casting Time. Distinto de que el campo valga cero.</summary>
+        Property SpellmakingCastingTimePresente As Boolean
+        ''' <summary>DATA\Data\Spellmaking\Casting Time</summary>
+        Property SpellmakingCastingTime As Single
+        ''' <summary>El record trae DATA\Data\Taper Curve. Distinto de que el campo valga cero.</summary>
+        Property DataTaperCurvePresente As Boolean
+        ''' <summary>DATA\Data\Taper Curve</summary>
+        Property DataTaperCurve As Single
+        ''' <summary>El record trae DATA\Data\Taper Duration. Distinto de que el campo valga cero.</summary>
+        Property DataTaperDurationPresente As Boolean
+        ''' <summary>DATA\Data\Taper Duration</summary>
+        Property DataTaperDuration As Single
+        ''' <summary>El record trae DATA\Data\Second AV Weight. Distinto de que el campo valga cero.</summary>
+        Property DataSecondAVWeightPresente As Boolean
+        ''' <summary>DATA\Data\Second AV Weight</summary>
+        Property DataSecondAVWeight As Single
+        ''' <summary>El record trae DATA\Data\Archetype. Distinto de que el campo valga cero.</summary>
+        Property DataArchetypePresente As Boolean
+        ''' <summary>DATA\Data\Archetype</summary>
+        Property DataArchetype As UInteger
+        ''' <summary>Nombre del valor de DATA\Data\Archetype.</summary>
+        ReadOnly Property DataArchetypeNombre As String
+        ''' <summary>El record trae DATA\Data\Actor Value. Distinto de que el campo valga cero.</summary>
+        Property DataActorValuePresente As Boolean
+        ''' <summary>El record trae DATA\Data\Projectile. Distinto de que el campo valga cero.</summary>
+        Property DataProjectilePresente As Boolean
+        ''' <summary>DATA\Data\Projectile  -&gt;  PROJ / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataProjectile As UInteger
+        ''' <summary>El record trae DATA\Data\Explosion. Distinto de que el campo valga cero.</summary>
+        Property DataExplosionPresente As Boolean
+        ''' <summary>DATA\Data\Explosion  -&gt;  EXPL / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataExplosion As UInteger
+        ''' <summary>El record trae DATA\Data\Casting Type. Distinto de que el campo valga cero.</summary>
+        Property DataCastingTypePresente As Boolean
+        ''' <summary>DATA\Data\Casting Type</summary>
+        Property DataCastingType As UInteger
+        ''' <summary>Nombre del valor de DATA\Data\Casting Type.</summary>
+        ReadOnly Property DataCastingTypeNombre As String
+        ''' <summary>El record trae DATA\Data\Delivery. Distinto de que el campo valga cero.</summary>
+        Property DataDeliveryPresente As Boolean
+        ''' <summary>DATA\Data\Delivery</summary>
+        Property DataDelivery As UInteger
+        ''' <summary>Nombre del valor de DATA\Data\Delivery.</summary>
+        ReadOnly Property DataDeliveryNombre As String
+        ''' <summary>El record trae DATA\Data\Casting Art. Distinto de que el campo valga cero.</summary>
+        Property DataCastingArtPresente As Boolean
+        ''' <summary>DATA\Data\Casting Art  -&gt;  ARTO / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataCastingArt As UInteger
+        ''' <summary>El record trae DATA\Data\Hit Effect Art. Distinto de que el campo valga cero.</summary>
+        Property DataHitEffectArtPresente As Boolean
+        ''' <summary>DATA\Data\Hit Effect Art  -&gt;  ARTO / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataHitEffectArt As UInteger
+        ''' <summary>El record trae DATA\Data\Impact Data. Distinto de que el campo valga cero.</summary>
+        Property DataImpactDataPresente As Boolean
+        ''' <summary>DATA\Data\Impact Data  -&gt;  IPDS / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataImpactData As UInteger
+        ''' <summary>El record trae DATA\Data\Skill Usage Multiplier. Distinto de que el campo valga cero.</summary>
+        Property DataSkillUsageMultiplierPresente As Boolean
+        ''' <summary>DATA\Data\Skill Usage Multiplier</summary>
+        Property DataSkillUsageMultiplier As Single
+        ''' <summary>El record trae DATA\Data\Dual Casting\Art. Distinto de que el campo valga cero.</summary>
+        Property DualCastingArtPresente As Boolean
+        ''' <summary>DATA\Data\Dual Casting\Art  -&gt;  DUAL / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DualCastingArt As UInteger
+        ''' <summary>El record trae DATA\Data\Dual Casting\Scale. Distinto de que el campo valga cero.</summary>
+        Property DualCastingScalePresente As Boolean
+        ''' <summary>DATA\Data\Dual Casting\Scale</summary>
+        Property DualCastingScale As Single
+        ''' <summary>El record trae DATA\Data\Enchant Art. Distinto de que el campo valga cero.</summary>
+        Property DataEnchantArtPresente As Boolean
+        ''' <summary>DATA\Data\Enchant Art  -&gt;  ARTO / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataEnchantArt As UInteger
+        ''' <summary>El record trae DATA\Data\Hit Visuals. Distinto de que el campo valga cero.</summary>
+        Property DataHitVisualsPresente As Boolean
+        ''' <summary>DATA\Data\Hit Visuals  -&gt;  RFCT / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataHitVisuals As UInteger
+        ''' <summary>El record trae DATA\Data\Enchant Visuals. Distinto de que el campo valga cero.</summary>
+        Property DataEnchantVisualsPresente As Boolean
+        ''' <summary>DATA\Data\Enchant Visuals  -&gt;  RFCT / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataEnchantVisuals As UInteger
+        ''' <summary>El record trae DATA\Data\Equip Ability. Distinto de que el campo valga cero.</summary>
+        Property DataEquipAbilityPresente As Boolean
+        ''' <summary>DATA\Data\Equip Ability  -&gt;  SPEL / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataEquipAbility As UInteger
+        ''' <summary>El record trae DATA\Data\Image Space Modifier. Distinto de que el campo valga cero.</summary>
+        Property DataImageSpaceModifierPresente As Boolean
+        ''' <summary>DATA\Data\Image Space Modifier  -&gt;  IMAD / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataImageSpaceModifier As UInteger
+        ''' <summary>El record trae DATA\Data\Perk to Apply. Distinto de que el campo valga cero.</summary>
+        Property DataPerkToApplyPresente As Boolean
+        ''' <summary>DATA\Data\Perk to Apply  -&gt;  PERK / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property DataPerkToApply As UInteger
+        ''' <summary>El record trae DATA\Data\Casting Sound Level. Distinto de que el campo valga cero.</summary>
+        Property DataCastingSoundLevelPresente As Boolean
+        ''' <summary>DATA\Data\Casting Sound Level</summary>
+        Property DataCastingSoundLevel As UInteger
+        ''' <summary>Nombre del valor de DATA\Data\Casting Sound Level.</summary>
+        ReadOnly Property DataCastingSoundLevelNombre As String
+        ''' <summary>El record trae DATA\Data\Script Effect AI\Score. Distinto de que el campo valga cero.</summary>
+        Property ScriptEffectAIScorePresente As Boolean
+        ''' <summary>DATA\Data\Script Effect AI\Score</summary>
+        Property ScriptEffectAIScore As Single
+        ''' <summary>El record trae DATA\Data\Script Effect AI\Delay Time. Distinto de que el campo valga cero.</summary>
+        Property ScriptEffectAIDelayTimePresente As Boolean
+        ''' <summary>DATA\Data\Script Effect AI\Delay Time</summary>
+        Property ScriptEffectAIDelayTime As Single
+        ''' <summary>El record trae DNAM\Magic Item Description. Distinto de que el campo valga cero.</summary>
+        Property MagicItemDescriptionPresente As Boolean
+        ''' <summary>DNAM\Magic Item Description. Resuelto contra las tablas de texto si el archivo las usa.</summary>
+        Property MagicItemDescription As String
+        ''' <summary>VMAD\Virtual Machine Adapter\Scripts</summary>
+        ReadOnly Property Scripts As IReadOnlyList(Of IMgef_Scripts)
+        Function AgregarScripts() As IMgef_Scripts
+        Function QuitarScripts(indice As Integer) As Boolean
+        Function ReordenarScripts(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarScripts(elemento As IMgef_Scripts) As Boolean
+        ''' <summary>Keywords\KWDA\Keywords</summary>
+        ReadOnly Property Keywords As IReadOnlyList(Of IMgef_Keywords)
+        Function AgregarKeywords() As IMgef_Keywords
+        Function QuitarKeywords(indice As Integer) As Boolean
+        Function ReordenarKeywords(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarKeywords(elemento As IMgef_Keywords) As Boolean
+        ''' <summary>Counter Effects</summary>
+        ReadOnly Property CounterEffects As IReadOnlyList(Of IMgef_CounterEffects)
+        Function AgregarCounterEffects() As IMgef_CounterEffects
+        Function QuitarCounterEffects(indice As Integer) As Boolean
+        Function ReordenarCounterEffects(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarCounterEffects(elemento As IMgef_CounterEffects) As Boolean
+        ''' <summary>SNDD\Sounds</summary>
+        ReadOnly Property Sounds As IReadOnlyList(Of IMgef_Sounds)
+        Function AgregarSounds() As IMgef_Sounds
+        Function QuitarSounds(indice As Integer) As Boolean
+        Function ReordenarSounds(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarSounds(elemento As IMgef_Sounds) As Boolean
+        ''' <summary>Conditions</summary>
+        ReadOnly Property Conditions As IReadOnlyList(Of IMgef_Conditions)
+        Function AgregarConditions() As IMgef_Conditions
+        Function QuitarConditions(indice As Integer) As Boolean
+        Function ReordenarConditions(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarConditions(elemento As IMgef_Conditions) As Boolean
+    End Interface
+
+    ''' <summary>Un elemento de VMAD\Virtual Machine Adapter\Scripts, en lo que los dos juegos comparten.</summary>
+    Public Interface IMgef_Scripts
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Script\ScriptName. Distinto de que el campo valga cero.</summary>
+        Property ScriptNamePresente As Boolean
+        ''' <summary>Script\ScriptName</summary>
+        Property ScriptName As String
+        ''' <summary>El record trae Script\Flags. Distinto de que el campo valga cero.</summary>
+        Property ScriptFlagsPresente As Boolean
+        ''' <summary>Script\Flags</summary>
+        Property ScriptFlags As Byte
+        ''' <summary>Nombre del valor de Script\Flags.</summary>
+        ReadOnly Property ScriptFlagsNombre As String
+    End Interface
+
+    ''' <summary>Un elemento de Keywords\KWDA\Keywords, en lo que los dos juegos comparten.</summary>
+    Public Interface IMgef_Keywords
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Keyword. Distinto de que el campo valga cero.</summary>
+        Property KeywordPresente As Boolean
+        ''' <summary>Keyword  -&gt;  KYWD / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Keyword As UInteger
+    End Interface
+
+    ''' <summary>Un elemento de Counter Effects, en lo que los dos juegos comparten.</summary>
+    Public Interface IMgef_CounterEffects
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae ESCE\Effect. Distinto de que el campo valga cero.</summary>
+        Property EffectPresente As Boolean
+        ''' <summary>ESCE\Effect  -&gt;  MGEF. Referencia en el espacio del orden de carga.</summary>
+        Property Effect As UInteger
+    End Interface
+
+    ''' <summary>Un elemento de SNDD\Sounds, en lo que los dos juegos comparten.</summary>
+    Public Interface IMgef_Sounds
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Sound\Type. Distinto de que el campo valga cero.</summary>
+        Property SoundTypePresente As Boolean
+        ''' <summary>Sound\Type</summary>
+        Property SoundType As UInteger
+        ''' <summary>Nombre del valor de Sound\Type.</summary>
+        ReadOnly Property SoundTypeNombre As String
+        ''' <summary>El record trae Sound\Sound. Distinto de que el campo valga cero.</summary>
+        Property SoundPresente As Boolean
+        ''' <summary>Sound\Sound  -&gt;  SNDR. Referencia en el espacio del orden de carga.</summary>
+        Property Sound As UInteger
+    End Interface
+
+    ''' <summary>Un elemento de Conditions, en lo que los dos juegos comparten.</summary>
+    Public Interface IMgef_Conditions
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Condition\CTDA\Type. Distinto de que el campo valga cero.</summary>
+        Property ConditionTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Type</summary>
+        Property ConditionType As Byte
+        ''' <summary>El record trae Condition\CTDA\Comparison Value\Comparison Value - Float. Distinto de que el campo valga cero.</summary>
+        Property ConditionComparisonValueFloatPresente As Boolean
+        ''' <summary>Condition\CTDA\Comparison Value\Comparison Value - Float</summary>
+        Property ConditionComparisonValueFloat As Single
+        ''' <summary>El record trae Condition\CTDA\Comparison Value\Comparison Value - Global. Distinto de que el campo valga cero.</summary>
+        Property ConditionComparisonValueGlobalPresente As Boolean
+        ''' <summary>Condition\CTDA\Comparison Value\Comparison Value - Global  -&gt;  GLOB. Referencia en el espacio del orden de carga.</summary>
+        Property ConditionComparisonValueGlobal As UInteger
+        ''' <summary>El record trae Condition\CTDA\Function. Distinto de que el campo valga cero.</summary>
+        Property ConditionFunctionPresente As Boolean
+        ''' <summary>Condition\CTDA\Function</summary>
+        Property ConditionFunction As UShort
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Unknown. Distinto de que el campo valga cero.</summary>
+        Property Parameter1UnknownPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Unknown</summary>
+        Property Parameter1Unknown As Byte()
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\None. Distinto de que el campo valga cero.</summary>
+        Property Parameter1NonePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\None</summary>
+        Property Parameter1None As Byte()
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Float. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FloatPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Float</summary>
+        Property Parameter1Float As Single
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Integer. Distinto de que el campo valga cero.</summary>
+        Property Parameter1IntegerPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Integer</summary>
+        Property Parameter1Integer As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\String. Distinto de que el campo valga cero.</summary>
+        Property Parameter1StringPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\String</summary>
+        Property Parameter1String As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Alias. Distinto de que el campo valga cero.</summary>
+        Property Parameter1AliasPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Alias</summary>
+        Property Parameter1Alias As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Event. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EventPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Event</summary>
+        Property Parameter1Event As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Packdata ID. Distinto de que el campo valga cero.</summary>
+        Property Parameter1PackdataIDPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Packdata ID</summary>
+        Property Parameter1PackdataID As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Quest Stage. Distinto de que el campo valga cero.</summary>
+        Property Parameter1QuestStagePresente As Boolean
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Alignment. Distinto de que el campo valga cero.</summary>
+        Property Parameter1AlignmentPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Alignment</summary>
+        Property Parameter1Alignment As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Alignment.</summary>
+        ReadOnly Property Parameter1AlignmentNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Axis. Distinto de que el campo valga cero.</summary>
+        Property Parameter1AxisPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Axis</summary>
+        Property Parameter1Axis As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Axis.</summary>
+        ReadOnly Property Parameter1AxisNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Crime Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1CrimeTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Crime Type</summary>
+        Property Parameter1CrimeType As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Crime Type.</summary>
+        ReadOnly Property Parameter1CrimeTypeNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Critical Stage. Distinto de que el campo valga cero.</summary>
+        Property Parameter1CriticalStagePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Critical Stage</summary>
+        Property Parameter1CriticalStage As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Critical Stage.</summary>
+        ReadOnly Property Parameter1CriticalStageNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Form Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FormTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Form Type</summary>
+        Property Parameter1FormType As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Form Type.</summary>
+        ReadOnly Property Parameter1FormTypeNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Misc Stat. Distinto de que el campo valga cero.</summary>
+        Property Parameter1MiscStatPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Misc Stat</summary>
+        Property Parameter1MiscStat As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Misc Stat.</summary>
+        ReadOnly Property Parameter1MiscStatNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Sex. Distinto de que el campo valga cero.</summary>
+        Property Parameter1SexPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Sex</summary>
+        Property Parameter1Sex As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Sex.</summary>
+        ReadOnly Property Parameter1SexNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Ward State. Distinto de que el campo valga cero.</summary>
+        Property Parameter1WardStatePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Ward State</summary>
+        Property Parameter1WardState As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Ward State.</summary>
+        ReadOnly Property Parameter1WardStateNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Actor. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ActorPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Actor  -&gt;  ACHR / PLYR / REFR / TRGT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Actor As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Actor Base. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ActorBasePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Actor Base  -&gt;  NPC_. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1ActorBase As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Actor Value. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ActorValuePresente As Boolean
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Association Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1AssociationTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Association Type  -&gt;  ASTP. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1AssociationType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Base Object. Distinto de que el campo valga cero.</summary>
+        Property Parameter1BaseObjectPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Base Object. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1BaseObject As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Cell. Distinto de que el campo valga cero.</summary>
+        Property Parameter1CellPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Cell  -&gt;  CELL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Cell As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Class. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ClassPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Class  -&gt;  CLAS. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Class As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Effect Item. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EffectItemPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Effect Item  -&gt;  ALCH / ENCH / INGR / SCRL / SPEL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1EffectItem As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Encounter Zone. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EncounterZonePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Encounter Zone  -&gt;  ECZN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1EncounterZone As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Equip Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EquipTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Equip Type  -&gt;  EQUP. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1EquipType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Event Data. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EventDataPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Event Data  -&gt;  FLST / KYWD / LCTN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1EventData As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Faction. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FactionPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Faction  -&gt;  FACT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Faction As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Form List. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FormListPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Form List  -&gt;  FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1FormList As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Furniture. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FurniturePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Furniture  -&gt;  FLST / FURN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Furniture As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Global. Distinto de que el campo valga cero.</summary>
+        Property Parameter1GlobalPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Global  -&gt;  GLOB. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Global As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Idle. Distinto de que el campo valga cero.</summary>
+        Property Parameter1IdlePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Idle  -&gt;  IDLE. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Idle As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Keyword. Distinto de que el campo valga cero.</summary>
+        Property Parameter1KeywordPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Keyword  -&gt;  FLST / KYWD / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Keyword As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Location. Distinto de que el campo valga cero.</summary>
+        Property Parameter1LocationPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Location  -&gt;  LCTN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Location As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Location Ref Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1LocationRefTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Location Ref Type  -&gt;  LCRT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1LocationRefType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Owner. Distinto de que el campo valga cero.</summary>
+        Property Parameter1OwnerPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Owner  -&gt;  FACT / NPC_ / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Owner As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Package. Distinto de que el campo valga cero.</summary>
+        Property Parameter1PackagePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Package  -&gt;  PACK. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Package As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Perk. Distinto de que el campo valga cero.</summary>
+        Property Parameter1PerkPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Perk  -&gt;  PERK. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Perk As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Quest. Distinto de que el campo valga cero.</summary>
+        Property Parameter1QuestPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Quest  -&gt;  QUST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Quest As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Race. Distinto de que el campo valga cero.</summary>
+        Property Parameter1RacePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Race  -&gt;  RACE. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Race As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Reference. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ReferencePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Reference  -&gt;  ACHR / PARW / PBAR / PBEA / PCON / PFLA / PGRE / PHZD / PLYR / PMIS / REFR / TRGT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Reference As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Region. Distinto de que el campo valga cero.</summary>
+        Property Parameter1RegionPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Region  -&gt;  REGN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Region As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Scene. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ScenePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Scene  -&gt;  SCEN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Scene As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Voice Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1VoiceTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Voice Type  -&gt;  VTYP / FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1VoiceType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Weather. Distinto de que el campo valga cero.</summary>
+        Property Parameter1WeatherPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Weather  -&gt;  WTHR. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Weather As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Worldspace. Distinto de que el campo valga cero.</summary>
+        Property Parameter1WorldspacePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Worldspace  -&gt;  WRLD / FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Worldspace As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Unknown. Distinto de que el campo valga cero.</summary>
+        Property Parameter2UnknownPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Unknown</summary>
+        Property Parameter2Unknown As Byte()
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\None. Distinto de que el campo valga cero.</summary>
+        Property Parameter2NonePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\None</summary>
+        Property Parameter2None As Byte()
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Float. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FloatPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Float</summary>
+        Property Parameter2Float As Single
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Integer. Distinto de que el campo valga cero.</summary>
+        Property Parameter2IntegerPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Integer</summary>
+        Property Parameter2Integer As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\String. Distinto de que el campo valga cero.</summary>
+        Property Parameter2StringPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\String</summary>
+        Property Parameter2String As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Alias. Distinto de que el campo valga cero.</summary>
+        Property Parameter2AliasPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Alias</summary>
+        Property Parameter2Alias As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Event. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EventPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Event</summary>
+        Property Parameter2Event As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Packdata ID. Distinto de que el campo valga cero.</summary>
+        Property Parameter2PackdataIDPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Packdata ID</summary>
+        Property Parameter2PackdataID As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Quest Stage. Distinto de que el campo valga cero.</summary>
+        Property Parameter2QuestStagePresente As Boolean
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Alignment. Distinto de que el campo valga cero.</summary>
+        Property Parameter2AlignmentPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Alignment</summary>
+        Property Parameter2Alignment As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Alignment.</summary>
+        ReadOnly Property Parameter2AlignmentNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Axis. Distinto de que el campo valga cero.</summary>
+        Property Parameter2AxisPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Axis</summary>
+        Property Parameter2Axis As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Axis.</summary>
+        ReadOnly Property Parameter2AxisNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Crime Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2CrimeTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Crime Type</summary>
+        Property Parameter2CrimeType As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Crime Type.</summary>
+        ReadOnly Property Parameter2CrimeTypeNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Critical Stage. Distinto de que el campo valga cero.</summary>
+        Property Parameter2CriticalStagePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Critical Stage</summary>
+        Property Parameter2CriticalStage As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Critical Stage.</summary>
+        ReadOnly Property Parameter2CriticalStageNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Form Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FormTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Form Type</summary>
+        Property Parameter2FormType As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Form Type.</summary>
+        ReadOnly Property Parameter2FormTypeNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Misc Stat. Distinto de que el campo valga cero.</summary>
+        Property Parameter2MiscStatPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Misc Stat</summary>
+        Property Parameter2MiscStat As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Misc Stat.</summary>
+        ReadOnly Property Parameter2MiscStatNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Sex. Distinto de que el campo valga cero.</summary>
+        Property Parameter2SexPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Sex</summary>
+        Property Parameter2Sex As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Sex.</summary>
+        ReadOnly Property Parameter2SexNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Ward State. Distinto de que el campo valga cero.</summary>
+        Property Parameter2WardStatePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Ward State</summary>
+        Property Parameter2WardState As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Ward State.</summary>
+        ReadOnly Property Parameter2WardStateNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Actor. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ActorPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Actor  -&gt;  ACHR / PLYR / REFR / TRGT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Actor As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Actor Base. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ActorBasePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Actor Base  -&gt;  NPC_. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2ActorBase As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Actor Value. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ActorValuePresente As Boolean
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Association Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2AssociationTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Association Type  -&gt;  ASTP. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2AssociationType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Base Object. Distinto de que el campo valga cero.</summary>
+        Property Parameter2BaseObjectPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Base Object. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2BaseObject As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Cell. Distinto de que el campo valga cero.</summary>
+        Property Parameter2CellPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Cell  -&gt;  CELL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Cell As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Class. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ClassPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Class  -&gt;  CLAS. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Class As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Effect Item. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EffectItemPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Effect Item  -&gt;  ALCH / ENCH / INGR / SCRL / SPEL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2EffectItem As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Encounter Zone. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EncounterZonePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Encounter Zone  -&gt;  ECZN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2EncounterZone As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Equip Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EquipTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Equip Type  -&gt;  EQUP. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2EquipType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Event Data. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EventDataPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Event Data  -&gt;  FLST / KYWD / LCTN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2EventData As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Faction. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FactionPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Faction  -&gt;  FACT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Faction As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Form List. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FormListPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Form List  -&gt;  FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2FormList As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Furniture. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FurniturePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Furniture  -&gt;  FLST / FURN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Furniture As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Global. Distinto de que el campo valga cero.</summary>
+        Property Parameter2GlobalPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Global  -&gt;  GLOB. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Global As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Idle. Distinto de que el campo valga cero.</summary>
+        Property Parameter2IdlePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Idle  -&gt;  IDLE. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Idle As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Keyword. Distinto de que el campo valga cero.</summary>
+        Property Parameter2KeywordPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Keyword  -&gt;  FLST / KYWD / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Keyword As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Location. Distinto de que el campo valga cero.</summary>
+        Property Parameter2LocationPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Location  -&gt;  LCTN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Location As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Location Ref Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2LocationRefTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Location Ref Type  -&gt;  LCRT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2LocationRefType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Owner. Distinto de que el campo valga cero.</summary>
+        Property Parameter2OwnerPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Owner  -&gt;  FACT / NPC_ / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Owner As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Package. Distinto de que el campo valga cero.</summary>
+        Property Parameter2PackagePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Package  -&gt;  PACK. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Package As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Perk. Distinto de que el campo valga cero.</summary>
+        Property Parameter2PerkPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Perk  -&gt;  PERK. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Perk As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Quest. Distinto de que el campo valga cero.</summary>
+        Property Parameter2QuestPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Quest  -&gt;  QUST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Quest As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Race. Distinto de que el campo valga cero.</summary>
+        Property Parameter2RacePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Race  -&gt;  RACE. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Race As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Reference. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ReferencePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Reference  -&gt;  ACHR / PARW / PBAR / PBEA / PCON / PFLA / PGRE / PHZD / PLYR / PMIS / REFR / TRGT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Reference As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Region. Distinto de que el campo valga cero.</summary>
+        Property Parameter2RegionPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Region  -&gt;  REGN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Region As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Scene. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ScenePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Scene  -&gt;  SCEN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Scene As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Voice Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2VoiceTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Voice Type  -&gt;  VTYP / FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2VoiceType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Weather. Distinto de que el campo valga cero.</summary>
+        Property Parameter2WeatherPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Weather  -&gt;  WTHR. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Weather As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Worldspace. Distinto de que el campo valga cero.</summary>
+        Property Parameter2WorldspacePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Worldspace  -&gt;  WRLD / FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Worldspace As UInteger
+        ''' <summary>El record trae Condition\CTDA\Run On. Distinto de que el campo valga cero.</summary>
+        Property ConditionRunOnPresente As Boolean
+        ''' <summary>Condition\CTDA\Run On</summary>
+        Property ConditionRunOn As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Run On.</summary>
+        ReadOnly Property ConditionRunOnNombre As String
+        ''' <summary>El record trae Condition\CTDA\Reference\Reference. Distinto de que el campo valga cero.</summary>
+        Property ConditionReferencePresente As Boolean
+        ''' <summary>Condition\CTDA\Reference\Reference. Referencia en el espacio del orden de carga.</summary>
+        Property ConditionReference As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #3\Parameter #3. Distinto de que el campo valga cero.</summary>
+        Property ConditionParameter3Presente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #3\Parameter #3</summary>
+        Property ConditionParameter3 As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #3\Quest Alias. Distinto de que el campo valga cero.</summary>
+        Property Parameter3QuestAliasPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #3\Quest Alias</summary>
+        Property Parameter3QuestAlias As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #3\Event Data. Distinto de que el campo valga cero.</summary>
+        Property Parameter3EventDataPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #3\Event Data</summary>
+        Property Parameter3EventData As Integer
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #3\Event Data.</summary>
+        ReadOnly Property Parameter3EventDataNombre As String
+        ''' <summary>El record trae Condition\CIS1\Parameter #1. Distinto de que el campo valga cero.</summary>
+        Property ConditionParameter1Presente As Boolean
+        ''' <summary>Condition\CIS1\Parameter #1</summary>
+        Property ConditionParameter1 As String
+        ''' <summary>El record trae Condition\CIS2\Parameter #2. Distinto de que el campo valga cero.</summary>
+        Property ConditionParameter2Presente As Boolean
+        ''' <summary>Condition\CIS2\Parameter #2</summary>
+        Property ConditionParameter2 As String
     End Interface
 
     ''' <summary>Campos de un record MSWP que los dos juegos declaran igual.
@@ -2870,6 +3987,682 @@ Namespace Canon
         Property ItemPresente As Boolean
         ''' <summary>Item  -&gt;  ARMO / LVLI. Referencia en el espacio del orden de carga.</summary>
         Property Item As UInteger
+    End Interface
+
+    ''' <summary>Campos de un record PERK que los dos juegos declaran igual.
+    ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
+    ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
+    ''' asi no puede leer sin querer un campo que alla significa otra cosa.</para></summary>
+    Public Interface IPerk
+        ReadOnly Property Node As WbNode
+        ''' <summary>Identificador del record.</summary>
+        ReadOnly Property FormID As UInteger
+        ''' <summary>Bit 2 de las banderas de la cabecera del record: Non-Playable.</summary>
+        Property NonPlayable As Boolean
+        ''' <summary>El record trae EDID\Editor ID. Distinto de que el campo valga cero.</summary>
+        Property EditorIDPresente As Boolean
+        ''' <summary>EDID\Editor ID</summary>
+        Property EditorID As String
+        ''' <summary>El record trae VMAD\Virtual Machine Adapter\Version. Distinto de que el campo valga cero.</summary>
+        Property VirtualMachineAdapterVersionPresente As Boolean
+        ''' <summary>VMAD\Virtual Machine Adapter\Version</summary>
+        Property VirtualMachineAdapterVersion As Short
+        ''' <summary>El record trae VMAD\Virtual Machine Adapter\Object Format. Distinto de que el campo valga cero.</summary>
+        Property VirtualMachineAdapterObjectFormatPresente As Boolean
+        ''' <summary>VMAD\Virtual Machine Adapter\Object Format</summary>
+        Property VirtualMachineAdapterObjectFormat As Short
+        ''' <summary>El record trae VMAD\Virtual Machine Adapter\Script Fragments\Extra bind data version. Distinto de que el campo valga cero.</summary>
+        Property ScriptFragmentsExtraBindDataVersionPresente As Boolean
+        ''' <summary>VMAD\Virtual Machine Adapter\Script Fragments\Extra bind data version</summary>
+        Property ScriptFragmentsExtraBindDataVersion As SByte
+        ''' <summary>El record trae FULL\Name. Distinto de que el campo valga cero.</summary>
+        Property NamePresente As Boolean
+        ''' <summary>FULL\Name. Resuelto contra las tablas de texto si el archivo las usa.</summary>
+        Property Name As String
+        ''' <summary>El record trae DESC\Description. Distinto de que el campo valga cero.</summary>
+        Property DescriptionPresente As Boolean
+        ''' <summary>DESC\Description. Resuelto contra las tablas de texto si el archivo las usa.</summary>
+        Property Description As String
+        ''' <summary>El record trae DATA\Data\Trait. Distinto de que el campo valga cero.</summary>
+        Property DataTraitPresente As Boolean
+        ''' <summary>DATA\Data\Trait. Ponerlo en verdadero conserva el valor previo si no era cero.</summary>
+        Property DataTrait As Boolean
+        ''' <summary>El record trae DATA\Data\Level. Distinto de que el campo valga cero.</summary>
+        Property DataLevelPresente As Boolean
+        ''' <summary>DATA\Data\Level</summary>
+        Property DataLevel As Byte
+        ''' <summary>El record trae DATA\Data\Num Ranks. Distinto de que el campo valga cero.</summary>
+        Property DataNumRanksPresente As Boolean
+        ''' <summary>DATA\Data\Num Ranks</summary>
+        Property DataNumRanks As Byte
+        ''' <summary>El record trae DATA\Data\Playable. Distinto de que el campo valga cero.</summary>
+        Property DataPlayablePresente As Boolean
+        ''' <summary>DATA\Data\Playable. Ponerlo en verdadero conserva el valor previo si no era cero.</summary>
+        Property DataPlayable As Boolean
+        ''' <summary>El record trae DATA\Data\Hidden. Distinto de que el campo valga cero.</summary>
+        Property DataHiddenPresente As Boolean
+        ''' <summary>DATA\Data\Hidden. Ponerlo en verdadero conserva el valor previo si no era cero.</summary>
+        Property DataHidden As Boolean
+        ''' <summary>El record trae NNAM\Next Perk. Distinto de que el campo valga cero.</summary>
+        Property NextPerkPresente As Boolean
+        ''' <summary>NNAM\Next Perk  -&gt;  PERK / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property NextPerk As UInteger
+        ''' <summary>VMAD\Virtual Machine Adapter\Scripts</summary>
+        ReadOnly Property Scripts As IReadOnlyList(Of IPerk_Scripts)
+        Function AgregarScripts() As IPerk_Scripts
+        Function QuitarScripts(indice As Integer) As Boolean
+        Function ReordenarScripts(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarScripts(elemento As IPerk_Scripts) As Boolean
+        ''' <summary>VMAD\Virtual Machine Adapter\Script Fragments\Fragments</summary>
+        ReadOnly Property Fragments As IReadOnlyList(Of IPerk_Fragments)
+        Function AgregarFragments() As IPerk_Fragments
+        Function QuitarFragments(indice As Integer) As Boolean
+        Function ReordenarFragments(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarFragments(elemento As IPerk_Fragments) As Boolean
+        ''' <summary>Conditions</summary>
+        ReadOnly Property Conditions As IReadOnlyList(Of IPerk_Conditions)
+        Function AgregarConditions() As IPerk_Conditions
+        Function QuitarConditions(indice As Integer) As Boolean
+        Function ReordenarConditions(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarConditions(elemento As IPerk_Conditions) As Boolean
+        ''' <summary>Effects</summary>
+        ReadOnly Property Effects As IReadOnlyList(Of IPerk_Effects)
+        Function AgregarEffects() As IPerk_Effects
+        Function QuitarEffects(indice As Integer) As Boolean
+        Function ReordenarEffects(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarEffects(elemento As IPerk_Effects) As Boolean
+    End Interface
+
+    ''' <summary>Un elemento de VMAD\Virtual Machine Adapter\Scripts, en lo que los dos juegos comparten.</summary>
+    Public Interface IPerk_Scripts
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Script\ScriptName. Distinto de que el campo valga cero.</summary>
+        Property ScriptNamePresente As Boolean
+        ''' <summary>Script\ScriptName</summary>
+        Property ScriptName As String
+        ''' <summary>El record trae Script\Flags. Distinto de que el campo valga cero.</summary>
+        Property ScriptFlagsPresente As Boolean
+        ''' <summary>Script\Flags</summary>
+        Property ScriptFlags As Byte
+        ''' <summary>Nombre del valor de Script\Flags.</summary>
+        ReadOnly Property ScriptFlagsNombre As String
+    End Interface
+
+    ''' <summary>Un elemento de VMAD\Virtual Machine Adapter\Script Fragments\Fragments, en lo que los dos juegos comparten.</summary>
+    Public Interface IPerk_Fragments
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Fragment\Fragment Index. Distinto de que el campo valga cero.</summary>
+        Property FragmentIndexPresente As Boolean
+        ''' <summary>Fragment\Fragment Index</summary>
+        Property FragmentIndex As UInteger
+        ''' <summary>El record trae Fragment\Unknown. Distinto de que el campo valga cero.</summary>
+        Property FragmentUnknownPresente As Boolean
+        ''' <summary>Fragment\Unknown</summary>
+        Property FragmentUnknown As Byte()
+        ''' <summary>El record trae Fragment\ScriptName. Distinto de que el campo valga cero.</summary>
+        Property FragmentScriptNamePresente As Boolean
+        ''' <summary>Fragment\ScriptName</summary>
+        Property FragmentScriptName As String
+        ''' <summary>El record trae Fragment\FragmentName. Distinto de que el campo valga cero.</summary>
+        Property FragmentNamePresente As Boolean
+        ''' <summary>Fragment\FragmentName</summary>
+        Property FragmentName As String
+    End Interface
+
+    ''' <summary>Un elemento de Conditions, en lo que los dos juegos comparten.</summary>
+    Public Interface IPerk_Conditions
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Condition\CTDA\Type. Distinto de que el campo valga cero.</summary>
+        Property ConditionTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Type</summary>
+        Property ConditionType As Byte
+        ''' <summary>El record trae Condition\CTDA\Comparison Value\Comparison Value - Float. Distinto de que el campo valga cero.</summary>
+        Property ConditionComparisonValueFloatPresente As Boolean
+        ''' <summary>Condition\CTDA\Comparison Value\Comparison Value - Float</summary>
+        Property ConditionComparisonValueFloat As Single
+        ''' <summary>El record trae Condition\CTDA\Comparison Value\Comparison Value - Global. Distinto de que el campo valga cero.</summary>
+        Property ConditionComparisonValueGlobalPresente As Boolean
+        ''' <summary>Condition\CTDA\Comparison Value\Comparison Value - Global  -&gt;  GLOB. Referencia en el espacio del orden de carga.</summary>
+        Property ConditionComparisonValueGlobal As UInteger
+        ''' <summary>El record trae Condition\CTDA\Function. Distinto de que el campo valga cero.</summary>
+        Property ConditionFunctionPresente As Boolean
+        ''' <summary>Condition\CTDA\Function</summary>
+        Property ConditionFunction As UShort
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Unknown. Distinto de que el campo valga cero.</summary>
+        Property Parameter1UnknownPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Unknown</summary>
+        Property Parameter1Unknown As Byte()
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\None. Distinto de que el campo valga cero.</summary>
+        Property Parameter1NonePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\None</summary>
+        Property Parameter1None As Byte()
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Float. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FloatPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Float</summary>
+        Property Parameter1Float As Single
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Integer. Distinto de que el campo valga cero.</summary>
+        Property Parameter1IntegerPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Integer</summary>
+        Property Parameter1Integer As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\String. Distinto de que el campo valga cero.</summary>
+        Property Parameter1StringPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\String</summary>
+        Property Parameter1String As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Alias. Distinto de que el campo valga cero.</summary>
+        Property Parameter1AliasPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Alias</summary>
+        Property Parameter1Alias As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Event. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EventPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Event</summary>
+        Property Parameter1Event As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Packdata ID. Distinto de que el campo valga cero.</summary>
+        Property Parameter1PackdataIDPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Packdata ID</summary>
+        Property Parameter1PackdataID As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Quest Stage. Distinto de que el campo valga cero.</summary>
+        Property Parameter1QuestStagePresente As Boolean
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Alignment. Distinto de que el campo valga cero.</summary>
+        Property Parameter1AlignmentPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Alignment</summary>
+        Property Parameter1Alignment As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Alignment.</summary>
+        ReadOnly Property Parameter1AlignmentNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Axis. Distinto de que el campo valga cero.</summary>
+        Property Parameter1AxisPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Axis</summary>
+        Property Parameter1Axis As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Axis.</summary>
+        ReadOnly Property Parameter1AxisNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Crime Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1CrimeTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Crime Type</summary>
+        Property Parameter1CrimeType As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Crime Type.</summary>
+        ReadOnly Property Parameter1CrimeTypeNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Critical Stage. Distinto de que el campo valga cero.</summary>
+        Property Parameter1CriticalStagePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Critical Stage</summary>
+        Property Parameter1CriticalStage As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Critical Stage.</summary>
+        ReadOnly Property Parameter1CriticalStageNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Form Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FormTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Form Type</summary>
+        Property Parameter1FormType As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Form Type.</summary>
+        ReadOnly Property Parameter1FormTypeNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Misc Stat. Distinto de que el campo valga cero.</summary>
+        Property Parameter1MiscStatPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Misc Stat</summary>
+        Property Parameter1MiscStat As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Misc Stat.</summary>
+        ReadOnly Property Parameter1MiscStatNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Sex. Distinto de que el campo valga cero.</summary>
+        Property Parameter1SexPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Sex</summary>
+        Property Parameter1Sex As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Sex.</summary>
+        ReadOnly Property Parameter1SexNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Ward State. Distinto de que el campo valga cero.</summary>
+        Property Parameter1WardStatePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Ward State</summary>
+        Property Parameter1WardState As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #1\Ward State.</summary>
+        ReadOnly Property Parameter1WardStateNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Actor. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ActorPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Actor  -&gt;  ACHR / PLYR / REFR / TRGT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Actor As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Actor Base. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ActorBasePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Actor Base  -&gt;  NPC_. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1ActorBase As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Actor Value. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ActorValuePresente As Boolean
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Association Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1AssociationTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Association Type  -&gt;  ASTP. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1AssociationType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Base Object. Distinto de que el campo valga cero.</summary>
+        Property Parameter1BaseObjectPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Base Object. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1BaseObject As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Cell. Distinto de que el campo valga cero.</summary>
+        Property Parameter1CellPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Cell  -&gt;  CELL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Cell As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Class. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ClassPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Class  -&gt;  CLAS. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Class As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Effect Item. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EffectItemPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Effect Item  -&gt;  ALCH / ENCH / INGR / SCRL / SPEL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1EffectItem As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Encounter Zone. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EncounterZonePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Encounter Zone  -&gt;  ECZN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1EncounterZone As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Equip Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EquipTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Equip Type  -&gt;  EQUP. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1EquipType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Event Data. Distinto de que el campo valga cero.</summary>
+        Property Parameter1EventDataPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Event Data  -&gt;  FLST / KYWD / LCTN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1EventData As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Faction. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FactionPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Faction  -&gt;  FACT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Faction As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Form List. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FormListPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Form List  -&gt;  FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1FormList As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Furniture. Distinto de que el campo valga cero.</summary>
+        Property Parameter1FurniturePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Furniture  -&gt;  FLST / FURN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Furniture As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Global. Distinto de que el campo valga cero.</summary>
+        Property Parameter1GlobalPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Global  -&gt;  GLOB. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Global As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Idle. Distinto de que el campo valga cero.</summary>
+        Property Parameter1IdlePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Idle  -&gt;  IDLE. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Idle As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Keyword. Distinto de que el campo valga cero.</summary>
+        Property Parameter1KeywordPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Keyword  -&gt;  FLST / KYWD / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Keyword As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Location. Distinto de que el campo valga cero.</summary>
+        Property Parameter1LocationPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Location  -&gt;  LCTN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Location As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Location Ref Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1LocationRefTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Location Ref Type  -&gt;  LCRT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1LocationRefType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Owner. Distinto de que el campo valga cero.</summary>
+        Property Parameter1OwnerPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Owner  -&gt;  FACT / NPC_ / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Owner As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Package. Distinto de que el campo valga cero.</summary>
+        Property Parameter1PackagePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Package  -&gt;  PACK. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Package As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Perk. Distinto de que el campo valga cero.</summary>
+        Property Parameter1PerkPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Perk  -&gt;  PERK. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Perk As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Quest. Distinto de que el campo valga cero.</summary>
+        Property Parameter1QuestPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Quest  -&gt;  QUST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Quest As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Race. Distinto de que el campo valga cero.</summary>
+        Property Parameter1RacePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Race  -&gt;  RACE. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Race As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Reference. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ReferencePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Reference  -&gt;  ACHR / PARW / PBAR / PBEA / PCON / PFLA / PGRE / PHZD / PLYR / PMIS / REFR / TRGT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Reference As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Region. Distinto de que el campo valga cero.</summary>
+        Property Parameter1RegionPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Region  -&gt;  REGN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Region As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Scene. Distinto de que el campo valga cero.</summary>
+        Property Parameter1ScenePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Scene  -&gt;  SCEN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Scene As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Voice Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter1VoiceTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Voice Type  -&gt;  VTYP / FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1VoiceType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Weather. Distinto de que el campo valga cero.</summary>
+        Property Parameter1WeatherPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Weather  -&gt;  WTHR. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Weather As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #1\Worldspace. Distinto de que el campo valga cero.</summary>
+        Property Parameter1WorldspacePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #1\Worldspace  -&gt;  WRLD / FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter1Worldspace As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Unknown. Distinto de que el campo valga cero.</summary>
+        Property Parameter2UnknownPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Unknown</summary>
+        Property Parameter2Unknown As Byte()
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\None. Distinto de que el campo valga cero.</summary>
+        Property Parameter2NonePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\None</summary>
+        Property Parameter2None As Byte()
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Float. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FloatPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Float</summary>
+        Property Parameter2Float As Single
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Integer. Distinto de que el campo valga cero.</summary>
+        Property Parameter2IntegerPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Integer</summary>
+        Property Parameter2Integer As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\String. Distinto de que el campo valga cero.</summary>
+        Property Parameter2StringPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\String</summary>
+        Property Parameter2String As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Alias. Distinto de que el campo valga cero.</summary>
+        Property Parameter2AliasPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Alias</summary>
+        Property Parameter2Alias As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Event. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EventPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Event</summary>
+        Property Parameter2Event As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Packdata ID. Distinto de que el campo valga cero.</summary>
+        Property Parameter2PackdataIDPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Packdata ID</summary>
+        Property Parameter2PackdataID As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Quest Stage. Distinto de que el campo valga cero.</summary>
+        Property Parameter2QuestStagePresente As Boolean
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Alignment. Distinto de que el campo valga cero.</summary>
+        Property Parameter2AlignmentPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Alignment</summary>
+        Property Parameter2Alignment As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Alignment.</summary>
+        ReadOnly Property Parameter2AlignmentNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Axis. Distinto de que el campo valga cero.</summary>
+        Property Parameter2AxisPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Axis</summary>
+        Property Parameter2Axis As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Axis.</summary>
+        ReadOnly Property Parameter2AxisNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Crime Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2CrimeTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Crime Type</summary>
+        Property Parameter2CrimeType As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Crime Type.</summary>
+        ReadOnly Property Parameter2CrimeTypeNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Critical Stage. Distinto de que el campo valga cero.</summary>
+        Property Parameter2CriticalStagePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Critical Stage</summary>
+        Property Parameter2CriticalStage As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Critical Stage.</summary>
+        ReadOnly Property Parameter2CriticalStageNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Form Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FormTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Form Type</summary>
+        Property Parameter2FormType As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Form Type.</summary>
+        ReadOnly Property Parameter2FormTypeNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Misc Stat. Distinto de que el campo valga cero.</summary>
+        Property Parameter2MiscStatPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Misc Stat</summary>
+        Property Parameter2MiscStat As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Misc Stat.</summary>
+        ReadOnly Property Parameter2MiscStatNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Sex. Distinto de que el campo valga cero.</summary>
+        Property Parameter2SexPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Sex</summary>
+        Property Parameter2Sex As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Sex.</summary>
+        ReadOnly Property Parameter2SexNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Ward State. Distinto de que el campo valga cero.</summary>
+        Property Parameter2WardStatePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Ward State</summary>
+        Property Parameter2WardState As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #2\Ward State.</summary>
+        ReadOnly Property Parameter2WardStateNombre As String
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Actor. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ActorPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Actor  -&gt;  ACHR / PLYR / REFR / TRGT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Actor As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Actor Base. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ActorBasePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Actor Base  -&gt;  NPC_. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2ActorBase As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Actor Value. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ActorValuePresente As Boolean
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Association Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2AssociationTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Association Type  -&gt;  ASTP. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2AssociationType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Base Object. Distinto de que el campo valga cero.</summary>
+        Property Parameter2BaseObjectPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Base Object. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2BaseObject As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Cell. Distinto de que el campo valga cero.</summary>
+        Property Parameter2CellPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Cell  -&gt;  CELL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Cell As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Class. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ClassPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Class  -&gt;  CLAS. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Class As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Effect Item. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EffectItemPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Effect Item  -&gt;  ALCH / ENCH / INGR / SCRL / SPEL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2EffectItem As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Encounter Zone. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EncounterZonePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Encounter Zone  -&gt;  ECZN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2EncounterZone As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Equip Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EquipTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Equip Type  -&gt;  EQUP. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2EquipType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Event Data. Distinto de que el campo valga cero.</summary>
+        Property Parameter2EventDataPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Event Data  -&gt;  FLST / KYWD / LCTN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2EventData As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Faction. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FactionPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Faction  -&gt;  FACT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Faction As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Form List. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FormListPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Form List  -&gt;  FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2FormList As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Furniture. Distinto de que el campo valga cero.</summary>
+        Property Parameter2FurniturePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Furniture  -&gt;  FLST / FURN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Furniture As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Global. Distinto de que el campo valga cero.</summary>
+        Property Parameter2GlobalPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Global  -&gt;  GLOB. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Global As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Idle. Distinto de que el campo valga cero.</summary>
+        Property Parameter2IdlePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Idle  -&gt;  IDLE. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Idle As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Keyword. Distinto de que el campo valga cero.</summary>
+        Property Parameter2KeywordPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Keyword  -&gt;  FLST / KYWD / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Keyword As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Location. Distinto de que el campo valga cero.</summary>
+        Property Parameter2LocationPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Location  -&gt;  LCTN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Location As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Location Ref Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2LocationRefTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Location Ref Type  -&gt;  LCRT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2LocationRefType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Owner. Distinto de que el campo valga cero.</summary>
+        Property Parameter2OwnerPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Owner  -&gt;  FACT / NPC_ / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Owner As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Package. Distinto de que el campo valga cero.</summary>
+        Property Parameter2PackagePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Package  -&gt;  PACK. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Package As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Perk. Distinto de que el campo valga cero.</summary>
+        Property Parameter2PerkPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Perk  -&gt;  PERK. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Perk As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Quest. Distinto de que el campo valga cero.</summary>
+        Property Parameter2QuestPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Quest  -&gt;  QUST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Quest As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Race. Distinto de que el campo valga cero.</summary>
+        Property Parameter2RacePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Race  -&gt;  RACE. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Race As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Reference. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ReferencePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Reference  -&gt;  ACHR / PARW / PBAR / PBEA / PCON / PFLA / PGRE / PHZD / PLYR / PMIS / REFR / TRGT. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Reference As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Region. Distinto de que el campo valga cero.</summary>
+        Property Parameter2RegionPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Region  -&gt;  REGN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Region As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Scene. Distinto de que el campo valga cero.</summary>
+        Property Parameter2ScenePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Scene  -&gt;  SCEN. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Scene As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Voice Type. Distinto de que el campo valga cero.</summary>
+        Property Parameter2VoiceTypePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Voice Type  -&gt;  VTYP / FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2VoiceType As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Weather. Distinto de que el campo valga cero.</summary>
+        Property Parameter2WeatherPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Weather  -&gt;  WTHR. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Weather As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #2\Worldspace. Distinto de que el campo valga cero.</summary>
+        Property Parameter2WorldspacePresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #2\Worldspace  -&gt;  WRLD / FLST. Referencia en el espacio del orden de carga.</summary>
+        Property Parameter2Worldspace As UInteger
+        ''' <summary>El record trae Condition\CTDA\Run On. Distinto de que el campo valga cero.</summary>
+        Property ConditionRunOnPresente As Boolean
+        ''' <summary>Condition\CTDA\Run On</summary>
+        Property ConditionRunOn As UInteger
+        ''' <summary>Nombre del valor de Condition\CTDA\Run On.</summary>
+        ReadOnly Property ConditionRunOnNombre As String
+        ''' <summary>El record trae Condition\CTDA\Reference\Reference. Distinto de que el campo valga cero.</summary>
+        Property ConditionReferencePresente As Boolean
+        ''' <summary>Condition\CTDA\Reference\Reference. Referencia en el espacio del orden de carga.</summary>
+        Property ConditionReference As UInteger
+        ''' <summary>El record trae Condition\CTDA\Parameter #3\Parameter #3. Distinto de que el campo valga cero.</summary>
+        Property ConditionParameter3Presente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #3\Parameter #3</summary>
+        Property ConditionParameter3 As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #3\Quest Alias. Distinto de que el campo valga cero.</summary>
+        Property Parameter3QuestAliasPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #3\Quest Alias</summary>
+        Property Parameter3QuestAlias As Integer
+        ''' <summary>El record trae Condition\CTDA\Parameter #3\Event Data. Distinto de que el campo valga cero.</summary>
+        Property Parameter3EventDataPresente As Boolean
+        ''' <summary>Condition\CTDA\Parameter #3\Event Data</summary>
+        Property Parameter3EventData As Integer
+        ''' <summary>Nombre del valor de Condition\CTDA\Parameter #3\Event Data.</summary>
+        ReadOnly Property Parameter3EventDataNombre As String
+        ''' <summary>El record trae Condition\CIS1\Parameter #1. Distinto de que el campo valga cero.</summary>
+        Property ConditionParameter1Presente As Boolean
+        ''' <summary>Condition\CIS1\Parameter #1</summary>
+        Property ConditionParameter1 As String
+        ''' <summary>El record trae Condition\CIS2\Parameter #2. Distinto de que el campo valga cero.</summary>
+        Property ConditionParameter2Presente As Boolean
+        ''' <summary>Condition\CIS2\Parameter #2</summary>
+        Property ConditionParameter2 As String
+    End Interface
+
+    ''' <summary>Un elemento de Effects, en lo que los dos juegos comparten.</summary>
+    Public Interface IPerk_Effects
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Effect\PRKE\Header\Type. Distinto de que el campo valga cero.</summary>
+        Property HeaderTypePresente As Boolean
+        ''' <summary>Effect\PRKE\Header\Type</summary>
+        Property HeaderType As Byte
+        ''' <summary>Nombre del valor de Effect\PRKE\Header\Type.</summary>
+        ReadOnly Property HeaderTypeNombre As String
+        ''' <summary>El record trae Effect\PRKE\Header\Rank. Distinto de que el campo valga cero.</summary>
+        Property HeaderRankPresente As Boolean
+        ''' <summary>Effect\PRKE\Header\Rank</summary>
+        Property HeaderRank As Byte
+        ''' <summary>El record trae Effect\PRKE\Header\Priority. Distinto de que el campo valga cero.</summary>
+        Property HeaderPriorityPresente As Boolean
+        ''' <summary>Effect\PRKE\Header\Priority</summary>
+        Property HeaderPriority As Byte
+        ''' <summary>El record trae Effect\DATA\Effect Data\Quest + Stage\Quest. Distinto de que el campo valga cero.</summary>
+        Property QuestStageQuestPresente As Boolean
+        ''' <summary>Effect\DATA\Effect Data\Quest + Stage\Quest  -&gt;  QUST. Referencia en el espacio del orden de carga.</summary>
+        Property QuestStageQuest As UInteger
+        ''' <summary>El record trae Effect\DATA\Effect Data\Quest + Stage\Quest Stage. Distinto de que el campo valga cero.</summary>
+        Property QuestStageQuestStagePresente As Boolean
+        ''' <summary>Effect\DATA\Effect Data\Quest + Stage\Quest Stage</summary>
+        Property QuestStageQuestStage As UShort
+        ''' <summary>El record trae Effect\DATA\Effect Data\Ability. Distinto de que el campo valga cero.</summary>
+        Property EffectDataAbilityPresente As Boolean
+        ''' <summary>Effect\DATA\Effect Data\Ability  -&gt;  SPEL. Referencia en el espacio del orden de carga.</summary>
+        Property EffectDataAbility As UInteger
+        ''' <summary>El record trae Effect\DATA\Effect Data\Entry Point\Entry Point. Distinto de que el campo valga cero.</summary>
+        Property EffectDataEntryPointPresente As Boolean
+        ''' <summary>Effect\DATA\Effect Data\Entry Point\Entry Point</summary>
+        Property EffectDataEntryPoint As Byte
+        ''' <summary>Nombre del valor de Effect\DATA\Effect Data\Entry Point\Entry Point.</summary>
+        ReadOnly Property EffectDataEntryPointNombre As String
+        ''' <summary>El record trae Effect\DATA\Effect Data\Entry Point\Function. Distinto de que el campo valga cero.</summary>
+        Property EntryPointFunctionPresente As Boolean
+        ''' <summary>Effect\DATA\Effect Data\Entry Point\Function</summary>
+        Property EntryPointFunction As Byte
+        ''' <summary>Nombre del valor de Effect\DATA\Effect Data\Entry Point\Function.</summary>
+        ReadOnly Property EntryPointFunctionNombre As String
+        ''' <summary>El record trae Effect\DATA\Effect Data\Entry Point\Perk Condition Tab Count. Distinto de que el campo valga cero.</summary>
+        Property EntryPointPerkConditionTabCountPresente As Boolean
+        ''' <summary>Effect\DATA\Effect Data\Entry Point\Perk Condition Tab Count</summary>
+        Property EntryPointPerkConditionTabCount As Byte
+        ''' <summary>El record trae Effect\Function Parameters\EPFT\Type. Distinto de que el campo valga cero.</summary>
+        Property FunctionParametersTypePresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFT\Type</summary>
+        Property FunctionParametersType As Byte
+        ''' <summary>Nombre del valor de Effect\Function Parameters\EPFT\Type.</summary>
+        ReadOnly Property FunctionParametersTypeNombre As String
+        ''' <summary>El record trae Effect\Function Parameters\EPF2\Button Label. Distinto de que el campo valga cero.</summary>
+        Property FunctionParametersButtonLabelPresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPF2\Button Label. Resuelto contra las tablas de texto si el archivo las usa.</summary>
+        Property FunctionParametersButtonLabel As String
+        ''' <summary>El record trae Effect\Function Parameters\EPF3\Script Flags\Script Flags. Distinto de que el campo valga cero.</summary>
+        Property FunctionParametersScriptFlagsPresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPF3\Script Flags\Script Flags</summary>
+        Property FunctionParametersScriptFlags As UShort
+        ''' <summary>Bit 0 de Effect\Function Parameters\EPF3\Script Flags\Script Flags: Run Immediately</summary>
+        Property FunctionParametersScriptFlagsRunImmediately As Boolean
+        ''' <summary>Bit 1 de Effect\Function Parameters\EPF3\Script Flags\Script Flags: Replace Default</summary>
+        Property FunctionParametersScriptFlagsReplaceDefault As Boolean
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Unknown. Distinto de que el campo valga cero.</summary>
+        Property DataUnknownPresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Unknown</summary>
+        Property DataUnknown As Byte()
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Float. Distinto de que el campo valga cero.</summary>
+        Property DataFloatPresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Float</summary>
+        Property DataFloat As Single
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Float, Float\Float 1. Distinto de que el campo valga cero.</summary>
+        Property FloatFloatFloat1Presente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Float, Float\Float 1</summary>
+        Property FloatFloatFloat1 As Single
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Float, Float\Float 2. Distinto de que el campo valga cero.</summary>
+        Property FloatFloatFloat2Presente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Float, Float\Float 2</summary>
+        Property FloatFloatFloat2 As Single
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Leveled Item. Distinto de que el campo valga cero.</summary>
+        Property DataLeveledItemPresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Leveled Item  -&gt;  LVLI. Referencia en el espacio del orden de carga.</summary>
+        Property DataLeveledItem As UInteger
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Spell. Distinto de que el campo valga cero.</summary>
+        Property DataSpellPresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Spell  -&gt;  SPEL. Referencia en el espacio del orden de carga.</summary>
+        Property DataSpell As UInteger
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Text. Distinto de que el campo valga cero.</summary>
+        Property DataTextPresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Text</summary>
+        Property DataText As String
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Actor Value, Float\Actor Value. Distinto de que el campo valga cero.</summary>
+        Property ActorValueFloatActorValuePresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Actor Value, Float\Actor Value  -&gt;  AVIF / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property ActorValueFloatActorValue As UInteger
+        ''' <summary>El record trae Effect\Function Parameters\EPFD\Data\Actor Value, Float\Float. Distinto de que el campo valga cero.</summary>
+        Property ActorValueFloatFloatPresente As Boolean
+        ''' <summary>Effect\Function Parameters\EPFD\Data\Actor Value, Float\Float</summary>
+        Property ActorValueFloatFloat As Single
+        ''' <summary>El record trae el marcador Effect\PRKF\End Marker. No lleva valor: el dato es que esté, así que ponerlo en verdadero lo crea y en falso lo saca.</summary>
+        Property EffectEndMarker As Boolean
     End Interface
 
     ''' <summary>Campos de un record QUST que los dos juegos declaran igual.
@@ -7507,6 +9300,176 @@ Namespace Canon
         Property Name As String
     End Interface
 
+    ''' <summary>Campos de un record RFCT que los dos juegos declaran igual.
+    ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
+    ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
+    ''' asi no puede leer sin querer un campo que alla significa otra cosa.</para></summary>
+    Public Interface IRfct
+        ReadOnly Property Node As WbNode
+        ''' <summary>Identificador del record.</summary>
+        ReadOnly Property FormID As UInteger
+        ''' <summary>El record trae EDID\Editor ID. Distinto de que el campo valga cero.</summary>
+        Property EditorIDPresente As Boolean
+        ''' <summary>EDID\Editor ID</summary>
+        Property EditorID As String
+        ''' <summary>El record trae DATA\Effect Data\Effect Art. Distinto de que el campo valga cero.</summary>
+        Property EffectDataEffectArtPresente As Boolean
+        ''' <summary>DATA\Effect Data\Effect Art  -&gt;  ARTO / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property EffectDataEffectArt As UInteger
+        ''' <summary>El record trae DATA\Effect Data\Shader. Distinto de que el campo valga cero.</summary>
+        Property EffectDataShaderPresente As Boolean
+        ''' <summary>DATA\Effect Data\Shader  -&gt;  EFSH / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property EffectDataShader As UInteger
+        ''' <summary>El record trae DATA\Effect Data\Flags. Distinto de que el campo valga cero.</summary>
+        Property EffectDataFlagsPresente As Boolean
+        ''' <summary>DATA\Effect Data\Flags</summary>
+        Property EffectDataFlags As UInteger
+        ''' <summary>Bit 0 de DATA\Effect Data\Flags: Rotate to Face Target</summary>
+        Property EffectDataFlagsRotateToFaceTarget As Boolean
+        ''' <summary>Bit 1 de DATA\Effect Data\Flags: Attach to Camera</summary>
+        Property EffectDataFlagsAttachToCamera As Boolean
+        ''' <summary>Bit 2 de DATA\Effect Data\Flags: Inherit Rotation</summary>
+        Property EffectDataFlagsInheritRotation As Boolean
+    End Interface
+
+    ''' <summary>Campos de un record SPEL que los dos juegos declaran igual.
+    ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
+    ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
+    ''' asi no puede leer sin querer un campo que alla significa otra cosa.</para></summary>
+    Public Interface ISpel
+        ReadOnly Property Node As WbNode
+        ''' <summary>Identificador del record.</summary>
+        ReadOnly Property FormID As UInteger
+        ''' <summary>El record trae EDID\Editor ID. Distinto de que el campo valga cero.</summary>
+        Property EditorIDPresente As Boolean
+        ''' <summary>EDID\Editor ID</summary>
+        Property EditorID As String
+        ''' <summary>El record trae OBND\Object Bounds\Min\X. Distinto de que el campo valga cero.</summary>
+        Property MinXPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\X</summary>
+        Property MinX As Short
+        ''' <summary>El record trae OBND\Object Bounds\Min\Y. Distinto de que el campo valga cero.</summary>
+        Property MinYPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\Y</summary>
+        Property MinY As Short
+        ''' <summary>El record trae OBND\Object Bounds\Min\Z. Distinto de que el campo valga cero.</summary>
+        Property MinZPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Min\Z</summary>
+        Property MinZ As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\X. Distinto de que el campo valga cero.</summary>
+        Property MaxXPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\X</summary>
+        Property MaxX As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\Y. Distinto de que el campo valga cero.</summary>
+        Property MaxYPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\Y</summary>
+        Property MaxY As Short
+        ''' <summary>El record trae OBND\Object Bounds\Max\Z. Distinto de que el campo valga cero.</summary>
+        Property MaxZPresente As Boolean
+        ''' <summary>OBND\Object Bounds\Max\Z</summary>
+        Property MaxZ As Short
+        ''' <summary>El record trae FULL\Name. Distinto de que el campo valga cero.</summary>
+        Property NamePresente As Boolean
+        ''' <summary>FULL\Name. Resuelto contra las tablas de texto si el archivo las usa.</summary>
+        Property Name As String
+        ''' <summary>El record trae Keywords\KSIZ\Keyword Count. Distinto de que el campo valga cero.</summary>
+        Property KeywordsKeywordCountPresente As Boolean
+        ''' <summary>Keywords\KSIZ\Keyword Count</summary>
+        Property KeywordsKeywordCount As UInteger
+        ''' <summary>El record trae ETYP\Equipment Type. Distinto de que el campo valga cero.</summary>
+        Property EquipmentTypePresente As Boolean
+        ''' <summary>ETYP\Equipment Type  -&gt;  EQUP / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property EquipmentType As UInteger
+        ''' <summary>El record trae DESC\Description. Distinto de que el campo valga cero.</summary>
+        Property DescriptionPresente As Boolean
+        ''' <summary>DESC\Description. Resuelto contra las tablas de texto si el archivo las usa.</summary>
+        Property Description As String
+        ''' <summary>El record trae SPIT\Data\Base Cost. Distinto de que el campo valga cero.</summary>
+        Property DataBaseCostPresente As Boolean
+        ''' <summary>SPIT\Data\Base Cost</summary>
+        Property DataBaseCost As UInteger
+        ''' <summary>El record trae SPIT\Data\Flags. Distinto de que el campo valga cero.</summary>
+        Property DataFlagsPresente As Boolean
+        ''' <summary>SPIT\Data\Flags</summary>
+        Property DataFlags As UInteger
+        ''' <summary>Bit 0 de SPIT\Data\Flags: Manual Cost Calc</summary>
+        Property DataFlagsManualCostCalc As Boolean
+        ''' <summary>Bit 17 de SPIT\Data\Flags: PC Start Spell</summary>
+        Property DataFlagsPCStartSpell As Boolean
+        ''' <summary>Bit 19 de SPIT\Data\Flags: Area Effect Ignores LOS</summary>
+        Property DataFlagsAreaEffectIgnoresLOS As Boolean
+        ''' <summary>Bit 20 de SPIT\Data\Flags: Ignore Resistance</summary>
+        Property DataFlagsIgnoreResistance As Boolean
+        ''' <summary>Bit 23 de SPIT\Data\Flags: No Dual Cast Modification</summary>
+        Property DataFlagsNoDualCastModification As Boolean
+        ''' <summary>El record trae SPIT\Data\Type. Distinto de que el campo valga cero.</summary>
+        Property DataTypePresente As Boolean
+        ''' <summary>SPIT\Data\Type</summary>
+        Property DataType As UInteger
+        ''' <summary>Nombre del valor de SPIT\Data\Type.</summary>
+        ReadOnly Property DataTypeNombre As String
+        ''' <summary>El record trae SPIT\Data\Charge Time. Distinto de que el campo valga cero.</summary>
+        Property DataChargeTimePresente As Boolean
+        ''' <summary>SPIT\Data\Charge Time</summary>
+        Property DataChargeTime As Single
+        ''' <summary>El record trae SPIT\Data\Cast Type. Distinto de que el campo valga cero.</summary>
+        Property DataCastTypePresente As Boolean
+        ''' <summary>SPIT\Data\Cast Type</summary>
+        Property DataCastType As UInteger
+        ''' <summary>Nombre del valor de SPIT\Data\Cast Type.</summary>
+        ReadOnly Property DataCastTypeNombre As String
+        ''' <summary>El record trae SPIT\Data\Cast Duration. Distinto de que el campo valga cero.</summary>
+        Property DataCastDurationPresente As Boolean
+        ''' <summary>SPIT\Data\Cast Duration</summary>
+        Property DataCastDuration As Single
+        ''' <summary>El record trae SPIT\Data\Range. Distinto de que el campo valga cero.</summary>
+        Property DataRangePresente As Boolean
+        ''' <summary>SPIT\Data\Range</summary>
+        Property DataRange As Single
+        ''' <summary>Keywords\KWDA\Keywords</summary>
+        ReadOnly Property Keywords As IReadOnlyList(Of ISpel_Keywords)
+        Function AgregarKeywords() As ISpel_Keywords
+        Function QuitarKeywords(indice As Integer) As Boolean
+        Function ReordenarKeywords(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarKeywords(elemento As ISpel_Keywords) As Boolean
+        ''' <summary>Effects</summary>
+        ReadOnly Property Effects As IReadOnlyList(Of ISpel_Effects)
+        Function AgregarEffects() As ISpel_Effects
+        Function QuitarEffects(indice As Integer) As Boolean
+        Function ReordenarEffects(permutacion As IList(Of Integer)) As Boolean
+        Function QuitarEffects(elemento As ISpel_Effects) As Boolean
+    End Interface
+
+    ''' <summary>Un elemento de Keywords\KWDA\Keywords, en lo que los dos juegos comparten.</summary>
+    Public Interface ISpel_Keywords
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Keyword. Distinto de que el campo valga cero.</summary>
+        Property KeywordPresente As Boolean
+        ''' <summary>Keyword  -&gt;  KYWD / NULL. Referencia en el espacio del orden de carga.</summary>
+        Property Keyword As UInteger
+    End Interface
+
+    ''' <summary>Un elemento de Effects, en lo que los dos juegos comparten.</summary>
+    Public Interface ISpel_Effects
+        ReadOnly Property Node As WbNode
+        ''' <summary>El record trae Effect\EFID\Base Effect. Distinto de que el campo valga cero.</summary>
+        Property EffectBaseEffectPresente As Boolean
+        ''' <summary>Effect\EFID\Base Effect  -&gt;  MGEF. Referencia en el espacio del orden de carga.</summary>
+        Property EffectBaseEffect As UInteger
+        ''' <summary>El record trae Effect\EFIT\Magnitude. Distinto de que el campo valga cero.</summary>
+        Property EffectMagnitudePresente As Boolean
+        ''' <summary>Effect\EFIT\Magnitude</summary>
+        Property EffectMagnitude As Single
+        ''' <summary>El record trae Effect\EFIT\Area. Distinto de que el campo valga cero.</summary>
+        Property EffectAreaPresente As Boolean
+        ''' <summary>Effect\EFIT\Area</summary>
+        Property EffectArea As UInteger
+        ''' <summary>El record trae Effect\EFIT\Duration. Distinto de que el campo valga cero.</summary>
+        Property EffectDurationPresente As Boolean
+        ''' <summary>Effect\EFIT\Duration</summary>
+        Property EffectDuration As UInteger
+    End Interface
+
     ''' <summary>Campos de un record TXST que los dos juegos declaran igual.
     ''' <para>El codigo que solo usa estos no necesita saber de que juego se trata. El
     ''' que necesita algo propio de un juego tiene que nombrar la clase de ese juego, y
@@ -7646,7 +9609,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque AddonNodes, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmaFO4_AddonNodes, ArmaFO4_AddonNodes2, ArmaFO4_AddonNodes3, ArmaFO4_AddonNodes4, ArmaSSE_AddonNodes, ArmaSSE_AddonNodes2, ArmaSSE_AddonNodes3, ArmaSSE_AddonNodes4, ArmoFO4_AddonNodes, ArmoFO4_AddonNodes2, ArmoFO4_AddonNodes3, ArmoSSE_AddonNodes, ArmoSSE_AddonNodes2, ArmoSSE_AddonNodes3, BptdFO4_AddonNodes, BptdFO4_AddonNodes2, BptdSSE_AddonNodes, BptdSSE_AddonNodes2, HdptFO4_AddonNodes, HdptSSE_AddonNodes, LvlnFO4_AddonNodes, LvlnSSE_AddonNodes, NpcFO4_AddonNodes, NpcSSE_AddonNodes, OmodFO4_AddonNodes, RaceFO4_AddonNodes, RaceFO4_AddonNodes2, RaceFO4_AddonNodes3, RaceFO4_AddonNodes4, RaceFO4_AddonNodes5, RaceSSE_AddonNodes, RaceSSE_AddonNodes2, RaceSSE_AddonNodes3, RaceSSE_AddonNodes4, RaceSSE_AddonNodes5, RaceSSE_AddonNodes6, RaceSSE_AddonNodes7.</para></summary>
+    ''' <para>Lo declaran igual: ArmaFO4_AddonNodes, ArmaFO4_AddonNodes2, ArmaFO4_AddonNodes3, ArmaFO4_AddonNodes4, ArmaSSE_AddonNodes, ArmaSSE_AddonNodes2, ArmaSSE_AddonNodes3, ArmaSSE_AddonNodes4, ArmoFO4_AddonNodes, ArmoFO4_AddonNodes2, ArmoFO4_AddonNodes3, ArmoSSE_AddonNodes, ArmoSSE_AddonNodes2, ArmoSSE_AddonNodes3, ArtoFO4_AddonNodes, ArtoSSE_AddonNodes, BptdFO4_AddonNodes, BptdFO4_AddonNodes2, BptdSSE_AddonNodes, BptdSSE_AddonNodes2, EfshFO4_AddonNodes, HdptFO4_AddonNodes, HdptSSE_AddonNodes, LvlnFO4_AddonNodes, LvlnSSE_AddonNodes, NpcFO4_AddonNodes, NpcSSE_AddonNodes, OmodFO4_AddonNodes, RaceFO4_AddonNodes, RaceFO4_AddonNodes2, RaceFO4_AddonNodes3, RaceFO4_AddonNodes4, RaceFO4_AddonNodes5, RaceSSE_AddonNodes, RaceSSE_AddonNodes2, RaceSSE_AddonNodes3, RaceSSE_AddonNodes4, RaceSSE_AddonNodes5, RaceSSE_AddonNodes6, RaceSSE_AddonNodes7.</para></summary>
     Public Interface IBloque_AddonNodes
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Addon Node. Distinto de que el campo valga cero.</summary>
@@ -7686,7 +9649,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque AlternateTextures, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmaSSE_AlternateTextures, ArmaSSE_AlternateTextures2, ArmaSSE_AlternateTextures3, ArmaSSE_AlternateTextures4, ArmoSSE_AlternateTextures, ArmoSSE_AlternateTextures2, ArmoSSE_AlternateTextures3, BptdSSE_AlternateTextures, HdptSSE_AlternateTextures, LvlnSSE_AlternateTextures, NpcSSE_AlternateTextures, RaceSSE_AlternateTextures, RaceSSE_AlternateTextures2, RaceSSE_AlternateTextures3, RaceSSE_AlternateTextures4, RaceSSE_AlternateTextures5, RaceSSE_AlternateTextures6.</para></summary>
+    ''' <para>Lo declaran igual: ArmaSSE_AlternateTextures, ArmaSSE_AlternateTextures2, ArmaSSE_AlternateTextures3, ArmaSSE_AlternateTextures4, ArmoSSE_AlternateTextures, ArmoSSE_AlternateTextures2, ArmoSSE_AlternateTextures3, ArtoSSE_AlternateTextures, BptdSSE_AlternateTextures, HdptSSE_AlternateTextures, LvlnSSE_AlternateTextures, NpcSSE_AlternateTextures, RaceSSE_AlternateTextures, RaceSSE_AlternateTextures2, RaceSSE_AlternateTextures3, RaceSSE_AlternateTextures4, RaceSSE_AlternateTextures5, RaceSSE_AlternateTextures6.</para></summary>
     Public Interface IBloque_AlternateTextures
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Alternate Texture\3D Name. Distinto de que el campo valga cero.</summary>
@@ -7704,7 +9667,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque ArrayOfBool, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfBool, ArmoFO4_ArrayOfBool2, ArmoFO4_ArrayOfBool3, ArmoSSE_ArrayOfBool, NpcFO4_ArrayOfBool, NpcFO4_ArrayOfBool2, NpcFO4_ArrayOfBool3, NpcSSE_ArrayOfBool, QustFO4_ArrayOfBool, QustFO4_ArrayOfBool2, QustFO4_ArrayOfBool3, QustFO4_ArrayOfBool4, QustFO4_ArrayOfBool5, QustFO4_ArrayOfBool6, QustFO4_ArrayOfBool7, QustFO4_ArrayOfBool8, QustFO4_ArrayOfBool9, QustSSE_ArrayOfBool, QustSSE_ArrayOfBool2.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfBool, ArmoFO4_ArrayOfBool2, ArmoFO4_ArrayOfBool3, ArmoSSE_ArrayOfBool, MgefFO4_ArrayOfBool, MgefFO4_ArrayOfBool2, MgefFO4_ArrayOfBool3, MgefSSE_ArrayOfBool, NpcFO4_ArrayOfBool, NpcFO4_ArrayOfBool2, NpcFO4_ArrayOfBool3, NpcSSE_ArrayOfBool, PerkFO4_ArrayOfBool, PerkFO4_ArrayOfBool2, PerkFO4_ArrayOfBool3, PerkFO4_ArrayOfBool4, PerkFO4_ArrayOfBool5, PerkFO4_ArrayOfBool6, PerkSSE_ArrayOfBool, QustFO4_ArrayOfBool, QustFO4_ArrayOfBool2, QustFO4_ArrayOfBool3, QustFO4_ArrayOfBool4, QustFO4_ArrayOfBool5, QustFO4_ArrayOfBool6, QustFO4_ArrayOfBool7, QustFO4_ArrayOfBool8, QustFO4_ArrayOfBool9, QustSSE_ArrayOfBool, QustSSE_ArrayOfBool2.</para></summary>
     Public Interface IBloque_ArrayOfBool
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Element. Distinto de que el campo valga cero.</summary>
@@ -7714,7 +9677,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque ArrayOfFloat, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfFloat, ArmoFO4_ArrayOfFloat2, ArmoFO4_ArrayOfFloat3, ArmoSSE_ArrayOfFloat, NpcFO4_ArrayOfFloat, NpcFO4_ArrayOfFloat2, NpcFO4_ArrayOfFloat3, NpcSSE_ArrayOfFloat, QustFO4_ArrayOfFloat, QustFO4_ArrayOfFloat2, QustFO4_ArrayOfFloat3, QustFO4_ArrayOfFloat4, QustFO4_ArrayOfFloat5, QustFO4_ArrayOfFloat6, QustFO4_ArrayOfFloat7, QustFO4_ArrayOfFloat8, QustFO4_ArrayOfFloat9, QustSSE_ArrayOfFloat, QustSSE_ArrayOfFloat2.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfFloat, ArmoFO4_ArrayOfFloat2, ArmoFO4_ArrayOfFloat3, ArmoSSE_ArrayOfFloat, MgefFO4_ArrayOfFloat, MgefFO4_ArrayOfFloat2, MgefFO4_ArrayOfFloat3, MgefSSE_ArrayOfFloat, NpcFO4_ArrayOfFloat, NpcFO4_ArrayOfFloat2, NpcFO4_ArrayOfFloat3, NpcSSE_ArrayOfFloat, PerkFO4_ArrayOfFloat, PerkFO4_ArrayOfFloat2, PerkFO4_ArrayOfFloat3, PerkFO4_ArrayOfFloat4, PerkFO4_ArrayOfFloat5, PerkFO4_ArrayOfFloat6, PerkSSE_ArrayOfFloat, QustFO4_ArrayOfFloat, QustFO4_ArrayOfFloat2, QustFO4_ArrayOfFloat3, QustFO4_ArrayOfFloat4, QustFO4_ArrayOfFloat5, QustFO4_ArrayOfFloat6, QustFO4_ArrayOfFloat7, QustFO4_ArrayOfFloat8, QustFO4_ArrayOfFloat9, QustSSE_ArrayOfFloat, QustSSE_ArrayOfFloat2.</para></summary>
     Public Interface IBloque_ArrayOfFloat
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Element. Distinto de que el campo valga cero.</summary>
@@ -7724,7 +9687,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque ArrayOfInt32, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfInt32, ArmoFO4_ArrayOfInt322, ArmoFO4_ArrayOfInt323, ArmoSSE_ArrayOfInt32, NpcFO4_ArrayOfInt32, NpcFO4_ArrayOfInt322, NpcFO4_ArrayOfInt323, NpcSSE_ArrayOfInt32, QustFO4_ArrayOfInt32, QustFO4_ArrayOfInt322, QustFO4_ArrayOfInt323, QustFO4_ArrayOfInt324, QustFO4_ArrayOfInt325, QustFO4_ArrayOfInt326, QustFO4_ArrayOfInt327, QustFO4_ArrayOfInt328, QustFO4_ArrayOfInt329, QustSSE_ArrayOfInt32, QustSSE_ArrayOfInt322.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfInt32, ArmoFO4_ArrayOfInt322, ArmoFO4_ArrayOfInt323, ArmoSSE_ArrayOfInt32, MgefFO4_ArrayOfInt32, MgefFO4_ArrayOfInt322, MgefFO4_ArrayOfInt323, MgefSSE_ArrayOfInt32, NpcFO4_ArrayOfInt32, NpcFO4_ArrayOfInt322, NpcFO4_ArrayOfInt323, NpcSSE_ArrayOfInt32, PerkFO4_ArrayOfInt32, PerkFO4_ArrayOfInt322, PerkFO4_ArrayOfInt323, PerkFO4_ArrayOfInt324, PerkFO4_ArrayOfInt325, PerkFO4_ArrayOfInt326, PerkSSE_ArrayOfInt32, QustFO4_ArrayOfInt32, QustFO4_ArrayOfInt322, QustFO4_ArrayOfInt323, QustFO4_ArrayOfInt324, QustFO4_ArrayOfInt325, QustFO4_ArrayOfInt326, QustFO4_ArrayOfInt327, QustFO4_ArrayOfInt328, QustFO4_ArrayOfInt329, QustSSE_ArrayOfInt32, QustSSE_ArrayOfInt322.</para></summary>
     Public Interface IBloque_ArrayOfInt32
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Element. Distinto de que el campo valga cero.</summary>
@@ -7734,7 +9697,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque ArrayOfObject, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfObject, ArmoFO4_ArrayOfObject2, ArmoFO4_ArrayOfObject3, ArmoSSE_ArrayOfObject, NpcFO4_ArrayOfObject, NpcFO4_ArrayOfObject2, NpcFO4_ArrayOfObject3, NpcSSE_ArrayOfObject, QustFO4_ArrayOfObject, QustFO4_ArrayOfObject2, QustFO4_ArrayOfObject3, QustFO4_ArrayOfObject4, QustFO4_ArrayOfObject5, QustFO4_ArrayOfObject6, QustFO4_ArrayOfObject7, QustFO4_ArrayOfObject8, QustFO4_ArrayOfObject9, QustSSE_ArrayOfObject, QustSSE_ArrayOfObject2.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfObject, ArmoFO4_ArrayOfObject2, ArmoFO4_ArrayOfObject3, ArmoSSE_ArrayOfObject, MgefFO4_ArrayOfObject, MgefFO4_ArrayOfObject2, MgefFO4_ArrayOfObject3, MgefSSE_ArrayOfObject, NpcFO4_ArrayOfObject, NpcFO4_ArrayOfObject2, NpcFO4_ArrayOfObject3, NpcSSE_ArrayOfObject, PerkFO4_ArrayOfObject, PerkFO4_ArrayOfObject2, PerkFO4_ArrayOfObject3, PerkFO4_ArrayOfObject4, PerkFO4_ArrayOfObject5, PerkFO4_ArrayOfObject6, PerkSSE_ArrayOfObject, QustFO4_ArrayOfObject, QustFO4_ArrayOfObject2, QustFO4_ArrayOfObject3, QustFO4_ArrayOfObject4, QustFO4_ArrayOfObject5, QustFO4_ArrayOfObject6, QustFO4_ArrayOfObject7, QustFO4_ArrayOfObject8, QustFO4_ArrayOfObject9, QustSSE_ArrayOfObject, QustSSE_ArrayOfObject2.</para></summary>
     Public Interface IBloque_ArrayOfObject
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Object Union\Object v2\Alias. Distinto de que el campo valga cero.</summary>
@@ -7756,7 +9719,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque ArrayOfString, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfString, ArmoFO4_ArrayOfString2, ArmoFO4_ArrayOfString3, ArmoSSE_ArrayOfString, NpcFO4_ArrayOfString, NpcFO4_ArrayOfString2, NpcFO4_ArrayOfString3, NpcSSE_ArrayOfString, QustFO4_ArrayOfString, QustFO4_ArrayOfString2, QustFO4_ArrayOfString3, QustFO4_ArrayOfString4, QustFO4_ArrayOfString5, QustFO4_ArrayOfString6, QustFO4_ArrayOfString7, QustFO4_ArrayOfString8, QustFO4_ArrayOfString9, QustSSE_ArrayOfString, QustSSE_ArrayOfString2.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_ArrayOfString, ArmoFO4_ArrayOfString2, ArmoFO4_ArrayOfString3, ArmoSSE_ArrayOfString, MgefFO4_ArrayOfString, MgefFO4_ArrayOfString2, MgefFO4_ArrayOfString3, MgefSSE_ArrayOfString, NpcFO4_ArrayOfString, NpcFO4_ArrayOfString2, NpcFO4_ArrayOfString3, NpcSSE_ArrayOfString, PerkFO4_ArrayOfString, PerkFO4_ArrayOfString2, PerkFO4_ArrayOfString3, PerkFO4_ArrayOfString4, PerkFO4_ArrayOfString5, PerkFO4_ArrayOfString6, PerkSSE_ArrayOfString, QustFO4_ArrayOfString, QustFO4_ArrayOfString2, QustFO4_ArrayOfString3, QustFO4_ArrayOfString4, QustFO4_ArrayOfString5, QustFO4_ArrayOfString6, QustFO4_ArrayOfString7, QustFO4_ArrayOfString8, QustFO4_ArrayOfString9, QustSSE_ArrayOfString, QustSSE_ArrayOfString2.</para></summary>
     Public Interface IBloque_ArrayOfString
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Element. Distinto de que el campo valga cero.</summary>
@@ -7972,7 +9935,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Conditions, venga del record que venga.
-    ''' <para>Lo declaran igual: IdleSSE_Conditions, QustSSE_Conditions, QustSSE_Conditions2, QustSSE_Conditions3, QustSSE_Conditions4, QustSSE_Conditions5, QustSSE_Conditions6, QustSSE_Conditions7.</para></summary>
+    ''' <para>Lo declaran igual: IdleSSE_Conditions, MgefSSE_Conditions, PerkSSE_Conditions, PerkSSE_Conditions2, QustSSE_Conditions, QustSSE_Conditions2, QustSSE_Conditions3, QustSSE_Conditions4, QustSSE_Conditions5, QustSSE_Conditions6, QustSSE_Conditions7, SpelSSE_Conditions.</para></summary>
     Public Interface IBloque_Conditions
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Condition\CTDA\Type. Distinto de que el campo valga cero.</summary>
@@ -8654,7 +10617,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Conditions2, venga del record que venga.
-    ''' <para>Lo declaran igual: ClfmFO4_Conditions, HdptFO4_Conditions, IdleFO4_Conditions, QustFO4_Conditions, QustFO4_Conditions2, QustFO4_Conditions3, QustFO4_Conditions4, QustFO4_Conditions5, QustFO4_Conditions6, RaceFO4_Conditions, RaceFO4_Conditions2.</para></summary>
+    ''' <para>Lo declaran igual: ClfmFO4_Conditions, HdptFO4_Conditions, IdleFO4_Conditions, MgefFO4_Conditions, PerkFO4_Conditions, PerkFO4_Conditions2, QustFO4_Conditions, QustFO4_Conditions2, QustFO4_Conditions3, QustFO4_Conditions4, QustFO4_Conditions5, QustFO4_Conditions6, RaceFO4_Conditions, RaceFO4_Conditions2, SpelFO4_Conditions.</para></summary>
     Public Interface IBloque_Conditions2
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Condition\CTDA\Type. Distinto de que el campo valga cero.</summary>
@@ -9144,7 +11107,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Counters, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmaFO4_Counters, ArmaFO4_Counters2, ArmaFO4_Counters3, ArmaFO4_Counters4, ArmaSSE_Counters, ArmaSSE_Counters2, ArmaSSE_Counters3, ArmaSSE_Counters4, ArmoFO4_Counters, ArmoFO4_Counters2, ArmoFO4_Counters3, ArmoSSE_Counters, ArmoSSE_Counters2, ArmoSSE_Counters3, BptdFO4_Counters, BptdFO4_Counters2, BptdSSE_Counters, BptdSSE_Counters2, HdptFO4_Counters, HdptSSE_Counters, LvlnFO4_Counters, LvlnSSE_Counters, NpcFO4_Counters, NpcSSE_Counters, OmodFO4_Counters, RaceFO4_Counters, RaceFO4_Counters2, RaceFO4_Counters3, RaceFO4_Counters4, RaceFO4_Counters5, RaceSSE_Counters, RaceSSE_Counters2, RaceSSE_Counters3, RaceSSE_Counters4, RaceSSE_Counters5, RaceSSE_Counters6, RaceSSE_Counters7.</para></summary>
+    ''' <para>Lo declaran igual: ArmaFO4_Counters, ArmaFO4_Counters2, ArmaFO4_Counters3, ArmaFO4_Counters4, ArmaSSE_Counters, ArmaSSE_Counters2, ArmaSSE_Counters3, ArmaSSE_Counters4, ArmoFO4_Counters, ArmoFO4_Counters2, ArmoFO4_Counters3, ArmoSSE_Counters, ArmoSSE_Counters2, ArmoSSE_Counters3, ArtoFO4_Counters, ArtoSSE_Counters, BptdFO4_Counters, BptdFO4_Counters2, BptdSSE_Counters, BptdSSE_Counters2, EfshFO4_Counters, HdptFO4_Counters, HdptSSE_Counters, LvlnFO4_Counters, LvlnSSE_Counters, NpcFO4_Counters, NpcSSE_Counters, OmodFO4_Counters, RaceFO4_Counters, RaceFO4_Counters2, RaceFO4_Counters3, RaceFO4_Counters4, RaceFO4_Counters5, RaceSSE_Counters, RaceSSE_Counters2, RaceSSE_Counters3, RaceSSE_Counters4, RaceSSE_Counters5, RaceSSE_Counters6, RaceSSE_Counters7.</para></summary>
     Public Interface IBloque_Counters
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Counter. Distinto de que el campo valga cero.</summary>
@@ -9268,7 +11231,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Keywords, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_Keywords, ArmoFO4_Keywords2, ArmoSSE_Keywords, NpcFO4_Keywords, NpcFO4_Keywords2, NpcSSE_Keywords, QustFO4_Keywords, QustSSE_Keywords, RaceFO4_Keywords, RaceSSE_Keywords.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_Keywords, ArmoFO4_Keywords2, ArmoSSE_Keywords, ArtoFO4_Keywords, MgefFO4_Keywords, MgefSSE_Keywords, NpcFO4_Keywords, NpcFO4_Keywords2, NpcSSE_Keywords, QustFO4_Keywords, QustSSE_Keywords, RaceFO4_Keywords, RaceSSE_Keywords, SpelFO4_Keywords, SpelSSE_Keywords.</para></summary>
     Public Interface IBloque_Keywords
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Keyword. Distinto de que el campo valga cero.</summary>
@@ -9278,7 +11241,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Materials, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmaFO4_Materials, ArmaFO4_Materials2, ArmaFO4_Materials3, ArmaFO4_Materials4, ArmoFO4_Materials, ArmoFO4_Materials2, ArmoFO4_Materials3, BptdFO4_Materials, BptdFO4_Materials2, HdptFO4_Materials, LvlnFO4_Materials, NpcFO4_Materials, OmodFO4_Materials, RaceFO4_Materials, RaceFO4_Materials2, RaceFO4_Materials3, RaceFO4_Materials4, RaceFO4_Materials5.</para></summary>
+    ''' <para>Lo declaran igual: ArmaFO4_Materials, ArmaFO4_Materials2, ArmaFO4_Materials3, ArmaFO4_Materials4, ArmoFO4_Materials, ArmoFO4_Materials2, ArmoFO4_Materials3, ArtoFO4_Materials, BptdFO4_Materials, BptdFO4_Materials2, EfshFO4_Materials, HdptFO4_Materials, LvlnFO4_Materials, NpcFO4_Materials, OmodFO4_Materials, RaceFO4_Materials, RaceFO4_Materials2, RaceFO4_Materials3, RaceFO4_Materials4, RaceFO4_Materials5.</para></summary>
     Public Interface IBloque_Materials
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Material\File Hash. Distinto de que el campo valga cero.</summary>
@@ -9484,7 +11447,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Properties2, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_Properties, NpcFO4_Properties, QustFO4_Properties, QustFO4_Properties2, QustFO4_Properties3.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_Properties, MgefFO4_Properties, NpcFO4_Properties, PerkFO4_Properties, PerkFO4_Properties2, QustFO4_Properties, QustFO4_Properties2, QustFO4_Properties3.</para></summary>
     Public Interface IBloque_Properties2
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Property\propertyName. Distinto de que el campo valga cero.</summary>
@@ -9554,7 +11517,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Properties3, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoSSE_Properties, NpcSSE_Properties, QustSSE_Properties, QustSSE_Properties2.</para></summary>
+    ''' <para>Lo declaran igual: ArmoSSE_Properties, MgefSSE_Properties, NpcSSE_Properties, PerkSSE_Properties, QustSSE_Properties, QustSSE_Properties2.</para></summary>
     Public Interface IBloque_Properties3
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Property\propertyName. Distinto de que el campo valga cero.</summary>
@@ -9720,7 +11683,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Scripts, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_Scripts, NpcFO4_Scripts, QustFO4_Scripts.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_Scripts, MgefFO4_Scripts, NpcFO4_Scripts, PerkFO4_Scripts, QustFO4_Scripts.</para></summary>
     Public Interface IBloque_Scripts
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Script\ScriptName. Distinto de que el campo valga cero.</summary>
@@ -9738,7 +11701,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Scripts2, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoSSE_Scripts, NpcSSE_Scripts, QustSSE_Scripts.</para></summary>
+    ''' <para>Lo declaran igual: ArmoSSE_Scripts, MgefSSE_Scripts, NpcSSE_Scripts, PerkSSE_Scripts, QustSSE_Scripts.</para></summary>
     Public Interface IBloque_Scripts2
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Script\ScriptName. Distinto de que el campo valga cero.</summary>
@@ -9898,7 +11861,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Struct, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmoFO4_Struct, ArmoFO4_Struct2, NpcFO4_Struct, NpcFO4_Struct2, QustFO4_Struct, QustFO4_Struct2, QustFO4_Struct3, QustFO4_Struct4, QustFO4_Struct5, QustFO4_Struct6.</para></summary>
+    ''' <para>Lo declaran igual: ArmoFO4_Struct, ArmoFO4_Struct2, MgefFO4_Struct, MgefFO4_Struct2, NpcFO4_Struct, NpcFO4_Struct2, PerkFO4_Struct, PerkFO4_Struct2, PerkFO4_Struct3, PerkFO4_Struct4, QustFO4_Struct, QustFO4_Struct2, QustFO4_Struct3, QustFO4_Struct4, QustFO4_Struct5, QustFO4_Struct6.</para></summary>
     Public Interface IBloque_Struct
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Member\memberName. Distinto de que el campo valga cero.</summary>
@@ -9986,7 +11949,7 @@ Namespace Canon
     End Interface
 
     ''' <summary>Un bloque Textures, venga del record que venga.
-    ''' <para>Lo declaran igual: ArmaFO4_Textures, ArmaFO4_Textures2, ArmaFO4_Textures3, ArmaFO4_Textures4, ArmaSSE_Textures, ArmaSSE_Textures2, ArmaSSE_Textures3, ArmaSSE_Textures4, ArmoFO4_Textures, ArmoFO4_Textures2, ArmoFO4_Textures3, ArmoSSE_Textures, ArmoSSE_Textures2, ArmoSSE_Textures3, BptdFO4_Textures, BptdFO4_Textures2, BptdSSE_Textures, BptdSSE_Textures2, HdptFO4_Textures, HdptSSE_Textures, LvlnFO4_Textures, LvlnSSE_Textures, NpcFO4_Textures, NpcSSE_Textures, OmodFO4_Textures, RaceFO4_Textures, RaceFO4_Textures2, RaceFO4_Textures3, RaceFO4_Textures4, RaceFO4_Textures5, RaceSSE_Textures, RaceSSE_Textures2, RaceSSE_Textures3, RaceSSE_Textures4, RaceSSE_Textures5, RaceSSE_Textures6, RaceSSE_Textures7.</para></summary>
+    ''' <para>Lo declaran igual: ArmaFO4_Textures, ArmaFO4_Textures2, ArmaFO4_Textures3, ArmaFO4_Textures4, ArmaSSE_Textures, ArmaSSE_Textures2, ArmaSSE_Textures3, ArmaSSE_Textures4, ArmoFO4_Textures, ArmoFO4_Textures2, ArmoFO4_Textures3, ArmoSSE_Textures, ArmoSSE_Textures2, ArmoSSE_Textures3, ArtoFO4_Textures, ArtoSSE_Textures, BptdFO4_Textures, BptdFO4_Textures2, BptdSSE_Textures, BptdSSE_Textures2, EfshFO4_Textures, HdptFO4_Textures, HdptSSE_Textures, LvlnFO4_Textures, LvlnSSE_Textures, NpcFO4_Textures, NpcSSE_Textures, OmodFO4_Textures, RaceFO4_Textures, RaceFO4_Textures2, RaceFO4_Textures3, RaceFO4_Textures4, RaceFO4_Textures5, RaceSSE_Textures, RaceSSE_Textures2, RaceSSE_Textures3, RaceSSE_Textures4, RaceSSE_Textures5, RaceSSE_Textures6, RaceSSE_Textures7.</para></summary>
     Public Interface IBloque_Textures
         ReadOnly Property Node As WbNode
         ''' <summary>El record trae Texture\File Hash. Distinto de que el campo valga cero.</summary>

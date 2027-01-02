@@ -29,11 +29,7 @@ Friend Module SegmentVisibilityLaw
         Public Notices As List(Of (Id As PreviewModel.FrameNoticeId, Text As String))
     End Structure
 
-    ''' <summary>The reason texts (English, the app's UI), one owner. The loose piece's "drawn" suffix and the composite view's are the
-    ''' design's (s5_propuesta.md F4.2, F4.4, F4.6).</summary>
-    Friend Const DrawnHereSuffix As String = "; drawn here for editing"
-    Friend Const DrawnByCheckboxSuffix As String = "; drawn because Render hidden segments is on"
-
+    ''' <summary>The reason texts (English, the app's UI), one owner. That the checkbox shows it is said by the label of their kind (FrameNoticeKind.ShownBySegmentsBox).</summary>
     Friend Function Fo4OutsideText(n As Integer, zeroArea As Integer) As String
         Return $"Fallout 4 does not draw {n} triangle(s) of this shape (outside every segment; {zeroArea} of them with zero area)"
     End Function
@@ -42,7 +38,7 @@ Friend Module SegmentVisibilityLaw
 
     ''' <summary>S5 F7f (task 3, D-S5-9; diseno_t3.md 2): the parent segment's triangles no visible sub-segment covers.</summary>
     Friend Function Fo4ParentSegmentText(n As Integer) As String
-        Return $"Fallout 4 does not draw {n} triangle(s) of this piece when worn (a segment whose sub-segment is hidden draws only its visible sub-segments)"
+        Return $"Fallout 4 does not draw {n} triangle(s) of this piece when worn (in a segment with a hidden sub-segment)"
     End Function
 
     Friend Function SsePartFlagText(n As Integer) As String
@@ -50,11 +46,11 @@ Friend Module SegmentVisibilityLaw
     End Function
 
     Friend Function WornSegmentText(n As Integer) As String
-        Return $"Fallout 4 hides {n} segment(s) of this piece when worn (another worn item covers their slot, or the Pip-Boy's 60 / 160 swap)" & DrawnByCheckboxSuffix
+        Return $"Fallout 4 hides {n} segment(s) of this piece when worn (another worn item covers their slot, or the Pip-Boy's 60 / 160 swap)"
     End Function
 
     Friend Function WornPartitionText(n As Integer) As String
-        Return $"Skyrim SE hides {n} partition(s) of this piece when worn (another worn item covers their slot)" & DrawnByCheckboxSuffix
+        Return $"Skyrim SE hides {n} partition(s) of this piece when worn (another worn item covers their slot)"
     End Function
 
     ''' <summary>The law for <paramref name="shape"/>: <paramref name="isSse"/> the frame's game (the Skyrim SE branch, as the preview chose
@@ -113,7 +109,7 @@ Friend Module SegmentVisibilityLaw
         If nFuera > 0 AndAlso drawHidden Then
             Dim sinRangos = nFuera = fuera.Length
             r.Notices.Add((If(sinRangos, PreviewModel.FrameNoticeId.Fo4NoSegmentRangesShown, PreviewModel.FrameNoticeId.Fo4OutsideSegmentsShown),
-                           If(sinRangos, Fo4NoRangesText, Fo4OutsideText(nFuera, nCero)) & If(loose, DrawnHereSuffix, DrawnByCheckboxSuffix)))
+                           If(sinRangos, Fo4NoRangesText, Fo4OutsideText(nFuera, nCero))))
         End If
         ' S5 F7f (task 3, user decision D-S5-9 of 22-nov-2026; diseno_t3.md 2): the parent segment's triangles a hidden sub-segment leaves
         ' undrawn (0x1416C3538..3595 + 0x1416C3E40) of a worn piece (NPC Manager): as the game with the checkbox off, drawn +
@@ -126,7 +122,7 @@ Friend Module SegmentVisibilityLaw
             Next
             If nPadre > 0 Then
                 If drawHidden Then
-                    r.Notices.Add((PreviewModel.FrameNoticeId.Fo4ParentSegmentShown, Fo4ParentSegmentText(nPadre) & DrawnByCheckboxSuffix))
+                    r.Notices.Add((PreviewModel.FrameNoticeId.Fo4ParentSegmentShown, Fo4ParentSegmentText(nPadre)))
                 Else
                     If r.Hidden Is Nothing Then
                         Dim h0(subIdx.TriangleCount - 1) As Boolean
@@ -153,7 +149,7 @@ Friend Module SegmentVisibilityLaw
             ' "toggle-loose-off-draws-all" (--hidden-segments-toggle): drawn with it off.
             Dim oculta = (Not drawHidden AndAlso Not MutanteOn("toggle-loose-off-draws-all")) OrElse MutanteOn("loose-sse-partflag-hides")
             If oculta Then r.Hidden = pf.Hidden
-            If drawHidden Then r.Notices.Add((PreviewModel.FrameNoticeId.SsePartFlagOffShown, SsePartFlagText(pf.Partitions) & DrawnHereSuffix))
+            If drawHidden Then r.Notices.Add((PreviewModel.FrameNoticeId.SsePartFlagOffShown, SsePartFlagText(pf.Partitions)))
             Return
         End If
         ' The worn / head-part law, as the preview ran it before S5 (a mask, or the worn path: hideOutOfBand = OcclusionAsWornItem).

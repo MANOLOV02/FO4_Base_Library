@@ -565,7 +565,7 @@ Friend Class GroundShadowQuad
     ''' separado, no un radio.
     ''' <para>⛔ NO PASAR UN ESCALAR, Y MENOS EL RADIO DE UNA ESFERA ENVOLVENTE: es la media diagonal de la esfera
     ''' envolvente 3D, o sea que mete la ALTURA de la escena en el tamano de un quad que vive en el plano XY,
-    ''' y RECORTA LA CABEZA. Con el preset Studio (key a 25,88 grados) un cuerpo de 180 u proyecta una sombra
+    ''' y RECORTA LA CABEZA. Con una key a 25,88 grados un cuerpo de 180 u proyecta una sombra
     ''' de ~430 u: la punta cae a 0,90 del radio, el desvanecido arranca en 0,72 y la sombra de la CABEZA se
     ''' dibuja al ~28 %, apagandose antes de terminar — el mismo sintoma que la huella proyectada (AppShadowLaw.GroundFootprint)
     ''' existe para evitar, reintroducido dos capas mas abajo.</para>

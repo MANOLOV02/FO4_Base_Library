@@ -131,6 +131,9 @@ Public Class FilesDictionary_class
                                          gen0 As Integer) As Byte()
             If IsNothing(pack) OrElse IsLosseFile Then Return Array.Empty(Of Byte)
             If Me.ArchiveGen <> gen0 Then Return Array.Empty(Of Byte)
+#If DEBUG Then
+            GateReadLog?.Enqueue(FullPath)
+#End If
             Try
                 Return ExtraerEntrada(pack, Index)
             Catch
@@ -185,6 +188,9 @@ Public Class FilesDictionary_class
 
             Dim result As Byte() = Nothing
             Dim selloPublicable As SelloSuelto? = Nothing
+#If DEBUG Then
+            GateReadLog?.Enqueue(FullPath)
+#End If
 
             If IsLosseFile Then
                 If Not sello0.HasValue Then Return Array.Empty(Of Byte)
@@ -369,6 +375,11 @@ Public Class FilesDictionary_class
             ".dds", ".bgsm", ".bgem", ".nif", ".tri", ".txt", ".json", ".xml",
             ".ssf", ".sclp", ".hkx", ".hkt", ".ini", ".jslot", ".slot", ".pex", ".psc"}
         For Each ext In LocalizedStringExtensions.Todas
+            r.Add(ext)
+        Next
+        ' Fallout 4's geometry files of the precombined meshes (user's order of 29-dec-2026): loose, in the root of Data. Indexed to know where they are, never to read them whole: GetBytes is not
+        ' for them (PrecombinedStore)
+        For Each ext In PrecombinedStore.Extensions
             r.Add(ext)
         Next
         Return r
@@ -968,7 +979,32 @@ Public Class FilesDictionary_class
 
     ''' <summary>La <see cref="IdentidadDeLectura"/> de <paramref name="path"/> en este momento (ver su doc).</summary>
     Friend Shared Function IdentidadDeLecturaDe(path As String) As IdentidadDeLectura
-        Dim e = TryGetEntry(path)
+        Return IdentidadDeEntrada(TryGetEntry(path))
+    End Function
+
+    ''' <summary>The entry that has the bytes of a path now: the winning one, unless it is a loose file that is no longer on the disk; then, the best of the archives behind it, which is what
+    ''' <see cref="RemoveLooseEntry"/> would put back. It changes nothing in the dictionary. Its reader: <see cref="DataFile"/>.</summary>
+    Friend Shared Function LiveEntryOf(path As String) As File_Location
+        Dim winner = TryGetEntry(path)
+        If winner Is Nothing OrElse Not winner.IsLosseFile OrElse IO.File.Exists(IO.Path.Combine(FO4Path, winner.FullPath)) Then Return winner
+        Dim behind = GetOverriddenEntries(path).Where(Function(x) x IsNot Nothing AndAlso Not x.IsLosseFile).ToArray()
+        Dim best = BestOf(behind), now = TryGetEntry(path)
+        ' taken out by another thread between the two reads (RemoveLooseEntry): what was behind is the winning one now
+        If Not ReferenceEquals(now, winner) Then Return now
+        Return If(best < 0, Nothing, behind(best))
+    End Function
+
+    ''' <summary>The position of the entry that wins among several of one path, by the rule the dictionary is made with (<see cref="Resolve_Conflict"/>); -1 when there is none.</summary>
+    Private Shared Function BestOf(entries As File_Location()) As Integer
+        Dim best = -1
+        For i = 0 To entries.Length - 1
+            If entries(i) IsNot Nothing AndAlso (best < 0 OrElse Resolve_Conflict(entries(best), entries(i))) Then best = i
+        Next
+        Return best
+    End Function
+
+    ''' <summary>The <see cref="IdentidadDeLectura"/> of an entry now; Nothing, that of a path that is nowhere.</summary>
+    Friend Shared Function IdentidadDeEntrada(e As File_Location) As IdentidadDeLectura
         Dim r As New IdentidadDeLectura With {.Entrada = e}
         If e Is Nothing Then Return r
         If e.IsLosseFile Then
@@ -1168,6 +1204,10 @@ Public Class FilesDictionary_class
         Task.WaitAll(workers)
         Return Volatile.Read(emitted)
     End Function
+#If DEBUG Then
+    ''' <summary>DEBUG ONLY (ShadowGate --palette-read): the path of every file whose bytes are read from its archive or from the disk, not from the cache, while a gate holds the list.</summary>
+    Friend Shared GateReadLog As Concurrent.ConcurrentQueue(Of String) = Nothing
+#End If
     Public Shared Function GetMultipleFilesBytes(files As String()) As Byte()()
         If IsNothing(files) OrElse files.Length = 0 Then Return Array.Empty(Of Byte())()
 
@@ -1718,10 +1758,7 @@ Public Class FilesDictionary_class
     Private Shared Function TakeBestOverriddenEntryUnlocked(normalized As String) As File_Location
         Dim stack As ConcurrentStack(Of File_Location) = Nothing
         If Not _overriddenEntries.TryGetValue(normalized, stack) Then Return Nothing
-        Dim perdedores = stack.ToArray(), mejor = -1
-        For i = 0 To perdedores.Length - 1
-            If perdedores(i) IsNot Nothing AndAlso (mejor < 0 OrElse Resolve_Conflict(perdedores(mejor), perdedores(i))) Then mejor = i
-        Next
+        Dim perdedores = stack.ToArray(), mejor = BestOf(perdedores)
         If mejor < 0 Then Return Nothing
 #If DEBUG Then
         If Fo4GBufferConstants.GateMutantOn("fd-restore-last") Then mejor = 0

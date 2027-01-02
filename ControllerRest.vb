@@ -12,8 +12,8 @@ Imports NiflySharp.Enums
 ''' (0x1416CB23C..2AF / 0x140EF86D0) = phase.</para>
 ''' <para>Holes, declared: StartAnimations (0x1416CB020) activates inactive controllers; which loads call it is NOT TRACED - an
 ''' inactive controller writes nothing here (its Update returns at bit 3). A manager-controlled controller writes what the sequences
-''' that run put in its NiBlend* interpolator: in Skyrim SE the ones the model's own behavior graph holds at rest (SseOwnGraphLaw); without
-''' one - and in Fallout 4, where whether the engine starts a NiControllerSequence by itself is NOT TRACED - the count is 0 (0x1417442D7)
+''' that run put in its NiBlend* interpolator: the ones the model's own behavior graph holds at rest, in both games (SseOwnGraphLaw; Fallout 4
+''' 0x1413A7ED0 -&gt; 0x14080B980 -&gt; 0x141735BB0, RE-Tooling docs\art_object\re.md 1.6); without one the count is 0 (0x1417442D7)
 ''' and it writes nothing. TBC keys: the tangents the load fills (FloatTbcTangents, Point3Coefficients; ola 0c parte 2,
 ''' resultado5 R2). Several controllers on one variable: the chain order of UpdateControllers (0x1416CF440), last one wins -
 ''' DEDUCED from the call order. The controller's time: ControllerTimeAtRest, the one preamble of every Update; the derived key
@@ -508,7 +508,7 @@ Friend Module ControllerRestLaw
     ''' <summary>S6 F2.3: BlendState from the file, as the load leaves it. The flags lose bit 2 (COMPUTE_NORMALIZED_WEIGHTS, `and [+0x18],
     ''' 0xFB`: SSE 0x140F5BA17, FO4 0x141748C88). With bit 0 (MANAGER_CONTROLLED) the load stops after the threshold (SSE 0x140F5BB08..B0C,
     ''' FO4 0x141748D56..D5A) and the ctor's values stay: count 0, single index 0xFF, priorities 0x80, sums -FLT_MAX (SSE 0x140F5CD05..D3A,
-    ''' FO4 0x141749E3A..E6A), items without interpolator (SSE 0x140F5D44C, FO4 0x141748D10) - until a sequence of the manager runs: in Skyrim SE the ones the
+    ''' FO4 0x141749E3A..E6A), items without interpolator (SSE 0x140F5D44C, FO4 0x141748D10) - until a sequence of the manager runs: the ones the
     ''' model's own graph holds at rest (SseOwnGraphLaw.ActiveItems; pre-S7, the list of 19-dec point 3). Without it the file's count, index,
     ''' priorities, sums and items. Nothing = not determinable: an item's link to a block that is not an interpolator (the exe calls its
     ''' value slot all the same).</summary>
@@ -616,6 +616,17 @@ Friend Module ControllerRestLaw
             it(mejor).NormalizedWeight = 1.0F
         End If
         Return True
+    End Function
+
+    ''' <summary>The one item of a blend a reader that takes only one reads (FO4 0x141749A90, the particle emitter's): the single one, or the first of the highest normalized weight above 0; Nothing
+    ''' without any.</summary>
+    Friend Function HighestItem(s As BlendState) As BlendItem
+        If s.Count = 1 Then Return If(s.SingleIndex < s.Items.Length, s.Items(s.SingleIndex), Nothing)
+        Dim best As BlendItem = Nothing
+        For Each it In s.Items
+            If it.Interpolator IsNot Nothing AndAlso it.NormalizedWeight > If(best Is Nothing, 0.0F, best.NormalizedWeight) Then best = it
+        Next
+        Return best
     End Function
 
     ''' <summary>ComputeNormalizedWeightsFor2 (SSE 0x140F5CF10, FO4 0x14174A090): the first two items with an interpolator (SSE 0x140F5CF40..F67);
@@ -916,7 +927,7 @@ Friend Module ControllerRestLaw
     ''' without callers (V1) - also past the last key; type 5 (SSE 0x140F920C0 / FO4 0x14176F640) a step: ratio &gt;= 1.0 (comiss / jae) =&gt; key j,
     ''' else key i. Types 1 to 4: null entries, no writer (V2) - not applied, no notice (user decision P-v2-4, 2-dic-2026). Any other type
     ''' reads past the six entries: not determinable.</summary>
-    Private Function BoolQuery(kg As KeyGroup(Of Byte), t As Single, ByRef lastIdx As Integer, ByRef hole As String) As Byte?
+    Friend Function BoolQuery(kg As KeyGroup(Of Byte), t As Single, ByRef lastIdx As Integer, ByRef hole As String) As Byte?
         Dim k = kg.Keys, n = k.Count
         If n = 1 OrElse SameOrUnordered(t, NegMax) Then Return k(0).Value
         If lastIdx >= n Then hole = "a bool key query from an index past its keys: not determinable" : Return Nothing
@@ -1095,8 +1106,13 @@ Friend Structure RestOutsideWrite
         Me.Controller = controller : Me.Variable = variable : Me.Target = target : Me.Reason = reason
     End Sub
 
-    ''' <summary>The notice's text (UI in English), the game named.</summary>
-    Friend Function Text(isSse As Boolean) As String
+    ''' <summary>The notice's text (UI in English): which controller, and what it is on. What the engine does there is its detail.</summary>
+    Friend Function Text() As String
+        Return $"{Controller}{If(Variable.HasValue, $" var {Variable}", "")} does not belong on {Target} - not applied"
+    End Function
+
+    ''' <summary>The notice's detail: what the engine writes there, the game named.</summary>
+    Friend Function Detail(isSse As Boolean) As String
         Dim game = If(isSse, "Skyrim SE", "Fallout 4")
         If Reason Is Nothing AndAlso Not Variable.HasValue Then Return $"{Controller} on {Target}: {game} writes the alpha test threshold into a {Target}, not a NiAlphaProperty - not applied"
         ' S6 (user decisions P-I2-1 / P-I2-2 of 5-dec-2026): the Update writes [Target + the material's offset] with no type test (LinkObject SSE
@@ -1112,19 +1128,28 @@ End Structure
 Friend NotInheritable Class MaterialRest
     Public Shared ReadOnly None As New MaterialRest()
     ''' <summary>S6 F3.2: the floats written, by (variable, component) - a colour's R / G / B are components 0 / 1 / 2, any other variable
-    ''' component 0; the last write of a component wins (the chain order of the frame, ControladoresPorTarget).</summary>
-    Private ReadOnly _f As New Dictionary(Of (RestVariable, Integer), Single)
+    ''' component 0; the last write of a component wins (the chain order of the frame, ControladoresPorTarget).
+    ''' <para>By component, then by variable (RestVariable numbers its members from 0): a draw and the frame's notice ask every variable of every shape at every frame,
+    ''' and a component nothing writes has no array.</para></summary>
+    Private ReadOnly _f(2)() As Single?
+    Private Shared ReadOnly VariableCount As Integer = [Enum].GetValues(Of RestVariable)().Length
     Private ReadOnly _outside As New List(Of RestOutsideWrite)
 
     Friend Sub SetValue(v As RestVariable, x As Single)
-        _f((v, 0)) = x
+        SetComponent(v, 0, x)
     End Sub
     Friend Sub SetComponent(v As RestVariable, component As Integer, x As Single)
-        _f((v, component)) = x
+        If _f(component) Is Nothing Then _f(component) = New Single?(VariableCount - 1) {}
+        _f(component)(v) = x
     End Sub
     Friend Sub SetColour(v As RestVariable, x As OpenTK.Mathematics.Vector3)
-        _f((v, 0)) = x.X : _f((v, 1)) = x.Y : _f((v, 2)) = x.Z
+        SetComponent(v, 0, x.X) : SetComponent(v, 1, x.Y) : SetComponent(v, 2, x.Z)
     End Sub
+    ''' <summary>What is written on a component of a variable; Nothing: nothing.</summary>
+    Private Function Written(v As RestVariable, component As Integer) As Single?
+        Dim c = _f(component)
+        Return If(c Is Nothing, CType(Nothing, Single?), c(v))
+    End Function
     ''' <summary>S6 F3.2 (P-S6-1 / P-r2-1): a controller whose write is not applied, kept for the frame's notice.</summary>
     Friend Sub NoteOutside(w As RestOutsideWrite)
         _outside.Add(w)
@@ -1132,43 +1157,39 @@ Friend NotInheritable Class MaterialRest
 
     ''' <summary>The value at rest (component 0), or <paramref name="material"/> when no controller writes it.</summary>
     Public Function Value(v As RestVariable, material As Single) As Single
-        Dim x As Single
-        Return If(_f.TryGetValue((v, 0), x), x, material)
+        Return Written(v, 0).GetValueOrDefault(material)
     End Function
 
     ''' <summary>The colour at rest when a controller wrote its three components (0..1 floats, as the controller writes them), else Nothing -
     ''' a colour written by component composes over the material's through ColourAt.</summary>
     Public Function Colour(v As RestVariable) As OpenTK.Mathematics.Vector3?
-        Dim r, g, b As Single
-        If Not (_f.TryGetValue((v, 0), r) AndAlso _f.TryGetValue((v, 1), g) AndAlso _f.TryGetValue((v, 2), b)) Then Return Nothing
-        Return New OpenTK.Mathematics.Vector3(r, g, b)
+        Dim r = Written(v, 0), g = Written(v, 1), b = Written(v, 2)
+        If Not (r.HasValue AndAlso g.HasValue AndAlso b.HasValue) Then Return Nothing
+        Return New OpenTK.Mathematics.Vector3(r.Value, g.Value, b.Value)
     End Function
 
     ''' <summary>S6 F3.2: THE colour at rest composed by component - each component a controller wrote over <paramref name="material"/>'s
     ''' (effect float 1 / 2 / 3 on a lighting material write the specular's R / G / B alone, 0x14157BFCD..C01B).</summary>
     Public Function ColourAt(v As RestVariable, material As OpenTK.Mathematics.Vector3) As OpenTK.Mathematics.Vector3
-        Dim c = material, x As Single
-        If _f.TryGetValue((v, 0), x) Then c.X = x
-        If _f.TryGetValue((v, 1), x) Then c.Y = x
-        If _f.TryGetValue((v, 2), x) Then c.Z = x
-        Return c
+        Return New OpenTK.Mathematics.Vector3(Written(v, 0).GetValueOrDefault(material.X), Written(v, 1).GetValueOrDefault(material.Y),
+                                              Written(v, 2).GetValueOrDefault(material.Z))
     End Function
 
     ''' <summary>Is component <paramref name="component"/> of <paramref name="v"/> written?</summary>
     Public Function HasComponent(v As RestVariable, component As Integer) As Boolean
-        Return _f.ContainsKey((v, component))
+        Return Written(v, component).HasValue
     End Function
 
     ''' <summary>No variable written (the controllers not applied are not writes).</summary>
     Public ReadOnly Property IsEmpty As Boolean
         Get
-            Return _f.Count = 0
+            Return _f(0) Is Nothing AndAlso _f(1) Is Nothing AndAlso _f(2) Is Nothing
         End Get
     End Property
 
     ''' <summary>Does a controller write <paramref name="v"/> (any component)?</summary>
     Public Function Has(v As RestVariable) As Boolean
-        Return _f.ContainsKey((v, 0)) OrElse _f.ContainsKey((v, 1)) OrElse _f.ContainsKey((v, 2))
+        Return Written(v, 0).HasValue OrElse Written(v, 1).HasValue OrElse Written(v, 2).HasValue
     End Function
 
     ''' <summary>S6 F3.2: the controllers not applied (P-S6-1 / P-r2-1), in the frame's order.</summary>

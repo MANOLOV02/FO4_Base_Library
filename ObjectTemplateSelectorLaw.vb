@@ -445,10 +445,10 @@ Public Module ObjectTemplateSelectorLaw
                    If mismos Then
                        r.AddRange(guardados.Select(Function(g) g.Rango))
                    Else
-                       Dim cx = OmodRankLaw.ContextoDelExtra(combos, indice, ArmoAddonLaw.VersionDelNodo(combos(indice).Node), If(ctx, Contexto.Nulo), pm)
+                       Dim cx = OmodRankLaw.ContextoDelExtra(combos, indice, InstancePropertyLaw.VersionDelNodo(combos(indice).Node), If(ctx, Contexto.Nulo), pm)
                        Dim aj = OmodRankLaw.AjustesDe(pm)
                        For Each o In lista
-                           r.Add(OmodRankLaw.Rango(o, If(o Is Nothing, 0US, ArmoAddonLaw.VersionDelNodo(o.Node)), cx, True, aj, sorteo))
+                           r.Add(OmodRankLaw.Rango(o, If(o Is Nothing, 0US, InstancePropertyLaw.VersionDelNodo(o.Node)), cx, True, aj, sorteo))
                        Next
                    End If
                    If salida IsNot Nothing Then

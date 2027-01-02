@@ -89,7 +89,8 @@ Public Module PluginConstants
 
     ' MGEF, SCRL and DOBJ (S8): Skyrim SE's laws of the animations of two actors read its default objects (LeyDePareadosSse, SseMountLaw), and which races can be
     ' mounted hangs from the effect of the shout that tames a dragon. Nothing of Fallout 4 reads them.
-    Private ReadOnly SIGS_NPC_RENDERING_SSE As New HashSet(Of String)(SIGS_NPC_RENDERING_FO4.Concat({"MGEF", "SCRL", "DOBJ"}), StringComparer.Ordinal)
+    ' EFSH and RFCT: what the actor's permanent abilities show on it (AbilityVisualsLaw), with MGEF, SPEL, PERK and ARTO.
+    Private ReadOnly SIGS_NPC_RENDERING_SSE As New HashSet(Of String)(SIGS_NPC_RENDERING_FO4.Concat({"MGEF", "SCRL", "DOBJ", "EFSH", "RFCT"}), StringComparer.Ordinal)
 
     ''' <summary>The records NPC Manager reads, for the game chosen now: a caller asks for them when it loads, not before the game is chosen.</summary>
     Public ReadOnly Property SIGS_NPC_RENDERING As HashSet(Of String)

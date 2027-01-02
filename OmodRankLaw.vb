@@ -6,7 +6,7 @@ Option Explicit On
 ''' (extra 0x35), written by 0x1402506E0 (0x140250E70..8C) with 0x140434870 for EVERY entry of the list, in the list's order, after the
 ''' «Don't Use All» draws of phase 1 (0x140250884) and the phase-2 filter. The rank is the r9b the applier hands the property handlers of
 ''' that OMOD (0x140463CDE, 0x140463D04..08; the combination's own properties and its mothers' take 1, 0x140463981): the AddonIndex reads
-''' it (ArmoAddonLaw.AddonIndexOp).
+''' it (InstancePropertyLaw.OpEntera), and the color remapping index (OpFloat).
 ''' <para>The five iLootJoy* Settings: the winning GMST of the load order, else the exe's .data value (AjustesDelJuego, the one seat).</para>
 ''' <para>The context the law reads is the instance's (<see cref="ContextoDelExtra"/>): the selector's one with the combination chain's
 ''' fallbacks of 0x1402474C0.</para></summary>

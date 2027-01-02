@@ -133,7 +133,7 @@ Namespace Canon
             Dim problemas As New List(Of String)
             Dim def = WbSchema.Get(juego, "ARMO")
             If def Is Nothing Then
-                problemas.Add($"{juego}: el formato no declara ARMO")
+                problemas.Add($"{juego}: the format does not declare ARMO")
                 Return problemas
             End If
             Dim nombres As New HashSet(Of String)(StringComparer.Ordinal)
@@ -155,13 +155,13 @@ Namespace Canon
             Dim delHijo = MiembrosDelHijo(juego)
             For Each n In heredados
                 If Not nombres.Contains(n) Then
-                    problemas.Add($"{juego}: la tabla nombra '{n}' y la DEF del ARMO no tiene ese " &
-                                  "miembro. Ese campo se quedaria del lado del HIJO sin que nada falle.")
+                    problemas.Add($"{juego}: the table names '{n}' and the ARMO DEF has no such " &
+                                  "member. That field would stay on the CHILD's side without anything failing.")
                 End If
             Next
             For Each n In delHijo
                 If Not nombres.Contains(n) Then
-                    problemas.Add($"{juego}: '{n}' esta declarado del HIJO y la DEF no lo tiene.")
+                    problemas.Add($"{juego}: '{n}' is declared as the CHILD's and the DEF does not have it.")
                 End If
             Next
             For Each m In def.Members
@@ -169,8 +169,8 @@ Namespace Canon
                 If heredados.Contains(m.Name) OrElse delHijo.Contains(m.Name) Then Continue For
                 Dim u = TryCast(m, WbRUnionDef)
                 If u IsNot Nothing AndAlso u.Members.Any(Function(r) heredados.Contains(r.Name) OrElse delHijo.Contains(r.Name)) Then Continue For
-                problemas.Add($"{juego}: el miembro '{m.Name}' de la DEF no esta clasificado ni como " &
-                              "heredado ni como del hijo. Un campo sin lado declarado miente para siempre.")
+                problemas.Add($"{juego}: member '{m.Name}' of the DEF is classified neither as " &
+                              "inherited nor as the child's. A field with no declared side lies forever.")
             Next
             Return problemas
         End Function
@@ -205,11 +205,11 @@ Namespace Canon
             Dim efectiva = Materializar(hijo, actual)
             If efectiva Is Nothing Then
                 Throw New InvalidOperationException(
-                    $"ArmoEfectivo: la materializacion de {formID:X8} contra su terminal fallo. " &
-                    "⛔ Esto NO es ninguno de los casos degenerados de la cadena — esos ya salieron por " &
-                    "el `ReferenceEquals` de arriba o materializaron contra el ultimo eslabon resuelto. " &
-                    "Es el arbol o el contexto en Nothing, y devolver la cruda aca reintroduciria el " &
-                    "defecto en silencio.")
+                    $"ArmoEfectivo: materializing {formID:X8} against its terminal failed. " &
+                    "⛔ This is NOT one of the chain's degenerate cases — those already left through " &
+                    "the `ReferenceEquals` above or were materialized against the last resolved link. " &
+                    "It is a tree or a context that is Nothing, and returning the raw view here would bring the " &
+                    "defect back silently.")
             End If
             Return efectiva
         End Function

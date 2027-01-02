@@ -316,29 +316,18 @@ Public Module LmHairColorLutLoader
         End Get
     End Property
 
-    ''' <summary>Forma canónica de un Data\ para poder compararlo. Comparar el TEXTO CRUDO no sirve (ver
-    ''' también el <c>SamePath</c> del CLI): <c>--data F:/x/Data</c> —como lo tipea un script— y el
-    ''' <c>DataPath</c> del config (<c>F:\x\Data</c>) son LA MISMA carpeta y difieren como string. Sin
-    ''' canonicalizar, cada cruce entre el camino de la malla (que resuelve por Config_App) y el del bake (que
-    ''' recibe el --data) da "distinto" y fuerza un rescan completo del registro —
-    ''' <c>BuildRaceEditorIdIndex</c> recorre TODOS los RACE del load order— por NPC.</summary>
-    Private Function CanonicalDataPath(dataPath As String) As String
-        If String.IsNullOrWhiteSpace(dataPath) Then Return ""
-        Dim t = dataPath.Trim()
-        Try
-            t = Path.GetFullPath(t)
-        Catch
-            t = t.Replace("/"c, "\"c)
-        End Try
-        Return t.TrimEnd("\"c, "/"c)
-    End Function
+    ''' <summary>La carpeta de las listas, relativa a Data (CharGenInterface.cpp:652). f4ee abre cada una por el sistema de recursos (:1223): suelta o adentro de un .ba2
+    ''' (<see cref="DataFile"/>).</summary>
+    Private Const LutsDir As String = "F4SE\Plugins\F4EE\LUTs"
 
     ''' <summary>¿Ya esta cargado, y del MISMO Data\ que se pide? Un dataPath realmente distinto obliga a
     ''' recargar; uno que sólo difiere en la forma de escribirlo, no.</summary>
     Private Function IsLoadedFor(dataPath As String) As Boolean
         Dim reg = Threading.Volatile.Read(_registry)
         If reg Is Nothing Then Return False
-        Return String.Equals(reg.SourceDataPath, CanonicalDataPath(dataPath), StringComparison.OrdinalIgnoreCase)
+        ' La misma carpeta escrita de otra forma (--data F:/x/Data contra el F:\x\Data del config) no es otra: sin eso, cada cruce entre el camino de la malla y el del bake
+        ' rearmaría el registro entero, con todas las razas del load order, por NPC.
+        Return String.Equals(reg.SourceDataPath, DataFile.CanonicalFolder(dataPath), StringComparison.OrdinalIgnoreCase)
     End Function
 
     ''' <summary>Sobrecarga de la app: resuelve el Data\ del <see cref="Config_App"/> global.</summary>
@@ -356,7 +345,7 @@ Public Module LmHairColorLutLoader
         ' sobrecarga de la app cuando Config_App todavía no resolvió el exe del juego) dejaría a TODOS los
         ' consumidores posteriores sin LUTs, en silencio. Un Data\ válido sin carpeta LUTs\ sí publica
         ' (registro vacío legítimo, y se cachea).
-        ' IsNullOrWhiteSpace, igual que CanonicalDataPath. Con IsNullOrEmpty, un path de sólo espacios
+        ' IsNullOrWhiteSpace, igual que DataFile.CanonicalFolder. Con IsNullOrEmpty, un path de sólo espacios
         ' pasaba esta guarda y publicaba un registro VACÍO cuya SourceDataPath canonicaliza a "" — y a partir
         ' de ahí IsLoadedFor(Nothing) lo daba por cargado, dejando a todos los consumidores sin LUTs para el
         ' resto de la sesión. Las dos guardas tienen que usar el mismo criterio de "vacío".
@@ -381,21 +370,20 @@ Public Module LmHairColorLutLoader
                     ' dataPath ya viene garantizado no vacío por la guarda de arriba.
                     enabled = ReadExtendedLutsIni(dataPath)
                     If enabled Then
-                        Dim baseDir = Path.Combine(dataPath, "F4SE", "Plugins", "F4EE", "LUTs")
-                        If Directory.Exists(baseDir) Then
-                            Dim raceIdx = BuildRaceEditorIdIndex(pluginManager)
-                            For Each plugin In pluginManager.Plugins
-                                Dim p = Path.Combine(baseDir, plugin.FileName, "haircolors.json")
-                                If Not File.Exists(p) Then Continue For
-                                If plugin.IsESL Then
-                                    ' Ver la nota de ESL del encabezado: acá SÍ resuelve, en el juego no.
-                                    ' Se avisa para que un "en la app se ve y en el juego no" tenga explicación.
-                                    Dim nm = plugin.FileName
-                                    Logger.LogLazy(Function() $"[LM-HAIRLUT] '{nm}' es ESL: f4ee no puede registrar estos colores en el juego (desborde de GetPartialIndex()<<16). Los resolvemos igual, a propósito.")
-                                End If
-                                LoadHairColorFile(p, plugin.FileName, pluginManager, raceIdx, lutMap, luts, flagged, byRace)
-                            Next
-                        End If
+                        Dim raceIdx As Dictionary(Of String, Boolean()) = Nothing
+                        For Each plugin In pluginManager.Plugins
+                            Dim p = Path.Combine(LutsDir, plugin.FileName, "haircolors.json")
+                            Dim bytes = DataFile.TryReadBytes(p, dataPath, "LM-HAIRLUT")
+                            If bytes Is Nothing Then Continue For
+                            If plugin.IsESL Then
+                                ' Ver la nota de ESL del encabezado: acá SÍ resuelve, en el juego no.
+                                ' Se avisa para que un "en la app se ve y en el juego no" tenga explicación.
+                                Dim nm = plugin.FileName
+                                Logger.LogLazy(Function() $"[LM-HAIRLUT] '{nm}' es ESL: f4ee no puede registrar estos colores en el juego (desborde de GetPartialIndex()<<16). Los resolvemos igual, a propósito.")
+                            End If
+                            If raceIdx Is Nothing Then raceIdx = BuildRaceEditorIdIndex(pluginManager)
+                            LoadHairColorFile(p, bytes, plugin.FileName, pluginManager, raceIdx, lutMap, luts, flagged, byRace)
+                        Next
                     Else
                         Logger.LogLazy(Function() "[LM-HAIRLUT] [CharGen] bExtendedLUTs=0 en f4ee.ini: el sistema de LUTs extendidas está APAGADO, no se lee ningún haircolors.json.")
                     End If
@@ -406,7 +394,7 @@ Public Module LmHairColorLutLoader
             End Try
 
             ' UNA sola publicación, al final: hasta acá ningún otro hilo puede ver un registro a medias.
-            Threading.Volatile.Write(_registry, New LutRegistry(lutMap, luts, flagged, byRace, enabled, CanonicalDataPath(dataPath)))
+            Threading.Volatile.Write(_registry, New LutRegistry(lutMap, luts, flagged, byRace, enabled, DataFile.CanonicalFolder(dataPath)))
 
             Dim nColors = lutMap.Count, nLuts = luts.Count
             Logger.LogLazy(Function() $"[LM-HAIRLUT] registro cargado: {nColors} color form(s) → {nLuts} LUT(s) distintas")
@@ -503,7 +491,7 @@ Public Module LmHairColorLutLoader
     ''' <c>Json::Reader</c> de f4ee (<see cref="Jsoncpp.LeerF4ee"/>) - si no parsea (:1232-1234, una coma final, un BOM)
     ''' el archivo entero no carga nada -, y cada valor con la conversion que llama f4ee sobre el arbol (Jsoncpp). Una
     ''' entrada cuya conversion lanza se descarta entera (el try/catch por item, :1244/:1349).</summary>
-    Private Sub LoadHairColorFile(filePath As String, pluginFileName As String, pluginManager As PluginManager,
+    Private Sub LoadHairColorFile(filePath As String, bytes As Byte(), pluginFileName As String, pluginManager As PluginManager,
                                   raceIdx As Dictionary(Of String, Boolean()),
                                   lutMap As Dictionary(Of UInteger, String),
                                   luts As HashSet(Of String),
@@ -512,7 +500,7 @@ Public Module LmHairColorLutLoader
         Dim raiz As Jsoncpp.JsonValor
         Try
             Dim transcodificado As Boolean, motivo As String = Nothing
-            raiz = Jsoncpp.LeerF4ee(Jsoncpp.BytesComoLosVeJsoncpp(File.ReadAllBytes(filePath), transcodificado), motivo)
+            raiz = Jsoncpp.LeerF4ee(Jsoncpp.BytesComoLosVeJsoncpp(bytes, transcodificado), motivo)
             If raiz Is Nothing Then
                 Dim m0 = motivo, fpA = filePath
                 Logger.LogLazy(Function() $"[LM-HAIRLUT] '{fpA}': Json::Reader lo rechaza ({m0}); f4ee no carga nada del archivo (CharGenInterface.cpp:1232-1234).")

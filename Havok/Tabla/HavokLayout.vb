@@ -246,8 +246,8 @@ Namespace Havok.Canon
                                        sizes As Dictionary(Of String, Integer)) As HavokLayout
             If sizes Is Nothing Then
                 Throw New ArgumentNullException(NameOf(sizes),
-                    "una tabla externa sin tamanos emitidos haria que `SizeOfClass` contestara con " &
-                    "otra ley que la del juego. Ver `HkSizesCK`.")
+                    "an external table without emitted sizes would make `SizeOfClass` answer with " &
+                    "another law than the game's. See `HkSizesCK`.")
             End If
             Return New HavokLayout(tag, sha, stamp, rows, enums, memberFlagValues, typeTable, sizes)
         End Function
@@ -749,8 +749,8 @@ Namespace Havok.Canon
             Dim o = Offset(className, memberPath)
             If o < 0 Then
                 Throw New InvalidOperationException(
-                    $"[HavokLayout/{Tag}] no existe '{className}.{memberPath}' en la tabla canonica " &
-                    $"({ClassCount} clases, exe {SourceStamp}). Regenerar con Tools/HavokLayoutGen.")
+                    $"[HavokLayout/{Tag}] '{className}.{memberPath}' does not exist in the canonical table " &
+                    $"({ClassCount} classes, exe {SourceStamp}). Regenerate with Tools/HavokLayoutGen.")
             End If
             Return o
         End Function
@@ -816,7 +816,7 @@ Namespace Havok.Canon
         End Function
 
         Public Overrides Function ToString() As String
-            Return $"HavokLayout[{Tag}] {ClassCount} clases, exe {SourceStamp}"
+            Return $"HavokLayout[{Tag}] {ClassCount} classes, exe {SourceStamp}"
         End Function
 
     End Class

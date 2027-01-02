@@ -484,8 +484,8 @@
                 Dim hasta = IndiceDelNombrado(miembros, g.Hasta)
                 If marcas.Any(Function(k) k < 0) OrElse hasta < 0 Then
                     Throw New InvalidOperationException(
-                        $"WbEdit.GruposDeSecciones: la fila de {g.Registro} ({String.Join(", ", g.Marcadores.Select(Function(m) m.Firma & " '" & m.Nombre & "'"))}) " &
-                        "no resuelve contra la declaracion del esquema.")
+                        $"WbEdit.GruposDeSecciones: the row of {g.Registro} ({String.Join(", ", g.Marcadores.Select(Function(m) m.Firma & " '" & m.Nombre & "'"))}) " &
+                        "does not resolve against the schema's declaration.")
                 End If
                 If indice < marcas(0) OrElse indice >= hasta Then Continue For
                 Return marcas.Where(Function(k) k <> indice).ToArray()
@@ -1001,8 +1001,8 @@
             Dim memberIdx = MemberIndexOf(def, nodo)
             If memberIdx < 0 Then
                 Throw New InvalidOperationException(
-                    $"InsertarEnPosicionDeclarada: el nodo '{If(nodo.Signature, nodo.Def?.Name)}' no " &
-                    $"corresponde a ningún miembro de {def.Signature}, así que no tiene posición declarada.")
+                    $"InsertarEnPosicionDeclarada: node '{If(nodo.Signature, nodo.Def?.Name)}' does not " &
+                    $"match any member of {def.Signature}, so it has no declared position.")
             End If
 
             Dim insertAt = root.Children.Count
@@ -1014,9 +1014,9 @@
                 Dim idx = MemberIndexOf(def, root.Children(c))
                 If idx < 0 Then
                     Throw New InvalidOperationException(
-                        $"InsertarEnPosicionDeclarada({If(nodo.Signature, nodo.Def?.Name)}): no puedo ubicar " &
-                        $"el subrecord '{root.Children(c).Signature}' en los miembros de {def.Signature}; " &
-                        "insertar a ciegas corrompería el record.")
+                        $"InsertarEnPosicionDeclarada({If(nodo.Signature, nodo.Def?.Name)}): cannot place " &
+                        $"subrecord '{root.Children(c).Signature}' among the members of {def.Signature}; " &
+                        "inserting blindly would corrupt the record.")
                 End If
                 If idx > memberIdx Then
                     insertAt = c

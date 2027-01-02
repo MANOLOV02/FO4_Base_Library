@@ -236,7 +236,7 @@ Friend Module AppShadowLaw
     ''' <summary>THE FRAMING OF ONE LIGHT (v3 §4.2-§4.4), a function of (the drawn box, the casters' depth extent on the light, the selector, the rig's Softness) and of
     ''' nothing else: no camera, no history (§4.2 "Sin histéresis"); with "follow" the light turns and D does not change.
     ''' <list type="bullet">
-    ''' <item><paramref name="drawnMin"/> / <paramref name="drawnMax"/>: the box of what the frame draws (PreviewModel.DrawsShape) united with the casters' (ShadowCasterCut),
+    ''' <item><paramref name="drawnMin"/> / <paramref name="drawnMax"/>: the casters' box (ShadowCasterCut) united with the one of what the frame draws and receives (PreviewModel.ReceivesShadow; user decision of 31-dec-2026),
     ''' their final positions (§4.2; not the engine's sphere).</item>
     ''' <item><paramref name="casterMin"/> / <paramref name="casterMax"/>: the box the emitter's vertex stage can reach from the frame's eye (adenda 11 rev-f40:
     ''' the casters' boxes WITH the eye term of E-F0-2, P = M p + (1 - s) E, t = 1 - s ranging over [t_min, t_max] of each caster's referenced vertices as the VS
@@ -341,7 +341,7 @@ Friend Module AppShadowLaw
         Return dirToLight.Z > 0.0F
     End Function
 
-    ''' <summary>THE GROUND'S FOOTPRINT OF ONE LIGHT (v3 §4.6 "Encuadre por luz" and "Cotas numéricas"): the box of what is drawn united with the shadow of
+    ''' <summary>THE GROUND'S FOOTPRINT OF ONE LIGHT (v3 §4.6 "Encuadre por luz" and "Cotas numéricas"): the box of what casts or receives (<see cref="Fit"/>'s drawn box) united with the shadow of
     ''' each of its 8 corners on the floor's plane z = <paramref name="groundZ"/> - p = c - L t, t = (c.z - groundZ) / L.z, in double, the corners with
     ''' t &gt; 0 -, each projected point clipped to the declared floor square (centre the world's origin, half side <paramref name="floorHalf"/>, FloorRenderer)
     ''' BEFORE it becomes a binary32 of a large world, and z extended to the plane. Lo que cae fuera del cuadrado no tiene suelo donde verse. So its

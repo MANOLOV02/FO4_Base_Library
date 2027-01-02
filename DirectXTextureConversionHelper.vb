@@ -44,10 +44,10 @@ Public Module DirectXTextureConversionHelper
         Optional compressFlags As Integer = 0,
         Optional alphaThreshold As Single = 0.5F) As Byte()
         ArgumentNullException.ThrowIfNull(sourceBitmap)
-        If sourceBitmap.Width <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(sourceBitmap), "Width debe ser > 0.")
-        If sourceBitmap.Height <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(sourceBitmap), "Height debe ser > 0.")
+        If sourceBitmap.Width <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(sourceBitmap), "Width must be > 0.")
+        If sourceBitmap.Height <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(sourceBitmap), "Height must be > 0.")
         If outputDxgiFormat <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(outputDxgiFormat), "The output DXGI format is not valid.")
-        If generatedMipLevels < 0 Then Throw New ArgumentOutOfRangeException(NameOf(generatedMipLevels), "generatedMipLevels debe ser >= 0.")
+        If generatedMipLevels < 0 Then Throw New ArgumentOutOfRangeException(NameOf(generatedMipLevels), "generatedMipLevels must be >= 0.")
         If generateMipMaps AndAlso mipmaps IsNot Nothing Then Throw New ArgumentException("Do not combine explicit mipmaps with generateMipMaps=True.", NameOf(mipmaps))
 
         Dim mipChain As New List(Of Bitmap) From {sourceBitmap}
@@ -144,14 +144,14 @@ Public Module DirectXTextureConversionHelper
         Optional compressFlags As Integer = 0,
         Optional alphaThreshold As Single = 0.5F) As Byte()
 
-        If width <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(width), "Width debe ser > 0.")
-        If height <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(height), "Height debe ser > 0.")
+        If width <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(width), "Width must be > 0.")
+        If height <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(height), "Height must be > 0.")
         ArgumentNullException.ThrowIfNull(bgraPixels)
         Dim expectedLength = Math.BigMul(width, height) * 4L
         If expectedLength > Integer.MaxValue Then Throw New ArgumentOutOfRangeException(NameOf(bgraPixels), "The BGRA buffer exceeds the maximum supported size.")
         If bgraPixels.Length <> CInt(expectedLength) Then Throw New ArgumentException($"The BGRA buffer must be {expectedLength} bytes but got {bgraPixels.Length}.", NameOf(bgraPixels))
         If outputDxgiFormat <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(outputDxgiFormat), "The output DXGI format is not valid.")
-        If generatedMipLevels < 0 Then Throw New ArgumentOutOfRangeException(NameOf(generatedMipLevels), "generatedMipLevels debe ser >= 0.")
+        If generatedMipLevels < 0 Then Throw New ArgumentOutOfRangeException(NameOf(generatedMipLevels), "generatedMipLevels must be >= 0.")
 
         ' ÚNICO entry point que fuerza el paralelismo del códec; los otros dos respetan lo que pida el
         ' caller. Ver ResolveCompressFlags.
@@ -227,7 +227,7 @@ Public Module DirectXTextureConversionHelper
 
         If sourceDdsBytes Is Nothing OrElse sourceDdsBytes.Length = 0 Then Throw New ArgumentException("The input DDS bytes are required.", NameOf(sourceDdsBytes))
         If outputDxgiFormat <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(outputDxgiFormat), "The output DXGI format is not valid.")
-        If generatedMipLevels < 0 Then Throw New ArgumentOutOfRangeException(NameOf(generatedMipLevels), "generatedMipLevels debe ser >= 0.")
+        If generatedMipLevels < 0 Then Throw New ArgumentOutOfRangeException(NameOf(generatedMipLevels), "generatedMipLevels must be >= 0.")
 
         Dim loadedTextures = Loader.LoadTextures({sourceDdsBytes}, useCompress:=True, forceOpenGL:=False)
         If loadedTextures Is Nothing OrElse loadedTextures.Count = 0 OrElse loadedTextures(0) Is Nothing Then
@@ -302,7 +302,7 @@ Public Module DirectXTextureConversionHelper
         Optional alphaThreshold As Single = 0.5F) As Byte()
 
         ArgumentNullException.ThrowIfNull(loadedTexture)
-        If generatedMipLevels < 0 Then Throw New ArgumentOutOfRangeException(NameOf(generatedMipLevels), "generatedMipLevels debe ser >= 0.")
+        If generatedMipLevels < 0 Then Throw New ArgumentOutOfRangeException(NameOf(generatedMipLevels), "generatedMipLevels must be >= 0.")
         If Not loadedTexture.Loaded Then Throw New ArgumentException("The loaded texture is not marked as Loaded.", NameOf(loadedTexture))
         If loadedTexture.Levels Is Nothing OrElse loadedTexture.Levels.Count = 0 Then
             Throw New ArgumentException("The loaded texture has no subresources in Levels.", NameOf(loadedTexture))
@@ -775,9 +775,9 @@ Public Module DirectXTextureConversionHelper
 
     Private Sub ValidateRequest(request As DxTextureConversionRequest)
         ArgumentNullException.ThrowIfNull(request)
-        If request.Width <= 0 Then Throw New ArgumentOutOfRangeException("Width", "Width debe ser > 0.")
-        If request.Height <= 0 Then Throw New ArgumentOutOfRangeException("Height", "Height debe ser > 0.")
-        If request.ArraySize <= 0 Then Throw New ArgumentOutOfRangeException("ArraySize", "ArraySize debe ser > 0.")
+        If request.Width <= 0 Then Throw New ArgumentOutOfRangeException("Width", "Width must be > 0.")
+        If request.Height <= 0 Then Throw New ArgumentOutOfRangeException("Height", "Height must be > 0.")
+        If request.ArraySize <= 0 Then Throw New ArgumentOutOfRangeException("ArraySize", "ArraySize must be > 0.")
 
         If request.AutoGenerateMipMaps Then
             If request.MipLevels < 0 Then Throw New ArgumentOutOfRangeException("MipLevels", "MipLevels must be >= 0 when AutoGenerateMipMaps = True.")

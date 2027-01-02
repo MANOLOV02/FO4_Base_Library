@@ -24,14 +24,6 @@ Public Class HkxAnimationPlayer
     Private ReadOnly _session As HkxPoseImportSession
     Private ReadOnly _clock As New Stopwatch()
     Private _startFrame As Integer = 0
-''' <summary>Primer frame REPRODUCIBLE: el motor no muestra el tramo que recorta
-''' hkbClipGenerator::cropStartAmountLocalTime.</summary>
-    Private _firstFrame As Integer = 0
-''' <summary>Ultimo frame reproducible. ⛔ -1 significa "hasta FrameCount-1", NO "frame -1": los dos
-''' consumidores que crean el player sin llamar nunca a SetPlayableRange (Wardrobe_Manager\
-''' HkxPoseImport_Form.vb) tienen que comportarse EXACTAMENTE
-''' como antes. Con 0 quedarian congelados en el frame 0.</summary>
-    Private _lastFrame As Integer = -1
 ''' <summary>El clip rebota en vez de loopear (hkbClipGenerator mode 3 = PING_PONG). Medido: 1 clip en
 ''' 14.477 (tailbehavior.hkx :: 1HM_WalkForward, SSE) — y no es un accidente de autoria: es un barrido
 ''' de COLA, que es el caso de uso canonico. Default False = comportamiento de siempre.</summary>
@@ -105,16 +97,14 @@ Public Class HkxAnimationPlayer
     ''' <summary>Frame que corresponde mostrar AHORA según el reloj real y <see cref="TargetFps"/>
     ''' (loopeado). Devuelve -1 si no hay animación.</summary>
     Public Function FrameForNow() As Integer
-        ' ⛔ El guard va ANTES de RangoReproducible(): es CONTRATO. Los reproductores y
+        ' ⛔ El guard es CONTRATO. Los reproductores y
         ' OnAppIdle leen el -1 como "no hay animacion". Y sin el, count = 0 daria largo = 0 y el modulo
         ' tiraria DivideByZeroException dentro de un bucle Application.Idle, donde no hay Try que la agarre.
         Dim count = FrameCount
         If count <= 0 Then Return -1
-        Dim r = RangoReproducible()
-        Dim largo As Long = CLng(r.hi) - CLng(r.lo) + 1L
-        ' ⛔ <= 1, no <= 0: con largo = 1 la rama ping-pong haria Mod 0. Y devuelve r.lo, no 0: con crop,
-        ' el unico frame reproducible puede no ser el 0.
-        If largo <= 1 Then Return r.lo
+        Dim largo As Long = count
+        ' ⛔ <= 1, no <= 0: con largo = 1 la rama ping-pong haria Mod 0.
+        If largo <= 1 Then Return 0
 
         ' ⛔ El SIGNO del fps se conserva: es lo que reproduce el clip al REVES. Bethesda autora la
         ' animacion hacia atras apuntando a la de adelante con playbackSpeed -1
@@ -132,11 +122,7 @@ Public Class HkxAnimationPlayer
         Dim pasos As Long = CLng(Math.Floor(_clock.Elapsed.TotalSeconds * Math.Abs(fps)))
         Dim elapsedFrames As Long = If(fps < 0.0, -pasos, pasos)
 
-        ' ⛔ El modulo va sobre el OFFSET dentro del rango, no sobre el frame absoluto:
-        ' `lo + ((_startFrame + n) Mod largo)` esta MAL. Contraejemplo con el peor crop real de FO4: 260
-        ' frames a 30 fps, cropStart 6,667 s => lo=200, hi=259, largo=60. En t=0 con _startFrame=200 daria
-        ' 200 + (200 Mod 60) = 220: arranca 20 frames adelante y nunca muestra 200-219.
-        Dim bruto As Long = CLng(_startFrame) - CLng(r.lo) + elapsedFrames
+        Dim bruto As Long = CLng(_startFrame) + elapsedFrames
         Dim off As Long
         If PingPong Then
             ' Onda TRIANGULAR: 0,1,...,N-1,N-2,...,1,0,1,... El periodo es 2*(N-1), no 2*N, porque los
@@ -152,7 +138,7 @@ Public Class HkxAnimationPlayer
             off = bruto Mod largo
             If off < 0 Then off += largo
         End If
-        Return CInt(CLng(r.lo) + off)
+        Return CInt(off)
     End Function
 
     ''' <summary>La pose de ese frame. ⛔ SIN CACHE PROPIA: `HkxPoseImportSession.BuildPose` ya
@@ -165,7 +151,7 @@ Public Class HkxAnimationPlayer
 
     ''' <summary>La pose en el tiempo <paramref name="t"/> (segundos del clip) muestreada por el `.exe`
     ''' (<see cref="HkxPoseImportSession.BuildPoseAtTime"/>). El tiempo va tal cual: el muestreador hace
-    ''' su propio recorte (0x1419B1893) y no se le aplica el rango reproducible de este reproductor.</summary>
+    ''' su propio recorte (0x1419B1893).</summary>
     Public Function PoseAtTime(t As Single) As Poses_class
         If _session Is Nothing Then Return Nothing
         Return _session.BuildPoseAtTime(t, _poseName, collectDiagnostics:=False)?.Pose
@@ -254,113 +240,7 @@ Public Class HkxAnimationPlayer
                                         wRemoveMsg As UInteger) As Boolean
     End Function
 
-''' <summary>Primer frame que el motor reproduce de verdad.</summary>
-    Public ReadOnly Property FirstPlayableFrame As Integer
-        Get
-            Return RangoReproducible().lo
-        End Get
-    End Property
-
-''' <summary>Ultimo frame que el motor reproduce de verdad.</summary>
-    Public ReadOnly Property LastPlayableFrame As Integer
-        Get
-            Return RangoReproducible().hi
-        End Get
-    End Property
-
-''' <summary>Rango de frames que el motor REALMENTE reproduce. Una sola ley, leida por
-''' <see cref="FrameForNow"/>, <see cref="ClampFrame"/> y las dos propiedades de arriba.
-''' <para>⛔ Con FrameCount = 0 devuelve (lo, lo) — un indice que NO EXISTE — porque el `If hi &lt; lo`
-''' de abajo lo colapsa. Por eso los dos llamadores conservan su propio guard de count: no se puede
-''' deducir "no hay frames" del rango que devuelve esta funcion.</para></summary>
-    Private Function RangoReproducible() As (lo As Integer, hi As Integer)
-        Dim count = FrameCount
-        Dim lo = Math.Max(0, _firstFrame)
-        Dim hi = If(_lastFrame < 0, count - 1, Math.Min(_lastFrame, count - 1))
-        If hi < lo Then hi = lo
-        Return (lo, hi)
-    End Function
-
-''' <summary>LA ley del crop, en UN solo lugar: dado lo que declara el hkbClipGenerator y lo que trae
-''' el archivo de animacion, decide si el recorte se puede honrar y cual es el rango que queda.
-''' <para>⛔ La usan DOS consumidores y por eso vive suelta: <see cref="SetPlayableRange"/> (que aplica
-''' el rango) y BehaviorClipEnumerator.DetectHkxFlags (que solo quiere el booleano, para que el picker
-''' pueda avisar ANTES de elegir el clip). Calcularla dos veces la haria divergir sin que ningun gate
-''' lo vea: el picker diria "crop ignorado" y el player lo honraria, o al reves.</para>
-''' <para>⛔ La validez se decide en SEGUNDOS, ANTES de dividir. Si se decidiera despues (comparando
-''' lo contra hi) el redondeo podria fabricar un rango de 1 frame donde el clip no tiene ninguno.
-''' Medido: los 38 clips de FO4 cuyo crop deja el rango vacio caen los 38 por esta guarda.</para>
-''' <para>⛔ NaN: `cropStart >= dur - cropEnd` es False para NaN por IEEE-754, y Math.Min/Max PROPAGAN
-''' NaN, asi que el clamp posterior no lo atraparia y CInt(NaN) tira OverflowException. Por eso los dos
-''' crops se chequean explicitamente. Medido: 0 casos en los dos juegos (28.954 valores), o sea que
-''' esto es seguro para MODS, no arreglo de un caso vivo.</para>
-''' <para>`honrable = False` NO quiere decir "hay error": tambien es False cuando el clip simplemente no
-''' pidio crop. Quien quiera avisarle al usuario tiene que mirar ademas si `pidioCrop`.</para></summary>
-    Friend Shared Function RangoDeCrop(count As Integer, frameDuration As Double, duration As Double,
-                                       cropStartSeconds As Single, cropEndSeconds As Single) As (honrable As Boolean, lo As Integer, hi As Integer)
-        If count <= 1 OrElse
-           Not Double.IsFinite(frameDuration) OrElse frameDuration <= 0.0 OrElse
-           Not Double.IsFinite(duration) OrElse duration <= 0.0 OrElse
-           Not Single.IsFinite(cropStartSeconds) OrElse Not Single.IsFinite(cropEndSeconds) OrElse
-           CDbl(cropStartSeconds) >= duration - CDbl(cropEndSeconds) Then
-            Return (False, 0, Math.Max(0, count - 1))
-        End If
-        Dim lo = AFrame(CDbl(cropStartSeconds) / frameDuration, True, count)
-        Dim hi = AFrame((duration - CDbl(cropEndSeconds)) / frameDuration, False, count)
-        ' El redondeo todavia puede dejar hi < lo: eso tampoco se puede honrar.
-        If hi < lo Then Return (False, 0, count - 1)
-        Return (True, lo, hi)
-    End Function
-
-    Public Sub SetPlayableRange(cropStartSeconds As Single, cropEndSeconds As Single)
-        Dim count = FrameCount
-        Dim fd As Double = If(_session Is Nothing, 0.0, CDbl(_session.FrameDuration))
-        Dim dur As Double = If(_session Is Nothing, 0.0, CDbl(_session.Duration))
-        Dim pidioCrop = (cropStartSeconds <> 0.0F OrElse cropEndSeconds <> 0.0F)
-
-        Dim r = RangoDeCrop(count, fd, dur, cropStartSeconds, cropEndSeconds)
-        If r.honrable Then
-            _firstFrame = r.lo
-            _lastFrame = r.hi
-        Else
-            _firstFrame = 0
-            _lastFrame = -1
-            ' ⛔ Solo es "ignorado" si de verdad se pidio algo: `honrable = False` tambien cubre el clip
-            ' que no pidio crop, y avisar ahi seria mentir.
-        End If
-
-        ' ⛔ ULTIMA linea: ClampFrame lee RangoReproducible(), que necesita los dos campos ya asignados.
-        _startFrame = ClampFrame(_startFrame)
-    End Sub
-
-''' <summary>Segundos a frame. <paramref name="haciaArriba"/> = borde de ARRANQUE (no empezar antes del
-''' crop); False = borde de FINAL.
-''' <para>⛔ El snap existe porque Duration y FrameDuration son dos Single autorados por SEPARADO:
-''' 2.0/0.033333335 = 59,999997, y un floor crudo perderia el ultimo frame de 9.708 de 15.713
-''' animaciones de FO4 (61,8 %) y 3.555 de 5.935 de SSE, incluso sin crop. La separacion es enorme — el
-''' crop real mas chico vale 1,0 frame y el peor ruido medido 3e-6 — asi que TOL = 0,01 no puede
-''' confundir un crop con ruido.</para>
-''' <para>⛔ El clamp va en Double ANTES del CInt: CInt de un Double fuera de rango TIRA
-''' OverflowException, no satura. Y ese clamp absorbe cualquier x negativo (un crop negativo es finito y
-''' pasa la guarda de validez; medido 0 en vanilla, posible con mods), asi que la rama del medio de
-''' Math.Round no decide nada y no hace falta AwayFromZero.</para></summary>
-    Private Shared Function AFrame(x As Double, haciaArriba As Boolean, count As Integer) As Integer
-        Const TOL_FRAME As Double = 0.01
-        If Not Double.IsFinite(x) Then Return If(haciaArriba, 0, count - 1)
-        Dim r = Math.Round(x)
-        Dim v = If(Math.Abs(x - r) <= TOL_FRAME, r, If(haciaArriba, Math.Ceiling(x), Math.Floor(x)))
-        v = Math.Max(0.0, Math.Min(CDbl(count - 1), v))
-        Return CInt(v)
-    End Function
-
     Private Function ClampFrame(frame As Integer) As Integer
-        ' ⛔ El guard de count se conserva: con FrameCount = 0 RangoReproducible() devuelve (lo, lo), y si
-        ' _firstFrame quedo en un valor viejo > 0 eso es un indice INEXISTENTE que PoseForFrame usaria.
-        Dim count = FrameCount
-        If count <= 0 Then Return 0
-        Dim r = RangoReproducible()
-        If frame < r.lo Then Return r.lo
-        If frame > r.hi Then Return r.hi
-        Return frame
+        Return Math.Max(0, Math.Min(frame, FrameCount - 1))
     End Function
 End Class

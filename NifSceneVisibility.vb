@@ -109,13 +109,14 @@ Public Module NifSceneVisibility
         ''' <summary>S5 F2 P1 (user decision 19-nov-2026, P1 point 1): the checkbox "Render hidden shapes" shows it in a composite view too
         ''' (GameAttachLaw.AttachNotice.ByCheckbox: an Outside shape, both games).</summary>
         Friend ReadOnly OutsideAttachByCheckbox As Boolean
-        ''' <summary>S5 F7d (D-S5-16, the user's words "Fallout 4 draws it"): the Info notice of a shape Fallout 4 DRAWS where a reference's
-        ''' culling would cut it - a world bound of radius 0 in the actor's list (Fo4ActorListCull, Fo4LayerStateOf); Nothing otherwise, and
-        ''' always Nothing with a BoundCullReason (a cut shape has no such notice).</summary>
+        ''' <summary>S5 F7f (D-S5-19): the notice of a loose piece's radius-0 or NaN cut, drawn all the same; Nothing otherwise, and always Nothing with a BoundCullReason (a cut shape has no
+        ''' such notice).</summary>
         Friend ReadOnly DrawnInfo As String
-        ''' <summary>The frame notice of DrawnInfo (PreviewModel.FrameNoticeKind.DrawnAsTheGame; S5 F7f, D-S5-19: a loose piece's radius-0
-        ''' cut drawn, DrawnForEditing). Read only when DrawnInfo is not Nothing.</summary>
+        ''' <summary>The frame notice of DrawnInfo (DrawnForEditing). Read only when DrawnInfo is not Nothing.</summary>
         Friend ReadOnly DrawnInfoId As PreviewModel.FrameNoticeId
+        ''' <summary>S5 F7d (D-S5-16): the law by which Fallout 4 DRAWS the shape where a reference's culling would cut it (Fo4ActorListCull, Fo4LayerStateOf); None otherwise, and with a
+        ''' BoundCullReason. The frame says nothing of it (user decision of 29-dec-2026: the view shows what the game shows); a gate reads here that the law ran.</summary>
+        Friend ReadOnly DrawnCause As Fo4DrawnCause
         ''' <summary>The notice of what the app shows because it has nothing else of the file to show: an editor's marker (EditorMarkerLaw.MarkerState.ShownAlone, MarkerShownNotice), or a loose
         ''' piece its own behavior graph leaves empty (SseOwnGraphLaw.ShownAsFile); Nothing otherwise.</summary>
         Friend ReadOnly MarkerShown As String
@@ -139,6 +140,20 @@ Public Module NifSceneVisibility
         Friend Function ShownByCheckbox(showHelpers As Boolean) As Boolean
             Return showHelpers AndAlso GameSkips AndAlso (BoundCullReason Is Nothing OrElse VisCullAlone) AndAlso (OutsideAttachReason Is Nothing OrElse OutsideAttachByCheckbox)
         End Function
+        ''' <summary>THE LINE OF A SHAPE THE GAME SKIPS AND THE VIEW DRAWS, and the one place that tells whether a checkbox asked for it: with "Render hidden shapes"
+        ''' (<paramref name="showHelpers"/>) showing every cause that cuts it (<see cref="ShownByCheckbox"/>), the notice of the checkbox; else the piece view draws it to be edited, and it is
+        ''' the other one of the pair. A notice's class is fixed by its id, so each of the two causes a checkbox lifts has two. Read only with GameSkips.</summary>
+        Friend Function ShownNotice(showHelpers As Boolean) As (Text As String, Id As PreviewModel.FrameNoticeId)
+            Dim byBox = ShownByCheckbox(showHelpers)
+#If DEBUG Then
+            ' ShadowGate --notice-classes (k3) directed mutant: what the checkbox shows told as what nobody asked for
+            If Fo4GBufferConstants.GateMutantOn("box-notices-one-twin") Then byBox = False
+#End If
+            If OutsideAttachReason IsNot Nothing Then
+                Return (OutsideAttachShown, If(OutsideAttachByCheckbox AndAlso Not byBox, PreviewModel.FrameNoticeId.OutsideSkinnedAttachForEditing, OutsideAttachShownId))
+            End If
+            Return (BoundCullShown, If(byBox, PreviewModel.FrameNoticeId.HiddenByAnimationShown, BoundCullShownId))
+        End Function
         ''' <summary>Ola 7b: <paramref name="s"/> with the attach notice <paramref name="attach"/> (S5 F2 P1: GameAttachLaw.AttachNotice).</summary>
         Friend Sub New(s As LoadState, attach As GameAttachLaw.AttachNotice)
             Me.HiddenByAncestor = s.HiddenByAncestor
@@ -154,6 +169,7 @@ Public Module NifSceneVisibility
             Me.OutsideAttachByCheckbox = attach.ByCheckbox
             Me.DrawnInfo = s.DrawnInfo
             Me.DrawnInfoId = s.DrawnInfoId
+            Me.DrawnCause = s.DrawnCause
             Me.MarkerShown = s.MarkerShown
             Me.MarkerShownId = s.MarkerShownId
             Me.VisCullAlone = s.VisCullAlone
@@ -177,19 +193,32 @@ Public Module NifSceneVisibility
             Me.BoundCullReasonId = boundCullReasonId
             Me.BoundCullShownId = boundCullShownId
         End Sub
-        ''' <summary>S5 F7d: a state with the drawn shape's Info notice (DrawnInfo; Nothing when <paramref name="boundCullReason"/> is not).</summary>
+        ''' <summary>S5 F7d: a state with the drawn shape's notice and cause (DrawnInfo, DrawnCause; none when <paramref name="boundCullReason"/> is not Nothing).</summary>
         Friend Sub New(hiddenByAncestor As Boolean, boundCullReason As String, boundCullShown As String, nodeCause As NodeCullCause,
                        boundCullReasonId As PreviewModel.FrameNoticeId, boundCullShownId As PreviewModel.FrameNoticeId,
-                       drawnInfo As String, drawnInfoId As PreviewModel.FrameNoticeId, Optional marker As (Text As String, Id As PreviewModel.FrameNoticeId) = Nothing)
+                       drawnInfo As String, drawnInfoId As PreviewModel.FrameNoticeId, Optional marker As (Text As String, Id As PreviewModel.FrameNoticeId) = Nothing,
+                       Optional drawnCause As Fo4DrawnCause = Fo4DrawnCause.None)
             Me.New(hiddenByAncestor, boundCullReason, boundCullShown, nodeCause, boundCullReasonId, boundCullShownId)
             Me.MarkerShown = marker.Text
             Me.MarkerShownId = marker.Id
             If boundCullReason Is Nothing Then
                 Me.DrawnInfo = drawnInfo
                 Me.DrawnInfoId = drawnInfoId
+                Me.DrawnCause = drawnCause
             End If
         End Sub
     End Structure
+
+    ''' <summary>S5 F7d (D-S5-16): why Fallout 4 draws a shape of an actor's list that a reference's culling would cut - the plane test reads only its centre (0x1417DF010).</summary>
+    Friend Enum Fo4DrawnCause
+        None
+        ''' <summary>Its bounding sphere has radius 0.</summary>
+        Radius0
+        ''' <summary>The scales of its node chain leave its world bound with radius 0.</summary>
+        ScaleZero
+        ''' <summary>An F4EE overlay layer whose skin bound is not finite: it keeps its constructor's (0, 0, 0, 0) (NoticeLayerSkinBound).</summary>
+        LayerSkinBound
+    End Enum
 
     ''' <summary>Rev-18: the branch of the pto 14 law that leaves a node with radius 0.</summary>
     Friend Enum NodeCullCause
@@ -231,6 +260,10 @@ Public Module NifSceneVisibility
         ''' 0x1416CC3F0 (vt 0x142685710 slot 57) hands only its child [+0x144] to 0x1416C90E0; D-S5-26: Skyrim SE's culling walk the same,
         ''' 0x140EEE100 (vt 0x141A480C8 slot 52) only its child [+0x12C] to 0x140EE0F30 (SwitchActiveChild).</summary>
         SwitchInactive
+        ''' <summary>S5 F7d (D-S5-16): the same child left out of a Fallout 4 actor's geometry list, whose visitor walks only the active one (0x14217F531..58C; Fo4InActorList).</summary>
+        NotInActorList
+        ''' <summary>S5 F7f (P-7d-4, D-S5-19): the same visitor over a loose piece whose fade node root walks its own list (0x14217CFD0's PRUEBA).</summary>
+        NotInRootList
     End Enum
 
     ''' <summary>Rev-16: what the model loader makes of a Fallout 4 NIF's root (load flag 0x10: 0x1417B39B0 -&gt; 0x14217C970).</summary>
@@ -308,26 +341,26 @@ Public Module NifSceneVisibility
     ''' dibuja, el motivo dice que el juego no la dibuja; pieza = se dibuja, el aviso antepone "Drawn by the preview, not by the
     ''' game"). El gate compara contra éstos.</summary>
     Friend Function NoticeNaN() As (Drawn As String, Undrawn As String)
-        Return ("Skyrim SE: bounding sphere with NaN, loaded as radius 0",
-                "Bounding sphere with NaN, loaded by Skyrim SE as radius 0: Skyrim SE does not draw it")
+        Return ("Skyrim SE: bounding sphere with NaN",
+                "Bounding sphere with NaN: Skyrim SE does not draw it")
     End Function
     Friend Function NoticeRadius0(isSse As Boolean) As (Drawn As String, Undrawn As String)
         Return ($"{GameName(isSse)}: bounding sphere of radius 0",
                 $"Bounding sphere of radius 0: {GameName(isSse)} does not draw it")
     End Function
     Friend Function NoticeScale0(isSse As Boolean) As (Drawn As String, Undrawn As String)
-        Return ($"{GameName(isSse)}: world bound of radius 0 from the scales of its node chain",
-                $"World bound of radius 0 from the scales of its node chain: {GameName(isSse)} does not draw it")
+        Return ($"{GameName(isSse)}: scaled to 0 by its nodes",
+                $"Scaled to 0 by its nodes: {GameName(isSse)} does not draw it")
     End Function
     ''' <summary>Pto 14: a node of its chain has a world bound of radius 0 (OnVisible does not walk its children).</summary>
     Friend Function NoticeNodeRadius0(isSse As Boolean) As (Drawn As String, Undrawn As String)
-        Return ($"{GameName(isSse)}: under a node whose world bound has radius 0",
-                $"Under a node whose world bound has radius 0: {GameName(isSse)} does not draw it")
+        Return ($"{GameName(isSse)}: under a node of size 0",
+                $"Under a node of size 0: {GameName(isSse)} does not draw it")
     End Function
     ''' <summary>Pto 3a: a NiVisController of the shape or of a node of its chain hides it at rest.</summary>
     Friend Function NoticeVisController(isSse As Boolean) As (Drawn As String, Undrawn As String)
-        Return ($"{GameName(isSse)}: hidden by a visibility controller at rest",
-                $"Hidden by a visibility controller at rest: {GameName(isSse)} does not draw it")
+        Return (NoticeHiddenByAnimation(isSse),
+                $"Hidden at the start of its animation: {GameName(isSse)} does not draw it")
     End Function
     ''' <summary>S8 (user decision of 7-dec-2026): a node whose hkVis slot the engine leaves without a value (SseOwnGraphLaw.Fo4UnwrittenSlot).</summary>
     Friend Function NoticeFo4UnwrittenSlot(node As String) As String
@@ -339,15 +372,15 @@ Public Module NifSceneVisibility
     End Function
     ''' <summary>Item 2b r19b-02: a geometry class Fallout 4's culling never registers (Fo4GeometryClass.NotRegistered).</summary>
     Friend Function NoticeFo4NotRegistered(className As String) As (Drawn As String, Undrawn As String)
-        Return ($"Fallout 4: {className}, a NiGeometry class its culling never registers",
-                $"{className}, a NiGeometry class Fallout 4's culling never registers: Fallout 4 does not draw it")
+        Return ($"Fallout 4: {className}, a type of shape it does not draw",
+                $"{className}: Fallout 4 does not draw this type of shape")
     End Function
     ''' <summary>Ola SSE S6 3.5b (P-V-1, user decision of 4-dec-2026): a geometry Skyrim SE's model loader takes out of its node
     ''' (SseLoaderLaw.LoadedForm.RemovedFromItsNode: a NiTriStrips that is not a NiPSysMeshEmitter's mesh, SetAt(i, null) 0x14101BB89..B94) -
     ''' the pair of Fo4UnregisteredClass*: a class the game does not draw, named in the text.</summary>
     Friend Function NoticeSseLoaderRemoved(className As String) As (Drawn As String, Undrawn As String)
-        Return ($"Skyrim SE: {className}, which its model loader takes out of its node",
-                $"{className}: Skyrim SE's model loader takes it out of its node - Skyrim SE does not draw it")
+        Return ($"Skyrim SE: {className}, a type of shape it does not draw",
+                $"{className}: Skyrim SE does not draw this type of shape")
     End Function
     ''' <summary>S6 P-I3-1: the Shader Type of <paramref name="shape"/>'s BSLightingShaderProperty when the factory of <paramref name="isSse"/>'s game
     ''' builds no material for it (the one owner of "the types a game builds", FO4UnifiedMaterial_Class.ElJuegoConstruyeElTipo: Skyrim SE
@@ -365,8 +398,8 @@ Public Module NifSceneVisibility
 
     ''' <summary>Item 2b r19b-13: a geometry class whose registration by Fallout 4's culling is not traced (Fo4GeometryClass.Untraced).</summary>
     Friend Function NoticeFo4Untraced(className As String) As (Drawn As String, Undrawn As String)
-        Return ($"Fallout 4: {className}, a geometry class whose registration by the culling is not traced",
-                $"{className}: a geometry class whose registration by Fallout 4's culling is not traced - not drawn")
+        Return ($"Fallout 4: {className}, a type of shape it may not draw",
+                $"{className}: not known if Fallout 4 draws this type of shape - not drawn")
     End Function
     ''' <summary>S5 F7d (D-S5-16): a Fallout 4 geometry of the actor's list whose world sphere has a NaN (Fallout 4's LoadBinary keeps the
     ''' file's, 0x1416D4EA0): the plane test (cmpleps 0x1417DF319) never passes it, unless its bit 11.</summary>
@@ -374,33 +407,10 @@ Public Module NifSceneVisibility
         Return ("Fallout 4: bounding sphere with NaN",
                 "Bounding sphere with NaN: Fallout 4 does not draw it")
     End Function
-    ''' <summary>S5 F7d (D-S5-16, the user's words "Fallout 4 draws it"): a Fallout 4 geometry of the actor's list with a world sphere of
-    ''' radius 0 - its model's (<paramref name="scale"/> False) or its chain's scales' - is drawn: the plane test reads only its centre.</summary>
-    Friend Function NoticeFo4Radius0Drawn(scale As Boolean) As String
-        Return If(scale, "Fallout 4: world bound of radius 0 from the scales of its node chain - Fallout 4 draws it (its centre is tested against the view only)",
-                  "Fallout 4: bounding sphere of radius 0 - Fallout 4 draws it (its centre is tested against the view only)")
-    End Function
-    ''' <summary>S5 F7d (D-S5-16): an F4EE overlay layer whose skin bound is not finite keeps its constructor's world sphere (0, 0, 0, 0)
-    ''' (NoticeLayerSkinBound): in the actor's list it is drawn when that centre is in the view.</summary>
-    Friend Function NoticeFo4LayerSkinBoundDrawn() As String
-        Return "Fallout 4: overlay layer whose skin bound is not finite; it keeps its constructor's bound of radius 0 - Fallout 4 draws it (its centre is tested against the view only)"
-    End Function
-    ''' <summary>S5 F7d (D-S5-16): a geometry under an inactive child of a NiSwitchNode: the actor's list does not hold it (the visitor walks
-    ''' only the active child [+0x144], 0x14217F531..58C).</summary>
-    Friend Function NoticeFo4NotInActorList() As (Drawn As String, Undrawn As String)
-        Return ("Fallout 4: under an inactive child of a switch node, outside the actor's geometry list",
-                "Under an inactive child of a switch node, outside the actor's geometry list: Fallout 4 does not draw it")
-    End Function
-    ''' <summary>S5 F7f (P-7d-4, D-S5-19): the same membership law on a loose piece whose fade node root walks its own list (0x14217CFD0's
-    ''' PRUEBA over the list the visitor 0x14217F2C0 built, 0x14217F531..58C).</summary>
-    Friend Function NoticeFo4NotInRootList() As (Drawn As String, Undrawn As String)
-        Return ("Fallout 4: under an inactive child of a switch node, outside its root's geometry list",
-                "Under an inactive child of a switch node, outside its root's geometry list: Fallout 4 does not draw it")
-    End Function
     ''' <summary>S5 F7f (P-7d-4): NodeCullCause.NestedFadeEmpty.</summary>
     Friend Function NoticeFo4NestedFadeEmpty() As (Drawn As String, Undrawn As String)
-        Return ("Fallout 4: under a nested fade node whose own geometry list is empty",
-                "Under a nested fade node whose own geometry list is empty: Fallout 4 does not draw it")
+        Return ("Fallout 4: under a fade node that is not the root",
+                "Under a fade node that is not the root: Fallout 4 does not draw it")
     End Function
     ''' <summary>D-S5-25 (user decision of 25-nov-2026, "the game does not draw it: an invalid sphere in the file"): NodeCullCause.PlaneNaN.
     ''' <paramref name="own"/>: the shape's own sphere has the NaN; else a node of its chain, whose union a NaN of another object of the file
@@ -408,9 +418,9 @@ Public Module NifSceneVisibility
     ''' which takes out of the mask each plane the sphere lies wholly inside (+0x9C &amp;= ~bit when d &gt;= r, 0x1416E68D2..68DF); with no plane
     ''' left Process passes the object untested (0x1417E1E13..E1A): the game draws it when that node lies wholly inside the view.</summary>
     Friend Function NoticeFo4PlaneNaN(own As Boolean, viewDependent As Boolean) As (Drawn As String, Undrawn As String)
-        Dim que = If(own, "bounding sphere with NaN in the file", "under a node whose world bound has a NaN from a bounding sphere in the file")
+        Dim que = If(own, "bounding sphere with NaN in the file", "under a node that holds a bounding sphere with NaN")
         Dim salvo = If(viewDependent, ", unless a node above it lies wholly inside the view", "")
-        Return ($"Fallout 4: {que} - its culling's view test never passes it{salvo}",
+        Return ($"Fallout 4: {que}{salvo}",
                 $"{Char.ToUpperInvariant(que(0))}{que.Substring(1)}: Fallout 4 does not draw it{salvo}")
     End Function
     ''' <summary>D-S5-25 (user decision of 25-nov-2026: as the engine, only the active child is drawn; an Info notice with how many children
@@ -418,9 +428,9 @@ Public Module NifSceneVisibility
     ''' <paramref name="inactive"/> of the switch node's <paramref name="total"/> children are not walked (SwitchActiveChild: all of them when
     ''' the index is below 0 or names a null child).</summary>
     Friend Function NoticeSwitchInactive(isSse As Boolean, inactive As Integer, total As Integer) As (Drawn As String, Undrawn As String)
-        Dim n = $"{inactive} of its {total} children inactive"
-        Return ($"{GameName(isSse)}: under an inactive child of a switch node, which draws only its active child ({n})",
-                $"Under an inactive child of a switch node ({n}; it draws only its active child): {GameName(isSse)} does not draw it")
+        Dim n = $"{inactive} of {total} inactive"
+        Return ($"{GameName(isSse)}: inactive child of a NiSwitchNode ({n})",
+                $"Inactive child of a NiSwitchNode ({n}): {GameName(isSse)} does not draw it")
     End Function
     ''' <summary>S5 F7d: a geometry under a BSDamageStage hidden at the load (DamageStageHidden) in the actor's list - its inherited bit 0
     ''' (0x14217F3AB..3E3) leaves it out of the batch; cut also with the checkbox "Render hidden shapes" on (D-S3-4, the user's decision of
@@ -432,8 +442,8 @@ Public Module NifSceneVisibility
     ''' <summary>S5 F7d (D-S5-16): the actor's root - the list's FadeNodeBound (0x14217EE50) - has radius 0 or NaN (ucomiss
     ''' 0x1417E171A..172C) without bit 11: no shape of the actor is drawn (PreviewModel.Fo4ActorBoundOf).</summary>
     Friend Function NoticeFo4ActorBound0() As (Drawn As String, Undrawn As String)
-        Return ("Fallout 4: the actor's bound has radius 0 (no geometry of its list with a radius above 0)",
-                "The actor's bound has radius 0 (no geometry of its list with a radius above 0): Fallout 4 does not draw it")
+        Return ("Fallout 4: all the pieces of the actor have radius 0",
+                "All the pieces of the actor have radius 0: Fallout 4 does not draw it")
     End Function
     Private Function GameName(isSse As Boolean) As String
         Return If(isSse, "Skyrim SE", "Fallout 4")
@@ -573,6 +583,7 @@ Public Module NifSceneVisibility
         Dim cull As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId)
         Dim causa = NodeCullCause.None
         Dim info As (Text As String, Id As PreviewModel.FrameNoticeId) = (Nothing, Nothing)
+        Dim dibujada = Fo4DrawnCause.None
         ' Item 2b r19b-13: the engine whose culling walks the scene (the frame's; without a frame, the NIF's game).
 #If DEBUG Then
         Dim culler = If(GateLoadLawsOnly, CType(Nothing, Boolean?), If(cullingEngineIsSse, engine))
@@ -584,7 +595,7 @@ Public Module NifSceneVisibility
         ElseIf culler.HasValue AndAlso Not culler.Value AndAlso fo4Cull = Fo4CullPath.ActorList Then
             ' S5 F7d (D-S5-16): Fallout 4's culling of the actor's 3D - its list (Fo4ActorListCull); C-NAN and pto 14 are not on this path.
             Dim l = Fo4ActorListCull(nif, shape, chain, bounds, origin, rootLoad, ancestorVis, engine, rootList:=False, sseDynamicLoad:=sseDynamicLoad)
-            cull = l.Cull : causa = l.Cause : info = (l.Info, l.InfoId)
+            cull = l.Cull : causa = l.Cause : dibujada = l.Drawn
         ElseIf culler.HasValue AndAlso Not culler.Value AndAlso fo4Cull = Fo4CullPath.CullingProcess AndAlso Fo4FileRootWalksList(chain, rootLoad) Then
             ' S5 F7f (P-7d-4, D-S5-19): BSCullingProcess over a loose piece whose root, as its file, is a BSFadeNode-family node without its
             ' bit 15 - Process 0x1417E1C60 on the root (its radius dword 0 without bit 11 leaves: the root's pto 14, NodeCull over the root
@@ -599,7 +610,7 @@ Public Module NifSceneVisibility
                 If rc.Undrawn IsNot Nothing Then info = (rc.Drawn, rc.DrawnId)
                 Dim l = Fo4ActorListCull(nif, shape, chain, bounds, origin, rootLoad, ancestorVis, engine, rootList:=True, sseDynamicLoad:=sseDynamicLoad)
                 cull = l.Cull : causa = l.Cause
-                If info.Text Is Nothing Then info = (l.Info, l.InfoId)
+                dibujada = l.Drawn
             End If
         Else
             ' D-S3-4 (user decision 19-nov-2026, both games): a shape under a damage stage hidden at the load stays cut also where a loose
@@ -650,7 +661,7 @@ Public Module NifSceneVisibility
         End If
         Dim estado As New LoadState(hidden, cull.Undrawn, cull.Drawn, causa, cull.UndrawnId, cull.DrawnId, info.Text, info.Id,
                              If(marcador = EditorMarkerLaw.MarkerState.ShownAlone, EditorMarkerLaw.MarkerShownNotice(nif, shape, chain, engine.Value),
-                                If(engine.GetValueOrDefault(False) AndAlso SseOwnGraphLaw.ShownAsFile(nif), SseOwnGraphLaw.ShownAsFileNotice, Nothing)))
+                                If(engine.HasValue AndAlso SseOwnGraphLaw.ShownAsFile(nif), SseOwnGraphLaw.ShownAsFileNotice(nif), Nothing)), dibujada)
         If withoutRestVisibility Then Return estado
         ' S8: whether the visibility at rest is all that cuts it (the other laws, asked without it), and a slot the engine gives no value to
         Dim sola = cull.Undrawn IsNot Nothing AndAlso cull.UndrawnId = PreviewModel.FrameNoticeId.VisControllerNotDrawn AndAlso
@@ -670,12 +681,12 @@ Public Module NifSceneVisibility
     ''' (0x1417E28F0..29D2) tests nothing else. So, after the shape's own NiVisController (Evaluate) and the hidden ancestors (C-ANC, the
     ''' LoadState's HiddenByAncestor):
     ''' <list type="bullet">
-    ''' <item>membership: a geometry under an inactive child of a NiSwitchNode is not in the list (Fo4InActorList; NoticeFo4NotInActorList);</item>
+    ''' <item>membership: a geometry under an inactive child of a NiSwitchNode is not in the list (Fo4InActorList; NoticeSwitchInactive, NodeCullCause.NotInActorList);</item>
     ''' <item>a NiVisController of a node of its chain hiding at rest (pto 3a: it writes the node's bit 0, inherited by the entry);</item>
     ''' <item>a BSDamageStage of its chain hidden at the load: the inherited bit 0, cut as D-S3-4 decides for Fallout 4 (NoticeFo4HiddenStage);</item>
     ''' <item>its world sphere without skin and without bit 11: a NaN in the centre or the radius is cut (NoticeFo4NaN, Fallout 4's
-    ''' LoadBinary keeps the file's NaN, 0x1416D4EA0); a radius of 0 (+0 or -0, the model's or its chain's scales') is drawn with the
-    ''' Info notice "Fallout 4 draws it" (NoticeFo4Radius0Drawn) - the plane test reads only its centre. With a skin the sphere is the
+    ''' LoadBinary keeps the file's NaN, 0x1416D4EA0); a radius of 0 (+0 or -0, the model's or its chain's scales') is drawn
+    ''' (LoadState.DrawnCause) - the plane test reads only its centre. With a skin the sphere is the
     ''' bones' (0x1416D7D50), nothing to decide here.</item>
     ''' </list>
     ''' No node of the chain cuts by its radius (pto 14 is BSCullingProcess's). The actor root's own radius is the frame's
@@ -685,25 +696,26 @@ Public Module NifSceneVisibility
                                       origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad,
                                       ancestorVis As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId),
                                       engine As Boolean?, rootList As Boolean, sseDynamicLoad As Boolean?) As (Cull As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId),
-                                                              Cause As NodeCullCause, Info As String, InfoId As PreviewModel.FrameNoticeId)
+                                                              Cause As NodeCullCause, Drawn As Fo4DrawnCause)
         Dim nada As (Drawn As String, Undrawn As String, DrawnId As PreviewModel.FrameNoticeId, UndrawnId As PreviewModel.FrameNoticeId) = Nothing
         Dim enLista = Fo4InActorList(nif, TryCast(shape, NiAVObject), chain, origin, rootLoad)
 #If DEBUG Then
         ' ParityGate fo4-actor-list-law [al-switch] directed mutant: the inactive children of a switch node in the list.
-        If Fo4GBufferConstants.GateMutantOn("al-switch-all") Then enLista = True
+        If Fo4GBufferConstants.GateMutantOn("al-switch-all") Then enLista.Inside = True
 #End If
-        If Not enLista Then
-            ' S5 F7f (P-7d-4): the same visitor builds a loose fade node root's own list (rootList)
-            If rootList Then
-                Return (WithIds(NoticeFo4NotInRootList(), PreviewModel.FrameNoticeId.Fo4NotInRootListShown, PreviewModel.FrameNoticeId.Fo4NotInRootListNotDrawn),
-                        NodeCullCause.None, Nothing, Nothing)
-            End If
-            Return (WithIds(NoticeFo4NotInActorList(), PreviewModel.FrameNoticeId.Fo4NotInActorListShown, PreviewModel.FrameNoticeId.Fo4NotInActorListNotDrawn),
-                    NodeCullCause.None, Nothing, Nothing)
-        End If
-        If ancestorVis.Undrawn IsNot Nothing Then Return (ancestorVis, NodeCullCause.None, Nothing, Nothing)
+        If Not enLista.Inside Then
+            ' S5 F7f (P-7d-4): the same visitor builds a loose fade node root's own list (rootList). The user reads what the culling's walk says of such a child; which list, the cause.
+            Dim deLaRaiz = rootList
 #If DEBUG Then
-        If GateIgnoreBoundCull Then Return (nada, NodeCullCause.None, Nothing, Nothing)
+            ' ParityGate fo4-actor-list-law [al-switch] directed mutant: each list told as the other
+            If Fo4GBufferConstants.GateMutantOn("al-list-causes-swapped") Then deLaRaiz = Not deLaRaiz
+#End If
+            Return (WithIds(NoticeSwitchInactive(False, enLista.Inactive, enLista.Total), PreviewModel.FrameNoticeId.SwitchInactiveShown, PreviewModel.FrameNoticeId.SwitchInactiveNotDrawn),
+                    If(deLaRaiz, NodeCullCause.NotInRootList, NodeCullCause.NotInActorList), Fo4DrawnCause.None)
+        End If
+        If ancestorVis.Undrawn IsNot Nothing Then Return (ancestorVis, NodeCullCause.None, Fo4DrawnCause.None)
+#If DEBUG Then
+        If GateIgnoreBoundCull Then Return (nada, NodeCullCause.None, Fo4DrawnCause.None)
 #End If
         Dim nodeOrigin = GameAttachLaw.NodeChainOrigin(origin)
         Dim mountedRoot = If(IsMountedOrigin(nodeOrigin), GameAttachLaw.ModelRoot(nif), Nothing)
@@ -712,39 +724,38 @@ Public Module NifSceneVisibility
             If a.GetType() IsNot GetType(BSDamageStage) OrElse a Is mountedRoot OrElse (rootConverted AndAlso a Is chain(chain.Count - 1)) Then Continue For
             If DamageStageHidden(a, False) Then
                 Return (WithIds(NoticeFo4HiddenStage(), PreviewModel.FrameNoticeId.Fo4HiddenStageShown, PreviewModel.FrameNoticeId.Fo4HiddenStageNotDrawn),
-                        NodeCullCause.HiddenStage, Nothing, Nothing)
+                        NodeCullCause.HiddenStage, Fo4DrawnCause.None)
             End If
         Next
 #If DEBUG Then
         ' ParityGate fo4-actor-list-law [al-radius0] / [al-node] directed mutants: C-NAN / pto 14 back on the actor's path (the law before F7d).
         If Fo4GBufferConstants.GateMutantOn("al-radius-cut") Then
             Dim bc = BoundCull(nif, shape, chain, origin, rootLoad, sseDynamicLoad)
-            If bc.Undrawn IsNot Nothing Then Return (bc, NodeCullCause.None, Nothing, Nothing)
+            If bc.Undrawn IsNot Nothing Then Return (bc, NodeCullCause.None, Fo4DrawnCause.None)
         End If
         If Fo4GBufferConstants.GateMutantOn("al-node-cut") Then
             Dim nc = NodeCull(nif, chain, engine, bounds, nodeOrigin, rootLoad, sseDynamicLoad:=sseDynamicLoad)
-            If nc.Undrawn IsNot Nothing Then Return (nc.Cull, nc.Cause, Nothing, Nothing)
+            If nc.Undrawn IsNot Nothing Then Return (nc.Cull, nc.Cause, Fo4DrawnCause.None)
         End If
 #End If
         ' Ola SSE S6 3.5b (rv-52, rv-58): the geometry as the NIF's game loaded it (EngineLoadedGeometry, the load rule of its sphere by
         ' TracedEngine as before; a Fallout 4 NIF: the file's BSTriShape, Fallout 4's LoadBinary keeping its sphere - the same reading).
         Dim vista = EngineLoadedGeometry.Of(TryCast(shape, NiAVObject), nif, sseDynamicLoad)
-        If Not vista.HasValue OrElse Not engine.HasValue Then Return (nada, NodeCullCause.None, Nothing, Nothing)
-        If vista.Value.HasSkin Then Return (nada, NodeCullCause.None, Nothing, Nothing)
-        If (vista.Value.Flags And &H800UI) <> 0UI Then Return (nada, NodeCullCause.None, Nothing, Nothing)    ' byte1: registered untested
-        If Not vista.Value.Sphere.HasValue Then Return (nada, NodeCullCause.None, Nothing, Nothing)           ' the loaded sphere undecided
+        If Not vista.HasValue OrElse Not engine.HasValue Then Return (nada, NodeCullCause.None, Fo4DrawnCause.None)
+        If vista.Value.HasSkin Then Return (nada, NodeCullCause.None, Fo4DrawnCause.None)
+        If (vista.Value.Flags And &H800UI) <> 0UI Then Return (nada, NodeCullCause.None, Fo4DrawnCause.None)    ' byte1: registered untested
+        If Not vista.Value.Sphere.HasValue Then Return (nada, NodeCullCause.None, Fo4DrawnCause.None)           ' the loaded sphere undecided
         Dim g = GeometryWorldRadius(nif, vista.Value, WorldScale(nif, chain, RootAbs(chain, engine.Value, nodeOrigin, rootLoad), nodeOrigin), origin)
         Dim s = vista.Value.Sphere.Value
         Dim c = EngineWorldBound.Place(DrawnWorldOf(nif, vista.Value.Obj, origin), New EngineWorldBound.Sphere(s.Center, 0.0F)).Center
         If Single.IsNaN(c.X) OrElse Single.IsNaN(c.Y) OrElse Single.IsNaN(c.Z) OrElse Single.IsNaN(g.Radius) Then
-            Return (WithIds(NoticeFo4NaN(), PreviewModel.FrameNoticeId.BoundNaNShown, PreviewModel.FrameNoticeId.BoundNaNNotDrawn), NodeCullCause.None, Nothing, Nothing)
+            Return (WithIds(NoticeFo4NaN(), PreviewModel.FrameNoticeId.BoundNaNShown, PreviewModel.FrameNoticeId.BoundNaNNotDrawn), NodeCullCause.None, Fo4DrawnCause.None)
         End If
         If (BitConverter.SingleToInt32Bits(g.Radius) And &H7FFFFFFF) = 0 Then
             Dim porEscala = (BitConverter.SingleToInt32Bits(s.Radius) And &H7FFFFFFF) <> 0
-            Return (nada, NodeCullCause.None, NoticeFo4Radius0Drawn(porEscala),
-                    If(porEscala, PreviewModel.FrameNoticeId.Fo4ScaleZeroDrawn, PreviewModel.FrameNoticeId.Fo4Radius0Drawn))
+            Return (nada, NodeCullCause.None, If(porEscala, Fo4DrawnCause.ScaleZero, Fo4DrawnCause.Radius0))
         End If
-        Return (nada, NodeCullCause.None, Nothing, Nothing)
+        Return (nada, NodeCullCause.None, Fo4DrawnCause.None)
     End Function
 
     ''' <summary>S5 F7f (P-7d-4, user decision D-S5-19 of 23-nov-2026; impl\out\s5f7d\re7\re_t7.md 3.3, impl\out\s5f7f\re_p7d4\re_p7d4.md): a loose
@@ -898,19 +909,20 @@ Public Module NifSceneVisibility
     ''' and of a nested fade node (0x14217F501..51F) and only the active child [+0x144] of a NiSwitchNode (0x14217F531..58C); a root the loader
     ''' converts (loaded with 0x10, not mounted) is a new BSFadeNode, no switch any more (FadeListGeometries' rule). <paramref name="chain"/> =
     ''' ParentChain (empty: the shape hangs outside its NIF, Remounted - in the list). The chain's walk is the visitor's for the tree's first
-    ''' parent of each block - since pre-S7 paso 9 the engine's (ParentChain: NifLinkLaw, the LAST NiNode that links it).</summary>
-    Friend Function Fo4InActorList(nif As NifFile, obj As NiAVObject, chain As List(Of NiNode), origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As Boolean
-        If obj Is Nothing OrElse chain.Count = 0 Then Return True
+    ''' parent of each block - since pre-S7 paso 9 the engine's (ParentChain: NifLinkLaw, the LAST NiNode that links it). Outside it, how many children of the switch node that
+    ''' leaves it out are inactive (SwitchCount) - the topmost such node, where the visitor stops, as the culling's walk (NodeCull).</summary>
+    Friend Function Fo4InActorList(nif As NifFile, obj As NiAVObject, chain As List(Of NiNode), origin As GameAttachLaw.NifChainOrigin, rootLoad As RootLoad) As (Inside As Boolean, Inactive As Integer, Total As Integer)
+        If obj Is Nothing OrElse chain.Count = 0 Then Return (True, 0, 0)
         Dim nodeOrigin = GameAttachLaw.NodeChainOrigin(origin)
         Dim root = chain(chain.Count - 1)
         Dim converted = rootLoad = RootLoad.LoaderFlag10 AndAlso RootKindOf(root) = RootKind.Converted AndAlso Not IsMountedOrigin(nodeOrigin)
-        Dim child As NiAVObject = obj
-        For i = 0 To chain.Count - 1
+        For i = chain.Count - 1 To 0 Step -1
             Dim sw = TryCast(chain(i), NiSwitchNode)
-            If sw IsNot Nothing AndAlso Not (converted AndAlso i = chain.Count - 1) AndAlso Not SwitchWalks(nif, sw, child) Then Return False
-            child = chain(i)
+            If sw Is Nothing OrElse (converted AndAlso i = chain.Count - 1) OrElse SwitchWalks(nif, sw, If(i = 0, obj, chain(i - 1))) Then Continue For
+            Dim n = SwitchCount(nif, sw)
+            Return (False, n.Inactive, n.Total)
         Next
-        Return True
+        Return (True, 0, 0)
     End Function
 
     ''' <summary>D-S5-25 / D-S5-26: what NiSwitchNode's OnVisible walks - Fallout 4 0x1416CC3F0 (impl\out\s5lote\l44\sw57_dump.txt), Skyrim SE
@@ -953,6 +965,15 @@ Public Module NifSceneVisibility
         Return (SwitchChild.Active, k)
     End Function
 
+    ''' <summary>How many children of <paramref name="sw"/> are not walked, of how many (SwitchActiveChild: all of them when the index is below 0 or names a null child): the count its notice says,
+    ''' one seat for the culling's walk (NodeCull) and the visitor of Fallout 4's lists (Fo4InActorList).</summary>
+    Private Function SwitchCount(nif As NifFile, sw As NiSwitchNode) As (Inactive As Integer, Total As Integer)
+        Dim si As Integer, tree = NifLinkLaw.Arbol(nif)
+        tree.IndexOf(sw, si)
+        Dim total = tree.Size(si)                                      ' pre-S7 paso 9 (rv-36 C7): the linked array's size
+        Return (total - If(SwitchActiveChild(nif, sw).Kind = SwitchChild.Active, 1, 0), total)
+    End Function
+
     ''' <summary>D-S5-25 / D-S5-26: <paramref name="sw"/>'s OnVisible walks <paramref name="child"/> (SwitchActiveChild: Active, that block).</summary>
     Friend Function SwitchWalks(nif As NifFile, sw As NiSwitchNode, child As NiAVObject) As Boolean
         Dim a = SwitchActiveChild(nif, sw)
@@ -978,8 +999,8 @@ Public Module NifSceneVisibility
     ''' (BSGeometry::UpdateWorldBound 0x1416D54A0: _isnan / _finite of the radius 0x1416D5563..557E keep the previous sphere,
     ''' 0x1416D559C..55A7, which a new clone has from the NiAVObject ctor 0x1416C922C..9272).</summary>
     Friend Function NoticeLayerSkinBound() As (Drawn As String, Undrawn As String)
-        Return ("Fallout 4: overlay layer whose skin bound is not finite; it keeps its constructor's bound of radius 0",
-                "Overlay layer whose skin bound is not finite (it keeps its constructor's bound of radius 0): Fallout 4 does not draw it")
+        Return ("Fallout 4: overlay with invalid skin bounds",
+                "Overlay with invalid skin bounds: Fallout 4 does not draw it")
     End Function
 
     ''' <summary>S5 F2.2: skee hangs every overlay under the actor skeleton's node "NPC Root [Root]" (skee64 OverlayInterface.cpp:505-512 for
@@ -1088,8 +1109,8 @@ Public Module NifSceneVisibility
 
     ''' <summary>S5 F7d (D-S5-16): the F4EE clone <paramref name="tri"/> in the actor's list (Fo4LayerStateOf): its bit 11 registers it
     ''' untested; without skin its world sphere (the model's, Fallout 4's LoadBinary keeping a NaN, x <paramref name="worldScale"/>, placed by its
-    ''' world: the radius is what the test adds) - NaN cut, radius 0 drawn with the Info notice; with skin, a skin bound that is not finite
-    ''' leaves the constructor's (0, 0, 0, 0) (0x1416D559C..55A7): radius 0, drawn with its Info notice; a finite one, nothing to decide.</summary>
+    ''' world: the radius is what the test adds) - NaN cut, radius 0 drawn; with skin, a skin bound that is not finite
+    ''' leaves the constructor's (0, 0, 0, 0) (0x1416D559C..55A7): radius 0, drawn too (LoadState.DrawnCause says which); a finite one, nothing to decide.</summary>
     Private Function Fo4LayerListState(nif As NifFile, tri As BSTriShape, worldScale As Single, skinBoundRadius As Single?, own As Boolean) As LayerState
         If (tri.Flags_ui And &H800UI) <> 0UI Then Return New LayerState(Nothing, own)
         If Not EngineSkinLaw.HasSkin(nif, tri) Then   ' EngineSkinLaw.HasSkin, the one test of the engine's skin (skin sin huesos rev-skin-01)
@@ -1100,17 +1121,17 @@ Public Module NifSceneVisibility
             End If
             If (BitConverter.SingleToInt32Bits(r) And &H7FFFFFFF) = 0 Then
                 Dim porEscala = (BitConverter.SingleToInt32Bits(tri.Bounds.Radius) And &H7FFFFFFF) <> 0
-                Return New LayerState(InfoOnly(NoticeFo4Radius0Drawn(porEscala), If(porEscala, PreviewModel.FrameNoticeId.Fo4ScaleZeroDrawn, PreviewModel.FrameNoticeId.Fo4Radius0Drawn)), own)
+                Return New LayerState(DrawnBecause(If(porEscala, Fo4DrawnCause.ScaleZero, Fo4DrawnCause.Radius0)), own)
             End If
         ElseIf skinBoundRadius.HasValue AndAlso Not Single.IsFinite(skinBoundRadius.Value) Then
-            Return New LayerState(InfoOnly(NoticeFo4LayerSkinBoundDrawn(), PreviewModel.FrameNoticeId.Fo4LayerSkinBoundDrawn), own)
+            Return New LayerState(DrawnBecause(Fo4DrawnCause.LayerSkinBound), own)
         End If
         Return New LayerState(Nothing, own)
     End Function
 
-    ''' <summary>S5 F7d: a state with only the drawn shape's Info notice (an F4EE layer in the actor's list).</summary>
-    Private Function InfoOnly(text As String, id As PreviewModel.FrameNoticeId) As LoadState
-        Return New LoadState(False, Nothing, Nothing, NodeCullCause.None, Nothing, Nothing, text, id)
+    ''' <summary>S5 F7d: a state with only the drawn shape's cause (an F4EE layer in the actor's list).</summary>
+    Private Function DrawnBecause(cause As Fo4DrawnCause) As LoadState
+        Return New LoadState(False, Nothing, Nothing, NodeCullCause.None, Nothing, Nothing, Nothing, Nothing, drawnCause:=cause)
     End Function
 
     ''' <summary>THE LAYER LAW OF SKYRIM SE (re\hueco_capas.md 2.4): skee's layer is a NEW geometry (InstallOverlay, skee64
@@ -1302,7 +1323,7 @@ Public Module NifSceneVisibility
     ''' <summary>The notice of a shape the binding of its primary property hides (MotorOculta: OcultaPor.LigaduraSinUv / LigaduraSinTangentes; a shape
     ''' the file or its controller hides has its own reasons), in the words of Skyrim SE's log line 0x1401C9850 ([0x141B3EA60]: "has no texcoords and will
     ''' not render (use the effect shader for an object with no texture)"); an editor's marker the marker law hides too says both causes in one line
-    ''' (EditorMarkerLaw.Hides). The cause alone: the frame's line, that it is drawn by the checkbox, is <see cref="BindHiddenShownNotice"/>. Nothing: none.</summary>
+    ''' (EditorMarkerLaw.Hides). The frame's line when the checkbox draws it (FrameNoticeId.BindHiddenShown). Nothing: none.</summary>
     Friend Function BindHiddenNotice(shape As IRenderableShape) As String
         If shape?.NifShape Is Nothing OrElse shape.NifShader Is Nothing Then Return Nothing
         Dim nif = shape.NifContent
@@ -1310,14 +1331,8 @@ Public Module NifSceneVisibility
         If mo.Por <> OcultaPor.LigaduraSinUv AndAlso mo.Por <> OcultaPor.LigaduraSinTangentes Then Return Nothing
         Dim juego = If(TracedEngine(nif) = True, "Skyrim SE", "Fallout 4")
         Dim causa = If(mo.Por = OcultaPor.LigaduraSinUv, "no texture coordinates (use an effect shader)", "no tangents and no model-space normals")
-        Dim quien = If(EditorMarkerLaw.Hides(nif, shape.NifShape), "editor's marker, and the engine also hides it", "the engine hides this shape")
-        Return $"{juego}: {quien}: {causa}"
-    End Function
-
-    ''' <summary>The frame's line of a shape the binding hides (<see cref="BindHiddenNotice"/>) and the checkbox draws (FrameNoticeId.BindHiddenShown).</summary>
-    Friend Function BindHiddenShownNotice(shape As IRenderableShape) As String
-        Dim causa = BindHiddenNotice(shape)
-        Return If(causa Is Nothing, Nothing, causa & "; drawn because ""Render hidden shapes"" is on")
+        Dim marca = If(EditorMarkerLaw.Hides(nif, shape.NifShape), "editor's marker; also ", "")
+        Return $"{juego}: {marca}{causa}"
     End Function
 
     ''' <summary>The file's half of the rule (the half Wardrobe Manager's «Convert to renderable» / «Make helper» edit and «Save scene NIF» follows,
@@ -1409,7 +1424,7 @@ Public Module NifSceneVisibility
             r = (v.Value <> 0)
             If (CInt(vc.Flags.Value) And &H20) <> 0 AndAlso TypeOf interp Is NiBlendBoolInterpolator Then manejado = r
         Next
-        Dim ranura = SseOwnGraphLaw.SlotOf(nif, obj, isSse, lectura)
+        Dim ranura = SseOwnGraphLaw.SlotOf(nif, obj, lectura)
         If Not ranura.HasValue Then Return r
 #If DEBUG Then
         ' ParityGate graph-rest's directed mutants: the rest a controller gives, as before S8; the slot over a running sequence
@@ -1868,12 +1883,8 @@ Public Module NifSceneVisibility
             If sse AndAlso Fo4GBufferConstants.GateMutantOn("d26-sse-switch-all-walked") Then regla = False
 #End If
             If regla AndAlso Not SwitchWalks(nif, sw, siguiente) Then
-                Dim activo = SwitchActiveChild(nif, sw)
-                Dim swi As Integer
-                Dim arbolSw = NifLinkLaw.Arbol(nif)
-                arbolSw.IndexOf(sw, swi)
-                Dim total = arbolSw.Size(swi)                                      ' pre-S7 paso 9 (rv-36 C7): the linked array's size
-                Dim sc = New NodeCut(WithIds(NoticeSwitchInactive(engine.Value, total - If(activo.Kind = SwitchChild.Active, 1, 0), total),
+                Dim cuenta = SwitchCount(nif, sw)
+                Dim sc = New NodeCut(WithIds(NoticeSwitchInactive(engine.Value, cuenta.Inactive, cuenta.Total),
                                              PreviewModel.FrameNoticeId.SwitchInactiveShown, PreviewModel.FrameNoticeId.SwitchInactiveNotDrawn),
                                      NodeCullCause.SwitchInactive)
                 sc.Past = pasado.Cull

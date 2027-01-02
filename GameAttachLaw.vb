@@ -21,6 +21,9 @@ Public Enum GameAttachKind
     ''' 0x14045F780 / 0x14061C960 / 0x1406870D0) and only reads it as face input (biped: 0x14035EA12..EB1C, released at 0x14035EB0A, never
     ''' attached; head parts: the FaceGen bake). No record of the 8 masters names a *_faceBones.nif as a model (census ola 7b).</summary>
     FaceBonesInput = 4
+    ''' <summary>The model of an ARTO an ARMA names (ArtObjectLaw): a ModelReferenceEffect 0x140B8F2C0 the biped creates (0x14035FF10), loaded apart (0x140429E20 -&gt; 0x14042A180) and hung from
+    ''' the actor's nodes its "AttachT" names (0x140326000), not by the biped. Skyrim SE: the one a permanent ability shows (0x1405DB287, hung by 0x1405D78F0 -&gt; 0x1401F6170).</summary>
+    ArtObject = 5
 End Enum
 
 ''' <summary>Ola 7b ronda 3 (r19i-01): which rest-layer law of a skinned shape mounted on the skeleton the trace covers
@@ -36,6 +39,8 @@ Friend Enum RestLawTrace
     Biped = 1
     ''' <summary>Fallout 4's connect point (ConnectPoint): nothing (the clone hangs whole at the connect point, re.md 9.6).</summary>
     ConnectPoint = 2
+    ''' <summary>An art object (ArtObject): nothing - its whole model rests by its own controllers and its own graph (re.md 1.6), its skin on its own bones.</summary>
+    ArtObject = 4
     ''' <summary>rev-99 of the S5 closing (coordinator 25-nov, applying D-S5-19): a loose piece - no actor put it on, so no rest law of the
     ''' game's dressing applies by the user's decision (D-S5-19: drawn as its file), not for want of a trace. Its mounted chains are noted
     ''' apart (NodeRestLayer.NoteMounted -&gt; ChainReport.LooseExcluded) under the Info notice LooseMountedAtRest, which says nothing of the
@@ -533,6 +538,8 @@ Public Module GameAttachLaw
         ''' <summary>The kept shape hung from the mount's parent (BipedAttachFate.Kept): world = SkinningHelper.MountParentWorld x its own
         ''' drawn local, none of its NIF's nodes (Fallout 4 0x14035EEA3, Skyrim SE 0x14021D851).</summary>
         Remounted
+        ''' <summary>An art object (ArtObjectLaw): each hung node of its NIF with the identity local, under the actor's node it hangs from; its other nodes with their file local.</summary>
+        ArtObject
     End Enum
 
     ''' <summary>S5 F2 P1: where the drawn chain of <paramref name="shape"/> starts (NifChainOrigin), from BipedAttachFateOf: Whole -&gt;
@@ -541,6 +548,7 @@ Public Module GameAttachLaw
     ''' locals of its chain as today - and the Skyrim SE Prn anchor, which P2's WholeMountOf replaces) keeps File: the host placed it. It
     ''' reads only what a load fixes: a mesh fixes it once, when it is built (RenderableMesh, SkinningHelper.ExtractSkinnedGeometry).</summary>
     Friend Function ChainOriginOf(shape As IRenderableShape) As NifChainOrigin
+        If IsArtObject(shape) Then Return NifChainOrigin.ArtObject
         Dim a = BipedAttachFateOf(shape)
         Select Case a.Fate
             Case BipedAttachFate.Whole
@@ -571,6 +579,11 @@ Public Module GameAttachLaw
 #End If
                 Return NifChainOrigin.File
         End Select
+    End Function
+
+    ''' <summary>A shape of an actor's art object (ArtObjectLaw).</summary>
+    Friend Function IsArtObject(shape As IRenderableShape) As Boolean
+        Return shape IsNot Nothing AndAlso shape.GameAttach = GameAttachKind.ArtObject AndAlso IsActorPiece(shape)
     End Function
 
     ''' <summary>The origin of a whole model's chain (BipedAttachFate.Whole): MountedRoot, or MountedFadeRoot with S6e.</summary>
@@ -895,6 +908,25 @@ Public Module GameAttachLaw
         host.RecordConnectPointNotHung($"{piece}: {cause}")
     End Sub
 
+    ''' <summary>THE host's one call to hang a shape of an art object (ArtObjectLaw), after its actor's tree is built: <paramref name="hang"/> = each hung node of its NIF with the actor's bone it goes
+    ''' under. A shape with a skin keeps its own bones; one without is drawn from its parent node of the NIF, or from the bone itself when it is the shape that hangs, with its drawn local. Where those
+    ''' nodes are is MovedBoneWorlds'. Once per shape.</summary>
+    Public Sub HangArtObject(shape As IRenderableShape, hang As IReadOnlyList(Of (Node As NiAVObject, Anchor As String)))
+        Dim host = TryCast(shape, IRuntimeSkinOverride)
+        If host Is Nothing OrElse hang Is Nothing OrElse host.ArtObjectHang IsNot Nothing Then Return
+        host.RecordArtObjectHang(hang)
+        If shape.IsSkinned Then Return
+        Dim o = TryCast(shape.NifShape, NiAVObject)
+        Using NifStaticState.Ambito(shape.NifContent)
+            Dim own = hang.FirstOrDefault(Function(h) h.Node Is o)
+            Dim bone = If(own.Node Is Nothing, Padre(shape.NifContent, o), New NiNode() With {.Name = New NiStringRef(own.Anchor)})
+            Dim driven = False
+            Dim hole As String = Nothing
+            Dim local = NodeRestLayer.DrawnLocal(o, shape.NifContent, NifChainOrigin.ArtObject, driven, hole)
+            If bone IsNot Nothing AndAlso local IsNot Nothing Then host.ApplySyntheticAnchorSkin(bone, local)
+        End Using
+    End Sub
+
     ''' <summary>L2: THE host's one call to hang a whole model (NPC Manager, NpcMountingResolver.ApplyWholeMount, for the actor it builds;
     ''' Wardrobe Manager and the loose-piece hosts do not mount: propuesta_raiz.md 8 P2, "WM: nada"). <paramref name="hasNode"/> = the
     ''' actor's live tree has a node of that name - the skeleton's names, folding case like both games' pools
@@ -985,7 +1017,8 @@ Public Module GameAttachLaw
     ''' <summary>The notice of a shape the biped's attach leaves out of the actor (AttachNoticeOf): the composite view's (not drawn) and
     ''' the piece view's (drawn for editing) texts with their frame notices; ByCheckbox = the checkbox "Render hidden shapes"
     ''' (Setting_ShowHelperShapes) shows it in the composite view too (user decision 19-nov-2026, P1 point 1: the Outside shapes, both
-    ''' games, with the notice as today). Applies = False: the attach keeps it.</summary>
+    ''' games). With ByCheckbox, Reason is the cause and never a line (what the checkbox leaves out gives none: user decision of 27-dec-2026), so its ReasonId is not read, and
+    ''' ShownId is the checkbox's (LoadState.ShownNotice picks its twin). Applies = False: the attach keeps it.</summary>
     Friend Structure AttachNotice
         Friend ReadOnly Reason As String
         Friend ReadOnly Shown As String
@@ -1016,7 +1049,7 @@ Public Module GameAttachLaw
         Dim g = If(a.IsSse, "Skyrim SE", "Fallout 4")
         Select Case a.Fate
             Case BipedAttachFate.Outside
-                Return New AttachNotice(OutsideAttachNotice(a.IsSse), OutsideAttachShownNotice(a.IsSse), PreviewModel.FrameNoticeId.OutsideSkinnedAttachNotDrawn,
+                Return New AttachNotice(OutsideAttachNotice(a.IsSse), OutsideAttachShownNotice(a.IsSse), Nothing,
                                         PreviewModel.FrameNoticeId.OutsideSkinnedAttachShown, True)
             Case BipedAttachFate.NotMounted
                 Select Case a.Cause
@@ -1100,6 +1133,7 @@ Public Module GameAttachLaw
         Select Case kind
             Case GameAttachKind.BipedWorn : Return RestLawTrace.Biped
             Case GameAttachKind.ConnectPoint : Return RestLawTrace.ConnectPoint
+            Case GameAttachKind.ArtObject : Return RestLawTrace.ArtObject
             Case Else : Return RestLawTrace.Untraced
         End Select
     End Function
@@ -1116,18 +1150,16 @@ Public Module GameAttachLaw
         Return False
     End Function
 
-    ''' <summary>The notice of a composite view (the shape is not drawn): the user's words (decision 19-oct-2026) in the culling notices'
-    ''' form, cause then consequence (NifSceneVisibility: "Bounding sphere of radius 0: Fallout 4 does not draw it"), so the line reads
-    ''' "Outside the skinned attach: Fallout 4 does not draw it (n shapes)" - one parenthesis (p7b-06). S5 F2 P1: the game's name (Skyrim SE's
+    ''' <summary>Why the attach leaves the shape out (AttachNotice.Reason), in the culling notices' form, cause then consequence (NifSceneVisibility: "Bounding sphere of radius 0: Fallout 4
+    ''' does not draw it"): read by NPC Manager's export and the gates, never a line of the frame (ByCheckbox). S5 F2 P1: the game's name (Skyrim SE's
     ''' attach, S6b / S6c / S6d-0).</summary>
     Friend Function OutsideAttachNotice(isSse As Boolean) As String
         Return $"Outside the skinned attach: {If(isSse, "Skyrim SE", "Fallout 4")} does not draw it"
     End Function
-    ''' <summary>The notice of a piece view (drawn for editing, RenderIntent.DrawEngineSkippedForEditing), in the culling notices' piece form
-    ''' ("Fallout 4: bounding sphere of radius 0"): the line "Drawn by the preview, not by the game (n shapes): Fallout 4: outside the skinned
-    ''' attach when worn" says once that the game does not draw it (p7b-06).</summary>
+    ''' <summary>The notice of the shape drawn all the same - by a piece view, to be edited (RenderIntent.DrawEngineSkippedForEditing), or by the checkbox "Render hidden shapes" -, in the culling
+    ''' notices' piece form ("Fallout 4: bounding sphere of radius 0"): the label of its kind says once that the game does not draw it (p7b-06).</summary>
     Friend Function OutsideAttachShownNotice(isSse As Boolean) As String
-        Return $"{If(isSse, "Skyrim SE", "Fallout 4")}: outside the skinned attach when worn"
+        Return $"{If(isSse, "Skyrim SE", "Fallout 4")}: left out when worn"
     End Function
     ''' <summary>S5 F2 P1 (coordinator 19-nov-2026, P1 point 5): the convention of what the game does not attach, "Skyrim SE does not attach
     ''' this mesh: &lt;cause&gt;" (composite view, not drawn).</summary>
@@ -1150,11 +1182,11 @@ Public Module GameAttachLaw
     ''' <summary>L6 (NotMountedCause.RootNotNode).</summary>
     Private Const RootNotNodeCause As String = "its root is not a node"
     ''' <summary>S6d-1 (NotMountedCause.SseFadeLastChildSkinned).</summary>
-    Private Const FadeLastChildCause As String = "the last child of its BSFadeNode root holds a skinned geometry, which the biped keeps out of the actor"
+    Private Const FadeLastChildCause As String = "the last child of its BSFadeNode root holds a skinned shape"
     ''' <summary>S5 F2 P2 (L2, S7d; NotMountedCause.SseWholeWithoutTarget): the Prn that names no node of the skeleton, or none.</summary>
     Private Function WholeWithoutTargetCause(target As String) As String
-        If target Is Nothing Then Return "it has no Prn extra data naming a node to hang it from, and the attach keeps no skinned child of its root"
-        Return $"the node '{target}' its Prn extra data names is not in the skeleton, and the attach keeps no skinned child of its root"
+        If target Is Nothing Then Return "it has neither Prn extra data nor a skinned child of its root"
+        Return $"the skeleton has no '{target}' node, named by its Prn extra data"
     End Function
     ''' <summary>S6d-x (propuesta_raiz.md 5.1, ronda 6 rev-r-33): the shape and the real cause; the same text in both views.</summary>
     Private Function FadeChildCrashNotice(shapeName As String, cause As String) As String
@@ -1229,12 +1261,18 @@ Public Module GameAttachLaw
         Friend ReadOnly PhysicsXmlNotice As String
         ''' <summary>BipedRootMissingNotice, Nothing otherwise (FrameNoticeId.BipedRootMissing).</summary>
         Friend ReadOnly BipedRootNotice As String
-        Friend Sub New(bones As IReadOnlyDictionary(Of NiNode, MovedBone), physicsXmlNotice As String, Optional bipedRootNotice As String = Nothing)
-            Me.Bones = bones : Me.PhysicsXmlNotice = physicsXmlNotice : Me.BipedRootNotice = bipedRootNotice
+        ''' <summary>An art object's (ArtObjectLaw): <see cref="Bones"/> are all its bones, its own, and none is looked for in the skeleton by name (0x14035F890 does not run on it).</summary>
+        Friend ReadOnly OwnBones As Boolean
+        ''' <summary>An art object's geometry with a skin: the place of the geometry itself, which its world bound needs besides its bones' and its skin root's (0x1416D54A0); Nothing otherwise.</summary>
+        Friend ReadOnly Geometry As MovedBone
+        Friend Sub New(bones As IReadOnlyDictionary(Of NiNode, MovedBone), physicsXmlNotice As String, Optional bipedRootNotice As String = Nothing,
+                       Optional ownBones As Boolean = False, Optional geometry As MovedBone = Nothing)
+            Me.Bones = bones : Me.PhysicsXmlNotice = physicsXmlNotice : Me.BipedRootNotice = bipedRootNotice : Me.OwnBones = ownBones : Me.Geometry = geometry
         End Sub
         Friend Function SameAs(o As ShapeMovedBones) As Boolean
             If o Is Nothing OrElse Not String.Equals(o.PhysicsXmlNotice, PhysicsXmlNotice, StringComparison.Ordinal) OrElse o.Bones.Count <> Bones.Count Then Return False
             If Not String.Equals(o.BipedRootNotice, BipedRootNotice, StringComparison.Ordinal) Then Return False
+            If o.OwnBones <> OwnBones OrElse (o.Geometry Is Nothing) <> (Geometry Is Nothing) OrElse (Geometry IsNot Nothing AndAlso Not Geometry.SameAs(o.Geometry)) Then Return False
             For Each kv In Bones
                 Dim other As MovedBone = Nothing
                 If Not o.Bones.TryGetValue(kv.Key, other) OrElse Not kv.Value.SameAs(other) Then Return False
@@ -1310,44 +1348,6 @@ Public Module GameAttachLaw
         Friend Whole As Boolean
     End Structure
 
-    ''' <summary>S6f, THE seat of both games (propuesta_raiz.md 2.4 S6f, 5.1): where the actor's live tree binds each skin bone of a shape the
-    ''' skinned attach mounts, when the skeleton has no node of its name.
-    ''' <list type="bullet">
-    ''' <item>The engine: for each shape the attach mounts and each bone of its skin in the array's order, a preorder search of the live tree
-    ''' of [biped+8] by name (Skyrim SE 0x14021D750..82C: 0x140EF4930 -&gt; 0x140EF5350; Fallout 4 0x14035F890: 0x14035F8E0..F9FA, 0x1416C6510;
-    ''' both pools fold case: S7b, 0x14167DDB8). Found: the bone is bound to that node (Skyrim SE 0x14021D77B..79B; Fallout 4 0x14035F90D..9B1). Not found:
-    ''' [biped+8]-&gt;AttachChild(the clone's own node, 1) (Skyrim SE 0x14021D81E; Fallout 4 0x14035F9B3..9C8): the node moves under the actor's root with its
-    ''' local and its subtree - from then on a later bone of that subtree is found, a bone before its parent in the array moves alone. Not
-    ''' read: the parent of the mount (r8) - it runs in S6c, S6d-0 and S6d-1 alike.</item>
-    ''' <item>Which shapes bind (the attach's walks): Fallout 4, each skinned geometry that is a direct child of the root (0x14035ED1A..EECA,
-    ''' 0x14035EE3C); Skyrim SE S6c, each skinned GetAsBSGeometry direct child of the root (0x14021D6FF..70A); S6d (BSFadeNode root),
-    ''' 0x14021D170(child, 0) for each direct child in order (0x14021CFC8..D03B): the skinned GetAsBSGeometry children of each direct child
-    ''' that is a node. A whole model binds none (FO4 F14, S6a, S6b).</item>
-    ''' <item>The actor's order (ActorAssembly): the pieces in RegistrationOrder.AssemblyRank's order (Skyrim SE ProcessAttachments, the
-    ''' biped entries 0..41: 0x140218FB1..219218; Fallout 4 the host's order, as AssemblyRank), the host's order between equals; a piece no
-    ''' entry hangs (ActorAssembly.EntryNeverWalked), a head part and the skeleton's own tree are not walked (declared in the design: the
-    ''' FaceGen head's nodes, hung before the biped by Skyrim SE 0x1403C4DC0, are not in this simulation).</item>
-    ''' <item>The live tree also holds the WHOLE models hung before (rev-r-29): FO4 F19 / P7, Skyrim SE S6a / S6b / S6d-0 by 0x14021F3B0 - at
-    ''' the skeleton node their Prn names (IRuntimeSkinOverride.WholeMountResult) or at [biped+8]; without the host's mount (Wardrobe
-    ''' Manager), at [biped+8], where BipedAttachFateOf / ChainOriginOf draw it. Not in the tree: a model the biped does not put on
-    ''' (NotMounted, a S6d-x crash), S6b's removed direct children (0x14021D504..55B) and S6d's removed grandchildren (0x14021D504..561), the
-    ''' root a kept shape's attach releases (Fallout 4 0x14035A719), and the kept geometries, hung at the mount's parent above [biped+8]
-    ''' (SkinningHelper.MountParentWorld: Fallout 4 0x14035DCF9..DD5C; no "SkinAttachment" node in the corpus' skeletons).</item>
-    ''' <item>"Found in the skeleton" = its SkeletonDictionary (OrdinalIgnoreCase), first (design 5.1); the rest of the tree in preorder.</item>
-    ''' <item>The walk is the actor's: [biped+8]'s live tree hangs from the skeleton the actor loads (its race's, or the one the host draws
-    ''' it with); a loose piece is no actor's (S5 F7f, D-S5-19: Wardrobe Manager and every loose host draw it as its file, IsActorPiece).
-    ''' A view whose skeleton has no bone (SkeletonDictionary empty: no skeleton configured, or one that did
-    ''' not load) is not an actor: its pieces are not walked and their bones keep the file's world, as SkinningHelper's readers draw every
-    ''' bone of a view without a skeleton (S5 F2 p2d: walking it moved every skin bone under [biped+8] with its own local - the UBE body of
-    ''' WM's capture broken, WmMismaEscenaGate [s6f-seat] lines of bat\s5f2p2d1).</item>
-    ''' <item>Skyrim SE physics (decision 2): a bone its NIF's physics XML names (SmpPhysicsXml.HuesosDeFisica = LeerXmlDeclarado +
-    ''' NombresDeHueso, memorized per NIF and path and validated by the read's seal: rev-L2-2, Leido) keeps the file's
-    ''' world without a notice, and its node still moves (the engine moves it; the plugin moves its transform later); a XML declared and
-    ''' not read: every bone by the law, with PhysicsXmlNotReadNotice.</item>
-    ''' </list>
-    ''' Runs when the buckets are rebuilt (PreviewModel.RebuildRenderBuckets; decision of the 20-nov stop): the one moment ActorAssembly is
-    ''' written. <paramref name="shapes"/> = the scene's shapes in the host's order; <paramref name="skeletonOf"/> = the shape's skeleton
-    ''' (Nothing: SkeletonInstance.Default); <paramref name="dataRoot"/> = the game's Data folder (the loose XML on disk, rev-r-40).</summary>
     ''' <summary>pre-S7 paso 8 (prenda-huesos, user decision of 9-dic; re\prenda_huesos\re_prenda_huesos.md A.2, B.2): THE NAME of the actor's
     ''' [biped+8], by game. Fallout 4: the Part Node of the race's body part data part of type 0x12, the Root part (the biped's ctor
     ''' 0x1403585D0: 0x1403586F2..760 -&gt; 0x140377A10, re\paso4\re_armo_colgado.md 1.4), <paramref name="nodoDeLaParteRaiz"/> (the caller reads
@@ -1388,9 +1388,47 @@ Public Module GameAttachLaw
     ''' (see AnclaDelBiped); the preview draws with the identity frame.</summary>
     Friend Function BipedRootMissingNotice(skel As SkeletonInstance, isSse As Boolean, queCuelga As String) As String
         Dim nodo = If(String.IsNullOrEmpty(skel?.NodoDelBiped), "the Root part's node", $"'{skel.NodoDelBiped}'")
-        Return $"the actor's skeleton has no {nodo} ([biped+8]): {If(isSse, "Skyrim SE", "Fallout 4")} crashes hanging {queCuelga} there - drawn with the identity frame"
+        Return $"the actor's skeleton has no {nodo}: {If(isSse, "Skyrim SE", "Fallout 4")} crashes hanging {queCuelga} there"
     End Function
 
+    ''' <summary>S6f, THE seat of both games (propuesta_raiz.md 2.4 S6f, 5.1): where the actor's live tree binds each skin bone of a shape the
+    ''' skinned attach mounts, when the skeleton has no node of its name.
+    ''' <list type="bullet">
+    ''' <item>The engine: for each shape the attach mounts and each bone of its skin in the array's order, a preorder search of the live tree
+    ''' of [biped+8] by name (Skyrim SE 0x14021D750..82C: 0x140EF4930 -&gt; 0x140EF5350; Fallout 4 0x14035F890: 0x14035F8E0..F9FA, 0x1416C6510;
+    ''' both pools fold case: S7b, 0x14167DDB8). Found: the bone is bound to that node (Skyrim SE 0x14021D77B..79B; Fallout 4 0x14035F90D..9B1). Not found:
+    ''' [biped+8]-&gt;AttachChild(the clone's own node, 1) (Skyrim SE 0x14021D81E; Fallout 4 0x14035F9B3..9C8): the node moves under the actor's root with its
+    ''' local and its subtree - from then on a later bone of that subtree is found, a bone before its parent in the array moves alone. Not
+    ''' read: the parent of the mount (r8) - it runs in S6c, S6d-0 and S6d-1 alike.</item>
+    ''' <item>Which shapes bind (the attach's walks): Fallout 4, each skinned geometry that is a direct child of the root (0x14035ED1A..EECA,
+    ''' 0x14035EE3C); Skyrim SE S6c, each skinned GetAsBSGeometry direct child of the root (0x14021D6FF..70A); S6d (BSFadeNode root),
+    ''' 0x14021D170(child, 0) for each direct child in order (0x14021CFC8..D03B): the skinned GetAsBSGeometry children of each direct child
+    ''' that is a node. A whole model binds none (FO4 F14, S6a, S6b).</item>
+    ''' <item>The actor's order (ActorAssembly): the pieces in RegistrationOrder.AssemblyRank's order (Skyrim SE ProcessAttachments, the
+    ''' biped entries 0..41: 0x140218FB1..219218; Fallout 4 the host's order, as AssemblyRank), the host's order between equals; a piece no
+    ''' entry hangs (ActorAssembly.EntryNeverWalked), a head part and the skeleton's own tree are not walked (declared in the design: the
+    ''' FaceGen head's nodes, hung before the biped by Skyrim SE 0x1403C4DC0, are not in this simulation).</item>
+    ''' <item>The live tree also holds the WHOLE models hung before (rev-r-29): FO4 F19 / P7, Skyrim SE S6a / S6b / S6d-0 by 0x14021F3B0 - at
+    ''' the skeleton node their Prn names (IRuntimeSkinOverride.WholeMountResult) or at [biped+8]; without the host's mount (Wardrobe
+    ''' Manager), at [biped+8], where BipedAttachFateOf / ChainOriginOf draw it. Not in the tree: a model the biped does not put on
+    ''' (NotMounted, a S6d-x crash), S6b's removed direct children (0x14021D504..55B) and S6d's removed grandchildren (0x14021D504..561), the
+    ''' root a kept shape's attach releases (Fallout 4 0x14035A719), and the kept geometries, hung at the mount's parent above [biped+8]
+    ''' (SkinningHelper.MountParentWorld: Fallout 4 0x14035DCF9..DD5C; no "SkinAttachment" node in the corpus' skeletons).</item>
+    ''' <item>"Found in the skeleton" = its SkeletonDictionary (OrdinalIgnoreCase), first (design 5.1); the rest of the tree in preorder.</item>
+    ''' <item>The walk is the actor's: [biped+8]'s live tree hangs from the skeleton the actor loads (its race's, or the one the host draws
+    ''' it with); a loose piece is no actor's (S5 F7f, D-S5-19: Wardrobe Manager and every loose host draw it as its file, IsActorPiece).
+    ''' A view whose skeleton has no bone (SkeletonDictionary empty: no skeleton configured, or one that did
+    ''' not load) is not an actor: its pieces are not walked and their bones keep the file's world, as SkinningHelper's readers draw every
+    ''' bone of a view without a skeleton (S5 F2 p2d: walking it moved every skin bone under [biped+8] with its own local - the UBE body of
+    ''' WM's capture broken, WmMismaEscenaGate [s6f-seat] lines of bat\s5f2p2d1).</item>
+    ''' <item>Skyrim SE physics (decision 2): a bone its NIF's physics XML names (SmpPhysicsXml.HuesosDeFisica = LeerXmlDeclarado +
+    ''' NombresDeHueso, memorized per NIF and path and validated by the read's seal: rev-L2-2, Leido) keeps the file's
+    ''' world without a notice, and its node still moves (the engine moves it; the plugin moves its transform later); a XML declared and
+    ''' not read: every bone by the law, with PhysicsXmlNotReadNotice.</item>
+    ''' </list>
+    ''' Runs when the buckets are rebuilt (PreviewModel.RebuildRenderBuckets; decision of the 20-nov stop): the one moment ActorAssembly is
+    ''' written. <paramref name="shapes"/> = the scene's shapes in the host's order; <paramref name="skeletonOf"/> = the shape's skeleton
+    ''' (Nothing: SkeletonInstance.Default); <paramref name="dataRoot"/> = the game's Data folder (the loose XML on disk, rev-r-40).</summary>
     Friend Function MovedBoneWorlds(shapes As IReadOnlyList(Of IRenderableShape), skeletonOf As Func(Of IRenderableShape, SkeletonInstance),                                     dataRoot As String) As Dictionary(Of IRenderableShape, ShapeMovedBones)
         ' pre-S7 paso 9, rev9-01: ONE Link per NIF of the pieces for the whole seat (FindLive, FindInSubtree, PlaceOf, NoteMovedPiece)
         Using NifStaticState.AmbitoDeVariosHilos(shapes.Where(Function(x) x IsNot Nothing).Select(Function(x) CType(x.NifContent, NifFile)))
@@ -1632,8 +1670,38 @@ Public Module GameAttachLaw
                 seq += 1
             End If
         Next
+        PlaceArtObjects(shapes, result)
         Return result
     End Function
+
+    ''' <summary>The shapes of an actor's art objects (ArtObjectLaw), which the biped does not walk: each bone of the shape's palette - a skin's own, or the node a shape without one is drawn from -, its
+    ''' skin root and its geometry, from the nearest hung node above it in its NIF (IRuntimeSkinOverride.ArtObjectHang), under the actor's bone that node hangs from. A bone that is the actor's itself
+    ''' (the shape is the hung node) has none above: the skeleton's, by its name.</summary>
+    Private Sub PlaceArtObjects(shapes As IReadOnlyList(Of IRenderableShape), result As Dictionary(Of IRenderableShape, ShapeMovedBones))
+        For Each s In shapes
+            Dim hang = TryCast(s, IRuntimeSkinOverride)?.ArtObjectHang
+            If hang Is Nothing Then Continue For
+            Dim piece As New LivePiece With {.Nif = s.NifContent, .Origin = NifChainOrigin.ArtObject}
+            Dim place = Function(o As NiAVObject) As MovedBone
+                            Dim cur = o
+                            While cur IsNot Nothing
+                                For Each h In hang
+                                    If h.Node Is cur Then Return PlaceOf(New LiveRoot With {.Node = cur, .Piece = piece, .AnchorName = h.Anchor}, o)
+                                Next
+                                cur = Padre(piece.Nif, cur)
+                            End While
+                            Return Nothing
+                        End Function
+            Dim skinned = EngineSkinLaw.HasSkin(s.NifContent, s.NifShape)
+            Dim bones As New Dictionary(Of NiNode, MovedBone)(ReferenceEqualityComparer.Instance)
+            For Each b In s.ShapeBones.Append(If(skinned, SkinningHelper.FileSkinRootOf(s), Nothing))
+                If b Is Nothing OrElse bones.ContainsKey(b) Then Continue For
+                Dim mb = place(b)
+                If mb IsNot Nothing Then bones(b) = mb
+            Next
+            result(s) = New ShapeMovedBones(bones, Nothing, ownBones:=bones.Count > 0, geometry:=If(skinned, place(TryCast(s.NifShape, NiAVObject)), Nothing))
+        Next
+    End Sub
 
     ''' <summary>The bones of <paramref name="g"/>'s skin instance in the array's order (NiSkinInstance / BSDismemberSkinInstance /
     ''' BSSkin_Instance Bones; a reference that is not a node skipped, as NifRenderableShape's palette).</summary>
@@ -1728,7 +1796,7 @@ Public Module GameAttachLaw
 #End If
             If local Is Nothing Then local = New Transform_Class()
             NodeRestLayer.NoteDriven(rep, n, cambio)
-            If hole IsNot Nothing Then rep.Holes.Add(hole)
+            NodeRestLayer.NoteHole(rep, n, hole)
             If onPath IsNot Nothing Then rep.Paths.Add(onPath)
             ' pre-S7 paso 9 (F1-2, propuesta §2.5: «GameAttachLaw ... Compose»): top-down from the hung node, each level by its class's
             ' UpdateWorldData (EngineCompositor.UpdateWorldOf, the operator* of the piece's game)
@@ -1796,9 +1864,9 @@ Public Module GameAttachLaw
     End Function
 
     ''' <summary>S5 F7c: THE ONE TABLE of the load flag 0x10 for the way a host declares the game brings a shape's NIF in (IRenderableShape.GameAttach).
-    ''' No shape the app draws comes from a load with 0x10: the only ones are the actor's skeleton (TESNPC Clone3D, slot 46 = 1,
+    ''' The shapes the app draws from a load with 0x10 are an art object's (ArtObject). The other loads with it are the actor's skeleton (TESNPC Clone3D, slot 46 = 1,
     ''' 0x1404570BE..E4: the actor's root, the preview's identity root, re.md H6, with no shape of its own) and a placed reference of any form
-    ''' but ARMA / TESObject (Clone3D), which no view of the app loads. LoaderFlag10 stays the engine's law of the conversion (rule 8),
+    ''' but ARMA / TESObject (Clone3D), which no view of the app loads. LoaderFlag10 is the engine's law of the conversion (rule 8),
     ''' reached by the explicit rootLoad of NifSceneVisibility's Friend overloads.</summary>
     Friend Function RootLoadOf(kind As GameAttachKind) As NifSceneVisibility.RootLoad
 #If DEBUG Then
@@ -1823,6 +1891,9 @@ Public Module GameAttachLaw
             Case GameAttachKind.FaceBonesInput
                 ' Read only as face input, never hung (0x14035EA12..EB1C, released at 0x14035EB0A): no root in any chain the preview draws.
                 Return NifSceneVisibility.RootLoad.AsLoaded
+            Case GameAttachKind.ArtObject
+                ' The ARTO's Clone3D (0x140456C10): its slot 46 answers 1 (0x140262650), so 0x10 is set (0x1404570BE..E4). Skyrim SE's loader has no such conversion: nothing of its walk reads this.
+                Return NifSceneVisibility.RootLoad.LoaderFlag10
             Case GameAttachKind.Unknown
                 ' A loose piece in any host (Nif Explorer, Item Sorter, SafeScrap, FabricRender, Wardrobe Manager, a gate's scene): the root
                 ' of its file at the top of the walk, neither converted nor nested under an actor (user decision D-S5-19 of 23-nov-2026).
@@ -1855,6 +1926,7 @@ Public Module GameAttachLaw
     ''' <item>the FaceGen head and a head part (HeadPart): 1 - dword +8 = &amp;H01000100 at 0x1403C2F9A / 0x1403C2FE7 (preload QueuedHead
     ''' 0x1401981EE); a head part's static args .data 0x1420B07D0 (00000000 03000000 00 01 01 01, no writer);</item>
     ''' <item>a piece worn on the actor (BipedWorn, 0x140218E50): the host's IRenderableShape.EngineDynamicLoad (SseWornDynamicLoad);</item>
+    ''' <item>an art object (ArtObject): 0 - its request is the world's, dword +8 = &amp;H01010001 (0x14025D340: 0x14025D364..36F);</item>
     ''' <item>a loose NIF: the app loads it as the world's (TESBoundObject slot 71 0x140276430, dword +8 = &amp;H01010001 at 0x140276853): 0.</item>
     ''' </list>
     ''' Nothing: a worn piece whose host did not give it, or a path Skyrim SE does not have (ConnectPoint, FaceBonesInput are Fallout 4's).</summary>
@@ -1863,6 +1935,7 @@ Public Module GameAttachLaw
         Select Case shape.GameAttach
             Case GameAttachKind.HeadPart : Return True
             Case GameAttachKind.BipedWorn : Return shape.EngineDynamicLoad
+            Case GameAttachKind.ArtObject : Return False
             Case Else : Return Nothing
         End Select
     End Function

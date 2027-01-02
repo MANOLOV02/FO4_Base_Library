@@ -22,6 +22,8 @@ Partial Public Class LightRigForm
     ''' camara, grilla). Los hosts que necesitan RECARGAR geometria (no solo repintar) se enganchan aca:
     ''' recalcular normales o cambiar el welding invalida la geometria ya subida a la GPU.</summary>
     Public Event RenderSettingsChanged()
+    ''' <summary>«Glow cut-off» changed (user decision of 31-dec-2026): the view behind is framed again at once (PreviewControl.FrameForGlowCutoff). Not RenderSettingsChanged, which reloads the geometry.</summary>
+    Public Event GlowCutoffChanged()
 
     ' S5 F4.6 (D-S5-3, 15-nov-2026; P-S5-f): la casilla "Render hidden segments" esta HABILITADA en las tres apps y es la misma ley en
     ' todas (prendida: todo, con el aviso de lo que el juego oculta; apagada: como el juego). Lo unico por app es su default
@@ -45,6 +47,19 @@ Partial Public Class LightRigForm
     ''' NumericUpDown al perder el foco DURANTE el cierre— para que no vuelvan a arrancar la demora sobre
     ''' un formulario que se está destruyendo.</summary>
     Private _cerrando As Boolean = False
+
+    Protected Overrides Sub OnLoad(e As EventArgs)
+        MyBase.OnLoad(e)
+        FitIn(Screen.FromControl(Me).WorkingArea)
+    End Sub
+
+    ''' <summary>A screen lower than the window: it takes the height of <paramref name="area"/> (the screen without its bars), with room for the scroll bar its tabs then show. One that holds it
+    ''' changes nothing.</summary>
+    Friend Sub FitIn(area As Rectangle)
+        If Height <= area.Height Then Return
+        Size = New Size(Math.Min(Width + SystemInformation.VerticalScrollBarWidth, area.Width), area.Height)
+        Location = New Point(Math.Clamp(Left, area.Left, area.Right - Width), area.Top)
+    End Sub
 
     ''' <summary><paramref name="vistaSegmentos"/> = la clase de vista del anfitrion para la casilla "Render hidden segments" (rev-98).</summary>
     Public Sub New(vistaSegmentos As HiddenSegmentsView)
@@ -257,8 +272,6 @@ Partial Public Class LightRigForm
         chkGpuSkinning.Checked = Config_App.Current.Setting_GPUSkinning
         chkSingleBone.Enabled = Config_App.SingleBoneViewAvailable
         ToolTip1.SetToolTip(chkSingleBone, Config_App.SingleBoneTip())
-        ' A disabled control receives no mouse and shows no tooltip: the mouse over it goes to its enabled parent, which says why.
-        If Not Config_App.SingleBoneViewAvailable Then ToolTip1.SetToolTip(grpSkin, Config_App.SingleBoneTip())
         chkSingleBone.Checked = Config_App.SingleBoneSkinningEfectivo()
         ' S5 F4.6: habilitada en las tres apps (Config_App.HiddenSegmentsCheckboxEnabled, la sede que comparte con el menu), y el valor por
         ' el resolvedor: lo elegido, o el default de la app.
@@ -269,6 +282,12 @@ Partial Public Class LightRigForm
         ' inspeccion util en las dos, y NO comparte semantica con la oclusion por segmento.
         ' GetValueOrDefault, NUNCA el ternario If(): con un Nullable devuelve HasValue=True.
         chkShowHelperShapes.Checked = Config_App.ShowHelperShapesEfectivo()
+        chkRenderEffects.Enabled = Config_App.ActorEffectsAvailable
+        ToolTip1.SetToolTip(chkRenderEffects, Config_App.RenderEffectsTip())
+        chkRenderEffects.Checked = Config_App.RenderEffectsEfectivo()
+        ' A disabled control receives no mouse and shows no tooltip: the mouse over it goes to its enabled parent, which says why.
+        ToolTip1.SetToolTip(grpSkin, String.Join(vbCrLf, {If(Config_App.SingleBoneViewAvailable, Nothing, Config_App.SingleBoneTip()),
+                                                          If(Config_App.ActorEffectsAvailable, Nothing, Config_App.RenderEffectsTip())}.Where(Function(x) x IsNot Nothing)))
         chkShowErrors.Checked = Config_App.Current.Setting_ShowErrors
         chkShowWarnings.Checked = Config_App.Current.Setting_ShowWarnings
         chkShowInfo.Checked = Config_App.Current.Setting_ShowInfo
@@ -276,11 +295,15 @@ Partial Public Class LightRigForm
         chkResetAngles.Checked = Config_App.Current.Settings_Camara.ResetAngles
         chkResetZoom.Checked = Config_App.Current.Settings_Camara.ResetZoom
         chkFreezeCamera.Checked = Config_App.Current.Settings_Camara.FreezeCamera
+        tGlowCutoff.Maximum = Config_App.MaxGlowCutoff
+        tGlowCutoff.Value = Config_App.Current.Setting_GlowCutoff
         ActualizarHabilitadoCamara()
 
         chkFloorEnabled.Checked = Config_App.Current.Settings_RenderGrid.Enabled
         nudFloorSize.Value = ClampDec(nudFloorSize, CDec(Config_App.Current.Settings_RenderGrid.Size))
         nudFloorStep.Value = ClampDec(nudFloorStep, CDec(Config_App.Current.Settings_RenderGrid.StepSize))
+        cmbTileColor.Rellena()
+        cmbTileColor.SelectedColor = Config_App.Current.RenderFloorColor()
         cmbFloorColor.Rellena()
         cmbFloorColor.SelectedColor = Config_App.Current.RenderGridColor()
         ActualizarHabilitadoPiso()
@@ -450,11 +473,15 @@ Partial Public Class LightRigForm
         ' Vuelve a "el usuario no eligio" ⇒ manda el default de la app. Reponer un literal le
         ' prenderia los helpers a NPC Manager, que es un visor.
         Config_App.Current.Setting_ShowHelperShapes = Nothing
+        Config_App.SetRenderEffects(True)
         Config_App.Current.Setting_ShowErrors = True
         Config_App.Current.Setting_ShowWarnings = True
         Config_App.Current.Setting_ShowInfo = True
         Config_App.Current.Settings_Camara = Config_App.Default_CameraSettings
+        Dim corte = Config_App.Current.Setting_GlowCutoff
+        Config_App.Current.Setting_GlowCutoff = Config_App.Default_GlowCutoff
         Config_App.Current.Settings_RenderGrid = Config_App.Default_RenderGrid_Settings
+        Config_App.Current.Setting_RenderFloorColor = Config_App.Default_RenderFloorColor().Name
         Config_App.Current.Setting_RenderGridColor = Config_App.Default_RenderGridColor().Name   ' the one default (Config_Class, Q17)
         Dim isSse = Config_App.Current.Game = Config_App.Game_Enum.Skyrim
         Config_App.Current.SetPreviewImaging(isSse, PreviewImagingSettings.Defaults(isSse))
@@ -471,6 +498,7 @@ Partial Public Class LightRigForm
         CargarPestanaRender()
         _preventchanges = False
         VolcarRenderEnModelo()
+        If corte <> Config_App.Default_GlowCutoff Then RaiseEvent GlowCutoffChanged()
         ' `VolcarRenderEnModelo` levanta RenderSettingsChanged (recarga de geometria) y eso ya repinta,
         ' asi que la vista de depuracion vuelta a None se ve sin un evento extra.
     End Sub
@@ -482,6 +510,7 @@ Partial Public Class LightRigForm
         Dim on_ = chkFloorEnabled.Checked
         lblFloorSize.Enabled = on_ : nudFloorSize.Enabled = on_
         lblFloorStep.Enabled = on_ : nudFloorStep.Enabled = on_
+        lblTileColor.Enabled = on_ : cmbTileColor.Enabled = on_
         lblFloorColor.Enabled = on_ : cmbFloorColor.Enabled = on_
     End Sub
 
@@ -659,6 +688,11 @@ Partial Public Class LightRigForm
                                                    RaiseEvent LightsChanged()
                                                End Sub
 
+        ' «Render effects / art objects»: every open view draws again by itself (Config_App.RenderEffectsChanged); the geometry is the same.
+        AddHandler chkRenderEffects.CheckedChanged, Sub(sender, e)
+                                                        If Not _preventchanges AndAlso Config_App.ActorEffectsAvailable Then Config_App.SetRenderEffects(chkRenderEffects.Checked)
+                                                    End Sub
+
         ' Pestana Rendering: todo escribe en Config_App al vuelo, igual que las luces.
         For Each c In New CheckBox() {chkRecalcNormals, chkRepairNaN, chkNormalize, chkDeterministic,
                                       chkSmoothSeams, chkIgnoreAuthored, chkGpuSkinning, chkSingleBone, chkHiddenSegments, chkShowHelperShapes,
@@ -673,6 +707,14 @@ Partial Public Class LightRigForm
                                                        ActualizarHabilitadoCamara()
                                                        VolcarRenderEnModelo()
                                                    End Sub
+        ' El deslizante escribe enteros: mientras se arrastra pasa por valores partidos, y sólo un entero nuevo encuadra. Con la cámara congelada sigue habilitado: guarda el valor y la vista no se mueve.
+        AddHandler tGlowCutoff.ValueChanged, Sub(sender, e)
+                                                 Dim corte = CInt(Math.Round(tGlowCutoff.Value))
+                                                 If _preventchanges OrElse corte = Config_App.Current.Setting_GlowCutoff Then Return
+                                                 Config_App.Current.Setting_GlowCutoff = corte
+                                                 RaiseEvent GlowCutoffChanged()
+                                             End Sub
+        AddHandler tGlowCutoff.DragEnded, Sub(sender, e) tGlowCutoff.Value = Config_App.Current.Setting_GlowCutoff
         AddHandler chkWelding.CheckedChanged, Sub(sender, e)
                                                   ActualizarHabilitadoWelding()
                                                   VolcarRenderEnModelo()
@@ -706,6 +748,7 @@ Partial Public Class LightRigForm
         For Each nud In New NumericUpDown() {nudFloorSize, nudFloorStep}
             AddHandler nud.ValueChanged, Sub(sender, e) VolcarRenderEnModelo()
         Next
+        AddHandler cmbTileColor.SelectedIndexChanged, Sub(sender, e) VolcarRenderEnModelo()
         AddHandler cmbFloorColor.SelectedIndexChanged, Sub(sender, e) VolcarRenderEnModelo()
 
         ' ⛔ NO VA POR `VolcarRenderEnModelo`, Y NO ES UN DESCUIDO. Ese metodo termina levantando
@@ -879,7 +922,7 @@ Partial Public Class LightRigForm
         ToolTip1.SetToolTip(tShadowStrength, "How much of the light the shadow takes away: 1.00 = all of it; 0 = none, and no shadow map is drawn.")
         ToolTip1.SetToolTip(tShadowBias, "0 keeps the shadow attached to what casts it; 1.00 detaches it as far as Skyrim's own sun shadow does " &
                             $"({AppShadowLaw.BiasSeparationMax.ToString("0.##", Globalization.CultureInfo.InvariantCulture)} units along the light); no value adds self-shadowing specks.")
-        ToolTip1.SetToolTip(cmbShadowQuality, "The side of each light's shadow map, framed on what is drawn. A larger map draws a finer edge; at a low Softness every " &
+        ToolTip1.SetToolTip(cmbShadowQuality, "The side of each light's shadow map, framed on what casts or receives shadow. A larger map draws a finer edge; at a low Softness every " &
                             "quality draws a stepped edge.")
         ToolTip1.SetToolTip(chkDepth16, "16-bit depth (on) or 32-bit float depth (off) for the shadow maps. 32-bit float holds the depth far more finely and takes twice the video memory.")
     End Sub
@@ -1079,6 +1122,7 @@ Partial Public Class LightRigForm
             .Enabled = chkFloorEnabled.Checked,
             .Size = CSng(nudFloorSize.Value),
             .StepSize = CSng(nudFloorStep.Value)}
+        Config_App.Current.Setting_RenderFloorColor = cmbTileColor.SelectedColor.Name
         Config_App.Current.Setting_RenderGridColor = cmbFloorColor.SelectedColor.Name
 
         RaiseEvent RenderSettingsChanged()
@@ -1156,17 +1200,10 @@ Partial Public Class LightRigForm
 
     Private Sub BtnReset_Click(sender As Object, e As EventArgs) Handles btnReset.Click
         ' Reset = PreviewLightRig.Defaults() (hoy el preset "Portrait" — se busca por nombre alla, no se
-        ' nombra aca) + background al default del config (DarkGray). CargarValoresIniciales recarga el combo
-        ' de background desde Setting_BackColor; el VolcarUIenModelo final refresca el preview.
-        Config_App.Current.Setting_BackColorName = Color.DarkGray.Name
-        ' El fondo vuelve con el color: dejarlo afuera haria que Reset devolviera el color pero no el
-        ' degradado, que es lo que el usuario ve.
-        ' ⛔ DE LOS DEFAULTS DECLARADOS EN Config_App, NO DE LITERALES — misma ley que el anclaje de abajo.
-        ' Escribir 0 y False aca haria que Reset contradiga al default; ya paso: el fade nacio en 0 y hoy
-        ' su default es 50, y un literal habria dejado a Reset devolviendo el fondo plano para siempre.
-        Dim defaults As New Config_App()
-        Config_App.Current.Setting_BackFade = defaults.Setting_BackFade
-        Config_App.Current.Setting_BackFadeDirectional = defaults.Setting_BackFadeDirectional
+        ' nombra aca) + el fondo de fabrica entero: color, degradado y direccion (Config_App.Default_Background, el unico lugar que
+        ' los dice: un literal aca contradiria al default el dia que cambie). CargarValoresIniciales recarga los controles del fondo
+        ' desde el config; el VolcarUIenModelo final refresca el preview.
+        Config_App.Current.ResetBackground()
         ' Los controles NO se tocan aca: `AplicarRig` de abajo llama a `CargarValoresIniciales` con
         ' `_preventchanges` puesto, y esa recarga los pinta desde el config sin disparar el handler ni un
         ' repintado de mas. Es el mismo camino que ya usa el combo de background.

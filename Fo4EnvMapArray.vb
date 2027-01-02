@@ -164,7 +164,7 @@ Friend NotInheritable Class Fo4EnvMapArray
         If Fo4GBufferConstants.GateMutantOn("c18-no-shift") Then Return (slice, Nothing)
 #End If
         If mine.Mips <= seed.Mips Then Return (slice, Nothing)
-        Return (slice, $"environment cube with {mine.Mips} mips in the world's cube array of {seed.Mips}: the game's copy shifts its faces, the preview's does not")
+        Return (slice, $"environment cube with {mine.Mips} mips, more than the {seed.Mips} of the first one: its reflection may differ")
     End Function
 
     ''' <summary>The slice of Register (the engine's register, 0x142239930), or -1.</summary>

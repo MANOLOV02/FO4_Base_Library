@@ -96,9 +96,45 @@ Friend Module NodeRestLayer
 
     ''' <summary>pre-S7 paso 9 (unidad 5): the drawn NIF's camera (Nifcontent_Class_Manolo.CamaraDeDibujo), Nothing outside a preview; the asked one inside
     ''' <see cref="DrawnGlobalDesde"/>.</summary>
-    Private Function CamaraDe(nif As Nifcontent_Class_Manolo) As Havok.Physics.NiTransformDelMotor?
-        Dim f = If(_camaraPreguntada, nif.CamaraDeDibujo)
+    Friend Function CamaraDe(nif As Nifcontent_Class_Manolo) As Havok.Physics.NiTransformDelMotor?
+        Dim f = If(_camaraPreguntada, nif?.CamaraDeDibujo)
         Return If(f Is Nothing, CType(Nothing, Havok.Physics.NiTransformDelMotor?), f())
+    End Function
+
+    ''' <summary>A CHAIN THE ACTOR DRAWS, ready to turn: what it starts from, already in the world, and each node below it with the local it is drawn with (a piece's bones, with their mount, morph
+    ''' and pose; the S6f seat's steps). A step without a node is a bone of the app with none (HierarchiBone_class.NodoDelMotor).</summary>
+    Friend Structure CadenaColgada
+        Friend Arranque As Havok.Physics.NiTransformDelMotor?
+        Friend Pasos As IReadOnlyList(Of (Nodo As NiAVObject, Local As Transform_Class))
+        Friend Sse As Boolean?
+    End Structure
+
+    ''' <summary>The world of the last step of <paramref name="c"/> with its NiBillboardNodes turned to <paramref name="camara"/> (Nothing: none turns): level by level, the law of every drawn chain
+    ''' (<see cref="NivelDibujado"/>); a bone without a node, by operator* (HierarchiBone_class.MundoDeNivel). <paramref name="cada"/>: each step with its world.</summary>
+    Friend Function MundoDeCadena(c As CadenaColgada, camara As Havok.Physics.NiTransformDelMotor?, Optional cada As Action(Of NiAVObject, Havok.Physics.NiTransformDelMotor) = Nothing) As Havok.Physics.NiTransformDelMotor
+        Dim w = c.Arranque
+        For Each p In c.Pasos
+            If p.Nodo Is Nothing Then
+                w = EngineCompositor.UpdateWorld(w, EngineCompositor.ToEngine(p.Local), False, c.Sse)
+            Else
+                w = NivelDibujado(p.Nodo, p.Local, w, c.Sse, camara)
+            End If
+            If cada IsNot Nothing Then cada(p.Nodo, w.Value)
+        Next
+        Return w.Value
+    End Function
+
+    ''' <summary>The mode &amp; 7 of <paramref name="o"/> when it is a NiBillboardNode that turns (0 to 5; 6 and 7 do not); Nothing for any other.</summary>
+    Friend Function ModoQueGira(o As NiAVObject) As UShort?
+        Dim bb = TryCast(o, NiBillboardNode)
+        If bb Is Nothing Then Return Nothing
+        Dim modo = CUShort(bb.BillboardMode) And 7US
+        Return If(modo < 6US, modo, CType(Nothing, UShort?))
+    End Function
+
+    ''' <summary>A step of <paramref name="c"/> turns to the camera (a chain of no traced game does not: NivelDibujado).</summary>
+    Friend Function Gira(c As CadenaColgada) As Boolean
+        Return c.Sse.HasValue AndAlso c.Pasos.Any(Function(p) ModoQueGira(p.Nodo).HasValue)
     End Function
 
     ''' <summary>pre-S7 paso 9 (unidad 5): a block of <paramref name="o"/>'s engine chain (the block and its parents) is a NiBillboardNode.</summary>
@@ -536,6 +572,11 @@ Friend Module NodeRestLayer
             If n Is Nothing Then Return Nothing
             local = New Transform_Class(n)
         End If
+        If origin = GameAttachLaw.NifChainOrigin.ArtObject Then
+            If Not ArtObjectLaw.IsHungNode(nif, o) Then Return local
+            changed = Not IsIdentityBits(local)
+            Return New Transform_Class()
+        End If
         If origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot Then Return local
         Dim root = GameAttachLaw.ModelRoot(nif)
         If o Is root Then
@@ -663,7 +704,7 @@ Friend Module NodeRestLayer
                            If v.Rotation.HasValue Then local.Rotation = v.Rotation.Value : escritoR = True
                            If v.Scale.HasValue Then local.Scale = v.Scale.Value : escritoS = True
                        End Sub
-        ' What the model's own graph writes (Skyrim SE, SseOwnGraphLaw): by the NiMultiTargetTransformController on the root's chain, which the frame's update
+        ' What the model's own graph writes (SseOwnGraphLaw; the address, Skyrim SE's): by the NiMultiTargetTransformController on the root's chain, which the frame's update
         ' runs before it goes down to the target (0x140EE24D0: an object's controllers, then its children) - so before the target's own controllers; on the
         ' root itself, at the controller's place in the chain.
         Dim cadena = nif.LoadedOwnChain(o)
@@ -697,7 +738,7 @@ Friend Module NodeRestLayer
         Return local
     End Function
 
-    ''' <summary>rev-100 of the S5 closing (user decision D-S5-22 of 25-nov-2026: "Transform driven by a controller at rest" only when what is
+    ''' <summary>rev-100 of the S5 closing (user decision D-S5-22 of 25-nov-2026: "Transform set by its animation" only when what is
     ''' drawn differs from the file, in bits): does a component a controller wrote on <paramref name="drawn"/> differ from <paramref name="o"/>'s
     ''' local in the file (New Transform_Class of the shape / node) - the translation's x / y / z, the 9 of the rotation, the scale, each by
     ''' BitConverter.SingleToInt32Bits.</summary>
@@ -723,7 +764,7 @@ Friend Module NodeRestLayer
     End Function
 
     ''' <summary>rev-100 (D-S5-22): THE one seat that lists a block in a chain report's Driven - the blocks a controller at rest moves off the
-    ''' file's bits (<paramref name="cambio"/>, DrawnLocal), the notice "Transform driven by a controller at rest" and NoteExcluded's probe
+    ''' file's bits (<paramref name="cambio"/>, DrawnLocal), the notice "Transform set by its animation" and NoteExcluded's probe
     ''' (which reads Driven) both read it. Its callers: DrawnGlobalOrNothing (the Remounted branch and the chain walk) and
     ''' GameAttachLaw.MovedBoneWorlds.</summary>
     Friend Sub NoteDriven(report As ChainReport, o As NiAVObject, cambio As Boolean)
@@ -731,11 +772,20 @@ Friend Module NodeRestLayer
         report.Driven.Add(If(o?.Name?.String, ""))
     End Sub
 
+    ''' <summary>A block whose value at rest is not determinable, with why (DrawnLocal's hole; Nothing: none).</summary>
+    Friend Sub NoteHole(report As ChainReport, o As NiAVObject, hole As String)
+        If report Is Nothing OrElse hole Is Nothing Then Return
+        report.Holes.Add(hole)
+        report.HoleNodes.Add(If(o?.Name?.String, ""))
+    End Sub
+
     ''' <summary>What the layer does to the chain of a block (the block and its parents): the names of the blocks some controller
     ''' writes, in chain order from the block up, and the holes. Empty without controllers.</summary>
     Friend NotInheritable Class ChainReport
         Friend ReadOnly Driven As New List(Of String)
         Friend ReadOnly Holes As New List(Of String)
+        ''' <summary>The blocks of Holes, by name alone (NoteHole): the frame's line names them; why is its detail.</summary>
+        Friend ReadOnly HoleNodes As New List(Of String)
         ''' <summary>Ola 7e (user order 20-oct-2026): the blocks of the chain with a path controller at rest, drawn at the file's position.</summary>
         Friend ReadOnly Paths As New List(Of String)
         ''' <summary>Blocks the layer would move on a chain the shape draws as the file (SkinningHelper.NifOwnDrawnWorld: a skinned shape
@@ -757,6 +807,8 @@ Friend Module NodeRestLayer
         ''' <summary>rev-99: ChainReport.LooseExcluded, joined.</summary>
         Friend LooseExcluded As String
         Friend Hole As String
+        ''' <summary>ChainReport.HoleNodes, joined.</summary>
+        Friend HoleNodes As String
         Friend Path As String
     End Class
 
@@ -765,7 +817,7 @@ Friend Module NodeRestLayer
         If rep Is Nothing Then Return Nothing
         Dim join = Function(l As List(Of String)) If(l.Count = 0, Nothing, String.Join(", ", l.Distinct(StringComparer.Ordinal)))
         Dim r As New ShapeLayer With {.Driven = join(rep.Driven), .Excluded = join(rep.Excluded), .LooseExcluded = join(rep.LooseExcluded),
-                                      .Hole = join(rep.Holes), .Path = join(rep.Paths)}
+                                      .Hole = join(rep.Holes), .HoleNodes = join(rep.HoleNodes), .Path = join(rep.Paths)}
         If r.Driven Is Nothing AndAlso r.Excluded Is Nothing AndAlso r.LooseExcluded Is Nothing AndAlso r.Hole Is Nothing AndAlso r.Path Is Nothing Then Return Nothing
         Return r
     End Function
@@ -795,7 +847,7 @@ Friend Module NodeRestLayer
                 Dim localK = DrawnLocal(o, nif, origin, drivenK, holeK, onPathK, cambioK)
                 If localK Is Nothing Then Return Nothing
                 NoteDriven(report, o, cambioK)
-                If holeK IsNot Nothing Then report?.Holes.Add(holeK)
+                NoteHole(report, o, holeK)
                 If onPathK IsNot Nothing Then report?.Paths.Add(onPathK)
                 ' pre-S7 paso 9 (F1-2): the mount's parent x the local by o's UpdateWorldData (MundoDeNivel)
                 Return EngineCompositor.FromEngine(MundoDeNivel(o, localK, MotorDe(SkinningHelper.MountParentWorld()), sse))
@@ -824,7 +876,7 @@ Friend Module NodeRestLayer
                 If local Is Nothing Then Exit While
                 NoteDriven(report, cur, cambio)
                 anyDriven = anyDriven OrElse driven OrElse baseChanged
-                If hole IsNot Nothing Then report?.Holes.Add(hole)
+                NoteHole(report, cur, hole)
                 If onPath IsNot Nothing Then report?.Paths.Add(onPath)
                 cadena.Insert(0, (cur, local))
                 cur = Padre(nif, cur)
@@ -879,8 +931,8 @@ Friend Module NodeRestLayer
         If Fo4GBufferConstants.GateMutantOn("biped-as-untraced") AndAlso trace = RestLawTrace.Biped Then trace = RestLawTrace.Untraced
 #End If
         Select Case trace
-            Case RestLawTrace.Biped, RestLawTrace.ConnectPoint
-                ' traced: the biped and the connect point note nothing
+            Case RestLawTrace.Biped, RestLawTrace.ConnectPoint, RestLawTrace.ArtObject
+                ' traced: the biped, the connect point and the art object note nothing
             Case Else
                 ' Untraced: the V1 notice ("the game NOT TRACED"); Loose (rev-99): the same blocks, apart, for the Info notice
                 NoteExcluded(o, nif, report, loose:=trace = RestLawTrace.Loose)
@@ -957,11 +1009,8 @@ Friend Module NodeRestLayer
             Dim vistos As New HashSet(Of NiAVObject)(ReferenceEqualityComparer.Instance)
             Dim cur As NiAVObject = o
             While cur IsNot Nothing AndAlso vistos.Add(cur)
-                Dim bb = TryCast(cur, NiBillboardNode)
-                If bb IsNot Nothing Then
-                    Dim modo = CUShort(bb.BillboardMode) And 7US
-                    If modo < 6US Then nodos.Add((modo, bb))
-                End If
+                Dim modo = ModoQueGira(cur)
+                If modo.HasValue Then nodos.Add((modo.Value, DirectCast(cur, NiBillboardNode)))
                 cur = Padre(nif, cur)
             End While
             Return nodos
@@ -975,6 +1024,17 @@ Friend Module NodeRestLayer
         Using NifStaticState.Ambito(nif)
             Return New TodoGiro(nodos.Select(Function(n) (n.Modo, DrawnGlobalSinGiro(n.Nodo, nif, origin))).ToList())
         End Using
+    End Function
+
+    ''' <summary>The turns that move the last step of <paramref name="c"/>, from the nearest up; Nothing: none does.</summary>
+    Friend Function TodoGiroDe(c As CadenaColgada) As TodoGiro
+        If Not Gira(c) Then Return Nothing
+        Dim nodos As New List(Of (Modo As UShort, Mundo As Transform_Class))
+        MundoDeCadena(c, Nothing, Sub(o, w)
+                                      Dim modo = ModoQueGira(o)
+                                      If modo.HasValue Then nodos.Insert(0, (modo.Value, EngineCompositor.FromEngine(w)))
+                                  End Sub)
+        Return New TodoGiro(nodos)
     End Function
 
     ''' <summary>DrawnGlobalOrNothing, or the file's world when it gives Nothing (the file's bits).</summary>
@@ -1035,7 +1095,8 @@ Friend Module NodeRestLayer
     Friend Function DrawnScale(o As NiAVObject, nif As Nifcontent_Class_Manolo, origin As GameAttachLaw.NifChainOrigin) As Single
         If o Is Nothing Then Return 1.0F
         Dim noCtrl = Not nif.HasLoadedOwnChain(o) AndAlso SseOwnGraphLaw.TransformWriteOf(nif, o) Is Nothing      ' the loaded scene's chain (au-01)
-        If noCtrl AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot Then Return o.Scale
+        If noCtrl AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedRoot AndAlso origin <> GameAttachLaw.NifChainOrigin.MountedFadeRoot AndAlso
+           origin <> GameAttachLaw.NifChainOrigin.ArtObject Then Return o.Scale
 #If DEBUG Then
         ' ParityGate worn-root-law [raiz-escala] directed mutant: the mounted root's scale read from the file
         If Fo4GBufferConstants.GateMutantOn("wr-root-scale-file") AndAlso o Is GameAttachLaw.ModelRoot(nif) Then Return o.Scale

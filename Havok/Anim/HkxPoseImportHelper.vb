@@ -83,7 +83,7 @@ Public NotInheritable Class ClipNoReproducibleException
     Public ReadOnly Property Pista As Integer
     ''' <summary>The rig's bone the game would leave unwritten (Nothing for the other reasons).</summary>
     Public ReadOnly Property Hueso As String
-    ''' <summary>Where the engine does it, for the log; the message, which the user reads, does not carry it.</summary>
+    ''' <summary>What the engine does with the clip and where, for the log; the message, which the user reads, does not carry it.</summary>
     Public ReadOnly Property Cita As String
     Public Sub New(mensaje As String, motivo As MotivoNoReproducible, pista As Integer, hueso As String, Optional cita As String = "")
         MyBase.New(mensaje)
@@ -333,15 +333,12 @@ Public NotInheritable Class HkxPoseImportSession
             Dim r = MotivoQueSkyrimNoReproduce(nPistasClip, t2bClip, hkxSkeleton.Bones.Count, espejo)
             Select Case r.Motivo
                 Case MotivoNoReproducible.PistaFueraDelArreglo
-                    Throw New ClipNoReproducibleException($"Not played: with this clip Skyrim SE reads the clip's track-to-bone array past its end " &
-                                                          $"({nPistasClip} tracks, {t2bClip.Count} indices). '{animationDisplayPath}'", r.Motivo, r.Pista, Nothing, cita:="SkyrimSE.exe 0x140B1D750")
+                    Throw DatosDeHuesosInvalidos(animationDisplayPath, r.Motivo, r.Pista, Nothing, $"Skyrim SE reads the clip's track-to-bone array past its end ({nPistasClip} tracks, {t2bClip.Count} indices): SkyrimSE.exe 0x140B1D750")
                 Case MotivoNoReproducible.IndiceNegativo
-                    Throw New ClipNoReproducibleException($"Not played: with this clip Skyrim SE copies track {r.Pista} outside the pose's buffer " &
-                                                          $"(a negative index, {t2bClip(r.Pista)}, in the clip's track-to-bone array). '{animationDisplayPath}'", r.Motivo, r.Pista, Nothing, cita:="SkyrimSE.exe 0x140B1D750")
+                    Throw DatosDeHuesosInvalidos(animationDisplayPath, r.Motivo, r.Pista, Nothing, $"Skyrim SE copies track {r.Pista} outside the pose's buffer (a negative index, {t2bClip(r.Pista)}, in the clip's track-to-bone array): SkyrimSE.exe 0x140B1D750")
                 Case MotivoNoReproducible.HuesoSinEscribir
                     Dim nombre = hkxSkeleton.Bones(r.Hueso).Name
-                    Throw New ClipNoReproducibleException($"Not played: with this clip Skyrim SE takes the pose as complete and leaves bone '{nombre}' unwritten " &
-                                                          $"(a repeated index in the clip's track-to-bone array). '{animationDisplayPath}'", r.Motivo, -1, nombre, cita:="SkyrimSE.exe 0x140B1D750")
+                    Throw DatosDeHuesosInvalidos(animationDisplayPath, r.Motivo, -1, nombre, $"Skyrim SE takes the pose as complete and leaves bone '{nombre}' unwritten (a repeated index in the clip's track-to-bone array): SkyrimSE.exe 0x140B1D750")
             End Select
         End If
         ' Fallout 4 (user decisions of 17-dec: the same rule as Skyrim SE): a track past the array, a negative index other than -1 and a repeated
@@ -353,15 +350,12 @@ Public NotInheritable Class HkxPoseImportSession
             Dim r = MotivoQueFallout4NoReproduce(nPistasFo4, t2bClip, hkxSkeleton.Bones.Count, espejo)
             Select Case r.Motivo
                 Case MotivoNoReproducible.PistaFueraDelArreglo
-                    Throw New ClipNoReproducibleException($"Not played: with this clip Fallout 4 reads the clip's track-to-bone array past its end " &
-                                                          $"({nPistasFo4} tracks, {t2bClip.Count} indices). '{animationDisplayPath}'", r.Motivo, r.Pista, Nothing, cita:="Fallout4.exe 0x1415595D0")
+                    Throw DatosDeHuesosInvalidos(animationDisplayPath, r.Motivo, r.Pista, Nothing, $"Fallout 4 reads the clip's track-to-bone array past its end ({nPistasFo4} tracks, {t2bClip.Count} indices): Fallout4.exe 0x1415595D0")
                 Case MotivoNoReproducible.IndiceNegativo
-                    Throw New ClipNoReproducibleException($"Not played: with this clip Fallout 4 copies track {r.Pista} outside the pose's buffer " &
-                                                          $"(a negative index, {t2bClip(r.Pista)}, in the clip's track-to-bone array). '{animationDisplayPath}'", r.Motivo, r.Pista, Nothing, cita:="Fallout4.exe 0x1415595D0")
+                    Throw DatosDeHuesosInvalidos(animationDisplayPath, r.Motivo, r.Pista, Nothing, $"Fallout 4 copies track {r.Pista} outside the pose's buffer (a negative index, {t2bClip(r.Pista)}, in the clip's track-to-bone array): Fallout4.exe 0x1415595D0")
                 Case MotivoNoReproducible.HuesoSinEscribir
                     Dim nombre = hkxSkeleton.Bones(r.Hueso).Name
-                    Throw New ClipNoReproducibleException($"Not played: with this clip Fallout 4 takes the pose as complete and leaves bone '{nombre}' unwritten, " &
-                                                          $"its rotation then NaN (a repeated index in the clip's track-to-bone array). '{animationDisplayPath}'", r.Motivo, -1, nombre, cita:="Fallout4.exe 0x1415595D0, 0x14147C2B0")
+                    Throw DatosDeHuesosInvalidos(animationDisplayPath, r.Motivo, -1, nombre, $"Fallout 4 takes the pose as complete and leaves bone '{nombre}' unwritten, its rotation then NaN (a repeated index in the clip's track-to-bone array): Fallout4.exe 0x1415595D0, 0x14147C2B0")
             End Select
             ' the binder's count: with as many copies as bones it writes 1.0 in the final weight (0x1415599A9..9E6), which the graph's mirrors
             ' read (PoseDeLaSalida)
@@ -400,6 +394,12 @@ Public NotInheritable Class HkxPoseImportSession
         End If
         If r.Count = 0 Then r.Add(New GeneradorSincronizado(""))
         Return r
+    End Function
+
+    ''' <summary>The refusal of a clip whose track-to-bone array makes the game read or write outside its data (<see cref="MotivoNoReproducible"/> 1 to 3): one message for the user;
+    ''' <paramref name="cita"/>, what the engine does with it, for the log.</summary>
+    Private Shared Function DatosDeHuesosInvalidos(ruta As String, motivo As MotivoNoReproducible, pista As Integer, hueso As String, cita As String) As ClipNoReproducibleException
+        Return New ClipNoReproducibleException($"Not played: invalid bone data in this clip. '{ruta}'", motivo, pista, hueso, cita)
     End Function
 
     ''' <summary>The notice of a FLAG_MIRROR clip the app does not play (<see cref="MotivoNoReproducible"/> 4 to 8; the rule of the user's
@@ -479,10 +479,10 @@ Public NotInheritable Class HkxPoseImportSession
     Public Function BuildPoseAtTime(t As Single, poseName As String,
                                     Optional collectDiagnostics As Boolean = False) As HkxPoseImportHelper.ImportResult
         Dim m = If(_animation Is Nothing, Nothing, _animation.Muestreador)
-        If m Is Nothing Then Throw New InvalidOperationException("BuildPoseAtTime: el clip no es hkaSplineCompressedAnimation (no hay muestreador del .exe).")
+        If m Is Nothing Then Throw New InvalidOperationException("BuildPoseAtTime: the clip is not hkaSplineCompressedAnimation (there is no sampler of the .exe).")
         Dim s = m.PoseAtTime(t)
         Dim tr = s.Transforms
-        Dim result = ArmarPose(poseName, collectDiagnostics, $"t={t:R} bloque={s.Bloque}",
+        Dim result = ArmarPose(poseName, collectDiagnostics, $"t={t:R} block={s.Bloque}",
                          Function(track)
                              If s.Bloque < 0 OrElse track < 0 OrElse track >= m.TransformTracks Then Return Nothing
                              Dim q(11) As Single

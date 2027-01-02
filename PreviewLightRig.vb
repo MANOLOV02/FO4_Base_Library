@@ -73,8 +73,8 @@ Public Structure PreviewLight
     ''' la cosa cierre: "que luces castean" es una propiedad de la LUZ y viaja con el preset; "como se
     ''' dibujan las sombras" (calidad, suavidad, oscuridad, bias, receptor de suelo) es global a todas y
     ''' vive del otro lado. Mezclarlas obligaria a versionar dos esquemas por el mismo cambio.</para>
-    ''' <para>Cuantas castean lo decide CADA preset (ver <see cref="Presets"/>): la mayoria solo la key,
-    ''' Studio, Full moon y Portrait tambien el contraluz. Cada luz casteante extra cuesta una capa de M x M en el formato del selector (shadows v3 §4.3, §4.5:
+    ''' <para>Cuantas castean lo decide CADA preset (ver <see cref="Presets"/>): Sunny day y Sunset solo la key,
+    ''' Full moon y Portrait tambien el contraluz, Studio las cuatro. Cada luz casteante extra cuesta una capa de M x M en el formato del selector (shadows v3 §4.3, §4.5:
     ''' AppShadowLaw.ShadowReservedBytes; D16 a 2048 = 8 MiB, D32F 16 MiB), otra igual si esta el receptor de suelo, y su canal del pase de
     ''' visibilidad.</para></summary>
     Public Property CastsShadow As Boolean
@@ -348,39 +348,43 @@ Public Structure PreviewLightRig
         ' ⛔ NINGUNA KEY A 0 GRADOS DE LA CAMARA. Una luz frontal pura NO PROYECTA SOMBRA VISIBLE por
         ' construccion: lo que ocluye tapa exactamente su propia sombra. MEDIDO con Tools/ShadowGate sobre
         ' cabeza+pelo+cuerpo vanilla: con una key asi, prender las sombras mueve 6797 px (1,05 % de la
-        ' pantalla) con un delta maximo de canal de 23 sobre 255. Lo impide el gate `studio-rig`.
+        ' pantalla) con un delta maximo de canal de 23 sobre 255. Lo impide el gate `studio-rig`. El angulo es el 3D contra la vista: la key
+        ' de Studio tiene azimut 0 y elevacion 45, o sea que esta a 45 grados y su sombra cae hacia abajo y se ve.
         ' ⛔ ALGUNA LUZ QUE CASTEA POR ENCIMA DEL HORIZONTE (AppShadowLaw.GroundLit, shadows v3 §4.6). En el horizonte o por debajo no
         ' hay sombra sobre el piso, el receptor de suelo queda PERMANENTEMENTE deshabilitado en ese preset y la UI se lo tiene que decir al
         ' usuario. Un preset que apaga una feature no es una eleccion de escenario. Ley 5 de `studio-rig`.
         ' LOS ANGULOS SON REDONDOS Y ESO ES DELIBERADO: multiplos de 5 grados y 0,05 de fuerza, autorados a
-        ' mano (decision del usuario 29-oct-2026: 5, no 15; Portrait esta en 35 / 35 y es de diseño). La regla es sobre
+        ' mano (decision del usuario 29-oct-2026: 5, no 15). La regla es sobre
         ' TODOS los angulos de las cuatro luces, y el gate `studio-rig` la verifica exacta. Angulos derivados de una
         ' conversion llevaban 5 decimales, y redondearlos a 2 volteaba pixeles
         ' sueltos en bordes con alpha-test (340 px de 648.000 medidos). El golden `rig-presets` los congela
         ' con tolerancia 0,00005 grados — no por precision, sino porque un golden flojo no congela nada.
         ' CUANTAS LUCES CASTEAN POR SET, y no es gratis: cada luz casteante extra es un shadow map completo
-        ' (+16 MB a 2048) y un lookup de PCF por fragmento. Studio, Full moon y Portrait castean con la key y el
-        ' contraluz (sin su sombra, un contraluz fuerte atraviesa la cabeza y le enciende el costado de la nariz; decision del
+        ' (+16 MB a 2048) y un lookup de PCF por fragmento. Studio castea con las cuatro (decision del usuario 1-ene-2027:
+        ' cuatro sombras en el piso); Full moon y Portrait con la key y el contraluz (sin su sombra, un contraluz fuerte atraviesa la cabeza y le enciende el costado de la nariz; decision del
         ' usuario 28-dic-2026 para Full moon, que por eso deja dos sombras en el piso); Sunny day / Sunset solo con la key.
         ' Agregar una casilla mas a un preset le sube la VRAM a todo el que lo aplique.
         ' VALORES 27-dic-2026: elegidos sobre mujeres de piel clara de los dos juegos (Piper, Cait, Lydia, Ysolda) y aprobados
-        ' por el usuario; las fuentes, las medidas y las hojas, en C:\RE-Tooling\docs\rig_presets\propuesta.md.
+        ' por el usuario; las fuentes, las medidas y las hojas, en C:\RE-Tooling\docs\rig_presets\propuesta.md. Studio es del 1-ene-2027: los
+        ' valores que el usuario eligio en la ventana de luces, tal cual (C:\RE-Tooling\docs\rig_presets\studio_usuario_2027-01-01.png). Portrait, del mismo dia, es
+        ' el que el usuario eligio entre cinco (rig_presets\portrait_2027-01-01): una key casi neutra y mas suave, porque la anaranjada a 1,4 saturaba
+        ' la piel en Fallout 4 y la quemaba en Skyrim.
         Return New LightRigPreset() {
             New LightRigPreset("Studio", "Day",
-                "Studio: Neutral, even light that shows the whole character. Soft key from the upper left, gentle fill from the right and a back light on the hair.",
+                "Studio: Four equal white lights, front, back and both sides, all casting shadows, over a soft blue sky fill. Shows the whole character evenly from any angle.",
                 New PreviewLightRig With {
-                    .KeyLight = New PreviewLight(1.0F, azimuthDeg:=30.0F, elevationDeg:=35.0F, color:=RigColor.White, castsShadow:=True),
-                    .FillLeft = New PreviewLight(0.35F, azimuthDeg:=300.0F, elevationDeg:=20.0F, color:=RigColor.White, castsShadow:=False),
-                    .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
-                    .BackLight = New PreviewLight(0.9F, azimuthDeg:=205.0F, elevationDeg:=40.0F, color:=RigColor.White, castsShadow:=True),
-                    .AmbientIntensity = 0.85F,
-                    .AmbientGroundLevel = 0.6F,
-                    .AmbientSkyColor = RigColor.White,
-                    .AmbientGroundColor = RigColor.White,
+                    .KeyLight = New PreviewLight(1.0F, azimuthDeg:=0.0F, elevationDeg:=45.0F, color:=RigColor.White, castsShadow:=True),
+                    .FillLeft = New PreviewLight(1.0F, azimuthDeg:=90.0F, elevationDeg:=45.0F, color:=RigColor.White, castsShadow:=True),
+                    .FillRight = New PreviewLight(1.0F, azimuthDeg:=270.0F, elevationDeg:=45.0F, color:=RigColor.White, castsShadow:=True),
+                    .BackLight = New PreviewLight(1.0F, azimuthDeg:=180.0F, elevationDeg:=45.0F, color:=RigColor.White, castsShadow:=True),
+                    .AmbientIntensity = 1.0F,
+                    .AmbientGroundLevel = 0.5F,
+                    .AmbientSkyColor = New RigColor(210.0F / 255.0F, 240.0F / 255.0F, 1.0F),
+                    .AmbientGroundColor = New RigColor(224.0F / 255.0F, 224.0F / 255.0F, 226.0F / 255.0F),
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
                     .ShadowBiasSeparation = 0.0F,
-                    .ShadowOnGround = False}),
+                    .ShadowOnGround = True}),
             New LightRigPreset("Sunny day", "Day",
                 "Sunny day: Warm sun from the upper right, a blue sky filling the shadows and a warm bounce off the ground.",
                 New PreviewLightRig With {
@@ -412,16 +416,16 @@ Public Structure PreviewLightRig
                     .ShadowBiasSeparation = 0.0F,
                     .ShadowOnGround = True}),
             New LightRigPreset("Portrait", "Day",
-                "Portrait: Warm key from the left that shapes the cheekbone, the far side of the face in shadow, a weak cold fill and a strong cold back light on the edges.",
+                "Portrait: Near-neutral key from the upper left that models the face with its own shadow, the far cheek darker but still readable, a weak fill and a soft back light on the edges.",
                 New PreviewLightRig With {
-                    .KeyLight = New PreviewLight(1.4F, azimuthDeg:=50.0F, elevationDeg:=30.0F, color:=New RigColor(1.0F, 0.94F, 0.85F), castsShadow:=True),
-                    .FillLeft = New PreviewLight(0.45F, azimuthDeg:=305.0F, elevationDeg:=10.0F, color:=New RigColor(0.8F, 0.9F, 1.0F), castsShadow:=False),
+                    .KeyLight = New PreviewLight(1.25F, azimuthDeg:=45.0F, elevationDeg:=35.0F, color:=New RigColor(1.0F, 0.99F, 0.97F), castsShadow:=True),
+                    .FillLeft = New PreviewLight(0.3F, azimuthDeg:=320.0F, elevationDeg:=10.0F, color:=RigColor.White, castsShadow:=False),
                     .FillRight = New PreviewLight(0.0F, azimuthDeg:=90.0F, elevationDeg:=0.0F, color:=RigColor.White, castsShadow:=False),
-                    .BackLight = New PreviewLight(1.4F, azimuthDeg:=215.0F, elevationDeg:=35.0F, color:=New RigColor(0.85F, 0.93F, 1.0F), castsShadow:=True),
-                    .AmbientIntensity = 0.6F,
+                    .BackLight = New PreviewLight(0.8F, azimuthDeg:=215.0F, elevationDeg:=40.0F, color:=RigColor.White, castsShadow:=True),
+                    .AmbientIntensity = 0.5F,
                     .AmbientGroundLevel = 0.5F,
-                    .AmbientSkyColor = New RigColor(0.86F, 0.92F, 1.0F),
-                    .AmbientGroundColor = New RigColor(1.0F, 0.92F, 0.84F),
+                    .AmbientSkyColor = RigColor.White,
+                    .AmbientGroundColor = RigColor.White,
                     .ShadowSoftnessTexels = 2.0F,
                     .ShadowDarkness = 1.0F,
                     .ShadowBiasSeparation = 0.0F,

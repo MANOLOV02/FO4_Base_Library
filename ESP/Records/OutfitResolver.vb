@@ -57,6 +57,11 @@ Public Module OutfitResolver
     ''' When no resolver is supplied the law is purely record-based.</summary>
     Public Delegate Function LeveledListResolver(formID As UInteger) As Canon.ILvli
 
+    ''' <summary>The notice of an outfit the load order does not have, or has as another record.</summary>
+    Public Function MissingOutfit(otftFormID As UInteger) As ResolutionNotice
+        Return ResolutionNotice.Fault($"Outfit {otftFormID:X8} missing or not OTFT")
+    End Function
+
     ''' <summary>One realization of the outfit <paramref name="otftFormID"/> with the leveled-list law: per worn terminal ARMO (the first
     ''' appearance wins, 0x140504103..16F) its chain and context. <paramref name="gen"/> is the session's generator (its Bloque is held for
     ''' the whole OTFT); <paramref name="nivel"/> the session's List level (P36-1).</summary>
@@ -64,7 +69,7 @@ Public Module OutfitResolver
                                              pluginManager As PluginManager,
                                              gen As GeneradorDelJuego,
                                              nivel As Integer,
-                                             Optional warnings As List(Of String) = Nothing,
+                                             Optional warnings As List(Of ResolutionNotice) = Nothing,
                                              Optional leveledResolver As LeveledListResolver = Nothing,
                                              Optional armoResolver As Func(Of UInteger, Canon.IArmo) = Nothing) As List(Of OutfitArmorPick)
         Dim picks As New List(Of OutfitArmorPick)
@@ -72,7 +77,7 @@ Public Module OutfitResolver
 
         Dim rec = pluginManager.GetRecord(otftFormID)
         If rec Is Nothing OrElse rec.Header.Signature <> "OTFT" Then
-            If warnings IsNot Nothing Then warnings.Add($"Outfit {otftFormID:X8} missing or not OTFT")
+            If warnings IsNot Nothing Then warnings.AddOnce(MissingOutfit(otftFormID))
             Return picks
         End If
 
@@ -94,7 +99,7 @@ Public Module OutfitResolver
                                            pluginManager As PluginManager,
                                            gen As GeneradorDelJuego,
                                            nivel As Integer,
-                                           Optional warnings As List(Of String) = Nothing,
+                                           Optional warnings As List(Of ResolutionNotice) = Nothing,
                                            Optional leveledResolver As LeveledListResolver = Nothing,
                                            Optional armoResolver As Func(Of UInteger, Canon.IArmo) = Nothing) As List(Of OutfitArmorPick)
         Dim picks As New List(Of OutfitArmorPick)
@@ -175,7 +180,7 @@ Public Module OutfitResolver
     ''' does not resolve or is neither an ARMO nor an LVLI (FO4 0x14043784E..8A9), without a draw; here such an item gives nothing and draws
     ''' nothing either, with the outfit's notice (<see cref="AgregarArmo"/>): the same result.</summary>
     Private Sub PrendasDelItem(formID As UInteger, pm As PluginManager, ley As LeveledListLaw, gen As GeneradorDelJuego, nivel As Integer,
-                               picks As List(Of OutfitArmorPick), warnings As List(Of String),
+                               picks As List(Of OutfitArmorPick), warnings As List(Of ResolutionNotice),
                                leveledResolver As LeveledListResolver, armoResolver As Func(Of UInteger, Canon.IArmo))
         If formID = 0UI Then Return
         If ResolveLeveled(formID, pm, leveledResolver) IsNot Nothing Then
@@ -186,28 +191,30 @@ Public Module OutfitResolver
             For Each d In calc.Descartadas
                 AgregarArmo(d.Forma, pm, CaminoDeLvli.Vacio, picks, warnings, armoResolver)
             Next
-            If warnings IsNot Nothing Then warnings.AddRange(calc.Avisos)
+            If warnings IsNot Nothing Then warnings.AddOnce(calc.Avisos)
             Return
         End If
         AgregarArmo(formID, pm, CaminoDeLvli.Vacio, picks, warnings, armoResolver)
     End Sub
 
+    ''' <summary>Why an item of an outfit that is not a leveled list gives no garment: the load order does not have it, or has it as another record. Nothing for an ARMO, a draft
+    ''' (<paramref name="armoResolver"/>, asked first) included.</summary>
+    Public Function NoGarmentNotice(formID As UInteger, pm As PluginManager, armoResolver As Func(Of UInteger, Canon.IArmo)) As ResolutionNotice
+        If armoResolver IsNot Nothing AndAlso armoResolver(formID) IsNot Nothing Then Return Nothing
+        Dim rec = pm.GetRecord(formID)
+        If rec Is Nothing Then Return ResolutionNotice.Fault($"Outfit item {formID:X8} missing")
+        Return If(rec.Header.Signature = "ARMO", Nothing, ResolutionNotice.Fault($"Unsupported outfit item {rec.Header.Signature} [{formID:X8}]"))
+    End Function
+
     ''' <summary>A form the outfit gives: its terminal ARMO (the identity is ALWAYS the terminal, also for a draft: an override draft keeps the
-    ''' TNAM); a form that is not an ARMO is not drawn (the notice of always).</summary>
+    ''' TNAM); a form that is not an ARMO is not drawn (<see cref="NoGarmentNotice"/>).</summary>
     Private Sub AgregarArmo(formID As UInteger, pm As PluginManager, camino As CaminoDeLvli, picks As List(Of OutfitArmorPick),
-                            warnings As List(Of String), armoResolver As Func(Of UInteger, Canon.IArmo))
-        ' ⛔ ANTES de darlo por perdido: un ARMO BORRADOR no está en ningún archivo (GetRecord da Nothing).
-        Dim esBorrador = armoResolver IsNot Nothing AndAlso armoResolver(formID) IsNot Nothing
-        Dim rec = If(esBorrador, Nothing, pm.GetRecord(formID))
-        If Not esBorrador Then
-            If rec Is Nothing Then
-                If warnings IsNot Nothing Then warnings.Add($"Outfit item {formID:X8} missing")
-                Return
-            End If
-            If rec.Header.Signature <> "ARMO" Then
-                If warnings IsNot Nothing Then warnings.Add($"Unsupported outfit item {rec.Header.Signature} [{formID:X8}]")
-                Return
-            End If
+                            warnings As List(Of ResolutionNotice), armoResolver As Func(Of UInteger, Canon.IArmo))
+        ' ⛔ ANTES de darlo por perdido: un ARMO BORRADOR no está en ningún archivo (GetRecord da Nothing); NoGarmentNotice le pregunta primero al resolvedor.
+        Dim falta = NoGarmentNotice(formID, pm, armoResolver)
+        If falta IsNot Nothing Then
+            If warnings IsNot Nothing Then warnings.AddOnce(falta)
+            Return
         End If
         Dim terminal = ResolveTerminalArmorFormID(formID, pm, armoResolver)
         If terminal <> 0UI Then picks.Add(New OutfitArmorPick With {.ArmoFormID = terminal, .Camino = camino})

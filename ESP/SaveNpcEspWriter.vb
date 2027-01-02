@@ -123,7 +123,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             Me.Record = record
         End Sub
@@ -168,7 +168,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             Me.Record = record
         End Sub
@@ -237,7 +237,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             Me.Record = record
         End Sub
@@ -282,7 +282,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             Me.Record = record
         End Sub
@@ -322,7 +322,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             Me.Record = record
         End Sub
@@ -366,7 +366,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             ' ⛔ GUARDA: la vista EFECTIVA no se escribe NUNCA. Es un `CanonView` escribible e
             ' INDISTINGUIBLE de la cruda por el tipo, asi que nada impedia pasarla — y emitir el record
@@ -377,9 +377,9 @@ Public Module SaveNpcEspWriter
             Dim vistaRec = TryCast(record, Canon.CanonRecordView)
             If vistaRec IsNot Nothing AndAlso vistaRec.Context IsNot Nothing AndAlso vistaRec.Context.EsVistaEfectiva Then
                 Throw New InvalidOperationException(
-                    "ArmoRecordEntry: llego una vista EFECTIVA (la herencia de ARMO.TNAM ya aplicada). " &
-                    "Al ESP se escribe la CRUDA: lo que dice el archivo, no lo que el motor va a usar. " &
-                    "Ver Canon.CanonHerencia.")
+                    "ArmoRecordEntry: received an EFFECTIVE view (ARMO.TNAM inheritance already applied). " &
+                    "The ESP gets the RAW one: what the file says, not what the engine will use. " &
+                    "See Canon.CanonHerencia.")
             End If
             ' Al campo de respaldo de la propiedad ReadOnly: el constructor es el UNICO lugar donde el
             ' arbol se fija, y por eso la guarda de arriba no se puede eludir despues de construir.
@@ -417,7 +417,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             _Record = record
         End Sub
@@ -446,7 +446,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             _Record = record
         End Sub
@@ -475,7 +475,7 @@ Public Module SaveNpcEspWriter
         Public Sub New(record As Canon.CanonView)
             If record Is Nothing Then
                 Throw New ArgumentNullException(NameOf(record),
-                    "El cuerpo del record sale del arbol: sin el no hay nada que grabar.")
+                    "The record's body comes from its tree: without it there is nothing to write.")
             End If
             _Record = record
         End Sub
@@ -1022,13 +1022,13 @@ Public Module SaveNpcEspWriter
                                         game As Config_App.Game_Enum, selfIdxDestino As Integer, Optional avisos As List(Of String) = Nothing) As Byte()
         If entry.Npc Is Nothing OrElse entry.Npc.Record Is Nothing Then
             Throw New InvalidOperationException(
-                "NpcOverrideEntry sin record: el cuerpo de un NPC_ ES su arbol. Sin el no hay nada que grabar.")
+                "NpcOverrideEntry without a record: the body of an NPC_ IS its tree. Without it there is nothing to write.")
         End If
         Dim vista = TryCast(entry.Npc.Record, Canon.CanonView)
         If vista Is Nothing Then
             Throw New InvalidOperationException(
-                $"NPC_ {entry.Npc.FormID:X8}: el record no es un arbol canonico " &
-                $"({entry.Npc.Record.GetType().Name}). Devolver vacio aca hacia desaparecer el NPC del plugin sin error.")
+                $"NPC_ {entry.Npc.FormID:X8}: the record is not a canonical tree " &
+                $"({entry.Npc.Record.GetType().Name}). Returning empty here made the NPC vanish from the plugin without an error.")
         End If
         Return SerializarRecord(vista, entry.Npc.FormID, remapper, game,
                                 entry.OriginalHeader.VCS1, entry.OriginalHeader.VCS2, selfIdxDestino, avisos)
@@ -1050,7 +1050,7 @@ Public Module SaveNpcEspWriter
         If vista Is Nothing Then
             Dim tipoRec As String = If(npc.Record Is Nothing, "Nothing", npc.Record.GetType().Name)
             Throw New InvalidOperationException(
-                $"NPC_ {npc.FormID:X8}: el record no es un arbol canonico ({tipoRec}).")
+                $"NPC_ {npc.FormID:X8}: the record is not a canonical tree ({tipoRec}).")
         End If
         Dim traducir As Func(Of UInteger, UInteger) = Nothing
         If remapper IsNot Nothing Then traducir = Function(x) remapper(x)
@@ -1082,14 +1082,14 @@ Public Module SaveNpcEspWriter
             ' app (`Borradores`): la librería no depende de ella, así que va escrita, y declarada.
             If origen Is Nothing Then
                 Throw New InvalidOperationException(
-                    $"NPC_ nuevo (provisional {entry.ProvisionalFormID:X8}): el formato de {game} no " &
-                    "declara NPC_, asi que no hay record del que partir.")
+                    $"new NPC_ (provisional {entry.ProvisionalFormID:X8}): the {game} format does not " &
+                    "declare NPC_, so there is no record to start from.")
             End If
         End If
         Dim vista = TryCast(origen, Canon.CanonView)
         If vista Is Nothing Then
             Throw New InvalidOperationException(
-                $"NPC_ nuevo (provisional {entry.ProvisionalFormID:X8}): el record no es un arbol canonico " &
+                $"new NPC_ (provisional {entry.ProvisionalFormID:X8}): the record is not a canonical tree " &
                 $"({origen.GetType().Name}).")
         End If
         Return SerializarRecord(vista, entry.ProvisionalFormID, remapper, game, 0UI, CUShort(0), selfIdxDestino, avisos)
@@ -1360,11 +1360,11 @@ Public Module SaveNpcEspWriter
         ' la entry viajaba sin arbol y el atuendo no llegaba al disco (medido 2026-08-29 sobre el .esp).
         If vista Is Nothing OrElse vista.Node Is Nothing Then
             Throw New InvalidOperationException(
-                "SerializarRecord sin arbol: el cuerpo de un record ES su arbol. Sin el no hay nada que grabar.")
+                "SerializarRecord without a tree: the body of a record IS its tree. Without it there is nothing to write.")
         End If
         If vista.Context Is Nothing Then
             Throw New InvalidOperationException(
-                "SerializarRecord sin contexto: de ahi salen la firma del record, sus banderas y la version de formulario.")
+                "SerializarRecord without a context: the record's signature, flags and form version come from it.")
         End If
 
         Dim traducir As Func(Of UInteger, UInteger) = Nothing
@@ -1383,8 +1383,8 @@ Public Module SaveNpcEspWriter
         ' perdido su contenido en el camino.
         If cuerpo Is Nothing OrElse cuerpo.Length = 0 Then
             Throw New InvalidOperationException(
-                $"{vista.Context.RecordSignature} {formID:X8} '{vista.Context.EditorId}': el cuerpo salio de " &
-                "0 bytes. Un record vacio desaparece del archivo sin error y deja colgada toda referencia a el.")
+                $"{vista.Context.RecordSignature} {formID:X8} '{vista.Context.EditorId}': the body came out with " &
+                "0 bytes. An empty record vanishes from the file without an error and leaves every reference to it dangling.")
         End If
         VolcarAvisos(hallazgos, vista.Context.FormID, avisos)
         Dim idDestino = If(remapper Is Nothing, formID, remapper(formID))

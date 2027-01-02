@@ -198,6 +198,8 @@ Friend Module EngineWorldBound
             If gW Is Nothing OrElse rW Is Nothing Then Return Nothing
             Return SkinnedBound(nif, ns, geo, gW, rW)
         End If
+        ' an art object's geometry hangs from the actor's bone its NIF names (GameAttachLaw.MovedBoneWorlds): its world of this frame is already made, and no other is
+        If geo.ArtObjectPose IsNot Nothing Then Return SkinnedBound(nif, ns, geo, geo.ArtObjectPose, geo.SkinRootPose)
         ' A skin the biped's mount places (SkinningHelper.MountedSkin, the one decision: Fallout 4's biped, or a null root off it as if worn):
         ' the geometry hangs from the mount's parent (SkinningHelper.MountedShapeWorld, 0x14035EEA3), the skin root is that parent
         ' (SkinRootPose, 0x14035EE98). Otherwise, ola 0c parte 2: drawn (NodeRestLayer) when the shape's own NIF chain is

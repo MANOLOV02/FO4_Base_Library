@@ -9,9 +9,9 @@ Public Module ShapeMaterialOverrides
     ''' <summary>Ola 0c pto 17: the three inputs of a shape's color remapping index as the engine reads them (0x140255EC0 / 0x140256060):
     ''' the instance's ([r9]-&gt;vfunc +0x80, ARMO 0x1404612A0 movss [rcx+0x44]: the OMOD ColorRemappingIndex properties), the CNAM of the
     ''' material-swap substitution that matched each shape's material (0x1404219A0), and the model's MODC ([form+0x38]). FLT_MAX
-    ''' ([0x142466444]) = none: Nothing here.</summary>
+    ''' ([0x142466444]) = none: as it is in the instance's (InstancePropertyLaw.SinIndice), Nothing in the other two.</summary>
     Public NotInheritable Class ColorRemapInputs
-        Public Instance As Single?
+        Public Instance As Single = InstancePropertyLaw.SinIndice
         Public Model As Single?
         ''' <summary>The CNAM of the current pass's substitution that matched each shape (cleared when a pass starts): after the last pass,
         ''' the last pass's (resultado5 rev-03 cierre).</summary>
@@ -31,12 +31,16 @@ Public Module ShapeMaterialOverrides
         LightingPaletteScale
     End Enum
 
-    ''' <summary>Ola 0c pto 17: the precedence per shape (0x140256390): the instance's index (0x14025646F); if none, the CNAM of the
-    ''' substitution that matches the shape's material (0x14025673A..755); if none, the model's MODC (0x1402567D7..E5).</summary>
-    Public Function ColorRemapIndexOf(instance As Single?, cnam As Single?, model As Single?) As Single?
-        If instance.HasValue Then Return instance
-        If cnam.HasValue Then Return cnam
-        Return model
+    ''' <summary>Ola 0c pto 17: the index of a shape (0x140256390): the instance's (0x14025646F); while there is none - FLT_MAX or NaN -, the CNAM of the substitution that matches the shape's
+    ''' material (0x14025673A..755), and then the model's MODC (0x1402567D7..E5). Nothing: not written, what is left is FLT_MAX or more (0x1402567E9..F0, comiss / jae: +infinity too; a NaN is
+    ''' written).</summary>
+    Public Function ColorRemapIndexOf(instance As Single, cnam As Single?, model As Single?) As Single?
+        Dim sinIndice = Function(v As Single) v = InstancePropertyLaw.SinIndice OrElse Single.IsNaN(v)      ' ucomiss / jne
+        Dim idx = instance
+        If sinIndice(idx) Then idx = If(cnam, InstancePropertyLaw.SinIndice)
+        If sinIndice(idx) Then idx = If(model, InstancePropertyLaw.SinIndice)
+        If idx >= InstancePropertyLaw.SinIndice Then Return Nothing
+        Return idx
     End Function
 
     ''' <summary>Ola 0c pto 17: the field the index goes to (ColorRemapTarget). <paramref name="greyscaleToPalette"/> = property flag bit 4
@@ -247,7 +251,7 @@ Public Module ShapeMaterialOverrides
 
     ''' <summary>The material of a base object's own Model and of its instance (ola 0c pto 17, the engine's 0x140255EC0): its material swap
     ''' (MODS) as SET, then the instance's OMOD properties (<paramref name="instance"/>: material swaps applied, ColorRemappingIndex
-    ''' accumulated into the instance's index - OmodResolutionApplier), then ONE color remapping index per shape (ApplyColorRemapIndex:
+    ''' into the instance's index - OmodResolutionApplier), then ONE color remapping index per shape (ApplyColorRemapIndex:
     ''' instance &gt; the matched substitution's CNAM &gt; MODC). One place for that order: NPC Manager (ARMA base swap + the ARMO's
     ''' OBTS / OMOD) and SafeScrap (object preview) call it.
     ''' <para>FormID overload: a 0 swap is not applied (no <c>[MSWP-ENTRY]</c> is logged for it).</para></summary>

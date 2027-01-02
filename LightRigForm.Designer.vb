@@ -124,10 +124,13 @@ Partial Class LightRigForm
         chkSingleBone = New CheckBox()
         chkHiddenSegments = New CheckBox()
         chkShowHelperShapes = New CheckBox()
+        chkRenderEffects = New CheckBox()
         grpCamera = New GroupBox()
         chkResetAngles = New CheckBox()
         chkResetZoom = New CheckBox()
         chkFreezeCamera = New CheckBox()
+        lblGlowCutoff = New Label()
+        tGlowCutoff = New TinySliderTextBox()
         grpFloor = New GroupBox()
         grpNotices = New GroupBox()
         chkShowErrors = New CheckBox()
@@ -138,6 +141,8 @@ Partial Class LightRigForm
         nudFloorSize = New NumericUpDownCultura()
         lblFloorStep = New Label()
         nudFloorStep = New NumericUpDownCultura()
+        lblTileColor = New Label()
+        cmbTileColor = New ColorComboBox()
         lblFloorColor = New Label()
         cmbFloorColor = New ColorComboBox()
         grpShaderDebug = New GroupBox()
@@ -750,7 +755,7 @@ Partial Class LightRigForm
         btnReset.TabIndex = 2
         btnReset.Text = "Reset Lighting to default"
         btnReset.TextImageRelation = TextImageRelation.ImageBeforeText
-        ToolTip1.SetToolTip(btnReset, "Reset the whole lighting tab: Studio preset, default background color, shadow settings back to their defaults (which turns shadows ON), and the light anchoring back to its default.")
+        ToolTip1.SetToolTip(btnReset, "Reset the whole lighting tab: Portrait preset, default background (color, fade and directional), shadow settings back to their defaults (which turns shadows ON), and the light anchoring back to its default.")
         btnReset.UseVisualStyleBackColor = True
         ' 
         ' chkLightsFollowCamera
@@ -1114,7 +1119,7 @@ Partial Class LightRigForm
         TabsMain.Location = New Point(0, 0)
         TabsMain.Name = "TabsMain"
         TabsMain.SelectedIndex = 0
-        TabsMain.Size = New Size(874, 621)
+        TabsMain.Size = New Size(874, 679)
         TabsMain.TabIndex = 0
         ' 
         ' TabLights
@@ -1134,7 +1139,7 @@ Partial Class LightRigForm
         TabLights.Location = New Point(4, 24)
         TabLights.Name = "TabLights"
         TabLights.Padding = New Padding(3)
-        TabLights.Size = New Size(866, 593)
+        TabLights.Size = New Size(866, 651)
         TabLights.TabIndex = 0
         TabLights.Text = "Lights and shadows"
         ' 
@@ -1155,7 +1160,7 @@ Partial Class LightRigForm
         TabRender.Location = New Point(4, 24)
         TabRender.Name = "TabRender"
         TabRender.Padding = New Padding(3)
-        TabRender.Size = New Size(866, 593)
+        TabRender.Size = New Size(866, 651)
         TabRender.TabIndex = 1
         TabRender.Text = "Rendering"
         ' 
@@ -1378,9 +1383,10 @@ Partial Class LightRigForm
         grpSkin.Controls.Add(chkSingleBone)
         grpSkin.Controls.Add(chkHiddenSegments)
         grpSkin.Controls.Add(chkShowHelperShapes)
+        grpSkin.Controls.Add(chkRenderEffects)
         grpSkin.Location = New Point(12, 160)
         grpSkin.Name = "grpSkin"
-        grpSkin.Size = New Size(418, 120)
+        grpSkin.Size = New Size(418, 144)
         grpSkin.TabIndex = 1
         grpSkin.TabStop = False
         grpSkin.Text = "Skinning"
@@ -1424,15 +1430,26 @@ Partial Class LightRigForm
         chkShowHelperShapes.TabIndex = 3
         chkShowHelperShapes.Text = "Render hidden shapes"
         ToolTip1.SetToolTip(chkShowHelperShapes, "Render whole shapes the NIF marks as not drawn: no shader property (collisions, markers, emitter volumes), the NiAVObject hidden flag (weapon blood, screen glows, baked headwear occlusion), or a hidden node above them (damage stages out of range). Shapes the game culls by their bound: not drawn in a composite view, drawn in a piece view; the frame's notice lists them.")
-        ' 
+        '
+        ' chkRenderEffects
+        '
+        chkRenderEffects.AutoSize = True
+        chkRenderEffects.Location = New Point(11, 120)
+        chkRenderEffects.Name = "chkRenderEffects"
+        chkRenderEffects.Size = New Size(172, 19)
+        chkRenderEffects.TabIndex = 4
+        chkRenderEffects.Text = "Render effects / art objects"
+        '
         ' grpCamera
-        ' 
+        '
         grpCamera.Controls.Add(chkResetAngles)
         grpCamera.Controls.Add(chkResetZoom)
         grpCamera.Controls.Add(chkFreezeCamera)
-        grpCamera.Location = New Point(12, 290)
+        grpCamera.Controls.Add(lblGlowCutoff)
+        grpCamera.Controls.Add(tGlowCutoff)
+        grpCamera.Location = New Point(12, 314)
         grpCamera.Name = "grpCamera"
-        grpCamera.Size = New Size(418, 100)
+        grpCamera.Size = New Size(418, 134)
         grpCamera.TabIndex = 2
         grpCamera.TabStop = False
         grpCamera.Text = "Camera"
@@ -1467,12 +1484,40 @@ Partial Class LightRigForm
         chkFreezeCamera.Text = "Completely freeze camera on model change"
         ToolTip1.SetToolTip(chkFreezeCamera, "Keep the camera fully frozen when the loaded NIF changes (be sure to uncheck it for different size nifs).")
         ' 
+        ' lblGlowCutoff
+        ' 
+        lblGlowCutoff.AutoSize = True
+        lblGlowCutoff.Location = New Point(11, 100)
+        lblGlowCutoff.Name = "lblGlowCutoff"
+        lblGlowCutoff.TabIndex = 3
+        lblGlowCutoff.Text = "Glow cut-off"
+        ' 
+        ' tGlowCutoff
+        ' 
+        tGlowCutoff.AccentColor = SystemColors.HotTrack
+        tGlowCutoff.BackColor = SystemColors.Control
+        tGlowCutoff.DisplayFormat = "0"
+        tGlowCutoff.LargeChange = 1R
+        tGlowCutoff.Location = New Point(90, 94)
+        tGlowCutoff.MinimumSize = New Size(100, 24)
+        tGlowCutoff.Name = "tGlowCutoff"
+        tGlowCutoff.ShowTicks = True
+        tGlowCutoff.Size = New Size(316, 28)
+        tGlowCutoff.SmallChange = 1R
+        tGlowCutoff.TabIndex = 4
+        tGlowCutoff.TextBoxTextAlign = HorizontalAlignment.Right
+        tGlowCutoff.ThumbColor = SystemColors.HotTrack
+        tGlowCutoff.ThumbRadius = 4F
+        tGlowCutoff.TickFrequency = 1R
+        tGlowCutoff.TrackColor = SystemColors.ControlDark
+        ToolTip1.SetToolTip(tGlowCutoff, "How faint a glow or smoke can be and still be fitted in view when a model opens, out of 255. 0 leaves room for the whole effect. Solid parts always fit.")
+        ' 
         ' grpNotices
         ' 
         grpNotices.Controls.Add(chkShowErrors)
         grpNotices.Controls.Add(chkShowWarnings)
         grpNotices.Controls.Add(chkShowInfo)
-        grpNotices.Location = New Point(12, 528)
+        grpNotices.Location = New Point(12, 620)
         grpNotices.Name = "grpNotices"
         grpNotices.Size = New Size(418, 52)
         grpNotices.TabIndex = 8
@@ -1516,11 +1561,13 @@ Partial Class LightRigForm
         grpFloor.Controls.Add(nudFloorSize)
         grpFloor.Controls.Add(lblFloorStep)
         grpFloor.Controls.Add(nudFloorStep)
+        grpFloor.Controls.Add(lblTileColor)
+        grpFloor.Controls.Add(cmbTileColor)
         grpFloor.Controls.Add(lblFloorColor)
         grpFloor.Controls.Add(cmbFloorColor)
-        grpFloor.Location = New Point(12, 400)
+        grpFloor.Location = New Point(12, 458)
         grpFloor.Name = "grpFloor"
-        grpFloor.Size = New Size(418, 118)
+        grpFloor.Size = New Size(418, 152)
         grpFloor.TabIndex = 3
         grpFloor.TabStop = False
         grpFloor.Text = "Floor"
@@ -1579,13 +1626,34 @@ Partial Class LightRigForm
         ToolTip1.SetToolTip(nudFloorStep, "Width and length of each square tile.")
         nudFloorStep.Value = New Decimal(New Integer() {1, 0, 0, 0})
         ' 
+        ' lblTileColor
+        ' 
+        lblTileColor.AutoSize = True
+        lblTileColor.Location = New Point(11, 88)
+        lblTileColor.Name = "lblTileColor"
+        lblTileColor.Size = New Size(64, 15)
+        lblTileColor.TabIndex = 3
+        lblTileColor.Text = "Floor color"
+        ' 
+        ' cmbTileColor
+        ' 
+        cmbTileColor.Dibuja = False
+        cmbTileColor.DrawMode = DrawMode.OwnerDrawFixed
+        cmbTileColor.DropDownStyle = ComboBoxStyle.DropDownList
+        cmbTileColor.Location = New Point(90, 84)
+        cmbTileColor.Name = "cmbTileColor"
+        cmbTileColor.SelectedColor = Color.Black
+        cmbTileColor.Size = New Size(290, 24)
+        cmbTileColor.TabIndex = 3
+        ToolTip1.SetToolTip(cmbTileColor, "Color of the floor tiles. White lights show it as chosen; colored lights tint it.")
+        ' 
         ' lblFloorColor
         ' 
         lblFloorColor.AutoSize = True
-        lblFloorColor.Location = New Point(11, 88)
+        lblFloorColor.Location = New Point(11, 122)
         lblFloorColor.Name = "lblFloorColor"
         lblFloorColor.Size = New Size(67, 15)
-        lblFloorColor.TabIndex = 3
+        lblFloorColor.TabIndex = 4
         lblFloorColor.Text = "Grout color"
         ' 
         ' cmbFloorColor
@@ -1593,11 +1661,11 @@ Partial Class LightRigForm
         cmbFloorColor.Dibuja = False
         cmbFloorColor.DrawMode = DrawMode.OwnerDrawFixed
         cmbFloorColor.DropDownStyle = ComboBoxStyle.DropDownList
-        cmbFloorColor.Location = New Point(90, 84)
+        cmbFloorColor.Location = New Point(90, 118)
         cmbFloorColor.Name = "cmbFloorColor"
         cmbFloorColor.SelectedColor = Color.Black
         cmbFloorColor.Size = New Size(290, 24)
-        cmbFloorColor.TabIndex = 3
+        cmbFloorColor.TabIndex = 4
         ToolTip1.SetToolTip(cmbFloorColor, "Tint of the recessed grout between tiles.")
         '
         ' grpShaderDebug
@@ -1607,7 +1675,7 @@ Partial Class LightRigForm
         grpShaderDebug.Controls.Add(lblDebugViewHelp)
         grpShaderDebug.Location = New Point(444, 350)
         grpShaderDebug.Name = "grpShaderDebug"
-        grpShaderDebug.Size = New Size(418, 168)
+        grpShaderDebug.Size = New Size(418, 260)
         grpShaderDebug.TabIndex = 6
         grpShaderDebug.TabStop = False
         grpShaderDebug.Text = "Shader debug view"
@@ -1634,7 +1702,7 @@ Partial Class LightRigForm
         '
         lblDebugViewHelp.Location = New Point(11, 52)
         lblDebugViewHelp.Name = "lblDebugViewHelp"
-        lblDebugViewHelp.Size = New Size(395, 106)
+        lblDebugViewHelp.Size = New Size(395, 140)
         lblDebugViewHelp.TabIndex = 2
         '
         ' grpImaging
@@ -1731,7 +1799,7 @@ Partial Class LightRigForm
         btnResetRender.ImageAlign = ContentAlignment.MiddleRight
         btnResetRender.ImageKey = "AgtReload"
         btnResetRender.ImageList = IconsSmall
-        btnResetRender.Location = New Point(444, 528)
+        btnResetRender.Location = New Point(444, 620)
         btnResetRender.Name = "btnResetRender"
         btnResetRender.Size = New Size(418, 27)
         btnResetRender.TabIndex = 7
@@ -1745,7 +1813,7 @@ Partial Class LightRigForm
         AutoScaleDimensions = New SizeF(7F, 15F)
         AutoScaleMode = AutoScaleMode.Font
         AutoScroll = True
-        ClientSize = New Size(874, 621)
+        ClientSize = New Size(874, 713)
         Controls.Add(TabsMain)
         FormBorderStyle = FormBorderStyle.FixedDialog
         MaximizeBox = False
@@ -1867,10 +1935,13 @@ Partial Class LightRigForm
     Friend WithEvents chkSingleBone As CheckBox
     Friend WithEvents chkHiddenSegments As CheckBox
     Friend WithEvents chkShowHelperShapes As CheckBox
+    Friend WithEvents chkRenderEffects As CheckBox
     Friend WithEvents grpCamera As GroupBox
     Friend WithEvents chkResetAngles As CheckBox
     Friend WithEvents chkResetZoom As CheckBox
     Friend WithEvents chkFreezeCamera As CheckBox
+    Friend WithEvents lblGlowCutoff As Label
+    Friend WithEvents tGlowCutoff As TinySliderTextBox
     Friend WithEvents grpFloor As GroupBox
     Friend WithEvents grpNotices As GroupBox
     Friend WithEvents chkShowErrors As CheckBox
@@ -1884,6 +1955,8 @@ Partial Class LightRigForm
     Friend WithEvents nudFloorSize As NumericUpDownCultura
     Friend WithEvents lblFloorStep As Label
     Friend WithEvents nudFloorStep As NumericUpDownCultura
+    Friend WithEvents lblTileColor As Label
+    Friend WithEvents cmbTileColor As ColorComboBox
     Friend WithEvents lblFloorColor As Label
     Friend WithEvents cmbFloorColor As ColorComboBox
     Friend WithEvents grpShaderDebug As GroupBox

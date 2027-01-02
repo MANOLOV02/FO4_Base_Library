@@ -73,7 +73,7 @@ Public Class LightSphereControl
 
 
     <Category("Light Sphere")>
-    <Description("Azimut de la luz en grados. 0=frente, 90=derecha, 180=atrás, 270=izquierda.")>
+    <Description("Light azimuth in degrees. 0=front, 90=right, 180=back, 270=left.")>
     <DefaultValue(GetType(Single), "45")>
     Public Property Azimuth As Single
 
@@ -104,7 +104,7 @@ Public Class LightSphereControl
 
 
     <Category("Light Sphere")>
-    <Description("Elevación de la luz. -90=abajo, 0=ecuador, +90=arriba.")>
+    <Description("Light elevation in degrees. -90=down, 0=horizon, +90=up.")>
     <DefaultValue(GetType(Single), "30")>
     Public Property Elevation As Single
 
@@ -134,7 +134,7 @@ Public Class LightSphereControl
 
 
     <Category("Light Sphere")>
-    <Description("Color utilizado para representar la luz.")>
+    <Description("Color used to draw the light.")>
     Public Property LightColor As Color
 
         Get

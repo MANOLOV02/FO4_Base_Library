@@ -21,7 +21,7 @@
 ''' <c>Resources\Icons\_LEEME.txt</c>.</para>
 '''
 ''' <para><b>Este formulario tiene que quedar PELADO.</b> Sin controles, y sin tocar
-''' <c>Size</c>, <c>Text</c>, <c>Icon</c>, <c>AutoScaleMode</c> ni <c>StartPosition</c>: todo eso lo
+''' <c>Size</c>, <c>Text</c>, <c>Icon</c>, <c>AutoScaleMode</c> ni <c>StartPosition</c> en el diseñador: todo eso lo
 ''' heredan los formularios derivados. Con cero controles no hay nada bloqueado ni movido en ellos,
 ''' que es la razón por la que este patrón no cambia el aspecto de nada.</para>
 '''
@@ -35,4 +35,30 @@
 ''' </remarks>
 Public Class IconFormBase
 
+    ''' <summary>The window's icon is the one of the app that opens it (<see cref="AppIcon"/>), also in a window of this library. Given when the window is made and never in the designer, which would keep a copy of it in each
+    ''' form's .resx. A fixed dialog has none in its title bar and stays so.</summary>
+    Protected Overrides Sub OnHandleCreated(e As EventArgs)
+        If Not DesignMode AndAlso ShowIcon AndAlso FormBorderStyle <> FormBorderStyle.FixedDialog AndAlso AppIcon.OfThisApp IsNot Nothing Then Icon = AppIcon.OfThisApp
+        MyBase.OnHandleCreated(e)
+    End Sub
+
 End Class
+
+''' <summary>The icon of the app that is running: the .ico its project declares (ApplicationIcon), which IconosCompartidos.targets puts inside its assembly. One file for the .exe, the taskbar and every window.</summary>
+Public Module AppIcon
+
+    Private ReadOnly _suyo As New Lazy(Of System.Drawing.Icon)(
+        Function()
+            Using s = Reflection.Assembly.GetEntryAssembly()?.GetManifestResourceStream("AppIcon.ico")
+                Return If(s Is Nothing, Nothing, New System.Drawing.Icon(s))
+            End Using
+        End Function)
+
+    ''' <summary>Nothing in an app whose project declares none: its windows have the icon they had.</summary>
+    Public ReadOnly Property OfThisApp As System.Drawing.Icon
+        Get
+            Return _suyo.Value
+        End Get
+    End Property
+
+End Module

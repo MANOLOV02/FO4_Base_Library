@@ -287,6 +287,15 @@ Public Class NiTriShapeGeometry
         Return d.VertexColors.ToList()
     End Function
 
+    Public Function HasVertexAlphaAbove(limit As Single) As Boolean Implements IShapeGeometry.HasVertexAlphaAbove
+        Dim d = GetData()
+        If d Is Nothing OrElse Not d.HasVertexColors OrElse d.VertexColors Is Nothing Then Return False
+        For i = 0 To d.VertexColors.Count - 1
+            If d.VertexColors(i).A * 255.0F > limit Then Return True
+        Next
+        Return False
+    End Function
+
     ''' <summary>V-2b: the eye float of vertex v = the dword at 4 v of the first block's buffer (HasEyeData).</summary>
     Public Function GetEyeData() As List(Of Single) Implements IShapeGeometry.GetEyeData
         Dim buf = EngineEyeBuffer()
